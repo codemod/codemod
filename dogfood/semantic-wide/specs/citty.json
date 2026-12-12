@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/_utils.ts","line":24,"name":"resolveValue"},
+{"id":"q2","api":"callers","file":"src/command.ts","line":171,"name":"findSubCommandIndex"},
+{"id":"q3","api":"callers","file":"src/command.ts","line":186,"name":"_isValueFlag"},
+{"id":"q4","api":"callers","file":"src/command.ts","line":150,"name":"_findSubCommand"},
+{"id":"q5","api":"callers","file":"src/args.ts","line":92,"name":"resolveArgs"},
+{"id":"q6","api":"callers","file":"src/_utils.ts","line":3,"name":"toArray"},
+{"id":"q7","api":"callers","file":"src/main.ts","line":69,"name":"_getBuiltinFlags"},
+{"id":"q8","api":"callers","file":"src/_utils.ts","line":10,"name":"formatLineColumns"},
+{"id":"q9","api":"callees","file":"src/command.ts","line":20,"name":"runCommand"},
+{"id":"q10","api":"def","file":"test/main.test.ts","line":49,"name":"renderUsage"}
+]}

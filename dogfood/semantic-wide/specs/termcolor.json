@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/lib.rs","line":1571,"name":"write_color"},
+{"id":"q2","api":"callers","file":"src/lib.rs","line":292,"name":"should_attempt_color"},
+{"id":"q3","api":"callers","file":"src/lib.rs","line":2129,"name":"from_str_numeric"},
+{"id":"q4","api":"callers","file":"src/lib.rs","line":2136,"name":"parse_number"},
+{"id":"q5","api":"callers","file":"src/lib.rs","line":2367,"name":"write_lossy_utf8"},
+{"id":"q6","api":"callees","file":"src/lib.rs","line":1518,"name":"set_color"},
+{"id":"q7","api":"callers","file":"src/lib.rs","line":344,"name":"should_ansi"},
+{"id":"q8","api":"callers","file":"src/lib.rs","line":302,"name":"env_allows_color"},
+{"id":"q9","api":"callers","file":"src/lib.rs","line":2004,"name":"set_intense"},
+{"id":"q10","api":"def","file":"src/lib.rs","line":2262,"name":"from_str_numeric"}
+]}

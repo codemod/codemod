@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"packages/change-case/src/index.ts","line":250,"name":"splitPrefixSuffix"},
+{"id":"q2","api":"callers","file":"packages/change-case/src/index.ts","line":219,"name":"lowerFactory"},
+{"id":"q3","api":"callers","file":"packages/change-case/src/index.ts","line":225,"name":"upperFactory"},
+{"id":"q4","api":"callers","file":"packages/change-case/src/index.ts","line":85,"name":"noCase"},
+{"id":"q5","api":"callees","file":"packages/change-case/src/index.ts","line":97,"name":"camelCase"},
+{"id":"q6","api":"def","file":"packages/change-case/src/keys.ts","line":38,"name":"camelCase"},
+{"id":"q7","api":"callers","file":"packages/change-case/src/index.ts","line":46,"name":"split"},
+{"id":"q8","api":"refs","file":"packages/change-case/src/index.ts","line":69,"name":"splitSeparateNumbers"},
+{"id":"q9","api":"callers","file":"packages/change-case/src/keys.ts","line":6,"name":"changeKeysFactory"},
+{"id":"q10","api":"callers","file":"packages/change-case/src/index.ts","line":231,"name":"capitalCaseTransformFactory"}
+]}

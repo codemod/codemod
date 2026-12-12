@@ -1,13 +1,14 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 28 (6 more, on 06c07e503) is **57 right of 60** with two new findings from picomatch's CommonJS `exports.name = ...` style: **T36** (`def` of `mod.name` is empty) and **T37** (calls to itself through `exports.name(...)` are missed); the third miss is P9. Fixture `js-cjs-exports-dot`.
 > Wave 27 (6 more, on 06c07e503) is **54 right of 60** with no new findings; the misses are T7 (x3, also in plain JavaScript), T28, P11 and P9, and fixtures `py-dotted-ctor` and `py-loop-elem-type` narrow P11 and P9.
 > Wave 26 (6 more, on 06c07e503) is **56 right of 60**, with 1 new finding (P46: Python `self()` inside a class is counted as a call to `__init__`, not `__call__`). The other misses are T31, P31 and R9.
 > Wave 25 (6 more, on 06c07e503) is **57 right of 60**, the best wave so far, with 1 new finding (T35: JavaScript `def` of a property assigned onto a function, `f.prop = g`, is empty though `callers` finds the call). The other misses are T7 and P33.
@@ -3009,3 +3010,76 @@ Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w2
   (Python-Markdown q8, 9 of 9); `@staticmethod` called as `self._check_of_type_element(...)` (cssselect q2).
 - Rust `def` of `thread_id::get()` lands inside a `cfg_if!` block (thread_id.rs:172), and `callers` of
   `ThreadLocal::get_or_try` follows `self.inner.get_or_try(...)` from the `CachedThreadLocal` wrapper.
+
+
+# Twenty-eighth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w28/`; change-case q6 rerun with a
+corrected line in `logs-w28b/` (line 40 names `capitalCase` twice, so the query hit the local `const`; line 38 holds
+`changeCase.camelCase` alone); fixture run in `logs-w28fx/`. Specs in
+`specs/{picomatch,change-case,citty,parsel,w3lib,termcolor}.json`.
+
+**Result: 57 right of 60**, with two new findings (T36, T37), both from picomatch's `exports.name = ...` style. The
+third miss is P9.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| picomatch | js (CommonJS) | 9fab7bf | 8/10 | T36, T37 | 0.2s |
+| change-case | ts (monorepo) | 9d5505c | 10/10 | | 0.1s |
+| citty | ts | 3e342fe | 10/10 | | 0.1s |
+| parsel | py | f458edd | 9/10 | P9 | 0.2s |
+| w3lib | py | 54f6222 | 10/10 | | 0.1s |
+| termcolor | rust | d672e7b | 10/10 | | 16s |
+
+## New findings
+
+- **T36 medium. JavaScript `def` of `mod.name` is empty when the module exports with `exports.name = ...`.**
+  picomatch's lib/utils.js is all `exports.removePrefix = (input, state = {}) => {...}` lines, and parse.js uses
+  `const utils = require('./utils')`. `def` of `utils.removePrefix` at parse.js:1424 is empty. `callers` of the same
+  functions do follow the path (q3, q8: `utils.escapeLast(...)` and `utils.wrapOutput(...)` are found). T31 stops
+  at the `require` line, T34 stops at a `module.exports = { name: name }` property, T35 is empty for `f.prop = g`;
+  this is the `exports.name =` / `module.exports.name =` form, and it is empty even when the right-hand side is a
+  named function. Repro: fixture `js-cjs-exports-dot`, q1, q4, q5:
+
+  ```js
+  // lib/u.js
+  exports.isObj = v => v !== null && typeof v === 'object';       // :2
+  exports.last = (s, i) => { if (i > 0) return exports.last(s, i - 1); return exports.isObj(s); };
+  function named(x) { return x; }                                   // :7
+  exports.named = named;
+  module.exports.plain = function plain(y) { return module.exports.plain(y); };
+  // lib/main.js
+  const u = require('./u');
+  function run(a) { u.isObj(a); u.last(a, 1); u.plain(a); return u.named(a); }
+  // def of u.isObj, u.last, u.named: all [] (expected u.js:2, :3, :7)
+  ```
+
+- **T37 medium. A CommonJS module's calls to itself through `exports.name(...)` are not call edges.** picomatch
+  `callers` of `escapeLast` (utils.js:36) lists the 3 calls in parse.js but misses the recursive
+  `exports.escapeLast(input, char, idx - 1)` at utils.js:39. In the same fixture, `callers` of `last` lists only
+  main.js:5 and misses u.js:4 (`exports.last(...)`), `callers` of `isObj` misses u.js:5 (`exports.isObj(s)`), and
+  `callers` of `plain` misses `module.exports.plain(y)` on u.js:9. Calls from other files through `require` are all
+  found (q2, q3, q6, q7). This matters for any rename or "is this still used" codemod on older Node packages, where
+  helpers often call each other as `exports.x()`.
+
+## Known findings seen again
+
+- **P9.** parsel `callers` of `Selector._warn_if_nested` (selector.py:750) finds :747 but misses :240 in
+  `SelectorList.xpath`: `for sel in self: if sel._warn_if_nested(...)`, where `SelectorList(list[_SelectorType])`
+  and `_SelectorType` is bound to `Selector`. The loop variable has no type.
+
+## Cases that worked (no fixture)
+
+- picomatch `callers` of `scan` (31): the `lib/picomatch.js` wrapper and `const scan = require('../lib/scan')` in
+  test/ and bench/; `callers` of `compileRe` through `picomatch.compileRe(...)`, a
+  property assigned onto the exported arrow function (compare T35, which is about `def`).
+- change-case `def` of `changeCase.camelCase` through `import * as changeCase` (keys.ts:38), which T4 once broke;
+  `callers` of `split` includes `splitFn(...)` where `splitFn = options.split ?? (… ? splitSeparateNumbers : split)`.
+- citty `def` of `renderUsage` from the tests through the `src/index.ts` barrel, and `new CLIError(...)` listed as a
+  constructor callee of `runCommand`.
+- parsel `callers` of `_jsonpath_backend` lists the `@lru_cache` decorator edge, the call in `_compile_jsonpath` and
+  the call from the tests.
+- w3lib `callees` of `canonicalize_url`: all 8 helpers imported from the private `_url` module, including two calls
+  to `_safe_url_split` inside `try`/`except`.
+- termcolor `callers` of `should_attempt_color` in both the `cfg(windows)` and `cfg(not(windows))` versions of the
+  same method, and `parse_number`, a `fn` nested inside another `fn`.

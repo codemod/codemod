@@ -1,0 +1,123 @@
+# 2026-12-12T10:35:39Z codemod 2.2.2 target=/home/user/wide/targets/termcolor commit=d672e7b09f3ac3e8c0c12e67a67c5d46265df88d
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/termcolor --param spec=@specs/termcolor.json --no-interactive --allow-dirty --disable-analytics
+Run ad44f5ec-a6b1-46a9-8e87-da6aa960730d
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (16.0s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:1571 write_color","node":"src/lib.rs:1571:8 <identifier>","fn":"src/lib.rs:1571:5 write_color","count":5,"ans":["method set_color @src/lib.rs:1518:5 site=src/lib.rs:1538:13 self.write_color(true, c, spec.intense)","method set_color @src/lib.rs:1518:5 site=src/lib.rs:1541:13 self.write_color(false, c, spec.intense)","method test_var_ansi_write_rgb @src/lib.rs:2471:5 site=src/lib.rs:2473:17 buf.write_color(true, &Color::Rgb(254, 253, 255), false)","method test_var_ansi_write_256 @src/lib.rs:2496:5 site=src/lib.rs:2498:17 buf.write_color(false, &Color::Ansi256(7), false)","method test_var_ansi_write_256 @src/lib.rs:2496:5 site=src/lib.rs:2502:17 buf.write_color(false, &Color::Ansi256(208), false)"],"ms":15471}
+Q {"id":"q10","api":"def","at":"src/lib.rs:2262 from_str_numeric","node":"src/lib.rs:2262:25 <identifier>","ans":["src/lib.rs:2129:8 kind=local name=src/lib.rs:2129:8 from_str_numeric export=null | from_str_numeric"],"ms":6}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:292 should_attempt_color","node":"src/lib.rs:292:8 <identifier>","fn":"src/lib.rs:292:5 should_attempt_color","count":4,"ans":["method create @src/lib.rs:651:5 site=src/lib.rs:655:12 choice.should_attempt_color()","method create @src/lib.rs:668:5 site=src/lib.rs:682:12 choice.should_attempt_color()","method new @src/lib.rs:1203:5 site=src/lib.rs:1204:12 choice.should_attempt_color()","method new @src/lib.rs:1219:5 site=src/lib.rs:1220:12 choice.should_attempt_color()"],"ms":3}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:2129 from_str_numeric","node":"src/lib.rs:2129:8 <identifier>","fn":"src/lib.rs:2129:5 from_str_numeric","count":1,"ans":["direct from_str @src/lib.rs:2252:5 site=src/lib.rs:2262:18 Color::from_str_numeric(s)"],"ms":3}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:2136 parse_number","node":"src/lib.rs:2136:12 <identifier>","fn":"src/lib.rs:2136:9 parse_number","count":2,"ans":["direct from_str_numeric @src/lib.rs:2129:5 site=src/lib.rs:2148:30 parse_number(&codes[0])","direct from_str_numeric @src/lib.rs:2129:5 site=src/lib.rs:2166:25 parse_number(code)"],"ms":2}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:2367 write_lossy_utf8","node":"src/lib.rs:2367:4 <identifier>","fn":"src/lib.rs:2367:1 write_lossy_utf8","count":1,"ans":["direct write @src/lib.rs:2353:5 site=src/lib.rs:2355:13 write_lossy_utf8(&mut self.wtr, buf)"],"ms":2}
+Q {"id":"q6","api":"callees","at":"src/lib.rs:1518 set_color","node":"src/lib.rs:1518:8 <identifier>","fn":"src/lib.rs:1518:5 set_color","count":8,"ans":["method reset @src/lib.rs:1556:5 site=src/lib.rs:1520:13 self.reset()","method write_str @src/lib.rs:1567:5 site=src/lib.rs:1523:13 self.write_str(\"\\x1B[1m\")","method write_str @src/lib.rs:1567:5 site=src/lib.rs:1526:13 self.write_str(\"\\x1B[2m\")","method write_str @src/lib.rs:1567:5 site=src/lib.rs:1529:13 self.write_str(\"\\x1B[3m\")","method write_str @src/lib.rs:1567:5 site=src/lib.rs:1532:13 self.write_str(\"\\x1B[4m\")","method write_str @src/lib.rs:1567:5 site=src/lib.rs:1535:13 self.write_str(\"\\x1B[9m\")","method write_color @src/lib.rs:1571:5 site=src/lib.rs:1538:13 self.write_color(true, c, spec.intense)","method write_color @src/lib.rs:1571:5 site=src/lib.rs:1541:13 self.write_color(false, c, spec.intense)"],"ms":3}
+Q {"id":"q7","api":"callers","at":"src/lib.rs:344 should_ansi","node":"src/lib.rs:344:8 <identifier>","fn":"src/lib.rs:344:5 should_ansi","count":2,"ans":["method create @src/lib.rs:668:5 site=src/lib.rs:683:16 choice.should_ansi()","method new @src/lib.rs:1219:5 site=src/lib.rs:1221:28 choice.should_ansi()"],"ms":2}
+Q {"id":"q8","api":"callers","at":"src/lib.rs:302 env_allows_color","node":"src/lib.rs:302:8 <identifier>","fn":"src/lib.rs:302:5 env_allows_color","count":1,"ans":["method should_attempt_color @src/lib.rs:292:5 site=src/lib.rs:297:34 self.env_allows_color()"],"ms":2}
+Q {"id":"q9","api":"callers","at":"src/lib.rs:2004 set_intense","node":"src/lib.rs:2004:12 <identifier>","fn":"src/lib.rs:2004:5 set_intense","count":1,"ans":["method all_attributes @src/lib.rs:2506:5 site=src/lib.rs:2521:41 color.set_intense(intense)"],"ms":3}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":101,"byKind":{"export":57,"trait-impl":30,"test":14},"ms":27}
+E src/lib.rs:136 supports_color export:termcolor::WriteColor::supports_color
+E src/lib.rs:145 set_color export:termcolor::WriteColor::set_color
+E src/lib.rs:155 reset export:termcolor::WriteColor::reset
+E src/lib.rs:168 is_synchronous export:termcolor::WriteColor::is_synchronous
+E src/lib.rs:187 set_hyperlink export:termcolor::WriteColor::set_hyperlink
+E src/lib.rs:196 supports_hyperlinks export:termcolor::WriteColor::supports_hyperlinks
+E src/lib.rs:269 default trait-impl:Default::default for ColorChoice
+E src/lib.rs:277 from_str trait-impl:FromStr::from_str for ColorChoice
+E src/lib.rs:371 fmt trait-impl:Display::fmt for ColorChoiceParseError
+E src/lib.rs:440 write trait-impl:Write::write for IoStandardStream
+E src/lib.rs:450 flush trait-impl:Write::flush for IoStandardStream
+E src/lib.rs:470 write trait-impl:Write::write for IoStandardStreamLock
+E src/lib.rs:478 flush trait-impl:Write::flush for IoStandardStreamLock
+E src/lib.rs:552 stdout export:termcolor::StandardStream::stdout
+E src/lib.rs:565 stderr export:termcolor::StandardStream::stderr
+E src/lib.rs:577 lock export:termcolor::StandardStream::lock
+E src/lib.rs:626 stdout export:termcolor::BufferedStandardStream::stdout
+E src/lib.rs:640 stderr export:termcolor::BufferedStandardStream::stderr
+E src/lib.rs:701 write trait-impl:Write::write for StandardStream
+E src/lib.rs:706 flush trait-impl:Write::flush for StandardStream
+E src/lib.rs:745 write trait-impl:Write::write for StandardStreamLock
+E src/lib.rs:750 flush trait-impl:Write::flush for StandardStreamLock
+E src/lib.rs:789 write trait-impl:Write::write for BufferedStandardStream
+E src/lib.rs:794 flush trait-impl:Write::flush for BufferedStandardStream
+E src/lib.rs:839 write trait-impl:Write::write for WriterInner
+E src/lib.rs:849 flush trait-impl:Write::flush for WriterInner
+E src/lib.rs:924 write trait-impl:Write::write for WriterInnerLock
+E src/lib.rs:934 flush trait-impl:Write::flush for WriterInnerLock
+E src/lib.rs:1093 stdout export:termcolor::BufferWriter::stdout
+E src/lib.rs:1105 stderr export:termcolor::BufferWriter::stderr
+E src/lib.rs:1113 separator export:termcolor::BufferWriter::separator
+E src/lib.rs:1122 buffer export:termcolor::BufferWriter::buffer
+E src/lib.rs:1140 print export:termcolor::BufferWriter::print
+E src/lib.rs:1232 no_color export:termcolor::Buffer::no_color
+E src/lib.rs:1237 ansi export:termcolor::Buffer::ansi
+E src/lib.rs:1248 is_empty export:termcolor::Buffer::is_empty
+E src/lib.rs:1253 len export:termcolor::Buffer::len
+E src/lib.rs:1263 clear export:termcolor::Buffer::clear
+E src/lib.rs:1276 into_inner export:termcolor::Buffer::into_inner
+E src/lib.rs:1286 as_slice export:termcolor::Buffer::as_slice
+E src/lib.rs:1296 as_mut_slice export:termcolor::Buffer::as_mut_slice
+E src/lib.rs:1308 write trait-impl:Write::write for Buffer
+E src/lib.rs:1318 flush trait-impl:Write::flush for Buffer
+E src/lib.rs:1392 new export:termcolor::NoColor::new
+E src/lib.rs:1397 into_inner export:termcolor::NoColor::into_inner
+E src/lib.rs:1402 get_ref export:termcolor::NoColor::get_ref
+E src/lib.rs:1407 get_mut export:termcolor::NoColor::get_mut
+E src/lib.rs:1414 write trait-impl:Write::write for NoColor
+E src/lib.rs:1419 flush trait-impl:Write::flush for NoColor
+E src/lib.rs:1463 new export:termcolor::Ansi::new
+E src/lib.rs:1468 into_inner export:termcolor::Ansi::into_inner
+E src/lib.rs:1473 get_ref export:termcolor::Ansi::get_ref
+E src/lib.rs:1478 get_mut export:termcolor::Ansi::get_mut
+E src/lib.rs:1485 write trait-impl:Write::write for Ansi
+E src/lib.rs:1496 write_all trait-impl:Write::write_all for Ansi
+E src/lib.rs:1501 flush trait-impl:Write::flush for Ansi
+E src/lib.rs:1839 default trait-impl:Default::default for ColorSpec
+E src/lib.rs:1856 new export:termcolor::ColorSpec::new
+E src/lib.rs:1861 fg export:termcolor::ColorSpec::fg
+E src/lib.rs:1866 set_fg export:termcolor::ColorSpec::set_fg
+E src/lib.rs:1872 bg export:termcolor::ColorSpec::bg
+E src/lib.rs:1877 set_bg export:termcolor::ColorSpec::set_bg
+E src/lib.rs:1885 bold export:termcolor::ColorSpec::bold
+E src/lib.rs:1892 set_bold export:termcolor::ColorSpec::set_bold
+E src/lib.rs:1900 dimmed export:termcolor::ColorSpec::dimmed
+E src/lib.rs:1907 set_dimmed export:termcolor::ColorSpec::set_dimmed
+E src/lib.rs:1915 italic export:termcolor::ColorSpec::italic
+E src/lib.rs:1922 set_italic export:termcolor::ColorSpec::set_italic
+E src/lib.rs:1930 underline export:termcolor::ColorSpec::underline
+E src/lib.rs:1937 set_underline export:termcolor::ColorSpec::set_underline
+E src/lib.rs:1945 strikethrough export:termcolor::ColorSpec::strikethrough
+E src/lib.rs:1952 set_strikethrough export:termcolor::ColorSpec::set_strikethrough
+E src/lib.rs:1964 reset export:termcolor::ColorSpec::reset
+E src/lib.rs:1979 set_reset export:termcolor::ColorSpec::set_reset
+E src/lib.rs:1992 intense export:termcolor::ColorSpec::intense
+E src/lib.rs:2004 set_intense export:termcolor::ColorSpec::set_intense
+E src/lib.rs:2010 is_none export:termcolor::ColorSpec::is_none
+E src/lib.rs:2022 clear export:termcolor::ColorSpec::clear
+E src/lib.rs:2205 invalid export:termcolor::ParseColorError::invalid
+E src/lib.rs:2211 description trait-impl:Error::description for ParseColorError
+E src/lib.rs:2222 fmt trait-impl:Display::fmt for ParseColorError
+E src/lib.rs:2252 from_str trait-impl:FromStr::from_str for Color
+E src/lib.rs:2275 open export:termcolor::HyperlinkSpec::open
+E src/lib.rs:2280 close export:termcolor::HyperlinkSpec::close
+E src/lib.rs:2285 uri export:termcolor::HyperlinkSpec::uri
+E src/lib.rs:2348 write trait-impl:Write::write for LossyStandardStream
+E src/lib.rs:2361 flush trait-impl:Write::flush for LossyStandardStream
+E src/lib.rs:2388 standard_stream_is_send test:termcolor::tests::standard_stream_is_send
+E src/lib.rs:2393 test_simple_parse_ok test:termcolor::tests::test_simple_parse_ok
+E src/lib.rs:2399 test_256_parse_ok test:termcolor::tests::test_256_parse_ok
+E src/lib.rs:2411 test_256_parse_err_out_of_range test:termcolor::tests::test_256_parse_err_out_of_range
+E src/lib.rs:2423 test_rgb_parse_ok test:termcolor::tests::test_rgb_parse_ok
+E src/lib.rs:2438 test_rgb_parse_err_out_of_range test:termcolor::tests::test_rgb_parse_err_out_of_range
+E src/lib.rs:2450 test_rgb_parse_err_bad_format test:termcolor::tests::test_rgb_parse_err_bad_format
+E src/lib.rs:2471 test_var_ansi_write_rgb test:termcolor::tests::test_var_ansi_write_rgb
+E src/lib.rs:2478 test_reset test:termcolor::tests::test_reset
+E src/lib.rs:2486 test_no_reset test:termcolor::tests::test_no_reset
+E src/lib.rs:2496 test_var_ansi_write_256 test:termcolor::tests::test_var_ansi_write_256
+E src/lib.rs:2538 test_is_none test:termcolor::tests::test_is_none
+E src/lib.rs:2551 test_clear test:termcolor::tests::test_clear
+E src/lib.rs:2560 test_ansi_hyperlink test:termcolor::tests::test_ansi_hyperlink
+TIMING {"queriesMs":16080,"entryMs":37,"totalMs":16117}
+Done
+# WALL 16.148875377 s  EXIT 0

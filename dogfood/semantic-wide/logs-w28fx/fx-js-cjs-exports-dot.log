@@ -1,0 +1,19 @@
+# 2026-12-12T10:38:11Z codemod 2.2.2 target=/home/user/wide/targets/fx/js-cjs-exports-dot commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/js-cjs-exports-dot --param spec=@specs/fx-js-cjs-exports-dot.json --no-interactive --allow-dirty --disable-analytics
+Run d58f1167-e2dd-4665-816e-91022375a2a2
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"lib/main.js:4 isObj","node":"lib/main.js:4:5 <property_identifier>","ans":[],"ms":2}
+Q {"id":"q2","api":"callers","at":"lib/u.js:3 last","node":"lib/u.js:3:9 <property_identifier>","fn":"lib/u.js:3:16 (s, i) => { if (i > 0) return exports.last(s, i - 1); return exports.i","count":1,"ans":["method run @lib/main.js:3:1 site=lib/main.js:5:3 u.last(a, 1)"],"ms":6}
+Q {"id":"q3","api":"callers","at":"lib/u.js:2 isObj","node":"lib/u.js:2:9 <property_identifier>","fn":"lib/u.js:2:17 v => v !== null && typeof v === 'object'","count":1,"ans":["method run @lib/main.js:3:1 site=lib/main.js:4:3 u.isObj(a)"],"ms":0}
+Q {"id":"q4","api":"def","at":"lib/main.js:7 named","node":"lib/main.js:7:12 <property_identifier>","ans":[],"ms":1}
+Q {"id":"q5","api":"def","at":"lib/main.js:5 last","node":"lib/main.js:5:5 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q6","api":"callers","at":"lib/u.js:9 plain","node":"lib/u.js:9:16 <property_identifier>","fn":"lib/u.js:9:24 plain","count":1,"ans":["method run @lib/main.js:3:1 site=lib/main.js:6:3 u.plain(a)"],"ms":0}
+Q {"id":"q7","api":"callers","at":"lib/u.js:7 named","node":"lib/u.js:7:10 <identifier>","fn":"lib/u.js:7:1 named","count":1,"ans":["method run @lib/main.js:3:1 site=lib/main.js:7:10 u.named(a)"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":2}
+TIMING {"queriesMs":47,"entryMs":8,"totalMs":55}
+Done
+# WALL .085331407 s  EXIT 0
