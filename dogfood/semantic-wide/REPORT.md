@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more), wave 48 (6 more), wave 49 (6 more), wave 50 (6 more), wave 51 (6 more), wave 52 (6 more), wave 53 (6 more), wave 54 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more), wave 48 (6 more), wave 49 (6 more), wave 50 (6 more), wave 51 (6 more), wave 52 (6 more), wave 53 (6 more), wave 54 (6 more), wave 55 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 55 (6 more, on 06c07e503) is **46 right of 60**: proxy-addr, ultrahtml, fontaine, webargs, path and pkg-config-rs. No new finding. All 14 misses are `sources` answers (T7 8, R8 3, P59, P30 and the P2 loop case once each); webargs is a real P59 case. See `wave55.md`.
+
 > Wave 54 (6 more, on 06c07e503) is **52 right of 60** with no new findings. All 8 misses are `sources` dropping a reassignment (T7 x7 in connect and magic-regexp, R8 x1 in xshell); the 8 Python `sources` questions are right, none of them in the P59 shape. See `wave54.md`.
 
 > Wave 53 (6 more, on 06c07e503) is **49 right of 60**, with one new Python finding: P59 (at the top level of a function, an assignment inside a `try` or `with` block doesn't replace an earlier assignment, so `sources` names only the earlier one; quart `finalize_request` misses the returned `response`; fixture `fixtures/py-except-shapes`). All 11 misses are `sources` dropping a reassignment (T7 x6, R8 x4, P2 x1); the 44 `callers`, `callees` and `def` answers are right. See `wave53.md`.
@@ -4790,3 +4792,82 @@ None.
 - xshell q1: `callers` of `Shell::path` gives all 13 `sh.path(...)` and `self.path(...)` calls, and none of the
   `entry.path()` (std) or `TempDir::path` calls.
 - magic-regexp q1: all 17 calls of `chain`, across 7 functions.
+
+# Fifty-fifth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w55/`. Specs in
+`specs/{proxy-addr,ultrahtml,fontaine,webargs,path,pkg-config-rs}.json`.
+
+**Result: 46 right of 60.** No new finding. All 14 misses are `sources` answers that leave out a reassignment:
+T7 eight times (JS and TS), R8 three times (Rust), and P59, P30 and the P2 loop case once each (Python). Only 2 of
+the 16 `sources` questions are right. The 44 `callers`, `callees` and `def` answers are all right.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| proxy-addr (jshttp) | js (CJS) | a11ad82 | 7/10 | q5-q7 T7 | 0.1s |
+| ultrahtml | ts | 815c67c | 8/10 | q6, q7 T7 | 0.1s |
+| fontaine | ts | 6e55b24 | 7/10 | q6-q8 T7 | 0.2s |
+| webargs | py | 0ed0843 | 9/10 | q5 P59 | 0.2s |
+| path (jaraco) | py | 828c691 | 8/10 | q7 P30, q8 P2 loop | 0.2s |
+| pkg-config-rs | rust | 259e020 | 7/10 | q6-q8 R8 | 10s |
+
+## New findings
+
+None.
+
+## Known findings seen again
+
+- **T7** (JS/TS `sources` drops a reassignment), 8 times:
+  - proxy-addr `parseipNotation` (index.js): `sources` of `range` at :195 gives `var range = ...` (:177) and misses
+    :182, :184, :186 and :188. The `if`/`else if`/`else` chain overwrites :177 on every path, so the answer is a
+    value that never reaches :195. `sources` of `ip` at :195 gives :166 and misses `ip = ip.toIPv4Address()` (:170).
+  - proxy-addr `alladdrs`: `sources` of `trust` at :69 gives the parameter (:55) and misses `trust = compile(trust)`
+    (:65).
+  - ultrahtml `splitAttrs` (src/index.ts): `sources` of `currentKey` at :193 gives `let currentKey: string |
+    undefined` (:134), a declaration with no value, and misses :145, :156 and :191. `sources` of `closeIndex` at
+    :177 gives :169 and misses `closeIndex = str.indexOf(...)` (:175) in the `while`.
+  - fontaine `parseCssValue` (css.ts): `sources` of `raw` at :152 gives `let raw: string` (:140), again a
+    declaration with no value, and misses `raw = value` (:143) and `raw = value.value` (:148).
+  - fontaine transform.ts: `sources` of `prelude` at :195 gives :179 and misses `prelude = parsed` (:188, in a
+    `try` inside an `if`).
+  - fontaine `readVariationWidths` (metrics.ts): `sources` of `widths` at :298 gives :286 and misses
+    `widths = buffer.then(...)` (:292).
+- **R8** (Rust `sources` drops every reassignment), 3 times, all in pkg-config-rs src/lib.rs: `sources` of `word` at
+  :1119 gives `let mut word = Vec::new()` (:1098) and misses `word = Vec::new()` (:1112); `escaped` at :1104 gives
+  :1100 and misses :1105 and :1108; `pop` at :1039 gives :1036 and misses :1040 and :1045.
+- **P59** (Python: assignment in a top-level `try` dropped when the variable had an earlier value): webargs
+  `Parser.parse` (core.py): `sources` of `data` at :452 gives :430 (the tuple unpack from `_prepare_for_parse`) and
+  misses `data = self._process_location_data(...)` (:437) in the `try`. The `except` branch always raises, so only
+  :437 reaches :452. This is the case wave 53 predicted for webargs.
+- **P30** (Python `+=`-style augmented assignment ignored): path masks.py `simple`: `sources` of `mask` at :141 gives
+  :123 and misses `mask ^= 0o777` (:129, inside an `if`).
+- **P2 loop case** (Python: assignment inside a top-level loop dropped): path `_parts_iter` (__init__.py):
+  `sources` of `loc` at :477 gives `loc = self` (:470) and misses `loc, child = prev.splitpath()` (:473) in the
+  `while`.
+
+## Notes on judging
+
+- When T7 drops every assignment and only a bare declaration is left (`let raw: string`, `let currentKey: string |
+  undefined`), the answer is a line that gives the variable no value at all. Same cause as T7, so no new ID; worth
+  knowing because the wrong answer looks plausible.
+- webargs `sources` of `schema` at core.py:338 finds all four branch assignments (:327, :329, :332, :335), and
+  `location_data` at :389 finds the parameter and :375. Both reassignments sit inside an `if`, so P59 does not apply.
+- proxy-addr: the log has an extra "no node" row for every question. The probe matches files by suffix, so
+  `benchmark/index.js` also matched `index.js`. The second row for each question is the real answer for the root
+  `index.js`.
+- pkg-config-rs q2 (`callers` of `is_static_available`) gives 948 and the two calls in the Linux test, not the four
+  in `system_library_mac_test`, which is `#[cfg(target_os = "macos")]`. cfg variant; tolerated.
+- pkg-config-rs q9 (`callees` of `Config::run`) finds `targeted_env_var`, `command` and `cmd.output()` as the local
+  `WrappedCommand::output` (:223); the second `self.command(...)` call sits in the `or_else` closure and belongs to
+  it.
+- webargs q4 (`callers` of `parse_json`) gives all 5 parser calls through `core.parse_json` and 5 test calls.
+
+## Cases that worked (no fixture)
+
+- webargs q3: all 7 `core.is_json(...)` calls across 7 parser modules, through `from webargs import core`, plus 4
+  test calls.
+- fontaine q3: all 7 calls of `parseCssValue` across css.ts, postcss.ts and transform.ts, including the ones inside
+  callbacks passed to `walk`.
+- ultrahtml q5: `callers` of `renderSync` includes the two `(child) => renderSync(child)` arrows as their own
+  callers, `transformSync` and the one test call.
+- pkg-config-rs q4: all 7 `self.targeted_env_var(...)` calls across three methods.

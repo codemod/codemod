@@ -1,0 +1,22 @@
+# 2026-12-12T12:53:28Z codemod 2.2.2 target=/home/user/wide/targets/path commit=828c6919b9f0f48e61072be1cf104ec06d83e8e5
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/path --param spec=@specs/path.json --no-interactive --allow-dirty --disable-analytics
+Run c0124aa3-76d9-4929-a700-06131b99a84a
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"path/__init__.py:105 _make_timestamp_ns","node":"path/__init__.py:105:5 <identifier>","fn":"path/__init__.py:105:1 _make_timestamp_ns","count":2,"ans":["direct set_atime @path/__init__.py:1047:5 site=path/__init__.py:1049:24 _make_timestamp_ns(value)","direct set_mtime @path/__init__.py:1079:5 site=path/__init__.py:1081:34 _make_timestamp_ns(value)"],"ms":33}
+Q {"id":"q10","api":"def","at":"path/__init__.py:988 _hash","node":"path/__init__.py:988:21 <identifier>","ans":["path/__init__.py:969:9 kind=local name=path/__init__.py:969:9 _hash export=null | _hash"],"ms":57}
+Q {"id":"q2","api":"callers","at":"path/__init__.py:969 _hash","node":"path/__init__.py:969:9 <identifier>","fn":"path/__init__.py:969:5 _hash","count":2,"ans":["method read_hash @path/__init__.py:980:5 site=path/__init__.py:988:16 self._hash(hash_name)","method read_hexhash @path/__init__.py:990:5 site=path/__init__.py:998:16 self._hash(hash_name)"],"ms":2}
+Q {"id":"q3","api":"callers","at":"path/__init__.py:152 _strip_newlines","node":"path/__init__.py:152:5 <identifier>","fn":"path/__init__.py:152:1 _strip_newlines","count":1,"ans":["direct _replace_linesep @path/__init__.py:957:5 site=path/__init__.py:958:47 _strip_newlines(lines)"],"ms":2}
+Q {"id":"q4","api":"callers","at":"path/masks.py:18 gen_bit_values","node":"path/masks.py:18:5 <identifier>","fn":"path/masks.py:18:1 gen_bit_values","count":1,"ans":["direct bits @path/masks.py:164:5 site=path/masks.py:165:38 gen_bit_values(self)"],"ms":38}
+Q {"id":"q5","api":"callers","at":"path/masks.py:12 compose","node":"path/masks.py:12:5 <identifier>","fn":"path/masks.py:12:1 compose","count":1,"ans":["direct compound @path/masks.py:68:1 site=path/masks.py:75:12 compose(*map(simple, reversed(mode.split(','))))"],"ms":0}
+Q {"id":"q6","api":"callers","at":"path/__init__.py:469 _parts_iter","node":"path/__init__.py:469:9 <identifier>","fn":"path/__init__.py:469:5 _parts_iter","count":1,"ans":["method _parts @path/__init__.py:466:5 site=path/__init__.py:467:31 self._parts_iter()"],"ms":1}
+Q {"id":"q7","api":"sources","at":"path/masks.py:141 mask","node":"path/masks.py:141:42 <identifier>","ans":["variable/read name=mask path/masks.py:123:5 mask"],"ms":0}
+Q {"id":"q8","api":"sources","at":"path/__init__.py:477 loc","node":"path/__init__.py:477:15 <identifier>","ans":["variable/read name=loc path/__init__.py:470:9 loc"],"ms":2}
+Q {"id":"q9","api":"callees","at":"path/__init__.py:960 read_md5","node":"path/__init__.py:960:9 <identifier>","fn":"path/__init__.py:960:5 read_md5","count":1,"ans":["method read_hash @path/__init__.py:980:5 site=path/__init__.py:967:16 self.read_hash('md5')"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":11}
+TIMING {"queriesMs":151,"entryMs":19,"totalMs":170}
+Done
+# WALL .185016488 s  EXIT 0

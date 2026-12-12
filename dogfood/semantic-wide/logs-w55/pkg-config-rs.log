@@ -1,0 +1,77 @@
+# 2026-12-12T12:53:29Z codemod 2.2.2 target=/home/user/wide/targets/pkg-config-rs commit=259e0208e33bd3b1213d9ed124aaf0471fc330e0
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/pkg-config-rs --param spec=@specs/pkg-config-rs.json --no-interactive --allow-dirty --disable-analytics
+Run 7dcdf442-073e-4ab1-8bb7-f56c2dd129ee
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (10.4s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:1065 envify","node":"src/lib.rs:1065:4 <identifier>","fn":"src/lib.rs:1065:1 envify","count":2,"ans":["direct probe @src/lib.rs:596:5 site=src/lib.rs:597:58 envify","direct infer_static @src/lib.rs:778:5 site=src/lib.rs:779:20 envify(name)"],"ms":9766}
+Q {"id":"q10","api":"def","at":"src/lib.rs:730 is_static","node":"src/lib.rs:730:17 <field_identifier>","ans":["src/lib.rs:689:8 kind=local name=src/lib.rs:689:8 is_static export=null | is_static"],"ms":5}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:1073 is_static_available","node":"src/lib.rs:1073:4 <identifier>","fn":"src/lib.rs:1073:1 is_static_available","count":3,"ans":["direct parse_libs_cflags @src/lib.rs:886:5 site=src/lib.rs:948:41 is_static_available(val, &system_roots, &dirs)","direct system_library_linux_test @src/lib.rs:1175:5 site=src/lib.rs:1176:18 is_static_available","direct system_library_linux_test @src/lib.rs:1175:5 site=src/lib.rs:1181:18 is_static_available"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:1097 split_flags","node":"src/lib.rs:1097:4 <identifier>","fn":"src/lib.rs:1097:1 split_flags","count":1,"ans":["direct parse_libs_cflags @src/lib.rs:886:5 site=src/lib.rs:915:21 split_flags(output)"],"ms":2}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:659 targeted_env_var","node":"src/lib.rs:659:8 <identifier>","fn":"src/lib.rs:659:5 targeted_env_var","count":7,"ans":["method target_supported @src/lib.rs:628:5 site=src/lib.rs:640:15 self.targeted_env_var(\"PKG_CONFIG_ALLOW_CROSS\")","method target_supported @src/lib.rs:628:5 site=src/lib.rs:647:17 self.targeted_env_var(\"PKG_CONFIG\")","method target_supported @src/lib.rs:628:5 site=src/lib.rs:648:24 self.targeted_env_var(\"PKG_CONFIG_SYSROOT_DIR\")","method run @src/lib.rs:693:5 site=src/lib.rs:694:30 self.targeted_env_var(\"PKG_CONFIG\")","method command @src/lib.rs:728:5 site=src/lib.rs:735:30 self.targeted_env_var(\"PKG_CONFIG_PATH\")","method command @src/lib.rs:728:5 site=src/lib.rs:738:30 self.targeted_env_var(\"PKG_CONFIG_LIBDIR\")","method command @src/lib.rs:728:5 site=src/lib.rs:741:30 self.targeted_env_var(\"PKG_CONFIG_SYSROOT_DIR\")"],"ms":1}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:693 run","node":"src/lib.rs:693:8 <identifier>","fn":"src/lib.rs:693:5 run","count":3,"ans":["method get_variable @src/lib.rs:472:1 site=src/lib.rs:475:15 cfg.run(package, &[&arg])","method probe @src/lib.rs:596:5 site=src/lib.rs:611:22 self.run(name, &args)","method probe @src/lib.rs:596:5 site=src/lib.rs:621:22 self.run(name, &[\"--modversion\"])"],"ms":2}
+Q {"id":"q6","api":"sources","at":"src/lib.rs:1119 word","node":"src/lib.rs:1119:9 <identifier>","ans":["variable/read name=word src/lib.rs:1098:13 word"],"ms":1}
+Q {"id":"q7","api":"sources","at":"src/lib.rs:1104 escaped","node":"src/lib.rs:1104:18 <identifier>","ans":["variable/read name=escaped src/lib.rs:1100:13 escaped"],"ms":2}
+Q {"id":"q8","api":"sources","at":"src/lib.rs:1039 pop","node":"src/lib.rs:1039:20 <identifier>","ans":["variable/read name=pop src/lib.rs:1036:21 pop"],"ms":1}
+Q {"id":"q9","api":"callees","at":"src/lib.rs:693 run","node":"src/lib.rs:693:8 <identifier>","fn":"src/lib.rs:693:5 run","count":5,"ans":["method targeted_env_var @src/lib.rs:659:5 site=src/lib.rs:694:30 self.targeted_env_var(\"PKG_CONFIG\")","callback || OsString::from(\"pkg-config\") @src/lib.rs:700:49 site=src/lib.rs:700:19 pkg_config_exe.unwrap_or_else(|| OsString::from(\"pkg-config\"))","method command @src/lib.rs:728:5 site=src/lib.rs:702:23 self.command(exe, name, args)","method output @src/lib.rs:223:5 site=src/lib.rs:704:15 cmd.output()","callback |e| { if let Some(exe) = fallback_exe { self.command(exe, name, args). @src/lib.rs:704:36 site=src/lib.rs:704:15 cmd.output().or_else(|e| { if let Some(exe) = fallback_exe { self.comm"],"ms":11}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":55,"byKind":{"trait-impl":4,"export":20,"test":31},"ms":29}
+E src/lib.rs:251 fmt trait-impl:Display::fmt for WrappedCommand
+E src/lib.rs:275 fmt trait-impl:Debug::fmt for Error
+E src/lib.rs:282 fmt trait-impl:Display::fmt for Error
+E src/lib.rs:450 find_library export:pkg_config::find_library
+E src/lib.rs:455 probe_library export:pkg_config::probe_library
+E src/lib.rs:461 target_supported export:pkg_config::target_supported
+E src/lib.rs:472 get_variable export:pkg_config::get_variable
+E src/lib.rs:482 new export:pkg_config::Config::new
+E src/lib.rs:500 statik export:pkg_config::Config::statik
+E src/lib.rs:506 atleast_version export:pkg_config::Config::atleast_version
+E src/lib.rs:513 exactly_version export:pkg_config::Config::exactly_version
+E src/lib.rs:520 range_version export:pkg_config::Config::range_version
+E src/lib.rs:540 arg export:pkg_config::Config::arg
+E src/lib.rs:547 cargo_metadata export:pkg_config::Config::cargo_metadata
+E src/lib.rs:555 env_metadata export:pkg_config::Config::env_metadata
+E src/lib.rs:564 print_system_libs export:pkg_config::Config::print_system_libs
+E src/lib.rs:573 print_system_cflags export:pkg_config::Config::print_system_cflags
+E src/lib.rs:581 probe_cflags export:pkg_config::Config::probe_cflags
+E src/lib.rs:588 find export:pkg_config::Config::find
+E src/lib.rs:596 probe export:pkg_config::Config::probe
+E src/lib.rs:628 target_supported export:pkg_config::Config::target_supported
+E src/lib.rs:655 get_variable export:pkg_config::Config::get_variable
+E src/lib.rs:796 default trait-impl:Default::default for Config
+E src/lib.rs:829 extract_lib_from_filename export:pkg_config::Library::extract_lib_from_filename
+E src/lib.rs:1175 system_library_linux_test test:pkg_config::tests::system_library_linux_test
+E src/lib.rs:1196 link_filename_linux test:pkg_config::tests::link_filename_linux
+E src/lib.rs:1203 link_filename_apple test:pkg_config::tests::link_filename_apple
+E src/lib.rs:1211 link_filename_msvc test:pkg_config::tests::link_filename_msvc
+E src/lib.rs:1218 link_filename_mingw test:pkg_config::tests::link_filename_mingw
+E tests/test.rs:29 cross_disabled test:test::cross_disabled
+E tests/test.rs:41 cross_enabled test:test::cross_enabled
+E tests/test.rs:51 cross_enabled_if_customized test:test::cross_enabled_if_customized
+E tests/test.rs:61 cross_disabled_if_customized test:test::cross_disabled_if_customized
+E tests/test.rs:75 package_disabled test:test::package_disabled
+E tests/test.rs:86 output_ok test:test::output_ok
+E tests/test.rs:100 escapes test:test::escapes
+E tests/test.rs:122 framework test:test::framework
+E tests/test.rs:135 get_variable test:test::get_variable
+E tests/test.rs:143 version test:test::version
+E tests/test.rs:150 atleast_version_ok test:test::atleast_version_ok
+E tests/test.rs:161 atleast_version_ng test:test::atleast_version_ng
+E tests/test.rs:171 exactly_version_ok test:test::exactly_version_ok
+E tests/test.rs:182 exactly_version_ng test:test::exactly_version_ng
+E tests/test.rs:192 range_version_range_ok test:test::range_version_range_ok
+E tests/test.rs:203 range_version_range_ng test:test::range_version_range_ng
+E tests/test.rs:213 range_version_range_inclusive_ok test:test::range_version_range_inclusive_ok
+E tests/test.rs:224 range_version_range_inclusive_ng test:test::range_version_range_inclusive_ng
+E tests/test.rs:234 range_version_range_from_ok test:test::range_version_range_from_ok
+E tests/test.rs:245 range_version_range_from_ng test:test::range_version_range_from_ng
+E tests/test.rs:255 range_version_range_to_ok test:test::range_version_range_to_ok
+E tests/test.rs:266 range_version_range_to_ng test:test::range_version_range_to_ng
+E tests/test.rs:276 range_version_range_to_inclusive_ok test:test::range_version_range_to_inclusive_ok
+E tests/test.rs:287 range_version_range_to_inclusive_ng test:test::range_version_range_to_inclusive_ng
+E tests/test.rs:297 range_version_full test:test::range_version_full
+E tests/test.rs:307 rpath test:test::rpath
+TIMING {"queriesMs":10415,"entryMs":43,"totalMs":10458}
+Done
+# WALL 10.488137632 s  EXIT 0

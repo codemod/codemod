@@ -1,0 +1,43 @@
+# 2026-12-12T12:53:28Z codemod 2.2.2 target=/home/user/wide/targets/ultrahtml commit=815c67cb3fa87aa8671a3aabb24cc69af975b821
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/ultrahtml --param spec=@specs/ultrahtml.json --no-interactive --allow-dirty --disable-analytics
+Run ac007d96-3006-4814-b6a5-89952f024497
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/index.ts:395 mark","node":"src/index.ts:395:10 <identifier>","fn":"src/index.ts:395:1 mark","count":5,"ans":["direct __unsafeHTML @src/index.ts:407:8 site=src/index.ts:408:9 mark(str)","direct attrs @src/index.ts:436:8 site=src/index.ts:437:9 mark(attrsToString(attributes), [HTMLString, AttrString])","direct html @src/index.ts:439:8 site=src/index.ts:458:9 mark(buf)","direct renderElement @src/index.ts:481:1 site=src/index.ts:487:59 mark(children)","direct renderElementSync @src/index.ts:501:1 site=src/index.ts:507:53 mark(children)"],"ms":14}
+Q {"id":"q10","api":"def","at":"src/index.ts:526 renderElementSync","node":"src/index.ts:526:11 <identifier>","ans":["src/index.ts:501:10 kind=local name=src/index.ts:501:10 renderElementSync export=null | renderElementSync"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/index.ts:426 escapeHTML","node":"src/index.ts:426:10 <identifier>","fn":"src/index.ts:426:1 escapeHTML","count":4,"ans":["direct (child) => typeof child === 'string' ? { type: TEXT_NODE, value: escap @src/index.ts:71:26 site=src/index.ts:73:33 escapeHTML(String(child))","direct html @src/index.ts:439:8 site=src/index.ts:453:11 escapeHTML(expr)","direct renderElement @src/index.ts:481:1 site=src/index.ts:489:10 escapeHTML(String(value))","direct renderElementSync @src/index.ts:501:1 site=src/index.ts:509:10 escapeHTML(String(value))"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/index.ts:429 attrsToString","node":"src/index.ts:429:10 <identifier>","fn":"src/index.ts:429:1 attrsToString","count":6,"ans":["direct attrs @src/index.ts:436:8 site=src/index.ts:437:14 attrsToString(attributes)","direct html @src/index.ts:439:8 site=src/index.ts:446:11 attrsToString(expr)","direct renderElement @src/index.ts:481:1 site=src/index.ts:494:26 attrsToString(attributes)","direct renderElement @src/index.ts:481:1 site=src/index.ts:498:25 attrsToString(attributes)","direct renderElementSync @src/index.ts:501:1 site=src/index.ts:514:26 attrsToString(attributes)","direct renderElementSync @src/index.ts:501:1 site=src/index.ts:518:25 attrsToString(attributes)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/index.ts:471 canSelfClose","node":"src/index.ts:471:10 <identifier>","fn":"src/index.ts:471:1 canSelfClose","count":2,"ans":["direct renderElement @src/index.ts:481:1 site=src/index.ts:492:24 canSelfClose(node)","direct renderElementSync @src/index.ts:501:1 site=src/index.ts:512:24 canSelfClose(node)"],"ms":0}
+Q {"id":"q5","api":"callers","at":"src/index.ts:521 renderSync","node":"src/index.ts:521:17 <identifier>","fn":"src/index.ts:521:8 renderSync","count":4,"ans":["direct (child: Node) => renderSync(child) @src/index.ts:504:8 site=src/index.ts:504:25 renderSync(child)","direct (child: Node) => renderSync(child) @src/index.ts:524:29 site=src/index.ts:524:46 renderSync(child)","direct transformSync @src/index.ts:587:8 site=src/index.ts:597:9 renderSync(newDoc)","direct async () => { const input = `<svg><path d=\"0 0 0\" /></svg>`; const out @test/svg.test.ts:10:35 site=test/svg.test.ts:12:18 renderSync(parse(input))"],"ms":1}
+Q {"id":"q6","api":"sources","at":"src/index.ts:193 currentKey","node":"src/index.ts:193:7 <identifier>","ans":["variable/read name=currentKey src/index.ts:134:7 currentKey"],"ms":1}
+Q {"id":"q7","api":"sources","at":"src/index.ts:177 closeIndex","node":"src/index.ts:177:9 <identifier>","ans":["variable/read name=closeIndex src/index.ts:169:9 closeIndex"],"ms":1}
+Q {"id":"q8","api":"callees","at":"src/index.ts:130 splitAttrs","node":"src/index.ts:130:10 <identifier>","fn":"src/index.ts:130:1 splitAttrs","count":2,"ans":["direct isAttrKeyIdentifier @src/index.ts:117:1 site=src/index.ts:141:9 isAttrKeyIdentifier(currentChar)","direct isAttrKeyIdentifier @src/index.ts:117:1 site=src/index.ts:155:10 isAttrKeyIdentifier(currentChar)"],"ms":1}
+Q {"id":"q9","api":"callers","at":"src/index.ts:561 parseTransformArgs","node":"src/index.ts:561:10 <identifier>","fn":"src/index.ts:561:1 parseTransformArgs","count":2,"ans":["direct transform @src/index.ts:574:8 site=src/index.ts:578:18 parseTransformArgs(markup, transformers)","direct transformSync @src/index.ts:587:8 site=src/index.ts:591:18 parseTransformArgs(markup, transformers)"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":21,"byKind":{"export":24},"ms":16}
+E src/index.ts:62 h export:ultrahtml#h
+E src/index.ts:200 parse export:ultrahtml#parse
+E src/index.ts:407 __unsafeHTML export:ultrahtml#__unsafeHTML
+E src/index.ts:410 __unsafeRenderFn export:ultrahtml#__unsafeRenderFn
+E src/index.ts:436 attrs export:ultrahtml#attrs
+E src/index.ts:439 html export:ultrahtml#html
+E src/index.ts:461 walk export:ultrahtml#walk
+E src/index.ts:466 walkSync export:ultrahtml#walkSync
+E src/index.ts:521 renderSync export:ultrahtml#renderSync
+E src/index.ts:536 render export:ultrahtml#render
+E src/index.ts:574 transform export:ultrahtml#transform
+E src/index.ts:587 transformSync export:ultrahtml#transformSync
+E src/jsx-runtime/index.ts:3 jsx export:ultrahtml/jsx-runtime#jsx,export:ultrahtml/jsx-runtime#jsxDEV,export:ultrahtml/jsx-runtime#jsxs
+E src/selector.ts:10 specificity export:ultrahtml/selector#specificity
+E src/selector.ts:14 matches export:ultrahtml/selector#matches
+E src/selector.ts:19 querySelector export:ultrahtml/selector#querySelector
+E src/selector.ts:39 querySelectorAll export:ultrahtml/selector#default,export:ultrahtml/selector#querySelectorAll
+E src/transformers/inline.ts:11 inline export:ultrahtml/transformers/inline#default
+E src/transformers/sanitize.ts:134 sanitize export:ultrahtml/transformers/sanitize#default
+E src/transformers/scope.ts:13 scope export:ultrahtml/transformers/scope#default
+E src/transformers/swap.ts:5 swap export:ultrahtml/transformers/swap#default
+TIMING {"queriesMs":72,"entryMs":21,"totalMs":93}
+Done
+# WALL .109818084 s  EXIT 0

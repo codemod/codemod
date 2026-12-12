@@ -1,0 +1,96 @@
+# 2026-12-12T12:53:28Z codemod 2.2.2 target=/home/user/wide/targets/webargs commit=0ed08433345c0cb026c663b29411d93378b1dbd3
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/webargs --param spec=@specs/webargs.json --no-interactive --allow-dirty --disable-analytics
+Run 4b59339a-9dac-47b3-b2d8-45660523fb0c
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"src/webargs/core.py:340 _prepare_for_parse","node":"src/webargs/core.py:340:9 <identifier>","fn":"src/webargs/core.py:340:5 _prepare_for_parse","count":2,"ans":["method parse @src/webargs/core.py:395:5 site=src/webargs/core.py:430:51 self._prepare_for_parse( argmap, req, location, unknown, validate )","method async_parse @src/webargs/core.py:454:5 site=src/webargs/core.py:469:51 self._prepare_for_parse( argmap, req, location, unknown, validate )"],"ms":60}
+Q {"id":"q10","api":"def","at":"src/webargs/core.py:437 _process_location_data","node":"src/webargs/core.py:437:25 <identifier>","ans":["src/webargs/core.py:358:9 kind=local name=src/webargs/core.py:358:9 _process_location_data export=null | _process_location_data"],"ms":39}
+Q {"id":"q2","api":"callers","at":"src/webargs/core.py:358 _process_location_data","node":"src/webargs/core.py:358:9 <identifier>","fn":"src/webargs/core.py:358:5 _process_location_data","count":2,"ans":["method parse @src/webargs/core.py:395:5 site=src/webargs/core.py:437:20 self._process_location_data( location_data, schema, req, location, unk","method async_parse @src/webargs/core.py:454:5 site=src/webargs/core.py:476:20 self._process_location_data( location_data, schema, req, location, unk"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/webargs/core.py:88 is_json","node":"src/webargs/core.py:88:5 <identifier>","fn":"src/webargs/core.py:88:1 is_json","count":11,"ans":["method is_json_request @src/webargs/aiohttpparser.py:35:1 site=src/webargs/aiohttpparser.py:37:12 core.is_json(content_type)","method load_form @src/webargs/bottleparser.py:60:5 site=src/webargs/bottleparser.py:65:12 core.is_json(req.content_type)","method is_json_request @src/webargs/djangoparser.py:25:1 site=src/webargs/djangoparser.py:26:12 core.is_json(req.content_type)","method is_json_request @src/webargs/falconparser.py:29:1 site=src/webargs/falconparser.py:31:29 core.is_json(content_type)","method is_json_request @src/webargs/flaskparser.py:51:1 site=src/webargs/flaskparser.py:52:12 core.is_json(req.mimetype)","method is_json_request @src/webargs/pyramidparser.py:45:1 site=src/webargs/pyramidparser.py:46:12 core.is_json(req.headers.get(\"content-type\"))","method is_json_request @src/webargs/tornadoparser.py:41:1 site=src/webargs/tornadoparser.py:43:41 core.is_json(content_type)","direct test_is_json @tests/test_core.py:1291:1 site=tests/test_core.py:1292:12 is_json(None)","direct test_is_json @tests/test_core.py:1291:1 site=tests/test_core.py:1293:12 is_json(\"application/json\")","direct test_is_json @tests/test_core.py:1291:1 site=tests/test_core.py:1294:12 is_json(\"application/xml\")","direct test_is_json @tests/test_core.py:1291:1 site=tests/test_core.py:1295:12 is_json(\"application/vnd.api+json\")"],"ms":13}
+Q {"id":"q4","api":"callers","at":"src/webargs/core.py:104 parse_json","node":"src/webargs/core.py:104:5 <identifier>","fn":"src/webargs/core.py:104:1 parse_json","count":10,"ans":["method _raw_load_json @src/webargs/djangoparser.py:40:5 site=src/webargs/djangoparser.py:48:16 core.parse_json(req.body)","method _raw_load_json @src/webargs/falconparser.py:135:5 site=src/webargs/falconparser.py:144:20 core.parse_json(body)","method _raw_load_json @src/webargs/flaskparser.py:69:5 site=src/webargs/flaskparser.py:77:16 core.parse_json(req.get_data(cache=True))","method _raw_load_json @src/webargs/pyramidparser.py:63:5 site=src/webargs/pyramidparser.py:71:16 core.parse_json(req.body, encoding=req.charset)","method _raw_load_json @src/webargs/tornadoparser.py:91:5 site=src/webargs/tornadoparser.py:104:16 core.parse_json(req.body)","direct test_post @tests/test_tornadoparser.py:480:5 site=tests/test_tornadoparser.py:487:21 parse_json(res.body)","direct test_post @tests/test_tornadoparser.py:480:5 site=tests/test_tornadoparser.py:495:21 parse_json(res.body)","direct test_get_with_no_json_body @tests/test_tornadoparser.py:498:5 site=tests/test_tornadoparser.py:502:21 parse_json(res.body)","direct test_get_path_param @tests/test_tornadoparser.py:505:5 site=tests/test_tornadoparser.py:511:21 parse_json(res.body)","direct test_required_field_provided @tests/test_tornadoparser.py:548:5 site=tests/test_tornadoparser.py:555:21 parse_json(res.body)"],"ms":3}
+Q {"id":"q5","api":"sources","at":"src/webargs/core.py:452 data","node":"src/webargs/core.py:452:16 <identifier>","ans":["variable/read name=data src/webargs/core.py:430:9 data"],"ms":1}
+Q {"id":"q6","api":"sources","at":"src/webargs/core.py:338 schema","node":"src/webargs/core.py:338:16 <identifier>","ans":["variable/read name=schema src/webargs/core.py:327:13 schema","variable/read name=schema src/webargs/core.py:329:13 schema","variable/read name=schema src/webargs/core.py:332:13 schema","variable/read name=schema src/webargs/core.py:335:13 schema"],"ms":1}
+Q {"id":"q7","api":"sources","at":"src/webargs/core.py:389 location_data","node":"src/webargs/core.py:389:13 <identifier>","ans":["parameter/read/boundary name=location_data i=1 src/webargs/core.py:360:9 location_data","variable/read name=location_data src/webargs/core.py:375:13 location_data"],"ms":1}
+Q {"id":"q8","api":"callees","at":"src/webargs/core.py:395 parse","node":"src/webargs/core.py:395:9 <identifier>","fn":"src/webargs/core.py:395:5 parse","count":4,"ans":["method _prepare_for_parse @src/webargs/core.py:340:5 site=src/webargs/core.py:430:51 self._prepare_for_parse( argmap, req, location, unknown, validate )","method _load_location_data @src/webargs/core.py:225:5 site=src/webargs/core.py:434:29 self._load_location_data( schema=schema, req=req, location=location )","method _process_location_data @src/webargs/core.py:358:5 site=src/webargs/core.py:437:20 self._process_location_data( location_data, schema, req, location, unk","method _on_validation_error @src/webargs/core.py:250:5 site=src/webargs/core.py:441:13 self._on_validation_error( error, req, schema, location, error_status_"],"ms":1}
+Q {"id":"q9","api":"callers","at":"src/webargs/core.py:209 _get_loader","node":"src/webargs/core.py:209:9 <identifier>","fn":"src/webargs/core.py:209:5 _get_loader","count":2,"ans":["method _load_location_data @src/webargs/core.py:225:5 site=src/webargs/core.py:233:23 self._get_loader(location)","method _async_load_location_data @src/webargs/core.py:236:5 site=src/webargs/core.py:241:23 self._get_loader(location)"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":74,"byKind":{"main":2,"http":76,"hook":8},"ms":34}
+E examples/aiohttp_example.py:64 create_app main:python -m examples.aiohttp_example
+E examples/aiohttp_example.py:72 run main:python -m examples.aiohttp_example
+E examples/annotations_example.py:40 wrapped_view http:GET /
+E examples/annotations_example.py:129 handle_error hook:errorhandler 400,hook:errorhandler 422
+E examples/flask_example.py:31 index http:GET /
+E examples/flask_example.py:41 add http:POST /add
+E examples/flask_example.py:48 subtract http:POST /subtract
+E examples/flask_example.py:64 dateadd http:POST /dateadd
+E examples/flask_example.py:78 handle_error hook:errorhandler 400,hook:errorhandler 422
+E examples/schema_example.py:110 user_detail http:GET /users/<int:user_id>,http:PATCH /users/<int:user_id>
+E examples/schema_example.py:123 user_list http:GET /users/,http:POST /users/
+E examples/schema_example.py:133 handle_validation_error hook:errorhandler 400,hook:errorhandler 422
+E tests/apps/django_app/echo/views.py:54 echo http:path echo
+E tests/apps/django_app/echo/views.py:59 async_echo http:path async_echo
+E tests/apps/django_app/echo/views.py:66 echo_form http:path echo_form
+E tests/apps/django_app/echo/views.py:71 echo_json http:path echo_json
+E tests/apps/django_app/echo/views.py:76 echo_json_or_form http:path echo_json_or_form
+E tests/apps/django_app/echo/views.py:82 echo_use_args http:path echo_use_args
+E tests/apps/django_app/echo/views.py:88 async_echo_use_args http:path async_echo_use_args
+E tests/apps/django_app/echo/views.py:96 echo_use_args_validated http:path echo_use_args_validated
+E tests/apps/django_app/echo/views.py:101 echo_ignoring_extra_data http:path echo_ignoring_extra_data
+E tests/apps/django_app/echo/views.py:107 echo_use_kwargs http:path echo_use_kwargs
+E tests/apps/django_app/echo/views.py:112 echo_multi http:path echo_multi
+E tests/apps/django_app/echo/views.py:117 echo_multi_form http:path echo_multi_form
+E tests/apps/django_app/echo/views.py:122 echo_multi_json http:path echo_multi_json
+E tests/apps/django_app/echo/views.py:127 echo_many_schema http:path echo_many_schema
+E tests/apps/django_app/echo/views.py:133 echo_use_args_with_path_param http:path echo_use_args_with_path_param/(?P<name>\w+)
+E tests/apps/django_app/echo/views.py:139 echo_use_kwargs_with_path_param http:path echo_use_kwargs_with_path_param/(?P<name>\w+)
+E tests/apps/django_app/echo/views.py:144 always_error http:path error
+E tests/apps/django_app/echo/views.py:153 echo_headers http:path echo_headers
+E tests/apps/django_app/echo/views.py:158 echo_cookie http:path echo_cookie
+E tests/apps/django_app/echo/views.py:163 echo_file http:path echo_file
+E tests/apps/django_app/echo/views.py:172 echo_nested http:path echo_nested
+E tests/apps/django_app/echo/views.py:178 echo_nested_many http:path echo_nested_many
+E tests/apps/django_app/echo/views.py:187 get http:GET echo_cbv
+E tests/apps/django_app/echo/views.py:197 get http:GET echo_use_args_cbv
+E tests/apps/django_app/echo/views.py:202 post http:POST echo_use_args_cbv
+E tests/apps/django_app/echo/views.py:209 get http:GET echo_use_args_with_path_param_cbv/(?P<pid>\d+)
+E tests/apps/django_app/echo/views.py:214 post http:POST echo_use_args_with_path_param_cbv/(?P<pid>\d+)
+E tests/apps/flask_app.py:34 echo http:GET /echo
+E tests/apps/flask_app.py:39 echo_form http:POST /echo_form
+E tests/apps/flask_app.py:44 echo_json http:POST /echo_json
+E tests/apps/flask_app.py:49 echo_json_or_form http:POST /echo_json_or_form
+E tests/apps/flask_app.py:55 echo_use_args http:GET /echo_use_args
+E tests/apps/flask_app.py:66 echo_use_args_validated http:POST /echo_use_args_validated
+E tests/apps/flask_app.py:71 echo_json_ignore_extra_data http:POST /echo_ignoring_extra_data
+E tests/apps/flask_app.py:77 echo_use_kwargs http:GET /echo_use_kwargs
+E tests/apps/flask_app.py:82 multi http:GET /echo_multi
+E tests/apps/flask_app.py:87 multi_form http:POST /echo_multi_form
+E tests/apps/flask_app.py:92 multi_json http:POST /echo_multi_json
+E tests/apps/flask_app.py:97 many_nested http:GET /echo_many_schema,http:POST /echo_many_schema
+E tests/apps/flask_app.py:104 echo_use_args_with_path http:GET /echo_use_args_with_path_param/<name>
+E tests/apps/flask_app.py:110 echo_use_kwargs_with_path http:GET /echo_use_kwargs_with_path_param/<name>
+E tests/apps/flask_app.py:115 error http:GET /error,http:POST /error
+E tests/apps/flask_app.py:124 echo_headers http:GET /echo_headers
+E tests/apps/flask_app.py:132 echo_headers_raising http:GET /echo_headers_raising
+E tests/apps/flask_app.py:138 echo_headers_raising_async http:GET /echo_headers_raising_async
+E tests/apps/flask_app.py:143 echo_cookie http:GET /echo_cookie
+E tests/apps/flask_app.py:148 echo_file http:POST /echo_file
+E tests/apps/flask_app.py:157 echo_view_arg http:GET /echo_view_arg/<view_arg>
+E tests/apps/flask_app.py:162 echo_view_arg_async http:GET /echo_view_arg_async/<view_arg>
+E tests/apps/flask_app.py:171 echo_view_arg_with_use_args http:GET /echo_view_arg_use_args/<view_arg>
+E tests/apps/flask_app.py:177 echo_view_arg_with_use_args_async http:GET /echo_view_arg_use_args_async/<view_arg>
+E tests/apps/flask_app.py:182 echo_nested http:POST /echo_nested
+E tests/apps/flask_app.py:188 echo_nested_many http:POST /echo_nested_many
+E tests/apps/flask_app.py:196 echo_nested_many_with_data_key http:POST /echo_nested_many_data_key
+E tests/apps/flask_app.py:204 echo_nested_many_with_data_key_async http:POST /echo_nested_many_data_key_async
+E tests/apps/flask_app.py:213 post http:POST (unrouted) tests.apps.flask_app.EchoMethodViewUseArgs,http:POST /echo_method_view_use_args
+E tests/apps/flask_app.py:225 post http:POST (unrouted) tests.apps.flask_app.EchoMethodViewUseArgsAsync,http:POST /echo_method_view_use_args_async
+E tests/apps/flask_app.py:237 post http:POST (unrouted) tests.apps.flask_app.EchoMethodViewUseKwargs,http:POST /echo_method_view_use_kwargs
+E tests/apps/flask_app.py:249 post http:POST (unrouted) tests.apps.flask_app.EchoMethodViewUseKwargsAsync,http:POST /echo_method_view_use_kwargs_async
+E tests/apps/flask_app.py:261 echo_use_kwargs_missing http:POST /echo_use_kwargs_missing
+E tests/apps/flask_app.py:268 echo_use_kwargs_missing_async http:POST /echo_use_kwargs_missing_async
+E tests/apps/flask_app.py:276 handle_error hook:errorhandler 400,hook:errorhandler 422
+TIMING {"queriesMs":171,"entryMs":42,"totalMs":213}
+Done
+# WALL .229784342 s  EXIT 0
