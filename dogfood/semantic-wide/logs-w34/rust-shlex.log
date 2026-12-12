@@ -1,0 +1,53 @@
+# 2026-12-12T11:02:46Z codemod 2.2.2 target=/home/user/wide/targets/rust-shlex commit=653936e120cdd0a8d1b4f0837e2cce0f347da4c0
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rust-shlex --param spec=@specs/rust-shlex.json --no-interactive --allow-dirty --disable-analytics
+Run be7c7ba6-280a-456c-a827-de864bb44eb1
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (16.2s)
+Q {"id":"q1","api":"callers","at":"src/bytes.rs:84 parse_double","node":"src/bytes.rs:84:8 <identifier>","fn":"src/bytes.rs:84:5 parse_double","count":1,"ans":["method parse_word @src/bytes.rs:58:5 site=src/bytes.rs:62:41 self.parse_double(&mut result)"],"ms":15407}
+Q {"id":"q10","api":"callers","at":"src/lib.rs:61 new","node":"src/lib.rs:61:12 <identifier>","fn":"src/lib.rs:61:5 new","count":2,"ans":["direct split @src/lib.rs:100:1 site=src/lib.rs:101:19 Shlex::new(in_str)","direct test_lineno @src/lib.rs:252:1 site=src/lib.rs:253:18 Shlex::new(\"\\nfoo\\nbar\")"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/bytes.rs:124 next_char","node":"src/bytes.rs:124:8 <identifier>","fn":"src/bytes.rs:124:5 next_char","count":8,"ans":["method parse_word @src/bytes.rs:58:5 site=src/bytes.rs:70:44 self.next_char()","method parse_word @src/bytes.rs:58:5 site=src/bytes.rs:79:32 self.next_char()","method parse_double @src/bytes.rs:84:5 site=src/bytes.rs:86:32 self.next_char()","method parse_double @src/bytes.rs:84:5 site=src/bytes.rs:89:44 self.next_char()","method parse_single @src/bytes.rs:111:5 site=src/bytes.rs:113:32 self.next_char()","method next @src/bytes.rs:133:5 site=src/bytes.rs:134:31 self.next_char()","method next @src/bytes.rs:133:5 site=src/bytes.rs:140:47 self.next_char()","method next @src/bytes.rs:133:5 site=src/bytes.rs:146:36 self.next_char()"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/bytes.rs:352 quoting_strategy","node":"src/bytes.rs:352:4 <identifier>","fn":"src/bytes.rs:352:1 quoting_strategy","count":1,"ans":["direct quote @src/bytes.rs:204:5 site=src/bytes.rs:217:39 quoting_strategy(in_bytes)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/bytes.rs:245 unquoted_ok","node":"src/bytes.rs:245:10 <identifier>","fn":"src/bytes.rs:245:1 unquoted_ok","count":2,"ans":["direct unquoted_ok @src/bytes.rs:245:1 site=src/bytes.rs:277:13 unquoted_ok(c)","direct unquoted_ok_fast @src/bytes.rs:302:1 site=src/bytes.rs:308:16 unquoted_ok(c)"],"ms":0}
+Q {"id":"q5","api":"def","at":"src/lib.rs:172 quote","node":"src/lib.rs:172:29 <field_identifier>","ans":["src/bytes.rs:204:12 kind=external name=src/bytes.rs:204:12 quote export=null | quote"],"ms":2770}
+Q {"id":"q6","api":"callers","at":"src/bytes.rs:204 quote","node":"src/bytes.rs:204:12 <identifier>","fn":"src/bytes.rs:204:5 quote","count":3,"ans":["method |word| self.quote(word) @src/bytes.rs:193:18 site=src/bytes.rs:193:25 self.quote(word)","method try_quote @src/bytes.rs:462:1 site=src/bytes.rs:463:5 Quoter::new().quote(in_bytes)","method quote @src/lib.rs:171:5 site=src/lib.rs:172:18 self.inner.quote(in_str.as_bytes())"],"ms":3}
+Q {"id":"q7","api":"def","at":"src/lib.rs:62 new","node":"src/lib.rs:62:28 <identifier>","ans":["src/bytes.rs:50:12 kind=external name=src/bytes.rs:50:12 new export=null | new"],"ms":2}
+Q {"id":"q8","api":"callees","at":"src/lib.rs:216 try_quote","node":"src/lib.rs:216:8 <identifier>","fn":"src/lib.rs:216:1 try_quote","count":2,"ans":["direct new @src/lib.rs:150:5 site=src/lib.rs:217:5 Quoter::new()","method quote @src/lib.rs:171:5 site=src/lib.rs:217:5 Quoter::new().quote(in_str)"],"ms":2861}
+Q {"id":"q9","api":"callers","at":"src/lib.rs:171 quote","node":"src/lib.rs:171:12 <identifier>","fn":"src/lib.rs:171:5 quote","count":1,"ans":["method try_quote @src/lib.rs:216:1 site=src/lib.rs:217:5 Quoter::new().quote(in_str)"],"ms":9775}
+▸ entry points
+✓ entry points (6.4s)
+ENTRY {"size":31,"byKind":{"export":18,"trait-impl":6,"test":7},"ms":6229}
+E src/bytes.rs:50 new export:shlex::bytes::Shlex::new
+E src/bytes.rs:133 next trait-impl:Iterator::next for Shlex
+E src/bytes.rs:158 split export:shlex::bytes::split
+E src/bytes.rs:177 new export:shlex::bytes::Quoter::new
+E src/bytes.rs:184 allow_nul export:shlex::bytes::Quoter::allow_nul
+E src/bytes.rs:191 join export:shlex::bytes::Quoter::join
+E src/bytes.rs:204 quote export:shlex::bytes::Quoter::quote
+E src/bytes.rs:451 try_join export:shlex::bytes::try_join
+E src/bytes.rs:462 try_quote export:shlex::bytes::try_quote
+E src/bytes.rs:471 test_invalid_utf8 test:shlex::bytes::test_invalid_utf8
+E src/bytes.rs:502 test_split test:shlex::bytes::test_split
+E src/bytes.rs:509 test_lineno test:shlex::bytes::test_lineno
+E src/lib.rs:61 new export:shlex::Shlex::new
+E src/lib.rs:68 from_bytes export:shlex::Shlex::from_bytes
+E src/lib.rs:75 as_bytes_mut export:shlex::Shlex::as_bytes_mut
+E src/lib.rs:82 next trait-impl:Iterator::next for Shlex
+E src/lib.rs:93 deref trait-impl:Deref::deref for Shlex
+E src/lib.rs:100 split export:shlex::split
+E src/lib.rs:128 fmt trait-impl:Display::fmt for QuoteError
+E src/lib.rs:150 new export:shlex::Quoter::new
+E src/lib.rs:157 allow_nul export:shlex::Quoter::allow_nul
+E src/lib.rs:164 join export:shlex::Quoter::join
+E src/lib.rs:171 quote export:shlex::Quoter::quote
+E src/lib.rs:186 from trait-impl:From::from for Quoter
+E src/lib.rs:192 from trait-impl:From::from for Quoter
+E src/lib.rs:205 try_join export:shlex::try_join
+E src/lib.rs:216 try_quote export:shlex::try_quote
+E src/lib.rs:245 test_split test:shlex::test_split
+E src/lib.rs:252 test_lineno test:shlex::test_lineno
+E src/lib.rs:263 test_quote test:shlex::test_quote
+E src/lib.rs:321 test_fallible test:shlex::test_fallible
+TIMING {"queriesMs":16209,"entryMs":6434,"totalMs":22643}
+Done
+# WALL 22.695537971 s  EXIT 0

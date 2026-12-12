@@ -1,0 +1,1 @@
+{"lang":"typescript","entry":true,"queries":[{"id":"g1","api":"callers","file":"a.ts","line":11,"name":"setShell"},{"id":"g2","api":"callers","file":"a.ts","line":15,"name":"helper"},{"id":"g3","api":"def","file":"a.ts","line":9,"name":"setShell"},{"id":"g4","api":"callees","file":"a.ts","line":11,"name":"setShell"}]}

@@ -1,0 +1,16 @@
+# 2026-12-12T11:06:18Z codemod 2.2.2 target=/home/user/wide/targets/fx/ts-generic-call-sig-semi commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-generic-call-sig-semi --param spec=@specs/fx-ts-generic-call-sig-semi.json --no-interactive --allow-dirty --disable-analytics
+Run 09fa8db0-246a-4a2b-9b51-528a00f45bf6
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"g1","api":"callers","at":"a.ts:11 setShell","node":"a.ts:11:10 <identifier>","fn":"a.ts:11:1 setShell","count":1,"ans":["direct (): void => setShell('bash') @a.ts:9:24 site=a.ts:9:36 setShell('bash')"],"ms":4}
+Q {"id":"g2","api":"callers","at":"a.ts:15 helper","node":"a.ts:15:17 <identifier>","fn":"a.ts:15:8 helper","count":1,"ans":["direct setShell @a.ts:11:1 site=a.ts:12:3 helper(n.length)"],"ms":1}
+Q {"id":"g3","api":"def","at":"a.ts:9 setShell","node":"a.ts:9:36 <identifier>","ans":["a.ts:11:10 kind=local name=a.ts:11:10 setShell export=null | setShell"],"ms":0}
+Q {"id":"g4","api":"callees","at":"a.ts:11 setShell","node":"a.ts:11:10 <identifier>","fn":"a.ts:11:1 setShell","count":1,"ans":["direct helper @a.ts:15:8 site=a.ts:12:3 helper(n.length)"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":2}
+TIMING {"queriesMs":51,"entryMs":7,"totalMs":58}
+Done
+# WALL .074927993 s  EXIT 0

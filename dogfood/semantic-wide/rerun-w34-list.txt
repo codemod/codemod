@@ -1,0 +1,6 @@
+chokidar chokidar chokidar
+zx zx zx
+tldextract tldextract tldextract
+backoff backoff backoff
+superagent superagent superagent
+rust-shlex rust-shlex rust-shlex

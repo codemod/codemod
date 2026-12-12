@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 34 (6 more, on 06c07e503) is **55 right of 60** with one new finding, **T40**: a TypeScript generic call signature (`<D>(x: D): D`) on its own line after another member with no semicolon is a parse error, and functions later in the file are lost; zx's src/core.ts has two, so three zx answers are wrong (fixtures `ts-generic-call-sig-asi`, `-semi`). The other misses are T32 and T36 in superagent.
+
 > Wave 33 (6 more, on 06c07e503) is **56 right of 60** with one new finding, **T39**: in TypeScript a value from a standard generic container (`arr[i]` on a `C[]`, `Map.get()`, `Array.find()`) gets no type, so method calls on it are lost to def, callers and callees (fixture `ts-declare-field-elem`, the small repro T17 lacked). All three magic-string misses are T39; the fourth miss is T32 in send.
 
 > Wave 32 (6 more, on 06c07e503) is **55 right of 60** with one new finding, **P47**: a Python package under `lib/` (pyyaml's `package_dir={'': 'lib'}`) is not a source root, so `import yaml` users are invisible; the same code under `src/` works (fixtures `py-lib-layout-pkg`, `py-src-layout-pkg`). The other misses are T31, P11 and T38, now seen in unimport.
@@ -3383,3 +3385,70 @@ are lost to `def`, `callers` and `callees`. All three magic-string misses are T3
 - rust-hex: trait impls of `FromHex::from_hex` are found as callers through the generic `decode` and the serde
   visitors; closures in `benches/` (a target of the same package) are reported as callers of `encode`/`decode`.
 - magic-string: `_split` has 13 callers and all 13 were found (the 14th grep hit is a comment).
+
+# Thirty-fourth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w34/`; fixture runs in
+`logs-w34fx/`. Specs in `specs/{chokidar,zx,tldextract,backoff,superagent,rust-shlex}.json`.
+
+**Result: 55 right of 60**, with one new finding, **T40**: a generic call signature (`<D>(x: D): D`) inside
+a type literal or interface, on its own line after another member with no semicolon, is a parse error, and
+everything after it in the file can lose its functions. zx's `src/core.ts` has two of these, so three zx
+answers are wrong. The other two misses are T32 and T36 in superagent.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| chokidar | ts | 21f5a56 | 10/10 | | 0.3s |
+| zx | ts | 3b04a6a | 7/10 | **T40** x3 | 3.3s |
+| tldextract | py | bf7922f | 10/10 | | 0.2s |
+| backoff | py | d82b23c | 10/10 | | 0.1s |
+| superagent | js (CommonJS) | d26bf6a | 8/10 | T32, T36 | 0.2s |
+| rust-shlex | rust | 653936e | 10/10 | | 23s |
+
+## New findings
+
+| ID | Repro |
+|---|---|
+| T40 | `fixtures/ts-generic-call-sig-asi`: `callers a.ts:11 setShell` gives "no enclosing function", expected a.ts:9 (`useBash`); `callers a.ts:15 helper` gives the same error, expected a.ts:12. The run warns "1 file has syntax errors". `fixtures/ts-generic-call-sig-semi` is the same file with `;` after the first two call signatures, and both answers are right |
+
+- **T40 medium (whole-file damage when it hits). A generic call signature after another member without a
+  semicolon does not parse.** TypeScript allows
+
+  ```ts
+  type PipeMethod = {
+    (file: string): PromisifiedStream
+    <D extends Writable>(dest: D): PromisifiedStream<D>
+  }
+  ```
+
+  but the parser seems to read `PromisifiedStream\n<D extends Writable>` as one generic type and fails. zx's
+  src/core.ts has this twice (the `Shell` interface at :183-184 and `PipeMethod` at :251-254); adding `;` at the
+  ends of those lines makes the file parse cleanly. With the error, `callers` of `setShell` (:1012) gives "no
+  enclosing function" (it has 3 callers, the `useBash`/`usePwsh`/`usePowerShell` arrows); `callers` of
+  `parseDuration` puts the call at :486 inside a block starting at :418 instead of `ProcessPromise.timeout`
+  (:482); and `callees` of `nothrow` (src/index.ts:38) answers a node at core.ts:418 instead of
+  `ProcessPromise.nothrow` (:467). The entry list also shows `cd` and `resolveDefaults` as `ERROR` nodes. This is
+  probably in the tree-sitter TypeScript grammar, so the fix may need a grammar patch or a pre-pass; the
+  workflow's own warning is the only sign today.
+
+## Known findings seen again
+
+- **T32.** superagent q8: `callees` of `Request.prototype.request` (src/node/index.js:913) finds all plain
+  calls (`withDefaultProtocol`, `preserveDotSegments`, `utils.normalizeHostname`, `hasOwn`, `disposeNodeRequest`)
+  but none of the `this.` calls (`this._finalizeQueryString()`, `this.set(...)`, `this.auth(...)`).
+- **T36.** superagent q9: `def` of `utils.parseLinks` at src/response-base.js:65 (`const utils = require('./utils')`,
+  `exports.parseLinks = (value) => ...`) is empty. `callers` through `utils.cleanHeader(...)` work (q3).
+
+## Cases that worked (no fixture)
+
+- chokidar: test calls on `watcher` from a local `cwatch()` helper and from `chokidar.FSWatcher` find all 10
+  `unwatch` and all 5 `getWatched` calls across two test files; `callees` of `add` reports its callbacks.
+- zx: tests that import `../build/...` (not built) are left out, which is expected; tests that import
+  `../src/...` are found (`formatCmd`, `transformMarkdown`).
+- tldextract: calls through `tldextract.suffix_list.find_first_response(...)` and through `cache` parameters
+  annotated `DiskCache` are found; `def` through `self._get_tld_extractor(session).suffix_index` follows the
+  declared return type.
+- backoff: calls inside nested `retry` closures are attributed to them; `def` of `_sync.retry_predicate` and
+  `backoff.on_exception` (through the package `__init__`) resolve.
+- rust-shlex: calls through the `Deref` newtype (`self.inner.quote`) resolve to the bytes-level method, and
+  recursion (`unquoted_ok` calling itself) is reported.

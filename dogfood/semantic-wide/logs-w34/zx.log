@@ -1,0 +1,39 @@
+# 2026-12-12T11:02:42Z codemod 2.2.2 target=/home/user/wide/targets/zx commit=3b04a6ae3e34b1a7ee6b925f1efcceb901f0d8a5
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/zx --param spec=@specs/zx.json --no-interactive --allow-dirty --disable-analytics
+Run 680477b4-6f6b-442d-a0fa-1aea2acf125c
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+  1 file has syntax errors; patterns and lookups may miss code in it: src/core.ts
+✓ point queries (3.0s)
+Q {"id":"q1","api":"callers","at":"src/util.ts:104 parseDuration","node":"src/util.ts:104:17 <identifier>","fn":"src/util.ts:104:8 parseDuration","count":5,"ans":["direct { if (this.isSettled()) return this._output = output ProcessPromise.bu @src/core.ts:418:65 site=src/core.ts:486:17 parseDuration(d)","direct (resolve) => { setTimeout(resolve, parseDuration(duration)) } @src/goods.ts:102:22 site=src/goods.ts:103:25 parseDuration(duration)","direct retry @src/goods.ts:211:8 site=src/goods.ts:225:12 parseDuration(d)","direct expBackoff @src/goods.ts:252:8 site=src/goods.ts:256:17 parseDuration(max)","direct expBackoff @src/goods.ts:252:8 site=src/goods.ts:257:18 parseDuration(delay)"],"ms":4}
+Q {"id":"q10","api":"callers","at":"src/cli.ts:286 normalizeExt","node":"src/cli.ts:286:17 <identifier>","fn":"src/cli.ts:286:8 normalizeExt","count":1,"ans":["direct main @src/cli.ts:103:8 site=src/cli.ts:130:14 normalizeExt(argv.ext)"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/deps.ts:88 parsePackageName","node":"src/deps.ts:88:10 <identifier>","fn":"src/deps.ts:88:1 parsePackageName","count":1,"ans":["direct (m, { type, value }, i, list) => { if (type === 'dep') { const meta =  @src/deps.ts:75:5 site=src/deps.ts:78:20 parsePackageName(value)"],"ms":3008}
+Q {"id":"q3","api":"callers","at":"src/log.ts:153 formatCmd","node":"src/log.ts:153:17 <identifier>","fn":"src/log.ts:153:8 formatCmd","count":2,"ans":["direct cmd @src/log.ts:82:3 site=src/log.ts:83:12 formatCmd(cmd)","direct ([input, expected]) => { assert.equal(formatCmd(input), expected, inpu @test/log.test.ts:211:19 site=test/log.test.ts:212:20 formatCmd(input)"],"ms":2980}
+Q {"id":"q4","api":"callers","at":"src/core.ts:1012 setShell","node":"src/core.ts:1012:10 <identifier>","error":"no enclosing function","ms":2}
+Q {"id":"q5","api":"callers","at":"src/cli.ts:291 getFilepath","node":"src/cli.ts:291:10 <identifier>","fn":"src/cli.ts:291:1 getFilepath","count":5,"ans":["direct readScript @src/cli.ts:204:1 site=src/cli.ts:214:16 getFilepath($.cwd, 'zx', argv.ext)","direct readScript @src/cli.ts:204:1 site=src/cli.ts:217:16 getFilepath($.cwd, 'zx', argv.ext)","direct readScript @src/cli.ts:204:1 site=src/cli.ts:226:16 getFilepath($.cwd, name, ext)","direct readScript @src/cli.ts:204:1 site=src/cli.ts:236:16 getFilepath(dir, base)","direct readScript @src/cli.ts:204:1 site=src/cli.ts:240:16 getFilepath(dir, base, EXT)"],"ms":3007}
+Q {"id":"q6","api":"callers","at":"src/md.ts:18 transformMarkdown","node":"src/md.ts:18:17 <identifier>","fn":"src/md.ts:18:8 transformMarkdown","count":7,"ans":["direct readScript @src/cli.ts:204:1 site=src/cli.ts:239:14 transformMarkdown(script)","direct () => { assert.equal(transformMarkdown('\\n'), '// \\n// ') } @test/md.test.ts:21:61 site=test/md.test.ts:22:20 transformMarkdown('\\n')","direct () => { assert.equal(transformMarkdown(' \\n '), ' \\n ') } @test/md.test.ts:25:80 site=test/md.test.ts:26:20 transformMarkdown(' \\n ')","direct () => { assert.equal( transformMarkdown(` \\t~~~js console.log('js')`), @test/md.test.ts:29:86 site=test/md.test.ts:31:9 transformMarkdown(` \\t~~~js console.log('js')`)","direct () => { // prettier-ignore assert.equal(transformMarkdown(` # Title ~~ @test/md.test.ts:40:90 site=test/md.test.ts:42:20 transformMarkdown(` # Title ~~~js await $\\`echo \"js\"\\` ~~~ typescript ","direct () => { const input = `# h1 paragraph ## h2 ### h3 \\`\\`\\`bash echo \"1\" @test/md.test.ts:85:83 site=test/md.test.ts:112:22 transformMarkdown(input)","direct () => { const input = 'a\\r\\nb\\nc\\rd\\u2028e\\u2029f' const expected = '/ @test/md.test.ts:120:51 site=test/md.test.ts:123:18 transformMarkdown(input)"],"ms":3}
+Q {"id":"q7","api":"callers","at":"src/core.ts:610 isHalted","node":"src/core.ts:610:3 <property_identifier>","fn":"src/core.ts:610:3 isHalted","count":2,"ans":["method function (pieces: TemplateStringsArray | Partial<Options>, ...args: an @src/core.ts:195:3 site=src/core.ts:211:10 pp.isHalted()","method _pipe @src/core.ts:640:3 site=src/core.ts:696:11 this.isHalted()"],"ms":2967}
+Q {"id":"q8","api":"callees","at":"src/index.ts:38 nothrow","node":"src/index.ts:38:17 <identifier>","fn":"src/index.ts:38:8 nothrow","count":1,"ans":["method { if (this.isSettled()) return this._output = output ProcessPromise.bu @src/core.ts:418:65 site=src/index.ts:39:10 promise.nothrow()"],"ms":27}
+Q {"id":"q9","api":"def","at":"src/index.ts:46 quiet","node":"src/index.ts:46:18 <property_identifier>","ans":["src/core.ts:472:3 kind=external name=src/core.ts:472:3 quiet export=null | quiet"],"ms":1}
+▸ entry points
+✓ entry points (0.2s)
+ENTRY {"size":16,"byKind":{"export":16},"ms":178}
+E src/cli.ts:59 autorun export:zx/cli#autorun
+E src/cli.ts:72 printUsage export:zx/cli#printUsage
+E src/cli.ts:103 main export:zx/cli#main
+E src/cli.ts:262 injectGlobalRequire export:zx/cli#injectGlobalRequire
+E src/cli.ts:269 isMain export:zx/cli#isMain
+E src/cli.ts:286 normalizeExt export:zx/cli#normalizeExt
+E src/core.ts:174 within export:zx/core#within
+E src/core.ts:861 call_expression export:zx/core#useBash
+E src/core.ts:861 call_expression export:zx/core#usePwsh
+E src/core.ts:861 call_expression export:zx/core#usePowerShell
+E src/core.ts:1029 syncProcessCwd export:zx/core#syncProcessCwd
+E src/core.ts:1020 ERROR export:zx/core#cd
+E src/core.ts:1057 kill export:zx/core#kill
+E src/core.ts:1 ERROR export:zx/core#resolveDefaults
+E src/index.ts:38 nothrow export:zx#nothrow
+E src/index.ts:45 quiet export:zx#quiet
+TIMING {"queriesMs":3067,"entryMs":198,"totalMs":3265}
+Done
+# WALL 3.285469711 s  EXIT 0

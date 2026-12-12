@@ -1,0 +1,17 @@
+# 2026-12-12T11:06:18Z codemod 2.2.2 target=/home/user/wide/targets/fx/ts-generic-call-sig-asi commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-generic-call-sig-asi --param spec=@specs/fx-ts-generic-call-sig-asi.json --no-interactive --allow-dirty --disable-analytics
+Run 52496223-1026-41bf-ae3a-90c0c019a62e
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+  1 file has syntax errors; patterns and lookups may miss code in it: a.ts
+✓ point queries (0.0s)
+Q {"id":"g1","api":"callers","at":"a.ts:11 setShell","node":"a.ts:11:10 <identifier>","error":"no enclosing function","ms":0}
+Q {"id":"g2","api":"callers","at":"a.ts:15 helper","node":"a.ts:15:17 <identifier>","error":"no enclosing function","ms":0}
+Q {"id":"g3","api":"def","at":"a.ts:9 setShell","node":"a.ts:9:36 <identifier>","ans":["a.ts:11:10 kind=local name=a.ts:11:10 setShell export=null | setShell"],"ms":1}
+Q {"id":"g4","api":"callees","at":"a.ts:11 setShell","node":"a.ts:11:10 <identifier>","error":"no enclosing function","ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":2}
+TIMING {"queriesMs":31,"entryMs":7,"totalMs":38}
+Done
+# WALL .055730401 s  EXIT 0

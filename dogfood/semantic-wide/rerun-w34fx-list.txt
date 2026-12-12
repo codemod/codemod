@@ -1,0 +1,2 @@
+fx-ts-generic-call-sig-asi fx/ts-generic-call-sig-asi fx-ts-generic-call-sig-asi
+fx-ts-generic-call-sig-semi fx/ts-generic-call-sig-semi fx-ts-generic-call-sig-semi
