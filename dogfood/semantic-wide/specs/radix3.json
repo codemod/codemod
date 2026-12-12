@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/_match.ts","line":109,"name":"setParam"},
+{"id":"q2","api":"callers","file":"src/_match.ts","line":62,"name":"splitPath"},
+{"id":"q3","api":"callers","file":"src/_pattern.ts","line":75,"name":"routeId"},
+{"id":"q4","api":"callers","file":"src/_pattern.ts","line":257,"name":"dotSegments"},
+{"id":"q5","api":"callers","file":"src/operations/_suffix.ts","line":138,"name":"kindAt"},
+{"id":"q6","api":"callers","file":"src/compiler.ts","line":384,"name":"compileMethodMatch"},
+{"id":"q7","api":"callers","file":"src/_pattern.ts","line":472,"name":"segmentWildcards"},
+{"id":"q8","api":"callers","file":"src/_pattern.ts","line":282,"name":"isText"},
+{"id":"q9","api":"callees","file":"src/compiler.ts","line":222,"name":"compileRouteMatch"},
+{"id":"q10","api":"def","file":"src/operations/add.ts","line":217,"name":"segmentKey"}
+]}

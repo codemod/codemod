@@ -1,0 +1,35 @@
+# 2026-12-12T10:41:15Z codemod 2.2.2 target=/home/user/wide/targets/radix3 commit=c3bdbf5b8843905f0424395bfe444d89f8bce0b8
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/radix3 --param spec=@specs/radix3.json --no-interactive --allow-dirty --disable-analytics
+Run 4522fb71-ed24-488a-a024-28670d71e07a
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.5s)
+Q {"id":"q1","api":"callers","at":"src/_match.ts:109 setParam","node":"src/_match.ts:109:10 <identifier>","fn":"src/_match.ts:109:1 setParam","count":2,"ans":["direct getMatchParams @src/_match.ts:118:8 site=src/_match.ts:137:7 setParam(params, name, segment, join)","direct getMatchParams @src/_match.ts:118:8 site=src/_match.ts:146:13 setParam(params, fromGroupName(key), match.groups[key], join)"],"ms":451}
+Q {"id":"q10","api":"def","at":"src/operations/add.ts:217 segmentKey","node":"src/operations/add.ts:217:17 <identifier>","ans":["src/_pattern.ts:45:17 kind=external name=src/_pattern.ts:45:17 segmentKey export=segmentKey | segmentKey"],"ms":2}
+Q {"id":"q2","api":"callers","at":"src/_match.ts:62 splitPath","node":"src/_match.ts:62:17 <identifier>","fn":"src/_match.ts:62:8 splitPath","count":4,"ans":["direct splitRoute @src/_pattern.ts:412:8 site=src/_pattern.ts:413:13 splitPath(path)","direct findAllRoutes @src/operations/find-all.ts:19:8 site=src/operations/find-all.ts:34:20 splitPath(path)","direct findRoute @src/operations/find.ts:19:8 site=src/operations/find.ts:46:20 splitPath(path)","direct segmentsOf @test/find-all.test.ts:548:1 site=test/find-all.test.ts:549:10 splitPath(path.endsWith(\"/\") ? path.slice(0, -1) : path)"],"ms":12}
+Q {"id":"q3","api":"callers","at":"src/_pattern.ts:75 routeId","node":"src/_pattern.ts:75:17 <identifier>","fn":"src/_pattern.ts:75:8 routeId","count":3,"ans":["direct _remove @src/operations/remove.ts:94:1 site=src/operations/remove.ts:109:16 routeId(route ?? (key || \"/\"))","direct _remove @src/operations/remove.ts:94:1 site=src/operations/remove.ts:111:11 routeId(entries[i].route)","direct _collectBucket @src/overlap/overlap.ts:179:1 site=src/overlap/overlap.ts:196:16 routeId(entry.route)"],"ms":452}
+Q {"id":"q4","api":"callers","at":"src/_pattern.ts:257 dotSegments","node":"src/_pattern.ts:257:17 <identifier>","fn":"src/_pattern.ts:257:8 dotSegments","count":3,"ans":["direct addRoute @src/operations/add.ts:54:8 site=src/operations/add.ts:64:20 dotSegments(path)","direct removeRoute @src/operations/remove.ts:28:8 site=src/operations/remove.ts:32:10 dotSegments(input)","direct routeToRegExp @src/regexp/route-to-regexp.ts:79:8 site=src/regexp/route-to-regexp.ts:86:38 dotSegments(route)"],"ms":8}
+Q {"id":"q5","api":"callers","at":"src/operations/_suffix.ts:138 kindAt","node":"src/operations/_suffix.ts:138:10 <identifier>","fn":"src/operations/_suffix.ts:138:1 kindAt","count":2,"ans":["direct (a, b) => { for (let p = n - 1; p >= 0; p--) { const x = kindAt(a, n,  @src/operations/_suffix.ts:114:23 site=src/operations/_suffix.ts:116:17 kindAt(a, n, p)","direct (a, b) => { for (let p = n - 1; p >= 0; p--) { const x = kindAt(a, n,  @src/operations/_suffix.ts:114:23 site=src/operations/_suffix.ts:117:17 kindAt(b, n, p)"],"ms":450}
+Q {"id":"q6","api":"callers","at":"src/compiler.ts:384 compileMethodMatch","node":"src/compiler.ts:384:10 <identifier>","fn":"src/compiler.ts:384:1 compileMethodMatch","count":4,"ans":["direct compileStaticMatch @src/compiler.ts:306:1 site=src/compiler.ts:328:20 compileMethodMatch(ctx, node.methods!, [], -1)","direct compileNode @src/compiler.ts:607:1 site=src/compiler.ts:621:19 compileMethodMatch(ctx, node.methods, params, -1)","direct compileNode @src/compiler.ts:607:1 site=src/compiler.ts:699:15 compileMethodMatch(ctx, wildcard.methods, params.concat(tail), current","direct compileSuffix @src/compiler.ts:714:1 site=src/compiler.ts:767:13 compileMethodMatch(ctx, node.methods, params.concat(tail, suffixParams"],"ms":445}
+Q {"id":"q7","api":"callers","at":"src/_pattern.ts:472 segmentWildcards","node":"src/_pattern.ts:472:10 <identifier>","fn":"src/_pattern.ts:472:1 segmentWildcards","count":3,"ans":["direct segmentKey @src/_pattern.ts:45:8 site=src/_pattern.ts:47:57 segmentWildcards(segment)","direct splitStar @src/_pattern.ts:366:8 site=src/_pattern.ts:372:67 segmentWildcards(segment)","direct splitStar @src/_pattern.ts:366:8 site=src/_pattern.ts:376:20 segmentWildcards(segments[j])"],"ms":1}
+Q {"id":"q8","api":"callers","at":"src/_pattern.ts:282 isText","node":"src/_pattern.ts:282:7 <identifier>","fn":"src/_pattern.ts:282:16 (segment: string) => typeof segmentKey((segment = encodeEscapes(segmen","count":1,"ans":["direct dotSegments @src/_pattern.ts:257:8 site=src/_pattern.ts:267:50 isText(out.pop()!)"],"ms":1}
+Q {"id":"q9","api":"callees","at":"src/compiler.ts:222 compileRouteMatch","node":"src/compiler.ts:222:10 <identifier>","fn":"src/compiler.ts:222:1 compileRouteMatch","count":8,"ans":["direct hasSuffixTrie @src/compiler.ts:834:1 site=src/compiler.ts:224:14 hasSuffixTrie(ctx.router.root)","direct compileStaticMatch @src/compiler.ts:306:1 site=src/compiler.ts:225:14 compileStaticMatch(ctx)","direct compileNode @src/compiler.ts:607:1 site=src/compiler.ts:227:15 compileNode(ctx, ctx.router.root, [], 1, 1)","direct compileNode @src/compiler.ts:607:1 site=src/compiler.ts:236:17 compileNode(ctx, ctx.router.root, [], 1, 1)","direct compileSuffixProbe @src/compiler.ts:778:1 site=src/compiler.ts:239:19 compileSuffixProbe(ctx, ctx.router.root, 1)","direct rankRef @src/compiler.ts:864:1 site=src/compiler.ts:241:53 rankRef(ctx)","callback (_, i) => `_m${i}` @src/compiler.ts:248:67 site=src/compiler.ts:248:23 Array.from({ length: ctx.regexTemps || 0 }, (_, i) => `_m${i}`)","direct rankRef @src/compiler.ts:864:1 site=src/compiler.ts:277:17 rankRef(ctx)"],"ms":3}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":13,"byKind":{"export":13},"ms":38}
+E src/compiler.ts:91 compileRouter export:rou3/compiler#compileRouter
+E src/compiler.ts:162 compileRouterToString export:rou3/compiler#compileRouterToString
+E src/context.ts:7 createRouter export:rou3#createRouter
+E src/operations/add.ts:54 addRoute export:rou3#addRoute
+E src/operations/find-all.ts:19 findAllRoutes export:rou3#findAllRoutes
+E src/operations/find.ts:19 findRoute export:rou3#findRoute
+E src/operations/remove.ts:28 removeRoute export:rou3#removeRoute
+E src/overlap/overlap.ts:40 routesOverlap export:rou3#routesOverlap
+E src/overlap/overlap.ts:70 compareRoutes export:rou3#compareRoutes
+E src/overlap/overlap.ts:94 findOverlappingRoutes export:rou3#findOverlappingRoutes
+E src/regexp/regexp-to-route.ts:40 regExpToRoute export:rou3#regExpToRoute
+E src/regexp/route-to-regexp.ts:79 routeToRegExp export:rou3#routeToRegExp
+E src/route-node-keys.ts:33 routeNodeKeys export:rou3#routeNodeKeys
+TIMING {"queriesMs":507,"entryMs":49,"totalMs":556}
+Done
+# WALL .572207178 s  EXIT 0

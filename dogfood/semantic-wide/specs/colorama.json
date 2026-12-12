@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"colorama/ansitowin32.py","line":192,"name":"write_and_convert"},
+{"id":"q2","api":"callers","file":"colorama/ansitowin32.py","line":208,"name":"write_plain_text"},
+{"id":"q3","api":"callers","file":"colorama/ansitowin32.py","line":238,"name":"call_win32"},
+{"id":"q4","api":"callers","file":"colorama/ansitowin32.py","line":121,"name":"should_wrap"},
+{"id":"q5","api":"callers","file":"colorama/ansitowin32.py","line":185,"name":"reset_all"},
+{"id":"q6","api":"callers","file":"colorama/winterm.py","line":83,"name":"set_console"},
+{"id":"q7","api":"callers","file":"colorama/initialise.py","line":107,"name":"wrap_stream"},
+{"id":"q8","api":"callees","file":"colorama/ansitowin32.py","line":192,"name":"write_and_convert"},
+{"id":"q9","api":"def","file":"colorama/ansitowin32.py","line":101,"name":"enable_vt_processing"},
+{"id":"q10","api":"callers","file":"colorama/ansitowin32.py","line":220,"name":"extract_params"}
+]}

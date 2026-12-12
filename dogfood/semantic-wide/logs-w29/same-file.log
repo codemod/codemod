@@ -1,0 +1,49 @@
+# 2026-12-12T10:41:16Z codemod 2.2.2 target=/home/user/wide/targets/same-file commit=01cad2988f17b0c0e133355f80cc62ebdf59c5c8
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/same-file --param spec=@specs/same-file.json --no-interactive --allow-dirty --disable-analytics
+Run 81006c80-e28e-4dde-a0f6-06fe0e649b2e
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (17.9s)
+Q {"id":"q1","api":"callers","at":"src/unix.rs:64 from_file","node":"src/unix.rs:64:12 <identifier>","fn":"src/unix.rs:64:5 from_file","count":3,"ans":["direct from_file @src/lib.rs:182:5 site=src/lib.rs:183:9 imp::Handle::from_file(file)","direct from_path @src/unix.rs:60:5 site=src/unix.rs:61:9 Handle::from_file(OpenOptions::new().read(true).open(p)?)","direct from_std @src/unix.rs:74:5 site=src/unix.rs:75:9 Handle::from_file(file)"],"ms":17306}
+Q {"id":"q10","api":"callers","at":"src/unix.rs:93 as_file","node":"src/unix.rs:93:12 <identifier>","fn":"src/unix.rs:93:5 as_file","count":1,"ans":["method as_file @src/lib.rs:320:5 site=src/lib.rs:321:9 self.0.as_file()"],"ms":0}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:145 from_path","node":"src/lib.rs:145:12 <identifier>","fn":"src/lib.rs:145:5 from_path","count":3,"ans":["direct run @examples/is_stderr.rs:13:1 site=examples/is_stderr.rs:23:22 Handle::from_path(candidate)","direct is_same_file @src/lib.rs:370:1 site=src/lib.rs:375:8 Handle::from_path(path1)","direct is_same_file @src/lib.rs:370:1 site=src/lib.rs:375:37 Handle::from_path(path2)"],"ms":17303}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:370 is_same_file","node":"src/lib.rs:370:8 <identifier>","fn":"src/lib.rs:370:1 is_same_file","count":8,"ans":["direct try_main @examples/is_same_file.rs:4:1 site=examples/is_same_file.rs:5:13 is_same_file","direct same_file_trivial @src/lib.rs:494:5 site=src/lib.rs:499:17 is_same_file","direct same_dir_trivial @src/lib.rs:503:5 site=src/lib.rs:508:17 is_same_file","direct not_same_file_trivial @src/lib.rs:512:5 site=src/lib.rs:518:18 is_same_file","direct not_same_dir_trivial @src/lib.rs:522:5 site=src/lib.rs:528:18 is_same_file","direct same_file_hard @src/lib.rs:532:5 site=src/lib.rs:538:17 is_same_file","direct same_file_soft @src/lib.rs:542:5 site=src/lib.rs:548:17 is_same_file","direct same_dir_soft @src/lib.rs:552:5 site=src/lib.rs:558:17 is_same_file"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:446 tmpdir","node":"src/lib.rs:446:8 <identifier>","fn":"src/lib.rs:446:5 tmpdir","count":7,"ans":["direct same_file_trivial @src/lib.rs:494:5 site=src/lib.rs:495:20 tmpdir()","direct same_dir_trivial @src/lib.rs:503:5 site=src/lib.rs:504:20 tmpdir()","direct not_same_file_trivial @src/lib.rs:512:5 site=src/lib.rs:513:20 tmpdir()","direct not_same_dir_trivial @src/lib.rs:522:5 site=src/lib.rs:523:20 tmpdir()","direct same_file_hard @src/lib.rs:532:5 site=src/lib.rs:533:20 tmpdir()","direct same_file_soft @src/lib.rs:542:5 site=src/lib.rs:543:20 tmpdir()","direct same_dir_soft @src/lib.rs:552:5 site=src/lib.rs:553:20 tmpdir()"],"ms":1}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:451 soft_link_dir","node":"src/lib.rs:451:12 <identifier>","fn":"src/lib.rs:451:5 soft_link_dir","count":2,"ans":["direct soft_link_file @src/lib.rs:460:5 site=src/lib.rs:464:9 soft_link_dir(src, dst)","direct same_dir_soft @src/lib.rs:552:5 site=src/lib.rs:557:9 soft_link_dir(dir.join(\"a\"), dir.join(\"alink\"))"],"ms":1}
+Q {"id":"q6","api":"callers","at":"src/unix.rs:74 from_std","node":"src/unix.rs:74:12 <identifier>","fn":"src/unix.rs:74:5 from_std","count":3,"ans":["direct stdin @src/unix.rs:81:5 site=src/unix.rs:82:9 Handle::from_std(unsafe { File::from_raw_fd(0) })","direct stdout @src/unix.rs:85:5 site=src/unix.rs:86:9 Handle::from_std(unsafe { File::from_raw_fd(1) })","direct stderr @src/unix.rs:89:5 site=src/unix.rs:90:9 Handle::from_std(unsafe { File::from_raw_fd(2) })"],"ms":0}
+Q {"id":"q7","api":"callers","at":"src/unix.rs:105 dev","node":"src/unix.rs:105:12 <identifier>","fn":"src/unix.rs:105:5 dev","count":1,"ans":["method dev @src/lib.rs:338:5 site=src/lib.rs:339:9 self.0.dev()"],"ms":1}
+Q {"id":"q8","api":"callees","at":"src/lib.rs:145 from_path","node":"src/lib.rs:145:12 <identifier>","fn":"src/lib.rs:145:5 from_path","count":1,"ans":["direct from_path @src/unix.rs:60:5 site=src/lib.rs:146:9 imp::Handle::from_path(p)"],"ms":1}
+Q {"id":"q9","api":"def","at":"src/lib.rs:183 from_file","node":"src/lib.rs:183:22 <identifier>","ans":["src/unix.rs:64:12 kind=external name=src/unix.rs:64:12 from_file export=null | from_file"],"ms":3}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":27,"byKind":{"main":2,"export":10,"trait-impl":6,"test":9},"ms":5}
+E examples/is_same_file.rs:9 main main:is_same_file main
+E examples/is_stderr.rs:6 main main:is_stderr main
+E src/lib.rs:145 from_path export:same_file::Handle::from_path
+E src/lib.rs:182 from_file export:same_file::Handle::from_file
+E src/lib.rs:248 stdin export:same_file::Handle::stdin
+E src/lib.rs:264 stdout export:same_file::Handle::stdout
+E src/lib.rs:280 stderr export:same_file::Handle::stderr
+E src/lib.rs:320 as_file export:same_file::Handle::as_file
+E src/lib.rs:330 as_file_mut export:same_file::Handle::as_file_mut
+E src/lib.rs:338 dev export:same_file::Handle::dev
+E src/lib.rs:346 ino export:same_file::Handle::ino
+E src/lib.rs:370 is_same_file export:same_file::is_same_file
+E src/lib.rs:407 drop trait-impl:Drop::drop for TempDir
+E src/lib.rs:494 same_file_trivial test:same_file::tests::same_file_trivial
+E src/lib.rs:503 same_dir_trivial test:same_file::tests::same_dir_trivial
+E src/lib.rs:512 not_same_file_trivial test:same_file::tests::not_same_file_trivial
+E src/lib.rs:522 not_same_dir_trivial test:same_file::tests::not_same_dir_trivial
+E src/lib.rs:532 same_file_hard test:same_file::tests::same_file_hard
+E src/lib.rs:542 same_file_soft test:same_file::tests::same_file_soft
+E src/lib.rs:552 same_dir_soft test:same_file::tests::same_dir_soft
+E src/lib.rs:562 test_send test:same_file::tests::test_send
+E src/lib.rs:568 test_sync test:same_file::tests::test_sync
+E src/unix.rs:19 drop trait-impl:Drop::drop for Handle
+E src/unix.rs:31 eq trait-impl:PartialEq::eq for Handle
+E src/unix.rs:37 as_raw_fd trait-impl:AsRawFd::as_raw_fd for Handle
+E src/unix.rs:45 into_raw_fd trait-impl:IntoRawFd::into_raw_fd for Handle
+E src/unix.rs:53 hash trait-impl:Hash::hash for Handle
+TIMING {"queriesMs":17927,"entryMs":17,"totalMs":17944}
+Done
+# WALL 17.981195860 s  EXIT 0

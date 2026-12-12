@@ -1,0 +1,41 @@
+# 2026-12-12T10:41:16Z codemod 2.2.2 target=/home/user/wide/targets/knitwork commit=a95f4d421ffa602723cb5ac2606bd854e1dfc49a
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/knitwork --param spec=@specs/knitwork.json --no-interactive --allow-dirty --disable-analytics
+Run 9decb5e6-e7f3-4a6c-b8c4-b7eac9341307
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/_utils.ts:8 _genStatement","node":"src/_utils.ts:8:17 <identifier>","fn":"src/_utils.ts:8:8 _genStatement","count":4,"ans":["direct genImport @src/esm.ts:63:8 site=src/esm.ts:68:10 _genStatement(\"import\", specifier, imports, options)","direct genTypeImport @src/esm.ts:76:8 site=src/esm.ts:81:10 _genStatement(\"import type\", specifier, imports, options)","direct genExport @src/esm.ts:89:8 site=src/esm.ts:94:10 _genStatement(\"export\", specifier, exports, options)","direct genTypeExport @src/typescript.ts:19:8 site=src/typescript.ts:24:10 _genStatement(\"export type\", specifier, imports, options)"],"ms":7}
+Q {"id":"q10","api":"def","at":"src/typescript.ts:37 genDynamicImport","node":"src/typescript.ts:37:20 <identifier>","ans":["src/esm.ts:102:17 kind=external name=src/esm.ts:102:17 genDynamicImport export=genDynamicImport | genDynamicImport"],"ms":0}
+Q {"id":"q2","api":"callers","at":"src/string.ts:8 genString","node":"src/string.ts:8:17 <identifier>","fn":"src/string.ts:8:8 genString","count":14,"ans":["direct _genStatement @src/_utils.ts:8:8 site=src/_utils.ts:14:27 genString(specifier, options)","direct _genStatement @src/_utils.ts:8:8 site=src/_utils.ts:37:47 genString( specifier, options, )","direct _genStatement @src/_utils.ts:8:8 site=src/_utils.ts:42:41 genString( specifier, options, )","direct _genImportAttributes @src/_utils.ts:48:1 site=src/_utils.ts:58:29 genString(options.attributes.type)","direct _genImportAttributes @src/_utils.ts:48:1 site=src/_utils.ts:63:31 genString(options.assert.type)","direct genDynamicImport @src/esm.ts:102:8 site=src/esm.ts:112:36 genString( specifier, options, )","direct genDynamicTypeImport @src/esm.ts:123:8 site=src/esm.ts:134:13 genString(name)","direct genDynamicTypeImport @src/esm.ts:123:8 site=src/esm.ts:136:27 genString( specifier, options, )","direct _genDynamicImportAttributes @src/esm.ts:144:1 site=src/esm.ts:147:35 genString(options.assert.type)","direct _genDynamicImportAttributes @src/esm.ts:144:1 site=src/esm.ts:151:33 genString(options.attributes.type)","direct genAugmentation @src/typescript.ts:100:8 site=src/typescript.ts:107:28 genString(specifier)","direct genObjectKey @src/utils.ts:29:8 site=src/utils.ts:30:48 genString(key)","direct () => { expect(genString(input)).to.equal(output); } @test/string.test.ts:14:29 site=test/string.test.ts:15:14 genString(input)","direct () => { expect(genString(input, { singleQuotes: true })).to.equal(outp @test/string.test.ts:22:29 site=test/string.test.ts:23:14 genString(input, { singleQuotes: true })"],"ms":8}
+Q {"id":"q3","api":"callers","at":"src/utils.ts:9 wrapInDelimiters","node":"src/utils.ts:9:17 <identifier>","fn":"src/utils.ts:9:8 wrapInDelimiters","count":4,"ans":["direct genArrayFromRaw @src/object.ts:66:8 site=src/object.ts:72:10 wrapInDelimiters( array.map((index) => `${newIdent}${genRawValue(index","direct genObjectFromRawEntries @src/object.ts:86:8 site=src/object.ts:92:10 wrapInDelimiters( array.map( ([key, value]) => `${newIdent}${genObject","direct genTypeObject @src/typescript.ts:48:8 site=src/typescript.ts:50:10 wrapInDelimiters( Object.entries(object).map(([key, value]) => { const","direct genAugmentation @src/typescript.ts:100:8 site=src/typescript.ts:107:52 wrapInDelimiters( Object.entries(interfaces || {}).map( ([key, entry])"],"ms":0}
+Q {"id":"q4","api":"callers","at":"src/utils.ts:29 genObjectKey","node":"src/utils.ts:29:17 <identifier>","fn":"src/utils.ts:29:8 genObjectKey","count":3,"ans":["direct ([key, value]) => `${newIdent}${genObjectKey(key)}: ${genRawValue(valu @src/object.ts:94:7 site=src/object.ts:95:23 genObjectKey(key)","direct ([key, value]) => { const [, k = key, optional = \"\"] = key.match(/^(.* @src/typescript.ts:51:32 site=src/typescript.ts:55:31 genObjectKey(k)","direct ([key, value]) => { const [, k = key, optional = \"\"] = key.match(/^(.* @src/typescript.ts:51:32 site=src/typescript.ts:57:29 genObjectKey(k)"],"ms":1}
+Q {"id":"q5","api":"callers","at":"src/object.ts:104 genRawValue","node":"src/object.ts:104:10 <identifier>","fn":"src/object.ts:104:1 genRawValue","count":2,"ans":["direct (index) => `${newIdent}${genRawValue(index, newIdent, options)}` @src/object.ts:73:15 site=src/object.ts:73:40 genRawValue(index, newIdent, options)","direct ([key, value]) => `${newIdent}${genObjectKey(key)}: ${genRawValue(valu @src/object.ts:94:7 site=src/object.ts:95:45 genRawValue(value, newIdent, options)"],"ms":6}
+Q {"id":"q6","api":"callees","at":"src/object.ts:104 genRawValue","node":"src/object.ts:104:10 <identifier>","fn":"src/object.ts:104:1 genRawValue","count":2,"ans":["direct genArrayFromRaw @src/object.ts:66:8 site=src/object.ts:116:12 genArrayFromRaw(value, indent, options)","direct genObjectFromRaw @src/object.ts:22:8 site=src/object.ts:119:12 genObjectFromRaw(value, indent, options)"],"ms":1}
+Q {"id":"q7","api":"callers","at":"src/_utils.ts:48 _genImportAttributes","node":"src/_utils.ts:48:10 <identifier>","fn":"src/_utils.ts:48:1 _genImportAttributes","count":2,"ans":["direct _genStatement @src/_utils.ts:8:8 site=src/_utils.ts:40:9 _genImportAttributes(type, options)","direct _genStatement @src/_utils.ts:8:8 site=src/_utils.ts:45:7 _genImportAttributes(type, options)"],"ms":1}
+Q {"id":"q8","api":"callers","at":"src/object.ts:22 genObjectFromRaw","node":"src/object.ts:22:17 <identifier>","fn":"src/object.ts:22:8 genObjectFromRaw","count":3,"ans":["direct genObjectFromValues @src/object.ts:44:8 site=src/object.ts:49:10 genObjectFromRaw(obj, indent, { preserveTypes: true, ...options })","direct genRawValue @src/object.ts:104:1 site=src/object.ts:119:12 genObjectFromRaw(value, indent, options)","direct () => { const code = genObjectFromRaw(t.obj); expect(code).to.equal(t. @test/object.test.ts:53:30 site=test/object.test.ts:54:20 genObjectFromRaw(t.obj)"],"ms":0}
+Q {"id":"q9","api":"callers","at":"src/typescript.ts:48 genTypeObject","node":"src/typescript.ts:48:17 <identifier>","fn":"src/typescript.ts:48:8 genTypeObject","count":2,"ans":["direct ([key, value]) => { const [, k = key, optional = \"\"] = key.match(/^(.* @src/typescript.ts:51:32 site=src/typescript.ts:57:60 genTypeObject( value, newIndent, )","direct genInterface @src/typescript.ts:73:8 site=src/typescript.ts:88:16 genTypeObject(contents, indent)"],"ms":7}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":19,"byKind":{"export":19},"ms":4}
+E src/esm.ts:63 genImport export:knitwork#genImport
+E src/esm.ts:76 genTypeImport export:knitwork#genTypeImport
+E src/esm.ts:89 genExport export:knitwork#genExport
+E src/esm.ts:102 genDynamicImport export:knitwork#genDynamicImport
+E src/esm.ts:123 genDynamicTypeImport export:knitwork#genDynamicTypeImport
+E src/object.ts:22 genObjectFromRaw export:knitwork#genObjectFromRaw
+E src/object.ts:44 genObjectFromValues export:knitwork#genObjectFromValues
+E src/object.ts:66 genArrayFromRaw export:knitwork#genArrayFromRaw
+E src/object.ts:86 genObjectFromRawEntries export:knitwork#genObjectFromRawEntries
+E src/string.ts:8 genString export:knitwork#genString
+E src/string.ts:26 escapeString export:knitwork#escapeString
+E src/string.ts:38 genSafeVariableName export:knitwork#genSafeVariableName
+E src/typescript.ts:19 genTypeExport export:knitwork#genTypeExport
+E src/typescript.ts:32 genInlineTypeImport export:knitwork#genInlineTypeImport
+E src/typescript.ts:48 genTypeObject export:knitwork#genTypeObject
+E src/typescript.ts:73 genInterface export:knitwork#genInterface
+E src/typescript.ts:100 genAugmentation export:knitwork#genAugmentation
+E src/utils.ts:9 wrapInDelimiters export:knitwork#wrapInDelimiters
+E src/utils.ts:29 genObjectKey export:knitwork#genObjectKey
+TIMING {"queriesMs":57,"entryMs":11,"totalMs":68}
+Done
+# WALL .082826304 s  EXIT 0

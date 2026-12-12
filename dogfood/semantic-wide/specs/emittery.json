@@ -1,0 +1,12 @@
+{"lang":"javascript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"index.js","line":47,"name":"assertEventName"},
+{"id":"q2","api":"callers","file":"index.js","line":59,"name":"getListeners"},
+{"id":"q3","api":"callers","file":"index.js","line":313,"name":"transitionEventListener"},
+{"id":"q4","api":"callers","file":"index.js","line":521,"name":"#emitMetaEvent"},
+{"id":"q5","api":"callers","file":"index.js","line":589,"name":"logIfDebugEnabled"},
+{"id":"q6","api":"callers","file":"index.js","line":406,"name":"makeEventObject"},
+{"id":"q7","api":"callers","file":"index.js","line":390,"name":"unsubscribeAll"},
+{"id":"q8","api":"callees","file":"index.js","line":788,"name":"emit"},
+{"id":"q9","api":"callers","file":"index.js","line":282,"name":"isEnqueueSuppressed"},
+{"id":"q10","api":"callers","file":"index.js","line":837,"name":"emitSerial"}
+]}

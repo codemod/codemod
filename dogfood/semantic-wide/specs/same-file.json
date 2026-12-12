@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/unix.rs","line":64,"name":"from_file"},
+{"id":"q2","api":"callers","file":"src/lib.rs","line":145,"name":"from_path"},
+{"id":"q3","api":"callers","file":"src/lib.rs","line":370,"name":"is_same_file"},
+{"id":"q4","api":"callers","file":"src/lib.rs","line":446,"name":"tmpdir"},
+{"id":"q5","api":"callers","file":"src/lib.rs","line":451,"name":"soft_link_dir"},
+{"id":"q6","api":"callers","file":"src/unix.rs","line":74,"name":"from_std"},
+{"id":"q7","api":"callers","file":"src/unix.rs","line":105,"name":"dev"},
+{"id":"q8","api":"callees","file":"src/lib.rs","line":145,"name":"from_path"},
+{"id":"q9","api":"def","file":"src/lib.rs","line":183,"name":"from_file"},
+{"id":"q10","api":"callers","file":"src/unix.rs","line":93,"name":"as_file"}
+]}
