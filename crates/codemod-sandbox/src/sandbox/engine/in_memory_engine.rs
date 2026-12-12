@@ -20,7 +20,6 @@ use codemod_llrt_capabilities::types::LlrtSupportedModules;
 use language_core::SemanticProvider;
 use rquickjs::{async_with, AsyncContext, AsyncRuntime, CatchResultExt, Function, Module};
 use std::collections::HashMap;
-use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -371,11 +370,7 @@ where
                     return Ok((ExecutionResult::Skipped, None));
                 }
 
-                Some(ast_matches.into_iter().map(|node_match| SgNodeRjs {
-                    root: Arc::clone(&parsed_content.inner),
-                    inner_node: node_match,
-                    _phantom: PhantomData,
-                }).collect())
+                Some(ast_matches.into_iter().map(|node_match| root_node.with_match(node_match)).collect())
             } else {
                 None
             };

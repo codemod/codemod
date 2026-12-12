@@ -26,7 +26,6 @@ use rquickjs::{async_with, AsyncContext, AsyncRuntime, Ctx, Object, Type, Value}
 use rquickjs::{CatchResultExt, Function, Module};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -756,11 +755,7 @@ where
                     return Ok(CodemodOutput { primary: ExecutionResult::Skipped, secondary: vec![], data: None, recovered_syntax: false });
                 }
 
-                Some(ast_matches.into_iter().map(|node_match| SgNodeRjs {
-                    root: Arc::clone(&parsed_content.inner),
-                    inner_node: node_match,
-                    _phantom: PhantomData,
-                }).collect())
+                Some(ast_matches.into_iter().map(|node_match| root_node.with_match(node_match)).collect())
             } else {
                 None
             };
