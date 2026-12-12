@@ -346,14 +346,15 @@ impl AccurateAnalyzer {
         let key = crate::kept::Key {
             root: self.workspace_root.clone(),
             resolution_2_1: self.resolver.is_2_1_compatible(),
-            types: self.types_enabled.load(Ordering::Relaxed),
         };
+        let types = self.types_enabled.load(Ordering::Relaxed);
         let epoch = crate::kept::epoch();
         let walk = Arc::new(crate::kept::Walk::read(&self.workspace_root));
         if let Some(state) = crate::kept::take(&key) {
             let crate::kept::State {
                 files,
                 flows,
+                types: types_then,
                 walk: then,
                 derived,
             } = state;
@@ -366,7 +367,10 @@ impl AccurateAnalyzer {
             if unchanged {
                 *self.module_paths.get_mut() = derived.module_paths;
                 *self.declaration_files.get_mut() = derived.declaration_files;
-                self.callers.offer(derived.callers);
+                // The callers table holds the calls types found.
+                if types_then == types {
+                    self.callers.offer(derived.callers);
+                }
                 if let Some(importers) = derived.importers {
                     self.importers_index.offer(importers);
                 }
@@ -3192,6 +3196,7 @@ impl Drop for AccurateAnalyzer {
         let state = crate::kept::State {
             files,
             flows: std::mem::take(&mut self.flows),
+            types: self.types_enabled.load(Ordering::Relaxed),
             walk: info.walk,
             derived: crate::kept::Derived {
                 module_paths: std::mem::take(self.module_paths.get_mut()),

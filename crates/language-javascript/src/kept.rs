@@ -10,7 +10,8 @@
 //!   pool, instead of parsed, only when its text read now is the same.
 //! - Value-flow facts are kept as they are: they are looked up by a hash of
 //!   the file's text, so a changed file never gets the old facts.
-//! - Module resolution answers and the workspace tables are kept only when
+//! - Module resolution answers and the workspace tables (the tables only
+//!   between providers with the same types setting) are kept only when
 //!   the workspace walk (every listed file with its size and modification
 //!   time, the `node_modules` folders, the manifests above the root) is the
 //!   same as when the earlier provider started. Even then a table is used
@@ -53,7 +54,6 @@ const RACY: Duration = Duration::from_secs(2);
 pub(crate) struct Key {
     pub root: PathBuf,
     pub resolution_2_1: bool,
-    pub types: bool,
 }
 
 /// A file's symbols and text, as the analyzer's cache holds them.
@@ -65,6 +65,10 @@ pub(crate) struct State {
     /// never asked for.
     pub files: HashMap<PathBuf, Pooled>,
     pub flows: FlowCache,
+    /// Types were on (`types: "ts7"`): the callers table holds calls found
+    /// through types, so tables are used only by a provider with the same
+    /// setting.
+    pub types: bool,
     /// The walk taken when the provider started: what its resolution
     /// answers and tables were built against.
     pub walk: Arc<Walk>,

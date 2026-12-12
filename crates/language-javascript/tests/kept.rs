@@ -152,6 +152,27 @@ fn a_later_provider_reuses_the_analysis_and_answers_the_same() {
     };
     assert_eq!(fifth, third);
 
+    // A provider with types on takes the files of one with types off (and
+    // builds its own tables): no file is parsed again, answers are a fresh
+    // provider's with types on.
+    let (taken, parses) = language_javascript::kept_workspace_counters();
+    let typed = {
+        let provider = OxcSemanticProvider::workspace_scope(root.clone())
+            .with_types(true)
+            .keep_between_providers();
+        answers(&provider, &root)
+    };
+    let (taken_now, parses_now) = language_javascript::kept_workspace_counters();
+    assert_eq!(taken_now, taken + 1);
+    assert_eq!(parses_now, parses);
+    assert_eq!(
+        typed,
+        answers(
+            &OxcSemanticProvider::workspace_scope(root.clone()).with_types(true),
+            &root
+        )
+    );
+
     // After a release nothing is taken.
     language_javascript::clear_workspace_cache();
     let (taken, _) = language_javascript::kept_workspace_counters();
