@@ -1407,6 +1407,8 @@ dependencies = [
  "dirs",
  "dunce",
  "ignore",
+ "language-core",
+ "language-rust",
  "libc",
  "oxc 0.99.0",
  "regex",

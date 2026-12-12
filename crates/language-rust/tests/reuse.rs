@@ -104,6 +104,23 @@ fn a_later_step_reuses_the_workspace_and_sees_earlier_edits() {
     assert_eq!(workspace_loads(), loads + 4);
 }
 
+#[test]
+fn a_workspace_loaded_before_a_clear_is_not_kept() {
+    let _turn = turn();
+    let mut shop = Project::new(&[("src/lib.rs", "pub fn vat(net: u32) -> u32 { net / 5 }\n")]);
+    shop.references("src/lib.rs", "vat");
+    // A host ends its run while this step's provider is still alive.
+    clear_workspace_cache();
+    shop.next_step();
+    assert_eq!(language_rust::kept_workspaces(), 0);
+    let loads = workspace_loads();
+    shop.references("src/lib.rs", "vat");
+    assert_eq!(workspace_loads(), loads + 1);
+    // Kept as usual after that.
+    shop.next_step();
+    assert_eq!(language_rust::kept_workspaces(), 1);
+}
+
 const LIB_MANIFEST: &str = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 const APP_MANIFEST: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n";
 

@@ -40,4 +40,6 @@ uuid = { workspace = true }
 libc = "0.2"
 
 [dev-dependencies]
+language-core = { workspace = true }
+language-rust = { workspace = true }
 tempfile = { workspace = true }

@@ -134,6 +134,9 @@ impl HostedRun {
         let mut execution = slot.take().ok_or_else(|| self.finished())?;
         let body = body.unwrap_or_else(|| crate::run::stalled(&self.context));
         let ending = self.context.ending(body);
+        // The host (a Node.js process) outlives the run: don't keep its
+        // Rust workspace loaded for a run that may never come.
+        butterflow_core::jssg_runner::release_kept_analyses();
         match execution.save_ending(&ending) {
             Ok(steps) => Ok(RunReport {
                 run: crate::redact::shown_run(&execution.record),
