@@ -271,7 +271,24 @@ pub fn analyze(
     file_symbols.dynamic_imports = destructured_dynamic_imports(&semantic);
 
     let flow = with_flow.then(|| facts_from_semantic(&semantic, content, legacy_syntax));
-    file_symbols.call_sites = flow.as_ref().map(Into::into);
+    file_symbols.call_sites = flow.as_ref().map(Into::into).or_else(|| {
+        // Import/forward-only files cannot create functions, calls or object
+        // writes. Prove that during the symbol parse, even before flow is on.
+        program
+            .body
+            .iter()
+            .all(|stmt| match stmt {
+                Statement::EmptyStatement(_)
+                | Statement::ImportDeclaration(_)
+                | Statement::ExportAllDeclaration(_) => true,
+                Statement::ExportNamedDeclaration(export) => export.declaration.is_none(),
+                _ => false,
+            })
+            .then_some(crate::cache::CallSites {
+                callers: false,
+                incoming: false,
+            })
+    });
     Ok((file_symbols, flow))
 }
 

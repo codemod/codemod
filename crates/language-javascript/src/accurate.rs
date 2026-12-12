@@ -5572,6 +5572,14 @@ console.log(x);
         let narrowed = AccurateAnalyzer::new(root.clone());
         let mut full = AccurateAnalyzer::new(root.clone());
         full.exhaustive_calls = true;
+        // Index forwarding modules before flow is enabled: their lack of
+        // contributions is provable from the original symbol parse.
+        for name in ["barrel.ts", "star.ts"] {
+            let path = root.join(name);
+            narrowed.ensure_indexed(&path).unwrap();
+            assert!(!narrowed.may_have_caller_sites(&path));
+            assert!(!narrowed.may_have_incoming_sites(&path));
+        }
         let answer = |analyzer: &AccurateAnalyzer| {
             let path = root.join("source.ts");
             let calls = analyzer
