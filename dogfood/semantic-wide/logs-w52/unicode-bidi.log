@@ -1,0 +1,158 @@
+# 2026-12-12T12:37:01Z codemod 2.2.2 target=/home/user/wide/targets/unicode-bidi commit=9a8c7b03be01def5cf7014b89d5af90f7382fdad
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/unicode-bidi --param spec=@specs/unicode-bidi.json --no-interactive --allow-dirty --disable-analytics
+Run f2d417a9-d5c5-485f-908f-4cd71c19bb67
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (17.7s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:304 compute_initial_info","node":"src/lib.rs:304:4 <identifier>","fn":"src/lib.rs:304:1 compute_initial_info","count":4,"ans":["direct new_with_data_source @src/lib.rs:272:5 site=src/lib.rs:279:43 compute_initial_info( data_source, text, default_para_level, Some((&mu","direct new_with_data_source @src/lib.rs:741:5 site=src/lib.rs:749:13 compute_initial_info(data_source, text, default_para_level, None)","direct new_with_data_source @src/utf16.rs:103:5 site=src/utf16.rs:110:43 compute_initial_info( data_source, text, default_para_level, Some((&mu","direct new_with_data_source @src/utf16.rs:418:5 site=src/utf16.rs:426:13 compute_initial_info(data_source, text, default_para_level, None)"],"ms":16975}
+Q {"id":"q10","api":"def","at":"src/lib.rs:1153 resolve_levels","node":"src/lib.rs:1153:15 <identifier>","ans":["src/implicit.rs:589:8 kind=external name=src/implicit.rs:589:8 resolve_levels export=null | resolve_levels"],"ms":8}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:1254 para_direction","node":"src/lib.rs:1254:4 <identifier>","fn":"src/lib.rs:1254:1 para_direction","count":4,"ans":["direct direction @src/lib.rs:875:5 site=src/lib.rs:876:9 para_direction(&self.levels)","direct direction @src/lib.rs:1240:5 site=src/lib.rs:1241:9 para_direction(&self.info.levels[self.para.range.clone()])","direct direction @src/utf16.rs:550:5 site=src/utf16.rs:551:9 para_direction(&self.levels)","direct direction @src/utf16.rs:613:5 site=src/utf16.rs:614:9 para_direction(&self.info.levels[self.para.range.clone()])"],"ms":4}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:1285 assign_levels_to_removed_chars","node":"src/lib.rs:1285:4 <identifier>","fn":"src/lib.rs:1285:1 assign_levels_to_removed_chars","count":1,"ans":["direct compute_bidi_info_for_para @src/lib.rs:1103:1 site=src/lib.rs:1155:5 assign_levels_to_removed_chars(para.level, original_classes, levels)"],"ms":4}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:1348 get_base_direction_impl","node":"src/lib.rs:1348:4 <identifier>","fn":"src/lib.rs:1348:1 get_base_direction_impl","count":2,"ans":["direct get_base_direction_with_data_source @src/lib.rs:1329:1 site=src/lib.rs:1333:5 get_base_direction_impl(data_source, text, false)","direct get_base_direction_full_with_data_source @src/lib.rs:1337:1 site=src/lib.rs:1345:5 get_base_direction_impl(data_source, text, true)"],"ms":3}
+Q {"id":"q5","api":"callers","at":"src/prepare.rs:308 removed_by_x9","node":"src/prepare.rs:308:8 <identifier>","fn":"src/prepare.rs:308:1 removed_by_x9","count":6,"ans":["direct compute @src/explicit.rs:34:1 site=src/explicit.rs:202:17 removed_by_x9(original_classes[i])","direct assign_levels_to_removed_chars @src/lib.rs:1285:1 site=src/lib.rs:1287:12 prepare::removed_by_x9(classes[i])","direct level_runs @src/prepare.rs:282:1 site=src/prepare.rs:293:13 removed_by_x9(original_classes[i])","direct not_removed_by_x9 @src/prepare.rs:313:1 site=src/prepare.rs:314:6 removed_by_x9(*class)","direct test_removed_by_x9 @src/prepare.rs:525:5 site=src/prepare.rs:529:24 removed_by_x9","direct test_removed_by_x9 @src/prepare.rs:525:5 site=src/prepare.rs:532:24 removed_by_x9"],"ms":17008}
+Q {"id":"q6","api":"callers","at":"src/implicit.rs:611 is_NI","node":"src/implicit.rs:611:4 <identifier>","fn":"src/implicit.rs:611:1 is_NI","count":2,"ans":["direct resolve_neutral @src/implicit.rs:263:1 site=src/implicit.rs:444:12 is_NI(processing_classes[i])","direct resolve_neutral @src/implicit.rs:263:1 site=src/implicit.rs:454:28 is_NI(next_class)"],"ms":16977}
+Q {"id":"q7","api":"callees","at":"src/lib.rs:1103 compute_bidi_info_for_para","node":"src/lib.rs:1103:4 <identifier>","fn":"src/lib.rs:1103:1 compute_bidi_info_for_para","count":6,"ans":["direct assign_levels_to_removed_chars @src/lib.rs:1285:1 site=src/lib.rs:1155:5 assign_levels_to_removed_chars(para.level, original_classes, levels)","direct compute @src/explicit.rs:34:1 site=src/lib.rs:1123:5 explicit::compute( text, para.level, original_classes, levels, process","direct isolating_run_sequences @src/prepare.rs:54:1 site=src/lib.rs:1133:5 prepare::isolating_run_sequences( para.level, original_classes, levels","direct resolve_weak @src/implicit.rs:27:1 site=src/lib.rs:1142:9 implicit::resolve_weak(text, sequence, processing_classes)","direct resolve_neutral @src/implicit.rs:263:1 site=src/lib.rs:1143:9 implicit::resolve_neutral( text, data_source, sequence, levels, origin","direct resolve_levels @src/implicit.rs:589:1 site=src/lib.rs:1153:5 implicit::resolve_levels(processing_classes, levels)"],"ms":13}
+Q {"id":"q8","api":"callers","at":"src/implicit.rs:589 resolve_levels","node":"src/implicit.rs:589:8 <identifier>","fn":"src/implicit.rs:589:1 resolve_levels","count":1,"ans":["direct compute_bidi_info_for_para @src/lib.rs:1103:1 site=src/lib.rs:1153:5 implicit::resolve_levels(processing_classes, levels)"],"ms":17}
+Q {"id":"q9","api":"callers","at":"src/lib.rs:942 visual_runs_for_line","node":"src/lib.rs:942:4 <identifier>","fn":"src/lib.rs:942:1 visual_runs_for_line","count":4,"ans":["direct visual_runs @src/lib.rs:669:5 site=src/lib.rs:675:9 visual_runs_for_line(levels, &line)","direct visual_runs @src/lib.rs:855:5 site=src/lib.rs:857:9 visual_runs_for_line(levels, &line)","direct visual_runs @src/utf16.rs:346:5 site=src/utf16.rs:352:9 visual_runs_for_line(levels, &line)","direct visual_runs @src/utf16.rs:530:5 site=src/utf16.rs:532:9 visual_runs_for_line(levels, &line)"],"ms":4}
+▸ entry points
+✓ entry points (0.2s)
+ENTRY {"size":136,"byKind":{"main":1,"export":83,"test":43,"trait-impl":9},"ms":158}
+E examples/flame_udhr.rs:35 main main:flame_udhr main
+E src/char_data/mod.rs:41 bidi_class export:unicode_bidi::bidi_class
+E src/char_data/mod.rs:91 test_ascii test:unicode_bidi::char_data::tests::test_ascii
+E src/char_data/mod.rs:100 test_bmp test:unicode_bidi::char_data::tests::test_bmp
+E src/char_data/mod.rs:147 test_smp test:unicode_bidi::char_data::tests::test_smp
+E src/char_data/mod.rs:160 test_unassigned_planes test:unicode_bidi::char_data::tests::test_unassigned_planes
+E src/data_source.rs:30 bidi_class export:unicode_bidi::data_source::BidiDataSource::bidi_class
+E src/data_source.rs:43 bidi_matched_opening_bracket export:unicode_bidi::data_source::BidiDataSource::bidi_matched_opening_bracket
+E src/deprecated.rs:28 visual_runs export:unicode_bidi::deprecated::visual_runs
+E src/deprecated.rs:105 test_visual_runs_max_implicit_level test:unicode_bidi::deprecated::tests::test_visual_runs_max_implicit_level
+E src/level.rs:58 ltr export:unicode_bidi::level::Level::ltr
+E src/level.rs:64 rtl export:unicode_bidi::level::Level::rtl
+E src/level.rs:69 max_implicit_depth export:unicode_bidi::level::Level::max_implicit_depth
+E src/level.rs:74 max_explicit_depth export:unicode_bidi::level::Level::max_explicit_depth
+E src/level.rs:82 new export:unicode_bidi::level::Level::new
+E src/level.rs:92 new_explicit export:unicode_bidi::level::Level::new_explicit
+E src/level.rs:104 number export:unicode_bidi::level::Level::number
+E src/level.rs:110 is_ltr export:unicode_bidi::level::Level::is_ltr
+E src/level.rs:116 is_rtl export:unicode_bidi::level::Level::is_rtl
+E src/level.rs:124 raise export:unicode_bidi::level::Level::raise
+E src/level.rs:140 raise_explicit export:unicode_bidi::level::Level::raise_explicit
+E src/level.rs:156 lower export:unicode_bidi::level::Level::lower
+E src/level.rs:170 new_explicit_next_ltr export:unicode_bidi::level::Level::new_explicit_next_ltr
+E src/level.rs:176 new_explicit_next_rtl export:unicode_bidi::level::Level::new_explicit_next_rtl
+E src/level.rs:183 new_lowest_ge_rtl export:unicode_bidi::level::Level::new_lowest_ge_rtl
+E src/level.rs:189 bidi_class export:unicode_bidi::level::Level::bidi_class
+E src/level.rs:197 vec export:unicode_bidi::level::Level::vec
+E src/level.rs:205 from_slice_unchecked export:unicode_bidi::level::Level::from_slice_unchecked
+E src/level.rs:219 has_rtl export:unicode_bidi::level::has_rtl
+E src/level.rs:226 from trait-impl:From::from
+E src/level.rs:234 from trait-impl:From::from for Level
+E src/level.rs:242 eq trait-impl:PartialEq::eq for Level
+E src/level.rs:250 eq trait-impl:PartialEq::eq for Level
+E src/level.rs:260 test_new test:unicode_bidi::level::tests::test_new
+E src/level.rs:271 test_new_explicit test:unicode_bidi::level::tests::test_new_explicit
+E src/level.rs:281 test_is_ltr test:unicode_bidi::level::tests::test_is_ltr
+E src/level.rs:291 test_is_rtl test:unicode_bidi::level::tests::test_is_rtl
+E src/level.rs:301 test_raise test:unicode_bidi::level::tests::test_raise
+E src/level.rs:314 test_raise_explicit test:unicode_bidi::level::tests::test_raise_explicit
+E src/level.rs:327 test_lower test:unicode_bidi::level::tests::test_lower
+E src/level.rs:338 test_has_rtl test:unicode_bidi::level::tests::test_has_rtl
+E src/level.rs:347 test_into test:unicode_bidi::level::tests::test_into
+E src/level.rs:354 test_vec test:unicode_bidi::level::tests::test_vec
+E src/level.rs:362 test_str_eq test:unicode_bidi::level::tests::test_str_eq
+E src/level.rs:368 test_string_eq test:unicode_bidi::level::tests::test_string_eq
+E src/lib.rs:121 len export:unicode_bidi::TextSource::len
+E src/lib.rs:127 char_at export:unicode_bidi::TextSource::char_at
+E src/lib.rs:132 subrange export:unicode_bidi::TextSource::subrange
+E src/lib.rs:137 chars export:unicode_bidi::TextSource::chars
+E src/lib.rs:143 char_indices export:unicode_bidi::TextSource::char_indices
+E src/lib.rs:149 indices_lengths export:unicode_bidi::TextSource::indices_lengths
+E src/lib.rs:153 char_len export:unicode_bidi::TextSource::char_len
+E src/lib.rs:187 len export:unicode_bidi::ParagraphInfo::len
+E src/lib.rs:220 new export:unicode_bidi::InitialInfo::new
+E src/lib.rs:234 new_with_data_source export:unicode_bidi::InitialInfo::new_with_data_source
+E src/lib.rs:484 new export:unicode_bidi::BidiInfo::new
+E src/lib.rs:497 new_with_data_source export:unicode_bidi::BidiInfo::new_with_data_source
+E src/lib.rs:546 reordered_levels export:unicode_bidi::BidiInfo::reordered_levels
+E src/lib.rs:578 reordered_levels_per_char export:unicode_bidi::BidiInfo::reordered_levels_per_char
+E src/lib.rs:594 reorder_line export:unicode_bidi::BidiInfo::reorder_line
+E src/lib.rs:639 reorder_visual export:unicode_bidi::BidiInfo::reorder_visual
+E src/lib.rs:669 visual_runs export:unicode_bidi::BidiInfo::visual_runs
+E src/lib.rs:682 has_rtl export:unicode_bidi::BidiInfo::has_rtl
+E src/lib.rs:730 new export:unicode_bidi::ParagraphBidiInfo::new
+E src/lib.rs:741 new_with_data_source export:unicode_bidi::ParagraphBidiInfo::new_with_data_source
+E src/lib.rs:790 reordered_levels export:unicode_bidi::ParagraphBidiInfo::reordered_levels
+E src/lib.rs:816 reordered_levels_per_char export:unicode_bidi::ParagraphBidiInfo::reordered_levels_per_char
+E src/lib.rs:827 reorder_line export:unicode_bidi::ParagraphBidiInfo::reorder_line
+E src/lib.rs:842 reorder_visual export:unicode_bidi::ParagraphBidiInfo::reorder_visual
+E src/lib.rs:855 visual_runs export:unicode_bidi::ParagraphBidiInfo::visual_runs
+E src/lib.rs:864 has_rtl export:unicode_bidi::ParagraphBidiInfo::has_rtl
+E src/lib.rs:875 direction export:unicode_bidi::ParagraphBidiInfo::direction
+E src/lib.rs:1234 new export:unicode_bidi::Paragraph::new
+E src/lib.rs:1240 direction export:unicode_bidi::Paragraph::direction
+E src/lib.rs:1246 level_at export:unicode_bidi::Paragraph::level_at
+E src/lib.rs:1311 get_base_direction export:unicode_bidi::get_base_direction
+E src/lib.rs:1324 get_base_direction_full export:unicode_bidi::get_base_direction_full
+E src/lib.rs:1329 get_base_direction_with_data_source export:unicode_bidi::get_base_direction_with_data_source
+E src/lib.rs:1337 get_base_direction_full_with_data_source export:unicode_bidi::get_base_direction_full_with_data_source
+E src/lib.rs:1420 new export:unicode_bidi::Utf8IndexLenIter::new
+E src/lib.rs:1431 next trait-impl:Iterator::next for Utf8IndexLenIter
+E src/lib.rs:1455 test_utf16_text_source test:unicode_bidi::tests::test_utf16_text_source
+E src/lib.rs:1472 test_utf16_char_iter test:unicode_bidi::tests::test_utf16_char_iter
+E src/lib.rs:1491 test_initial_text_info test:unicode_bidi::tests::test_initial_text_info
+E src/lib.rs:1602 test_process_text test:unicode_bidi::tests::test_process_text
+E src/lib.rs:1836 test_paragraph_bidi_info test:unicode_bidi::tests::test_paragraph_bidi_info
+E src/lib.rs:1922 test_bidi_info_has_rtl test:unicode_bidi::tests::test_bidi_info_has_rtl
+E src/lib.rs:1986 test_reorder_line test:unicode_bidi::tests::test_reorder_line
+E src/lib.rs:2079 test_reordered_levels_range test:unicode_bidi::tests::test_reordered_levels_range
+E src/lib.rs:2097 test_visual_runs_max_implicit_level test:unicode_bidi::tests::test_visual_runs_max_implicit_level
+E src/lib.rs:2123 test_reordered_levels test:unicode_bidi::tests::test_reordered_levels
+E src/lib.rs:2183 test_paragraph_info_len test:unicode_bidi::tests::test_paragraph_info_len
+E src/lib.rs:2215 test_direction test:unicode_bidi::tests::test_direction
+E src/lib.rs:2240 test_edge_cases_direction test:unicode_bidi::tests::test_edge_cases_direction
+E src/lib.rs:2275 test_level_at test:unicode_bidi::tests::test_level_at
+E src/lib.rs:2310 test_get_base_direction test:unicode_bidi::tests::test_get_base_direction
+E src/lib.rs:2329 test_get_base_direction_full test:unicode_bidi::tests::test_get_base_direction_full
+E src/lib.rs:2351 test_bd16_bracket_stack_overflow test:unicode_bidi::tests::test_bd16_bracket_stack_overflow
+E src/prepare.rs:322 test_level_runs test:unicode_bidi::prepare::tests::test_level_runs
+E src/prepare.rs:333 test_isolating_run_sequences test:unicode_bidi::prepare::tests::test_isolating_run_sequences
+E src/prepare.rs:399 test_isolating_run_sequences_sos_and_eos test:unicode_bidi::prepare::tests::test_isolating_run_sequences_sos_and_eos
+E src/prepare.rs:525 test_removed_by_x9 test:unicode_bidi::prepare::tests::test_removed_by_x9
+E src/prepare.rs:537 test_not_removed_by_x9 test:unicode_bidi::prepare::tests::test_not_removed_by_x9
+E src/utf16.rs:57 new export:unicode_bidi::utf16::InitialInfo::new
+E src/utf16.rs:71 new_with_data_source export:unicode_bidi::utf16::InitialInfo::new_with_data_source
+E src/utf16.rs:165 new export:unicode_bidi::utf16::BidiInfo::new
+E src/utf16.rs:178 new_with_data_source export:unicode_bidi::utf16::BidiInfo::new_with_data_source
+E src/utf16.rs:227 reordered_levels export:unicode_bidi::utf16::BidiInfo::reordered_levels
+E src/utf16.rs:255 reordered_levels_per_char export:unicode_bidi::utf16::BidiInfo::reordered_levels_per_char
+E src/utf16.rs:271 reorder_line export:unicode_bidi::utf16::BidiInfo::reorder_line
+E src/utf16.rs:316 reorder_visual export:unicode_bidi::utf16::BidiInfo::reorder_visual
+E src/utf16.rs:346 visual_runs export:unicode_bidi::utf16::BidiInfo::visual_runs
+E src/utf16.rs:359 has_rtl export:unicode_bidi::utf16::BidiInfo::has_rtl
+E src/utf16.rs:407 new export:unicode_bidi::utf16::ParagraphBidiInfo::new
+E src/utf16.rs:418 new_with_data_source export:unicode_bidi::utf16::ParagraphBidiInfo::new_with_data_source
+E src/utf16.rs:467 reordered_levels export:unicode_bidi::utf16::ParagraphBidiInfo::reordered_levels
+E src/utf16.rs:493 reordered_levels_per_char export:unicode_bidi::utf16::ParagraphBidiInfo::reordered_levels_per_char
+E src/utf16.rs:504 reorder_line export:unicode_bidi::utf16::ParagraphBidiInfo::reorder_line
+E src/utf16.rs:517 reorder_visual export:unicode_bidi::utf16::ParagraphBidiInfo::reorder_visual
+E src/utf16.rs:530 visual_runs export:unicode_bidi::utf16::ParagraphBidiInfo::visual_runs
+E src/utf16.rs:539 has_rtl export:unicode_bidi::utf16::ParagraphBidiInfo::has_rtl
+E src/utf16.rs:550 direction export:unicode_bidi::utf16::ParagraphBidiInfo::direction
+E src/utf16.rs:607 new export:unicode_bidi::utf16::Paragraph::new
+E src/utf16.rs:613 direction export:unicode_bidi::utf16::Paragraph::direction
+E src/utf16.rs:619 level_at export:unicode_bidi::utf16::Paragraph::level_at
+E src/utf16.rs:713 new export:unicode_bidi::utf16::Utf16IndexLenIter::new
+E src/utf16.rs:722 next trait-impl:Iterator::next for Utf16IndexLenIter
+E src/utf16.rs:740 new export:unicode_bidi::utf16::Utf16CharIndexIter::new
+E src/utf16.rs:748 next trait-impl:Iterator::next for Utf16CharIndexIter
+E src/utf16.rs:768 new export:unicode_bidi::utf16::Utf16CharIter::new
+E src/utf16.rs:780 next trait-impl:Iterator::next for Utf16CharIter
+E src/utf16.rs:790 next_back trait-impl:DoubleEndedIterator::next_back for Utf16CharIter
+E tests/conformance_tests.rs:65 test_basic_conformance test:conformance_tests::test_basic_conformance
+E tests/conformance_tests.rs:210 test_gen_base_levels_for_base_tests test:conformance_tests::test_gen_base_levels_for_base_tests
+E tests/conformance_tests.rs:237 test_character_conformance test:conformance_tests::test_character_conformance
+E tests/conformance_tests.rs:383 test_gen_char_from_bidi_class test:conformance_tests::test_gen_char_from_bidi_class
+TIMING {"queriesMs":17689,"entryMs":176,"totalMs":17865}
+Done
+# WALL 17.905829770 s  EXIT 0

@@ -1,0 +1,33 @@
+# 2026-12-12T12:37:01Z codemod 2.2.2 target=/home/user/wide/targets/svcs commit=39bafc76243668cbcc1e484ab06ab067268cdefb
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/svcs --param spec=@specs/svcs.json --no-interactive --allow-dirty --disable-analytics
+Run e1753fec-8aa1-4a14-af5b-3990d64db41b
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"src/svcs/_core.py:526 _robust_signature","node":"src/svcs/_core.py:526:5 <identifier>","fn":"src/svcs/_core.py:526:1 _robust_signature","count":2,"ans":["direct get_signature @src/svcs/_autowire.py:47:5 site=src/svcs/_autowire.py:51:19 _robust_signature(fn_or_cls)","direct _takes_container @src/svcs/_core.py:544:1 site=src/svcs/_core.py:549:20 _robust_signature(factory)"],"ms":36}
+Q {"id":"q10","api":"def","at":"src/svcs/_core.py:1022 _lookup","node":"src/svcs/_core.py:1022:36 <identifier>","ans":["src/svcs/_core.py:807:9 kind=local name=src/svcs/_core.py:807:9 _lookup export=null | _lookup"],"ms":43}
+Q {"id":"q2","api":"callers","at":"src/svcs/_core.py:544 _takes_container","node":"src/svcs/_core.py:544:5 <identifier>","fn":"src/svcs/_core.py:544:1 _takes_container","count":8,"ans":["direct _register_factory @src/svcs/_core.py:423:5 site=src/svcs/_core.py:440:13 _takes_container(factory)","method test_nope @tests/test_registry.py:401:5 site=tests/test_registry.py:405:20 svcs._core._takes_container(factory)","method test_name @tests/test_registry.py:407:5 site=tests/test_registry.py:414:16 svcs._core._takes_container(factory)","method test_annotation @tests/test_registry.py:416:5 site=tests/test_registry.py:423:16 svcs._core._takes_container(factory)","method test_annotation_str @tests/test_registry.py:428:5 site=tests/test_registry.py:436:16 svcs._core._takes_container(module.factory)","method test_ignores_invalid_sigs @tests/test_registry.py:438:5 site=tests/test_registry.py:445:20 svcs._core._takes_container(factory)","method test_call_works @tests/test_registry.py:447:5 site=tests/test_registry.py:455:16 svcs._core._takes_container(Factory())","method test_signature_fails @tests/test_registry.py:457:5 site=tests/test_registry.py:462:20 svcs._core._takes_container(int)"],"ms":3}
+Q {"id":"q3","api":"callers","at":"src/svcs/_core.py:450 get_registered_service_for","node":"src/svcs/_core.py:450:9 <identifier>","fn":"src/svcs/_core.py:450:5 get_registered_service_for","count":2,"ans":["method _lookup @src/svcs/_core.py:807:5 site=src/svcs/_core.py:823:22 self._lazy_local_registry.get_registered_service_for( svc_type )","method _lookup @src/svcs/_core.py:807:5 site=src/svcs/_core.py:828:18 self.registry.get_registered_service_for(svc_type)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/svcs/_core.py:807 _lookup","node":"src/svcs/_core.py:807:9 <identifier>","fn":"src/svcs/_core.py:807:5 _lookup","count":2,"ans":["method get @src/svcs/_core.py:1009:5 site=src/svcs/_core.py:1022:31 self._lookup(svc_type)","method aget @src/svcs/_core.py:1155:5 site=src/svcs/_core.py:1167:31 self._lookup(svc_type)"],"ms":1}
+Q {"id":"q5","api":"callers","at":"src/svcs/_core.py:423 _register_factory","node":"src/svcs/_core.py:423:9 <identifier>","fn":"src/svcs/_core.py:423:5 _register_factory","count":2,"ans":["method register_factory @src/svcs/_core.py:283:5 site=src/svcs/_core.py:360:14 self._register_factory( svc_type, factory, enter=enter, ping=ping, on_","method register_value @src/svcs/_core.py:379:5 site=src/svcs/_core.py:407:14 self._register_factory( svc_type, lambda: value, enter=enter, ping=pin"],"ms":1}
+Q {"id":"q6","api":"callers","at":"src/svcs/_core.py:833 register_local_factory","node":"src/svcs/_core.py:833:9 <identifier>","fn":"src/svcs/_core.py:833:5 register_local_factory","count":1,"ans":["method register_local_value @src/svcs/_core.py:865:5 site=src/svcs/_core.py:893:9 self.register_local_factory( svc_type, lambda: value, enter=enter, pin"],"ms":1}
+Q {"id":"q7","api":"callers","at":"src/svcs/_core.py:52 _full_name","node":"src/svcs/_core.py:52:5 <identifier>","fn":"src/svcs/_core.py:52:1 _full_name","count":3,"ans":["direct name @src/svcs/_core.py:98:5 site=src/svcs/_core.py:99:16 _full_name(self.svc_type)","direct register_factory @src/svcs/_core.py:283:5 site=src/svcs/_core.py:375:38 _full_name(factory)","method test_object @tests/test_registry.py:466:5 site=tests/test_registry.py:471:16 svcs._core._full_name(object())"],"ms":1}
+Q {"id":"q8","api":"sources","at":"src/svcs/_core.py:830 rs","node":"src/svcs/_core.py:830:15 <identifier>","ans":["variable/read name=rs src/svcs/_core.py:816:9 rs","variable/read name=rs src/svcs/_core.py:818:18 rs","variable/read name=rs src/svcs/_core.py:823:17 rs","variable/read name=rs src/svcs/_core.py:828:13 rs"],"ms":1}
+Q {"id":"q9","api":"callees","at":"src/svcs/_core.py:1009 get","node":"src/svcs/_core.py:1009:9 <identifier>","fn":"src/svcs/_core.py:1009:5 get","count":1,"ans":["method _lookup @src/svcs/_core.py:807:5 site=src/svcs/_core.py:1022:31 self._lookup(svc_type)"],"ms":5}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":11,"byKind":{"http":9,"dependency":3},"ms":22}
+E docs/examples/fastapi/health_check.py:13 healthy http:GET /healthy
+E docs/examples/fastapi/simple_fastapi_app.py:41 get_user http:GET /users/{user_id}
+E docs/examples/flask/health_check.py:12 healthy http:GET /healthy
+E src/svcs/fastapi.py:115 container dependency:Depends svcs.fastapi:DepContainer,dependency:Depends typing_tests.fastapi:view
+E src/svcs/fastapi.py:142 registry dependency:Depends svcs.fastapi:DepRegistry
+E tests/integrations/test_fastapi.py:64 view http:GET /
+E tests/integrations/test_fastapi.py:107 view http:GET /
+E tests/integrations/test_fastapi.py:150 view http:GET /
+E typing_tests/fastapi.py:63 view http:GET /
+E typing_tests/fastapi.py:72 view2 http:GET /
+E typing_tests/fastapi.py:82 view3 http:GET /
+TIMING {"queriesMs":151,"entryMs":31,"totalMs":182}
+Done
+# WALL .205300103 s  EXIT 0

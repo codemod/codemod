@@ -1,0 +1,7 @@
+http-errors # WALL .122341748 s  EXIT 0
+ipx # WALL .110126132 s  EXIT 0
+giget # WALL .089188556 s  EXIT 0
+databases # WALL .318361110 s  EXIT 0
+svcs # WALL .205300103 s  EXIT 0
+unicode-bidi # WALL 17.905829770 s  EXIT 0
+ALLDONE

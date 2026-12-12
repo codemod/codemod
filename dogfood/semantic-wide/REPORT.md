@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more), wave 48 (6 more), wave 49 (6 more), wave 50 (6 more), wave 51 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more), wave 48 (6 more), wave 49 (6 more), wave 50 (6 more), wave 51 (6 more), wave 52 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 52 (6 more, on 06c07e503) is **60 right of 60**, the first clean wave, with no new finding. It had only two `sources` queries, so T7 was not exercised. See `wave52.md`.
+
 > Wave 51 (6 more, on 06c07e503) is **55 right of 60**, with one new Python finding: P58 (after a bare annotation `result: T`, the next `result = f()` is dropped from `sources`, `fixtures/py-try-sources`). The rest are T7 in three JS/TS repos and R13 in rustc-hash. See `wave51.md`.
 
 > Wave 50 (6 more, on 06c07e503) is **51 right of 60** with no new finding: T7 six times in three JS/TS repos, P30 once, and P21 twice in sqlite-utils, where `db = sqlite_utils.Database(...)` through a package re-export leaves `db` untyped (`fixtures/py-pkg-reexport`). See `wave50.md`.
@@ -4554,3 +4556,57 @@ binds nothing, is given instead. The other misses are known: T7 in all three JS/
   `ASGIHTTPConnection.handle_request`.
 - rustc-hash: `callers` of `FxHasher::with_seed` and of `FxSeededState::with_seed` keep the two apart, and `callers`
   of `build_hasher` on `FxSeededState` finds both calls on each `assert_eq!` line.
+
+# Fifty-second wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w52/` (http-errors q8 rerun with the
+right line in `logs-w52b/`). Specs in `specs/{http-errors,ipx,giget,databases,svcs,unicode-bidi}.json`.
+
+**Result: 60 right of 60**, the first clean wave. No new finding. One caveat on the mix: only two of the 60 are
+`sources` queries (http-errors `name`, svcs `rs`), and the JS/TS one is a `var` with no reassignment, so T7 was not
+exercised this time. The other 58 are `callers`, `callees` and `def`.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| http-errors | js (CJS) | 814207e | 10/10 | | 0.1s |
+| ipx | ts | c573e7f | 10/10 | | 0.1s |
+| giget | ts | 6c7b1ab | 10/10 | | 0.1s |
+| databases (encode) | py | ae3fb16 | 10/10 | | 0.3s |
+| svcs | py | 39bafc7 | 10/10 | | 0.2s |
+| unicode-bidi | rust | 9a8c7b0 | 10/10 | | 18s |
+
+## New findings
+
+None.
+
+## Notes on judging
+
+- databases q6 (`callees` of `Database.connect`) leaves out `self._backend.connect()` (core.py:112). `_backend` is
+  `backend_cls(...)`, where `backend_cls = import_from_string(...)` is untyped and only an `assert issubclass(...)`
+  says it is a `DatabaseBackend`. Not required, like other untyped receivers.
+- databases q1 and q8 list the `@staticmethod` decorator edge, as usual.
+- svcs q3 and q6 leave out the test calls on the `registry` and `container` pytest fixtures (untyped parameters).
+  svcs q8 (`sources` of `rs` at core.py:830) also lists :818, which returns before :830; an imprecise extra.
+- ipx q7 (`callers` of `parseIPXURL`) also lists `parseURL(event.req.url)` (server.ts:161), where
+  `const parseURL = opts.parseURL || parseIPXURL`; fair. ipx q6 finds 16 calls, including the
+  `getEnv<T>(...)` calls a plain grep for `getEnv(` misses.
+- giget q7 (`callees` of `_cloneAndTar`) sends `status.update(...)` and `status.done()` to both object literals
+  `_createStatus` can return (git.ts:257 and :268), which is right for a union.
+- http-errors q2 (`callers` of `createError`) has all 31 test calls, the `Error.captureStackTrace(err, createError)`
+  argument edge and a module-level `Object.keys(createError)` in scripts/.
+
+## Cases that worked (no fixture)
+
+- svcs: `callers` of `_takes_container` and `_full_name` find the test calls written as
+  `svcs._core._takes_container(...)` through `import svcs`, a module-attribute chain that P21 misses in other
+  shapes.
+- databases: `callers` of `Transaction.start` finds `transaction.start()` in a test where
+  `async with Database(url) as database:` then `transaction = database.transaction()`, so the type flows through
+  `__aenter__ -> "Database"` and a string return annotation. `callers` of `DatabaseURL.replace` gets all 15 calls
+  and none of the `str.replace` calls in the backends.
+- unicode-bidi: `callers` of `compute_initial_info`, `para_direction` and `visual_runs_for_line` include the calls in
+  utf16.rs, which imports them with `use crate::{...}`, and leave out the names inside `flame::start("...")` strings.
+  `callers` of `prepare::removed_by_x9` include the function passed by name in the tests (prepare.rs:529, :532).
+- giget: `callers` of `_gitSpawn` are the two arrow constants `gitExec`/`gitExecIn`, and `callees` of `_cloneAndTar`
+  goes through those constants to the calls.
+- http-errors: `callees` of the `forEachCode` callback in `populateConstructorExports` is exact.
