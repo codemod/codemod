@@ -325,10 +325,14 @@ The same methods and lookups work on `.py` files, with `"python"` as the languag
   for return annotations (`def get_repo() -> OrderRepository`), annotated class attributes and
   `self.x = x` assigned in a method. `self.method()`, `super().method()` and `Class()` (its
   `__init__`) resolve too. `types("python").typeOf` answers the annotation as written.
+  For `def make(cls: type[T]) -> T`, a call like `make(OrderRepository).find()` resolves
+  `find` on the class supplied at that call site.
 - f-strings, `%` and `.format()` derive from their parts, so a request value is followed into
   `cursor.execute(f"…")` or SQLAlchemy's `text(f"…")`.
 - A decorator is a call of the decorator with the function: `@app.get("/")` and `@shared_task`
   show up as `callback` callers. `task.delay(…)` and `task.apply_async(…)` call the task.
+  The graph also includes calls written in annotation expressions, such as `Field(...)` in
+  `Annotated[int, Field(...)]`. This does not imply Python evaluates the annotation eagerly.
 - `mutations()` knows the list, dict and set methods that change their receiver (`append`,
   `update`, …), and `setattr`/`delattr`.
 

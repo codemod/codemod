@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(semantic)* Python `callGraph` resolves a generic factory's return from the class passed at the call site and finds calls inside annotations such as `Annotated`.
 - *(semantic)* Rust manifest fallback resolves local dev-dependencies from examples, benchmarks, and integration tests.
 - *(semantic)* Rust dynamic dispatch includes trait implementations declared inside a function.
 - *(semantic)* Rust workspace analysis resolves definitions and callers in nested Cargo workspaces under the target.
