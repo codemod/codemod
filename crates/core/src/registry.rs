@@ -357,6 +357,26 @@ async fn get_with_retry(
     }
 }
 
+/// A registry GET outside [`RegistryClient`] (search, ...) with the same
+/// retry policy as package info and downloads: connection errors, timeouts
+/// and 5xx answers are retried after each of [`RETRY_DELAYS`]. Gives the
+/// final status and body; a request that never got an answer is
+/// [`RegistryError::RequestFailed`], naming the URL without its query.
+pub async fn get_registry_with_retry(
+    client: &reqwest::Client,
+    url: &str,
+    prepare: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> Result<(reqwest::StatusCode, bytes::Bytes)> {
+    get_with_retry(client, url, prepare)
+        .await
+        .map(|fetched| (fetched.status, fetched.body))
+        .map_err(|(error, attempts)| RegistryError::RequestFailed {
+            url: redact(url).to_string(),
+            attempts,
+            cause: describe(error),
+        })
+}
+
 #[derive(Clone)]
 pub struct RegistryClient {
     pub config: RegistryConfig,

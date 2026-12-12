@@ -19,12 +19,12 @@ use toml_edit::{value, Array, DocumentMut, Item, Table};
 
 const MCS_SKILL_COMPONENT_ID: &str = "codemod";
 const MCS_SKILL_DIR_NAME: &str = "codemod";
-const MCS_SKILL_VERSION: &str = "1.2.8";
+const MCS_SKILL_VERSION: &str = "1.3.0";
 const MCS_COMMAND_NAME: &str = "codemod";
 const SKILL_PACKAGE_COMPATIBILITY_MARKER: &str = "codemod-compatibility: skill-package-v1";
 const CODEMOD_COMPATIBILITY_MARKER_PREFIX: &str = "codemod-compatibility:";
 const MCS_COMPATIBILITY_MARKER: &str = "codemod-compatibility: mcs-v1";
-const MCS_VERSION_MARKER: &str = "codemod-skill-version: 1.2.8";
+const MCS_VERSION_MARKER: &str = "codemod-skill-version: 1.3.0";
 const CODEMOD_VERSION_MARKER_PREFIX: &str = "codemod-skill-version:";
 const MCP_SERVER_NAME: &str = "codemod";
 /// Codemod's hosted MCP server: streamable HTTP with OAuth 2.1.
@@ -897,6 +897,9 @@ fn upsert_periodic_update_trigger_with_runtime(
     if runner_updated {
         updated_paths.push(runner_path.clone());
     }
+    if scope == InstallScope::Project {
+        ignore_periodic_update_stamp(&periodic_root)?;
+    }
 
     if let Some(user_config_path) =
         codex_user_notify_shadowed_by_project_install(harness, scope, runtime_paths)
@@ -955,6 +958,26 @@ fn upsert_periodic_update_trigger_with_runtime(
         updated_paths,
         notes,
     })
+}
+
+/// The runner writes the time of its last check next to itself on every
+/// session. In a project that file would show up in every `git status`, so
+/// the folder gets a `.gitignore` for it. Written only when it differs.
+fn ignore_periodic_update_stamp(periodic_root: &Path) -> AdapterResult<()> {
+    let path = periodic_root.join(".gitignore");
+    let content = format!(
+        "# Written by `codemod ai`: the update check's last run, per machine.\n{CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME}\n"
+    );
+    if fs::read_to_string(&path).is_ok_and(|existing| existing == content) {
+        return Ok(());
+    }
+    fs::create_dir_all(periodic_root).map_err(|error| {
+        HarnessAdapterError::InstallFailed(format!(
+            "Failed to create {}: {error}",
+            periodic_root.display()
+        ))
+    })?;
+    write_atomic(&path, content.as_bytes())
 }
 
 /// Shown once, when setup turns the update check on.
@@ -2306,9 +2329,9 @@ fn render_skill_discovery_block(
     format!(
         "{SKILL_DISCOVERY_SECTION_BEGIN}
 ## Codemod
-Added by `npx codemod ai`. Codemod finds, runs and writes codemods: scripted code changes for migrations, upgrades and large refactors.
+Added by `npx codemod ai`. Codemod makes one change across many files with a script instead of by hand: library and framework migrations, deprecated APIs, renames across files, codebase-wide security or cleanup sweeps.
 
-- For that kind of change, read the Codemod skill first: `{skill_root_hint}/{MCS_SKILL_DIR_NAME}/SKILL.md`.
+- For a change like that, read the Codemod skill first: `{skill_root_hint}/{MCS_SKILL_DIR_NAME}/SKILL.md`.
 {command_line}{mcp_line}- See the installed Codemod skills: `npx codemod ai list --harness {}`
 
 {SKILL_DISCOVERY_SECTION_END}",
@@ -2464,7 +2487,12 @@ fn persist_managed_install_state_with_options(
 ) -> AdapterResult<ManagedStateWriteResult> {
     let state_path = managed_state_path_for_harness(harness, scope, runtime_paths)?;
     let lock_guard = acquire_managed_state_lock(&state_path)?;
-    let mut expected_state = build_managed_install_state(harness, scope, components);
+    let mut expected_state = build_managed_install_state(
+        harness,
+        scope,
+        components,
+        state_paths_root(scope, runtime_paths),
+    );
     if !files_written {
         if let Ok(Some(previous)) = read_managed_install_state_if_present(&state_path) {
             for component in &mut expected_state.components {
@@ -2492,7 +2520,7 @@ fn read_managed_install_state_with_runtime(
     let Some(state) = read_managed_install_state_if_present(&state_path)? else {
         return Ok(None);
     };
-    let components = managed_components_from_state(&state)?;
+    let components = managed_components_from_state(&state, state_paths_root(scope, runtime_paths))?;
     Ok(Some(ManagedStateReadResult {
         path: state_path,
         components,
@@ -2839,14 +2867,48 @@ fn read_managed_install_state_if_present(
     }
 }
 
+/// The folder a project install's state paths are relative to: the project,
+/// so the state file reads the same in every clone and is not rewritten by
+/// the session hook in each one. A user install keeps absolute paths.
+fn state_paths_root(scope: InstallScope, runtime_paths: &RuntimePaths) -> Option<&Path> {
+    match scope {
+        InstallScope::Project => Some(runtime_paths.cwd.as_path()),
+        InstallScope::User => None,
+    }
+}
+
+/// `path` as the state file records it: relative to `root` with `/`
+/// separators when it is inside `root`, absolute otherwise.
+fn state_path_string(path: &Path, root: Option<&Path>) -> String {
+    match root.and_then(|root| path.strip_prefix(root).ok()) {
+        Some(relative) => relative
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+        None => path.to_string_lossy().to_string(),
+    }
+}
+
+/// A path read from the state file: relative ones are inside `root`.
+/// States written before 2.2.2 have absolute paths, which stay as they are.
+fn state_path_from_string(path: &str, root: Option<&Path>) -> PathBuf {
+    let path = Path::new(path);
+    match root {
+        Some(root) if path.is_relative() => root.join(path),
+        _ => path.to_path_buf(),
+    }
+}
+
 fn build_managed_install_state(
     harness: Harness,
     scope: InstallScope,
     components: &[ManagedComponentSnapshot],
+    root: Option<&Path>,
 ) -> ManagedInstallState {
     let mut state_components = components
         .iter()
-        .map(managed_state_component_from_snapshot)
+        .map(|snapshot| managed_state_component_from_snapshot(snapshot, root))
         .collect::<Vec<_>>();
     state_components.sort_by(|left, right| {
         left.kind
@@ -2865,34 +2927,48 @@ fn build_managed_install_state(
 
 fn managed_state_component_from_snapshot(
     snapshot: &ManagedComponentSnapshot,
+    root: Option<&Path>,
 ) -> ManagedInstallStateComponent {
+    // Only files Codemod owns whole are fingerprinted (to replace them without
+    // `--force` while nobody changed them). A discovery guide, MCP config or
+    // hook entry is a block in a file the user also edits (CLAUDE.md,
+    // .mcp.json, settings.json): its fingerprint would change with every
+    // edit of theirs and rewrite the state file for nothing.
+    let fingerprint = match snapshot.kind {
+        ManagedComponentKind::Skill | ManagedComponentKind::Command => {
+            content_fingerprint(&snapshot.path)
+        }
+        ManagedComponentKind::McpConfig | ManagedComponentKind::DiscoveryGuide => None,
+    };
     ManagedInstallStateComponent {
         id: snapshot.id.clone(),
         kind: snapshot.kind.as_str().to_string(),
-        path: snapshot.path.to_string_lossy().to_string(),
+        path: state_path_string(&snapshot.path, root),
         version: snapshot.version.clone(),
-        fingerprint: content_fingerprint(&snapshot.path),
+        fingerprint,
     }
 }
 
 fn managed_components_from_state(
     state: &ManagedInstallState,
+    root: Option<&Path>,
 ) -> AdapterResult<Vec<ManagedComponentSnapshot>> {
     state
         .components
         .iter()
-        .map(managed_snapshot_from_state_component)
+        .map(|component| managed_snapshot_from_state_component(component, root))
         .collect()
 }
 
 fn managed_snapshot_from_state_component(
     component: &ManagedInstallStateComponent,
+    root: Option<&Path>,
 ) -> AdapterResult<ManagedComponentSnapshot> {
     let kind = managed_component_kind_from_state(&component.kind)?;
     Ok(ManagedComponentSnapshot {
         id: component.id.clone(),
         kind,
-        path: PathBuf::from(&component.path),
+        path: state_path_from_string(&component.path, root),
         version: component.version.clone(),
     })
 }
@@ -2930,14 +3006,15 @@ fn pristine_managed_paths(
     let Ok(Some(state)) = read_managed_install_state_if_present(&state_path) else {
         return HashSet::new();
     };
+    let root = state_paths_root(scope, runtime_paths);
     state
         .components
         .iter()
-        .filter(|component| {
-            component.fingerprint.is_some()
-                && component.fingerprint == content_fingerprint(Path::new(&component.path))
+        .map(|component| (component, state_path_from_string(&component.path, root)))
+        .filter(|(component, path)| {
+            component.fingerprint.is_some() && component.fingerprint == content_fingerprint(path)
         })
-        .map(|component| PathBuf::from(&component.path))
+        .map(|(_, path)| path)
         .collect()
 }
 
@@ -4822,7 +4899,7 @@ fn goose_config_text_with_slash_command(
         if !prefix.is_empty() && !prefix.ends_with('\n') {
             prefix.push('\n');
         }
-        prefix + &insert + &rest
+        prefix + insert.as_str() + rest.as_str()
     };
     let Some(start) = start else {
         if lines.iter().any(|line| line.starts_with("slash_commands")) {
@@ -5339,6 +5416,7 @@ mod tests {
             &InstallRequest {
                 scope,
                 force: false,
+                replace_mcp_entry: false,
             },
             runtime_paths,
         )
@@ -7008,6 +7086,34 @@ codemod-skill-version: 0.1.0
     }
 
     #[test]
+    fn project_periodic_update_ignores_its_stamp_file() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let upsert = || {
+            upsert_periodic_update_trigger_with_runtime(
+                Harness::Claude,
+                InstallScope::Project,
+                PeriodicUpdatePolicy::Manual,
+                &runtime_paths,
+            )
+            .unwrap()
+        };
+        upsert();
+        let ignore = expected_harness_root(&runtime_paths, Harness::Claude, InstallScope::Project)
+            .join(CODEMOD_PERIODIC_UPDATE_RELATIVE_DIR)
+            .join(".gitignore");
+        let content = fs::read_to_string(&ignore).unwrap();
+        assert!(content
+            .lines()
+            .any(|line| line == CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME));
+        let modified = fs::metadata(&ignore).unwrap().modified().unwrap();
+
+        // The session hook runs setup again: nothing is rewritten.
+        let second = upsert();
+        assert!(second.updated_paths.is_empty());
+        assert_eq!(fs::metadata(&ignore).unwrap().modified().unwrap(), modified);
+    }
+
+    #[test]
     fn upsert_periodic_update_trigger_is_idempotent_for_cursor_hook() {
         let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
 
@@ -7822,6 +7928,131 @@ codemod-skill-version: 0.1.0
     }
 
     #[test]
+    fn persist_managed_install_state_ignores_user_edits_to_shared_files() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let install_request = InstallRequest {
+            scope: InstallScope::Project,
+            force: false,
+            replace_mcp_entry: false,
+        };
+        let installed = install_mcs_skill_bundle_with_runtime(
+            Harness::Claude,
+            &install_request,
+            &runtime_paths,
+        )
+        .unwrap();
+        upsert_skill_discovery_guides_with_runtime(
+            Harness::Claude,
+            InstallScope::Project,
+            &runtime_paths,
+        )
+        .unwrap();
+        let discovery_paths = discovery_guide_paths_with_runtime(
+            Harness::Claude,
+            InstallScope::Project,
+            &runtime_paths,
+        )
+        .unwrap();
+        let snapshots = managed_snapshots_from_install(&installed, &[], &discovery_paths);
+        let first = persist_managed_install_state_with_runtime(
+            Harness::Claude,
+            InstallScope::Project,
+            &snapshots,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert_eq!(first.status, ManagedStateWriteStatus::Created);
+
+        // The user (or another tool) edits CLAUDE.md outside Codemod's block.
+        let claude_md = runtime_paths.cwd.join("CLAUDE.md");
+        let edited = format!(
+            "{}\n## Repo notes\n",
+            fs::read_to_string(&claude_md).unwrap()
+        );
+        fs::write(&claude_md, edited).unwrap();
+
+        let second = persist_managed_install_state_with_runtime(
+            Harness::Claude,
+            InstallScope::Project,
+            &snapshots,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert_eq!(second.status, ManagedStateWriteStatus::Unchanged);
+    }
+
+    #[test]
+    fn project_install_state_records_paths_relative_to_the_project() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let install_request = InstallRequest {
+            scope: InstallScope::Project,
+            force: false,
+            replace_mcp_entry: false,
+        };
+        let installed = install_mcs_skill_bundle_with_runtime(
+            Harness::Claude,
+            &install_request,
+            &runtime_paths,
+        )
+        .unwrap();
+        let snapshots = managed_snapshots_from_install(&installed, &[], &[]);
+        let written = persist_managed_install_state_with_runtime(
+            Harness::Claude,
+            InstallScope::Project,
+            &snapshots,
+            &runtime_paths,
+        )
+        .unwrap();
+        let content = fs::read_to_string(&written.path).unwrap();
+        assert!(
+            content.contains("\"path\": \".claude/skills/codemod/SKILL.md\""),
+            "{content}"
+        );
+        assert!(!content.contains(&runtime_paths.cwd.to_string_lossy().to_string()));
+
+        // Read back, the paths are absolute again.
+        let loaded = read_managed_install_state_with_runtime(
+            Harness::Claude,
+            InstallScope::Project,
+            &runtime_paths,
+        )
+        .unwrap()
+        .unwrap();
+        let skill = loaded
+            .components
+            .iter()
+            .find(|component| component.id == MCS_SKILL_COMPONENT_ID)
+            .unwrap();
+        assert_eq!(
+            skill.path,
+            runtime_paths.cwd.join(".claude/skills/codemod/SKILL.md")
+        );
+        // A pristine skill is still found through its relative path.
+        assert!(
+            pristine_managed_paths(Harness::Claude, InstallScope::Project, &runtime_paths)
+                .contains(&skill.path)
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn state_paths_from_before_2_2_2_stay_absolute() {
+        let root = Path::new("/project");
+        assert_eq!(
+            state_path_from_string("/elsewhere/CLAUDE.md", Some(root)),
+            PathBuf::from("/elsewhere/CLAUDE.md")
+        );
+        assert_eq!(
+            state_path_from_string(".claude/x", Some(root)),
+            root.join(".claude/x")
+        );
+        assert_eq!(
+            state_path_string(Path::new("/elsewhere/a"), Some(root)),
+            "/elsewhere/a"
+        );
+    }
+
+    #[test]
     fn persist_managed_install_state_supports_all_harnesses_and_scopes() {
         for harness in ALL_HARNESSES {
             for scope in [InstallScope::Project, InstallScope::User] {
@@ -7829,6 +8060,7 @@ codemod-skill-version: 0.1.0
                 let install_request = InstallRequest {
                     scope,
                     force: false,
+                    replace_mcp_entry: false,
                 };
 
                 let installed = install_mcs_skill_bundle_with_runtime(
@@ -9003,7 +9235,7 @@ codemod-skill-version: 0.1.0
         )
         .unwrap();
 
-        upsert_codemod_mcp_server(Harness::Claude, &config_path).unwrap();
+        upsert_codemod_mcp_server(Harness::Claude, &config_path, false).unwrap();
 
         let parsed = read_json(&config_path);
         assert_eq!(
@@ -9026,7 +9258,7 @@ codemod-skill-version: 0.1.0
         )
         .unwrap();
 
-        upsert_codemod_mcp_server(Harness::Opencode, &config_path).unwrap();
+        upsert_codemod_mcp_server(Harness::Opencode, &config_path, false).unwrap();
 
         assert_eq!(
             read_json(&config_path)["$schema"],
