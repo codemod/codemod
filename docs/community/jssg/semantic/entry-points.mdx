@@ -25,6 +25,7 @@ through: pass it as `crawl()`'s start to walk from every entry point.
 
 A package export counts when the function is exported, directly or re-exported, from a module
 the package's `exports` points at (without `exports`: `main`, `module`, `types` or `source`).
+These entry files can re-export functions from other modules.
 TypeScript follows `export * from` through barrel files, excluding ambiguous names and defaults
 not explicitly forwarded. An exported overload set marks the executable implementation, not its
 signatures. Wrapping an exported function value in parentheses or a type assertion doesn't hide it.

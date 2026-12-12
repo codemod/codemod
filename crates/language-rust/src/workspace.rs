@@ -2,7 +2,7 @@
 //! project (or, without one, from the `.rs` files as standalone files), with
 //! file texts kept in step with what the codemod sees.
 
-use crate::{cfg_views::ConditionalFile, macro_expansions};
+use crate::{cfg_views::ConditionalFile, facts, macro_expansions};
 use parking_lot::{Mutex, RwLock};
 use ra_ap_ide::{AnalysisHost, FileId};
 use ra_ap_ide_db::{base_db::SourceDatabase, RootDatabase};
@@ -50,6 +50,7 @@ pub(crate) struct RaWorkspace {
     project: Option<(ProjectWorkspace, LoadedAs)>,
     conditional: Mutex<Option<Arc<Vec<Self>>>>,
     macro_references: Mutex<Option<Arc<macro_expansions::ReferenceIndex>>>,
+    block_impls: Mutex<Option<Arc<facts::BlockImpls>>>,
     /// Working texts, to replay into a newly constructed conditional view.
     updates: RwLock<FxHashMap<PathBuf, Arc<str>>>,
 }
@@ -64,6 +65,13 @@ fn cargo_config(no_deps: bool) -> CargoConfig {
         metadata_extra_args: vec!["--offline".to_string()],
         ..CargoConfig::default()
     }
+}
+
+fn warn_cargo_fallback(root: &Path, error: impl std::fmt::Display) {
+    log::warn!(
+        "Rust analysis for {} is falling back to local source because offline Cargo metadata was unavailable. Some answers may be incomplete. If dependencies are missing, run `cargo fetch` in that workspace. {error}",
+        root.display()
+    );
 }
 
 fn load_config() -> LoadCargoConfig {
@@ -156,14 +164,57 @@ pub(crate) fn scan(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     (found, manifests)
 }
 
+/// The `.rs` files under `root`, skipping `target/` and hidden directories.
+pub(crate) fn rust_files(root: &Path) -> Vec<PathBuf> {
+    scan(root).0
+}
+
+/// Explicit Cargo workspace roots inside the analysis target. A package
+/// manifest on its own is not a workspace boundary: it can be a member of
+/// the enclosing workspace.
+pub(crate) fn nested_workspaces(root: &Path) -> Vec<PathBuf> {
+    scan(root)
+        .1
+        .into_iter()
+        .filter(|path| path.file_name().is_some_and(|name| name == "Cargo.toml"))
+        .filter_map(|path| {
+            let directory = path.parent()?;
+            if directory == root {
+                return None;
+            }
+            let manifest = cargo_toml::Manifest::from_slice(&std::fs::read(&path).ok()?).ok()?;
+            manifest
+                .workspace
+                .is_some()
+                .then(|| directory.to_path_buf())
+        })
+        .collect()
+}
+
 impl RaWorkspace {
     /// Load the Cargo project at (or above) `root`; without one, `files`
     /// as standalone files.
-    pub(crate) fn load(root: &Path, files: &[PathBuf]) -> Result<Self, String> {
+    pub(crate) fn load(
+        root: &Path,
+        scope: &Path,
+        files: &[PathBuf],
+        extended: bool,
+    ) -> Result<Self, String> {
+        let nested_target = (extended && root != scope).then_some(scope);
         let progress = |_: String| {};
         let manifest = abs(root)
             .ok_or_else(|| format!("{} is not an absolute UTF-8 path", root.display()))
-            .and_then(|root| ProjectManifest::discover_single(&root).map_err(|e| e.to_string()));
+            .and_then(|path| {
+                if root == scope {
+                    ProjectManifest::discover_single(&path).map_err(|e| e.to_string())
+                } else {
+                    // This root came from an explicit nested Cargo manifest;
+                    // a parent rust-project.json must not shadow it.
+                    ManifestPath::try_from(path.join("Cargo.toml"))
+                        .map(ProjectManifest::CargoToml)
+                        .map_err(|e| e.to_string())
+                }
+            });
         if let Ok(manifest) = manifest {
             let config = cargo_config(false);
             match ProjectWorkspace::load(manifest.clone(), &config, &progress) {
@@ -173,12 +224,17 @@ impl RaWorkspace {
                         // resolve fails. That metadata has no crate-to-crate edges.
                         ProjectWorkspaceKind::Cargo {
                             cargo,
-                            error: Some(_),
+                            error: Some(error),
                             ..
                         } => {
+                            if extended {
+                                warn_cargo_fallback(root, error);
+                            }
                             if let Some(project) = crate::manifest_graph::project(
                                 Path::new(cargo.manifest_path().as_str()),
                                 None,
+                                extended,
+                                nested_target,
                             ) {
                                 workspace.kind = ProjectWorkspaceKind::Json(project);
                                 LoadedAs::Manifests
@@ -188,25 +244,34 @@ impl RaWorkspace {
                         }
                         _ => LoadedAs::Cargo,
                     };
-                    match Self::load_project(workspace, root, loaded_as) {
+                    match Self::load_project(workspace, scope, loaded_as) {
                         Ok(workspace) => return Ok(workspace),
                         Err(e) => log::debug!("rust-analyzer: loading {root:?} failed: {e}"),
                     }
                 }
-                Err(e) => log::debug!("rust-analyzer: cargo metadata for {root:?} failed: {e:#}"),
+                Err(e) => {
+                    if extended && matches!(&manifest, ProjectManifest::CargoToml(_)) {
+                        warn_cargo_fallback(root, format_args!("{e:#}"));
+                    } else {
+                        log::debug!("rust-analyzer: loading project at {root:?} failed: {e:#}");
+                    }
+                }
             }
             // No metadata at all, e.g. the pinned toolchain isn't installed or
             // Cargo doesn't recognize an unstable manifest feature.
             if let ProjectManifest::CargoToml(path) = manifest {
                 let sysroot = installed_sysroot(path.parent().as_ref());
-                if let Some(project) =
-                    crate::manifest_graph::project(Path::new(path.as_str()), sysroot.as_ref())
-                {
+                if let Some(project) = crate::manifest_graph::project(
+                    Path::new(path.as_str()),
+                    sysroot.as_ref(),
+                    extended,
+                    nested_target,
+                ) {
                     // The only Cargo metadata load in this JSON path is for
                     // the sysroot itself. Keep its crate dependencies so the
                     // standard prelude can resolve `Result` and `Option`.
                     let workspace = ProjectWorkspace::load_inline(project, &config, &progress);
-                    match Self::load_project(workspace, root, LoadedAs::Manifests) {
+                    match Self::load_project(workspace, scope, LoadedAs::Manifests) {
                         Ok(workspace) => return Ok(workspace),
                         Err(e) => {
                             log::debug!("rust-analyzer: loading manifests for {root:?} failed: {e}")
@@ -215,7 +280,7 @@ impl RaWorkspace {
                 }
             }
         }
-        Self::load_detached(root, files)
+        Self::load_detached(scope, files)
     }
 
     pub(crate) fn load_detached(root: &Path, files: &[PathBuf]) -> Result<Self, String> {
@@ -287,6 +352,7 @@ impl RaWorkspace {
             project: None,
             conditional: Mutex::new(None),
             macro_references: Mutex::new(None),
+            block_impls: Mutex::new(None),
             updates: RwLock::default(),
         }
     }
@@ -399,6 +465,38 @@ impl RaWorkspace {
         }))
     }
 
+    /// Take the impl index and its database revision together. An edit can
+    /// cancel fact collection; in that case retry with both refreshed.
+    pub(crate) fn with_facts_db<T>(
+        &self,
+        extended: bool,
+        f: impl Fn(&RootDatabase, Option<&facts::BlockImpls>) -> T,
+    ) -> T {
+        if !extended {
+            return self.with_db(|db| f(db, None));
+        }
+        loop {
+            let (db, index) = {
+                let mut cached = self.block_impls.lock();
+                let index = cached.get_or_insert_with(|| {
+                    let files: Vec<_> = self
+                        .local_files()
+                        .iter()
+                        .filter_map(|path| self.file_id(path))
+                        .collect();
+                    Arc::new(self.with_db(|db| facts::block_impls(db, &files)))
+                });
+                (self.db(), Arc::clone(index))
+            };
+            let run =
+                std::panic::AssertUnwindSafe(|| ra_ap_hir::attach_db(&db, || f(&db, Some(&index))));
+            match ra_salsa::Cancelled::catch(run) {
+                Ok(value) => return value,
+                Err(_) => continue,
+            }
+        }
+    }
+
     /// The workspace's own `.rs` files that rust-analyzer knows.
     pub(crate) fn local_files(&self) -> Vec<PathBuf> {
         self.local.read().clone()
@@ -427,6 +525,7 @@ impl RaWorkspace {
             return;
         }
         let mut macro_references = self.macro_references.lock();
+        let mut block_impls = self.block_impls.lock();
         let mut change = ra_ap_hir::ChangeWithProcMacros::default();
         change.change_file(file_id, Some(text.to_string()));
         self.host.lock().apply_change(change);
@@ -435,6 +534,7 @@ impl RaWorkspace {
             .insert(path.to_path_buf(), Arc::from(text));
         *conditional = None;
         *macro_references = None;
+        *block_impls = None;
     }
 
     /// Make rust-analyzer see the disk again for every file of a local crate

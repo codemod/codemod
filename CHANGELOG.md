@@ -27,6 +27,17 @@ All notable changes to this project will be documented in this file.
 - *(init)* `codemod init <path> --no-interactive` scaffolds a TypeScript JSSG project by default. Add `--skip-install` to scaffold without running the package manager.
 - *(ai)* The update check runs `npx -y codemod@latest`; unchanged files `codemod ai` wrote are replaced without `--force`.
 - *(ai)* `sdk-migration` is opt-in (`--sdk-migration`), `AGENTS.md`/`CLAUDE.md` sections are asked for (`--agents-md`), Cursor's hook uses a project-relative path, and a skill `codemod ai` didn't install only warns instead of failing with `E_SKILL_INVALID`.
+- *(semantic)* TypeScript resolves package imports through tsconfig project references, even without package-manager workspaces or build output.
+- *(semantic)* TypeScript `entryPoints` follows re-exports from package entries declared with `main` or `types` instead of `exports`.
+- *(semantic)* Python method definitions can use a unique call target when direct symbol lookup has no answer.
+- *(semantic)* Rust's offline fallback follows explicit path dependencies from a nested Cargo workspace to sibling packages within the analysis target.
+- *(semantic)* Rust keeps the local default feature graph active when Cargo cannot resolve dependencies offline.
+- *(semantic)* JavaScript and TypeScript package self-imports resolve to source when the export points at an unbuilt file.
+- *(semantic)* TypeScript `callGraph` resolves methods on contextually typed callback parameters, preserves the instance type of constructor values that share a name with a type alias, and follows longer fluent method chains.
+- *(semantic)* Python `callGraph` resolves a generic factory's return from the class passed at the call site and finds calls inside annotations such as `Annotated`.
+- *(semantic)* Rust manifest fallback resolves local dev-dependencies from examples, benchmarks, and integration tests.
+- *(semantic)* Rust dynamic dispatch includes trait implementations declared inside a function.
+- *(semantic)* Rust workspace analysis resolves definitions and callers in nested Cargo workspaces under the target.
 - *(semantic)* Python `references` includes ordinary `from` imports that point at a re-export, not only the uses of the imported name.
 - *(semantic)* Python definitions and references find qualified uses of submodules loaded by a preceding `from` import.
 - *(semantic)* Python `references` finds explicit same-name re-exports such as `from .mod import f as f`.

@@ -83,3 +83,47 @@ fn an_import_from_a_module_outside_the_workspace_stays_the_import() {
         Some("main.py:1 import receiver")
     );
 }
+
+#[test]
+fn method_calls_resolve_on_self_and_annotated_locals() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let methods = root.join("e.py");
+    let callers = root.join("f.py");
+    let class = "\
+class E:
+    def run(self):
+        return self.helper()
+
+    def helper(self):
+        return 1
+";
+    let local = "\
+from e import E
+
+def opt(obj, name):
+    h: E | None = getattr(obj, name, None)
+    if h is not None:
+        h.helper()
+";
+    std::fs::write(&methods, class).unwrap();
+    std::fs::write(&callers, local).unwrap();
+    let provider = RuffSemanticProvider::workspace_scope(root);
+    let method = class.rfind("helper").unwrap() as u32;
+    for (path, text) in [(&methods, class), (&callers, local)] {
+        let start = text.find("helper").unwrap() as u32;
+        let definition = || {
+            provider
+                .get_definition(
+                    path,
+                    ByteRange::new(start, start + 6),
+                    DefinitionOptions::default(),
+                )
+                .unwrap()
+        };
+        let found = definition().unwrap();
+        assert_eq!(found.location.file_path, methods);
+        assert_eq!(found.location.range, ByteRange::new(method, method + 6));
+        assert!(language_python::with_2_1_symbols(definition).is_none());
+    }
+}

@@ -3,6 +3,25 @@
 //! all land on the function that runs.
 
 mod support;
+
+#[test]
+fn dynamic_dispatch_includes_an_impl_declared_in_another_function() {
+    let shop = support::Project::new(&[(
+        "src/lib.rs",
+        "pub trait Render { fn render(&self); }\n\
+         pub fn execute(renderer: &dyn Render) { renderer.render(); }\n\
+         pub fn build() {\n\
+             struct Custom;\n\
+             impl Render for Custom { fn render(&self) {} }\n\
+             execute(&Custom);\n\
+         }\n",
+    )]);
+    let callees = shop.callees("src/lib.rs", "execute");
+    assert!(
+        support::has(&callees, "src/lib.rs:fn render(&self) (type)"),
+        "{callees:?}"
+    );
+}
 use support::{has, Project};
 
 #[test]

@@ -4,7 +4,7 @@
 
 use crate::cache::{self, Inputs};
 use crate::facts::{self, Built};
-use crate::workspace::RaWorkspace;
+use crate::workspace::{nested_workspaces, rust_files, RaWorkspace};
 use language_core::{
     ByteRange, CallEdgeKind, CallGraphDirection, CallGraphOptions, CallGraphResult, EntryPoint,
     EntryPointRule, FlowOptions, FlowResult, FunctionEntry, FunctionEntryPoints, FunctionRef,
@@ -15,7 +15,7 @@ use language_flow::{CallFact, FieldIndexSlot, FileFlow};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Rust facts by file, over one rust-analyzer database per workspace (or,
 /// in file scope, per file).
@@ -23,8 +23,9 @@ pub struct RsFlow {
     /// The workspace root. None in file scope: each file stands alone.
     root: Option<PathBuf>,
     pub(crate) resolution_2_1: bool,
-    /// rust-analyzer databases by the root they were loaded from (the
-    /// workspace root, or in file scope the file itself).
+    nested_workspaces: OnceLock<Vec<PathBuf>>,
+    /// rust-analyzer databases keyed by Cargo workspace root (or by file
+    /// in file scope). The analysis target can contain independent workspaces.
     workspaces: RwLock<HashMap<PathBuf, Arc<Result<RaWorkspace, String>>>>,
     /// Held while a workspace loads, so threads asking at once load it once.
     loading: Mutex<()>,
@@ -55,6 +56,7 @@ impl RsFlow {
         RsFlow {
             root: root.map(|r| canonical(&r)),
             resolution_2_1: false,
+            nested_workspaces: OnceLock::new(),
             workspaces: RwLock::default(),
             loading: Mutex::new(()),
             inputs: Mutex::new(None),
@@ -73,13 +75,27 @@ impl RsFlow {
         self.fields.clear();
     }
 
+    fn nested_workspaces(&self, root: &Path) -> &[PathBuf] {
+        if self.resolution_2_1 {
+            return &[];
+        }
+        self.nested_workspaces
+            .get_or_init(|| nested_workspaces(root))
+    }
+
     /// The rust-analyzer database that knows `path`.
     pub(crate) fn workspace(
         &self,
         path: &Path,
     ) -> SemanticResult<Arc<Result<RaWorkspace, String>>> {
         let key = match &self.root {
-            Some(root) => root.clone(),
+            Some(root) => self
+                .nested_workspaces(root)
+                .iter()
+                .filter(|nested| path.starts_with(nested))
+                .max_by_key(|nested| nested.components().count())
+                .unwrap_or(root)
+                .clone(),
             None => path.to_path_buf(),
         };
         if let Some(found) = self.workspaces.read().get(&key) {
@@ -90,10 +106,13 @@ impl RsFlow {
             return Ok(Arc::clone(found));
         }
         let loaded = match &self.root {
-            Some(root) => {
+            // The target's own workspace is kept across providers (see
+            // `cache`); a nested Cargo workspace, or a 2.1 compatibility
+            // provider's, loads on its own.
+            Some(root) if key == *root && !self.resolution_2_1 => {
                 let (loaded, inputs) = cache::take(root).unwrap_or_else(|| {
                     let inputs = Inputs::read(root);
-                    let loaded = RaWorkspace::load(root, &inputs.rs_files);
+                    let loaded = RaWorkspace::load(root, root, &inputs.rs_files, true);
                     let inputs = match &loaded {
                         Ok(ws) => inputs.with_crates_of(ws),
                         Err(message) => {
@@ -106,6 +125,12 @@ impl RsFlow {
                 *self.inputs.lock() = Some(inputs);
                 loaded
             }
+            Some(root) => Arc::new(RaWorkspace::load(
+                &key,
+                root,
+                &rust_files(&key),
+                !self.resolution_2_1,
+            )),
             None => {
                 let loaded = RaWorkspace::load_detached(
                     path.parent().unwrap_or(path),
@@ -294,10 +319,17 @@ impl FlowHost for RsFlow {
 
     fn workspace_files(&self) -> Vec<PathBuf> {
         match &self.root {
-            Some(root) => match self.workspace(root).ok().as_deref() {
-                Some(Ok(ws)) => ws.local_files(),
-                _ => Vec::new(),
-            },
+            Some(root) => {
+                let mut files = Vec::new();
+                for project in std::iter::once(root).chain(self.nested_workspaces(root)) {
+                    if let Some(Ok(ws)) = self.workspace(project).ok().as_deref() {
+                        files.extend(ws.local_files());
+                    }
+                }
+                files.sort_unstable();
+                files.dedup();
+                files
+            }
             None => self.files.read().keys().cloned().collect(),
         }
     }

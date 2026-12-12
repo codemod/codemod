@@ -10,9 +10,10 @@ use crate::entry_points::BuiltinEntryPoints;
 use crate::flow::build_file_flow_with_resolution;
 use crate::ty::TySession;
 use language_core::{
-    ByteRange, CallGraphOptions, CallGraphResult, EntryPoint, EntryPointRule, FileSnapshot,
-    FlowEdgeKind, FlowNodeKind, FlowOptions, FlowResult, FunctionEntry, FunctionRef,
-    MutationOptions, MutationsResult, SemanticResult, UnparsedFile,
+    ByteRange, CallGraphOptions, CallGraphResult, DefinitionKind, DefinitionOptions,
+    DefinitionResult, EntryPoint, EntryPointRule, FileSnapshot, FlowEdgeKind, FlowNodeKind,
+    FlowOptions, FlowResult, FunctionEntry, FunctionRef, MutationOptions, MutationsResult,
+    SemanticResult, SymbolKind, SymbolLocation, UnparsedFile,
 };
 use language_flow::query::{self, CallerIndexSlot, FlowHost, QueryKind};
 use language_flow::{CallFact, CalleeFact, FileFlow};
@@ -174,6 +175,60 @@ impl PyFlow {
             query::applicable(self, path, range, QueryKind::Callers)?;
         }
         Ok(query::call_graph(self, path, range, options))
+    }
+
+    /// ty can miss `self.m()` and calls on annotated locals. Use the call
+    /// graph's resolution only when this attribute is called and it points
+    /// uniquely at a method of that name.
+    pub(crate) fn method_definition(
+        &self,
+        path: &Path,
+        content: &str,
+        range: ByteRange,
+        options: DefinitionOptions,
+    ) -> Option<DefinitionResult> {
+        self.update(path, content);
+        let path = self.canonical(path);
+        let flow = self.flow(&path)?;
+        let access = flow
+            .member_accesses
+            .iter()
+            .find(|access| access.name_range == range || access.range == range)?;
+        let call = flow.calls.iter().find(|call| {
+            access.range.is_within(&call.range)
+                && matches!(&call.callee, CalleeFact::Member { object, property }
+                    if *object == access.receiver && *property == access.name)
+        })?;
+        let targets = query::call_targets(self, &path, &flow, call);
+        let [(target, function, _)] = targets.as_slice() else {
+            return None;
+        };
+        let kind = if *target == path {
+            DefinitionKind::Local
+        } else if options.resolve_external {
+            DefinitionKind::External
+        } else {
+            return None;
+        };
+        let target_flow = self.flow(target)?;
+        let method = target_flow.functions.get(*function as usize)?;
+        if method.class_node.is_none()
+            || method.accessor.is_some()
+            || method.name.as_ref() != Some(&access.name)
+        {
+            return None;
+        }
+        let location = SymbolLocation::new(
+            target.clone(),
+            method.name_range?,
+            SymbolKind::Method,
+            access.name.to_string(),
+        );
+        Some(DefinitionResult::new(
+            location,
+            self.content(target)?.to_string(),
+            kind,
+        ))
     }
 
     /// Why the function at `range` is called from outside the workspace's

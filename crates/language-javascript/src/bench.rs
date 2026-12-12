@@ -207,7 +207,7 @@ fn micro() {
     let (shared, _) = best(&|| {
         files
             .iter()
-            .filter(|(path, content)| analyze(path, content, true).is_ok())
+            .filter(|(path, content)| analyze(path, content, true, false).is_ok())
             .count()
     });
 

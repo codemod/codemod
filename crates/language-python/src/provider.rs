@@ -294,15 +294,7 @@ impl SemanticProvider for RuffSemanticProvider {
         // We need the file content for analysis
         let content = self.read_file(file_path)?;
 
-        match &self.analyzer {
-            AnalyzerKind::FileScope(analyzer) => analyzer
-                .get_definition(file_path, &content, range, options)
-                .map_err(Into::into),
-            AnalyzerKind::WorkspaceScope(analyzer) => {
-                let found = analyzer.get_definition(file_path, &content, range, options)?;
-                Ok(self.past_import(found, options))
-            }
-        }
+        self.get_definition_with_content(file_path, &content, range, options)
     }
 
     fn find_references(
@@ -463,6 +455,11 @@ impl RuffSemanticProvider {
                 .map_err(Into::into),
             AnalyzerKind::WorkspaceScope(analyzer) => {
                 let found = analyzer.get_definition(file_path, content, range, options)?;
+                if found.is_none() && !self.flow.resolution_2_1 && !crate::factory::symbols_2_1() {
+                    return Ok(self
+                        .flow
+                        .method_definition(file_path, content, range, options));
+                }
                 Ok(self.past_import(found, options))
             }
         }

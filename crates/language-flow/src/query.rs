@@ -106,6 +106,14 @@ pub trait FlowHost: Sync {
     fn refine_guarded_returns(&self) -> bool {
         false
     }
+    /// Whether declared method signatures contextually type inline callbacks.
+    fn contextual_callbacks(&self) -> bool {
+        false
+    }
+    /// Whether directly nested receiver calls may use the fluent-chain budget.
+    fn fluent_receiver_chains(&self) -> bool {
+        false
+    }
     /// Workspace field sites, for providers that resolve field declarations.
     fn field_index(&self) -> Option<&crate::FieldIndexSlot> {
         None
@@ -740,6 +748,20 @@ pub(crate) fn origins(
         // `q: QueryBuilder`, `declare const knex: Knex`.
         if let Some(ty) = flow.value_types.get(&current) {
             declared_origins(host, path, flow, ty, None, out);
+        } else if host.contextual_callbacks() && !flow.rebound_bindings.contains(&current) {
+            if let Some(&(call, argument)) = flow.callback_parameters.get(&current) {
+                if let Some(parameter) = node.index {
+                    contextual_callback_origins(
+                        host,
+                        path,
+                        flow,
+                        &flow.calls[call as usize],
+                        argument,
+                        parameter as usize,
+                        out,
+                    );
+                }
+            }
         }
         // `await import("./m")`, `import("./m").then((ns) => …)`: the
         // module's namespace (the promise of it stands for it too:
@@ -925,6 +947,88 @@ fn declared_origins(
             }
         }
     }
+}
+
+/// Use the written function type of an inline callback's argument slot.
+/// This is a type hint only, not a value-flow edge or a call to the callback.
+fn contextual_callback_origins(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    call: &CallFact,
+    argument: usize,
+    parameter: usize,
+    out: &mut Vec<Origin>,
+) {
+    thread_local! {
+        static DEPTH: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    }
+    struct Restore(u8);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DEPTH.set(self.0);
+        }
+    }
+    let depth = DEPTH.get();
+    if depth >= 3 {
+        return;
+    }
+    // A receiver can itself depend on the callback parameter being resolved.
+    let _restore = Restore(DEPTH.replace(depth + 1));
+    let mut callees = Vec::new();
+    callee_origins(host, path, flow, &call.callee, &mut callees);
+    let Some(Origin::Node(target, target_flow, function)) = callees.first() else {
+        return;
+    };
+    if !callees
+        .iter()
+        .all(|c| matches!(c, Origin::Node(file, _, node) if file == target && node == function))
+    {
+        return;
+    }
+    let Some(signatures) = target_flow.callback_signatures.get(function) else {
+        return;
+    };
+    let mut types = signatures
+        .iter()
+        .filter(|s| (s.min_args..=s.max_args).contains(&call.args.len()))
+        .filter_map(|s| s.callbacks.iter().find(|(i, _)| *i == argument))
+        .map(|(_, types)| types.get(parameter).and_then(Option::as_ref));
+    // Only signatures with a written function type give contextual types.
+    // If those overloads disagree, don't choose between them.
+    let Some(Some(ty)) = types.next() else {
+        return;
+    };
+    if !types.all(|other| other == Some(ty)) {
+        return;
+    }
+    let this = if ty.contains(&TypeName::This) {
+        let CalleeFact::Member { object, .. } = &call.callee else {
+            return;
+        };
+        let owners = member_owners(host, path, flow, *object);
+        let Some(owner) = owners.owners.first().filter(|first| {
+            !owners.partial
+                && owners.owners.iter().all(|owner| {
+                    owner.path == first.path
+                        && owner.node == first.node
+                        && owner.is_static == first.is_static
+                })
+        }) else {
+            return;
+        };
+        Some(
+            if owner.is_static || owner.flow.nodes[owner.node as usize].kind == FlowNodeKind::Object
+            {
+                Origin::Node(owner.path.clone(), Arc::clone(&owner.flow), owner.node)
+            } else {
+                Origin::Instance(owner.path.clone(), Arc::clone(&owner.flow), owner.node)
+            },
+        )
+    } else {
+        None
+    };
+    declared_origins(host, target, target_flow, ty, this.as_ref(), out);
 }
 
 /// Type aliases of aliases are followed this deep at most.
@@ -1238,14 +1342,21 @@ fn declared_targets(
     found
 }
 
-/// Calls whose returns are being followed nest at most this deep.
+/// Non-syntactic hops through returned values (factories, aliases, etc.).
 const MAX_RETURN_DEPTH: usize = 8;
+/// Absolute stack bound even when following a chain of explicit receivers.
+const MAX_CHAIN_DEPTH: usize = 32;
 
 type ReturnKey = (PathBuf, u32, Option<ReceiverContext>);
 
+struct ReturnFrame {
+    key: ReturnKey,
+    non_chain_depth: usize,
+}
+
 thread_local! {
     /// The calls returned_origins is resolving, on this thread.
-    static RETURNS_IN_PROGRESS: std::cell::RefCell<Vec<ReturnKey>> =
+    static RETURNS_IN_PROGRESS: std::cell::RefCell<Vec<ReturnFrame>> =
         const { std::cell::RefCell::new(Vec::new()) };
     /// The targets of the calls returned_origins resolved in the walk under
     /// way on this thread.
@@ -1290,7 +1401,9 @@ fn returned_origins(
     }
     // Resolving the call starts a fresh receiver walk, which can come back
     // here through chains of factories or construct signatures. Don't
-    // reenter a call on the stack or go deeper than MAX_RETURN_DEPTH.
+    // reenter a call on the stack. A receiver that is itself a call,
+    // `x.f().g()`, walks strictly into the source expression; give those
+    // links their own budget without deepening general return searches.
     let key = (
         path.to_path_buf(),
         call_node,
@@ -1298,10 +1411,29 @@ fn returned_origins(
     );
     let entered = RETURNS_IN_PROGRESS.with(|calls| {
         let mut calls = calls.borrow_mut();
-        if calls.len() >= MAX_RETURN_DEPTH || calls.contains(&key) {
+        let mut non_chain_depth = calls.last().map_or(1, |parent| parent.non_chain_depth + 1);
+        if host.fluent_receiver_chains() {
+            if let Some(parent) = calls.last().filter(|parent| parent.key.0 == path) {
+                if let Some(&id) = flow.call_by_node.get(&parent.key.1) {
+                    if matches!(
+                        flow.calls[id as usize].callee,
+                        CalleeFact::Member { object, .. } if object == call_node
+                    ) {
+                        non_chain_depth = parent.non_chain_depth;
+                    }
+                }
+            }
+        }
+        if non_chain_depth > MAX_RETURN_DEPTH
+            || calls.len() >= MAX_CHAIN_DEPTH
+            || calls.iter().any(|frame| frame.key == key)
+        {
             false
         } else {
-            calls.push(key.clone());
+            calls.push(ReturnFrame {
+                key: key.clone(),
+                non_chain_depth,
+            });
             true
         }
     });
@@ -1336,6 +1468,42 @@ fn returned_origins(
             ReceiverContext::of_invocation(host, path, flow, call, &target_flow, &invocation)
                 .map(ReceiverContext::enter);
         let function_node = target_flow.functions[*target as usize].node;
+        if let Some(&position) = target_flow.instance_return_parameters.get(&function_node) {
+            // `make(Subclass)` returns a Subclass, not an instance of T's
+            // upper bound. Use the actual argument at this invocation.
+            let target = crate::summary::Target {
+                path: target_path.clone(),
+                flow: Arc::clone(&target_flow),
+                function: *target,
+                via: invocation.2,
+                bound: bound.args.clone(),
+                mode: *argument_mode,
+            };
+            if let Some(landing) = crate::summary::Summaries::new(host).landing(flow, call, &target)
+            {
+                for (argument, lands) in landing.args {
+                    if lands != crate::summary::Lands::Param(position) {
+                        continue;
+                    }
+                    let mut classes = Vec::new();
+                    origins(
+                        host,
+                        path,
+                        flow,
+                        argument,
+                        &mut HashSet::new(),
+                        &mut classes,
+                    );
+                    for class in classes {
+                        if let Origin::Node(path, flow, node) = class {
+                            if flow.nodes[node as usize].kind == FlowNodeKind::Class {
+                                out.push(Origin::Instance(path, flow, node));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let mut returned: Vec<u32> = target_flow.in_edges[function_node as usize]
             .iter()
             .filter(|(_, edge)| *edge == FlowEdgeKind::Return)
@@ -1382,7 +1550,7 @@ fn returned_origins(
     }
     let walk_done = RETURNS_IN_PROGRESS.with(|calls| {
         let mut calls = calls.borrow_mut();
-        calls.retain(|k| k != &key);
+        calls.pop();
         calls.is_empty()
     });
     // What a call resolves to inside a walk depends on the calls that walk

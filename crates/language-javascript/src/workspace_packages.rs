@@ -1,8 +1,10 @@
 //! Workspace packages by name, read from the root `package.json`
-//! (`workspaces`) or `pnpm-workspace.yaml` (`packages`), so that
+//! (`workspaces`), `pnpm-workspace.yaml` (`packages`), or TypeScript project
+//! references from the root `tsconfig.json`, so that
 //! `import { Button } from "@acme/ui"` resolves to the package's source on a
 //! fresh clone: no `node_modules`, and no `dist/` built yet.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Directories under a `**` pattern are searched this deep.
@@ -20,20 +22,33 @@ pub(crate) struct WorkspacePackages {
 }
 
 impl WorkspacePackages {
-    pub(crate) fn discover(root: &Path, read: ReadFile<'_>, list_dirs: ListDirs<'_>) -> Self {
+    pub(crate) fn discover(
+        root: &Path,
+        read: ReadFile<'_>,
+        list_dirs: ListDirs<'_>,
+        include_project_references: bool,
+    ) -> Self {
+        let dirs = patterns(root, read)
+            .into_iter()
+            .flat_map(|pattern| expand(root, &pattern, list_dirs));
+        // Explicit package-manager workspaces win if both mechanisms name
+        // different directories for a package.
+        let referenced = if include_project_references {
+            referenced_projects(root, read)
+        } else {
+            Vec::new()
+        };
         let mut packages = Vec::new();
-        for pattern in patterns(root, read) {
-            for dir in expand(root, &pattern, list_dirs) {
-                let Some(manifest) = read(&dir.join("package.json")) else {
-                    continue;
-                };
-                let name = serde_json::from_str::<serde_json::Value>(&manifest)
-                    .ok()
-                    .and_then(|json| json.get("name")?.as_str().map(str::to_string));
-                if let Some(name) = name {
-                    if !packages.iter().any(|(known, _)| known == &name) {
-                        packages.push((name, dir));
-                    }
+        for dir in dirs.chain(referenced) {
+            let Some(manifest) = read(&dir.join("package.json")) else {
+                continue;
+            };
+            let name = serde_json::from_str::<serde_json::Value>(&manifest)
+                .ok()
+                .and_then(|json| json.get("name")?.as_str().map(str::to_string));
+            if let Some(name) = name {
+                if !packages.iter().any(|(known, _)| known == &name) {
+                    packages.push((name, dir));
                 }
             }
         }
@@ -53,6 +68,58 @@ impl WorkspacePackages {
             }
         })
     }
+}
+
+/// Project directories reachable from the workspace's solution tsconfig.
+/// A reference can name a directory or a config file. Follow solution
+/// configs that have no manifest too, but only enroll named packages.
+fn referenced_projects(root: &Path, read: ReadFile<'_>) -> Vec<PathBuf> {
+    let root = normalize_lexically(root);
+    let mut seen = HashSet::new();
+    let mut pending = vec![root.join("tsconfig.json")];
+    let mut projects = Vec::new();
+    while let Some(path) = pending.pop() {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let Some(text) = read(&path) else {
+            continue;
+        };
+        let Ok(Some(config)) = jsonc_parser::parse_to_serde_value(
+            text.trim_start_matches('\u{feff}'),
+            &jsonc_parser::ParseOptions::default(),
+        ) else {
+            continue;
+        };
+        let Some(dir) = path.parent() else {
+            continue;
+        };
+        if dir != root {
+            projects.push(dir.to_path_buf());
+        }
+        if let Some(references) = config["references"].as_array() {
+            for reference in references.iter().rev() {
+                let Some(target) = reference["path"].as_str().filter(|path| !path.is_empty())
+                else {
+                    continue;
+                };
+                let target = normalize_lexically(&dir.join(target));
+                if !target.strip_prefix(&root).is_ok_and(|relative| {
+                    !relative
+                        .components()
+                        .any(|part| part.as_os_str() == "node_modules")
+                }) {
+                    continue;
+                }
+                pending.push(if target.extension().is_some_and(|ext| ext == "json") {
+                    target
+                } else {
+                    target.join("tsconfig.json")
+                });
+            }
+        }
+    }
+    projects
 }
 
 /// Workspace globs from the root `package.json` and `pnpm-workspace.yaml`.
@@ -243,6 +310,73 @@ fn collect_targets(value: &serde_json::Value, out: &mut Vec<String>) {
     }
 }
 
+/// The selected root export of a package named exactly by its own specifier.
+/// Keep condition order as written, not the order of a serde_json map.
+pub(crate) fn self_export_target(
+    manifest: &str,
+    specifier: &str,
+    conditions: &[String],
+) -> Option<String> {
+    use jsonc_parser::ast::Value;
+
+    fn select<'a, 'src>(value: &'a Value<'src>, conditions: &[String]) -> Option<&'a Value<'src>> {
+        match value {
+            Value::Object(map) => map.properties.iter().find_map(|entry| {
+                let name = entry.name.as_str();
+                (name == "default" || conditions.iter().any(|condition| condition == name))
+                    .then(|| select(&entry.value, conditions))
+                    .flatten()
+            }),
+            Value::Array(array) => array
+                .elements
+                .iter()
+                .find_map(|item| select(item, conditions))
+                .or(Some(value)),
+            // An explicit null blocks the export. It isn't the same as a
+            // condition object that didn't match.
+            _ => Some(value),
+        }
+    }
+
+    let value = jsonc_parser::parse_to_ast(
+        manifest.trim_start_matches('\u{feff}'),
+        &Default::default(),
+        &jsonc_parser::ParseOptions {
+            allow_comments: false,
+            allow_loose_object_property_names: false,
+            allow_trailing_commas: false,
+        },
+    )
+    .ok()?
+    .value?;
+    let package = value.as_object()?;
+    if package.get_string("name")?.value != specifier {
+        return None;
+    }
+    let exports = &package.get("exports")?.value;
+    let entry = match exports.as_object() {
+        Some(map)
+            if map
+                .properties
+                .iter()
+                .any(|entry| entry.name.as_str().starts_with('.')) =>
+        {
+            &map.get(".")?.value
+        }
+        _ => exports,
+    };
+    let Value::StringLit(target) = select(entry, conditions)? else {
+        return None;
+    };
+    let target = target.value.as_ref();
+    let relative = target.strip_prefix("./")?;
+    (!relative.contains(['\\', '%', '*', '?', '#'])
+        && relative.split('/').all(|part| {
+            !matches!(part, "" | "." | "..") && !part.eq_ignore_ascii_case("node_modules")
+        }))
+    .then(|| target.to_string())
+}
+
 fn strip_extension(path: &str) -> String {
     for extension in [
         ".d.ts", ".d.mts", ".d.cts", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx",
@@ -406,7 +540,7 @@ mod tests {
         ]);
         let read = |p: &Path| files.get(p).cloned();
         let list = |p: &Path| dirs_of(&files, p);
-        let packages = WorkspacePackages::discover(Path::new("/r"), &read, &list);
+        let packages = WorkspacePackages::discover(Path::new("/r"), &read, &list, true);
         assert_eq!(
             packages.find("@acme/ui"),
             Some((Path::new("/r/packages/ui"), ""))
