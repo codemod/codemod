@@ -72,6 +72,9 @@ pub struct PyFlow {
     builtin: BuiltinEntryPoints,
     /// `[tool.pytest.ini_options] pythonpath`, read once per step.
     pytest_paths: RwLock<Option<Vec<PathBuf>>>,
+    /// Where a module name leads from a directory, once per step: finding
+    /// it reads the disk, and the call graph asks again on every hop.
+    module_paths: RwLock<HashMap<PathBuf, HashMap<String, Option<PathBuf>>>>,
 }
 
 impl std::fmt::Debug for PyFlow {
@@ -96,6 +99,7 @@ impl PyFlow {
             modules: Default::default(),
             builtin: BuiltinEntryPoints::default(),
             pytest_paths: RwLock::default(),
+            module_paths: RwLock::default(),
         }
     }
 
@@ -127,6 +131,7 @@ impl PyFlow {
         self.modules.clear();
         self.builtin.clear();
         *self.pytest_paths.write() = None;
+        self.module_paths.write().clear();
     }
 
     /// Use `content` for `path` from now on (the file as the codemod sees it).
@@ -638,6 +643,30 @@ impl PyFlow {
         paths
     }
 
+    /// Where `specifier` leads from `from`, looked up on disk.
+    fn find_module(&self, from: &Path, specifier: &str) -> Option<PathBuf> {
+        let dots = specifier.chars().take_while(|c| *c == '.').count();
+        let parts: Vec<&str> = specifier[dots..]
+            .split('.')
+            .filter(|p| !p.is_empty())
+            .collect();
+        let found = if dots > 0 {
+            let mut base = from.parent()?;
+            for _ in 1..dots {
+                base = base.parent()?;
+            }
+            Self::module_file(base, &parts)
+        } else {
+            if parts.is_empty() {
+                return None;
+            }
+            self.search_roots(from)
+                .iter()
+                .find_map(|root| Self::module_file(root, &parts))
+        }?;
+        Some(self.canonical(&found))
+    }
+
     pub(crate) fn module_file(base: &Path, parts: &[&str]) -> Option<PathBuf> {
         let mut path = base.to_path_buf();
         for part in parts {
@@ -735,27 +764,27 @@ impl FlowHost for PyFlow {
         Some((target, flow.nodes[*binding as usize].range))
     }
 
+    /// The answer depends on `from`'s directory only (its package and the
+    /// roots above it), so files side by side share it.
     fn module_path(&self, from: &Path, specifier: &str) -> Option<PathBuf> {
-        let dots = specifier.chars().take_while(|c| *c == '.').count();
-        let parts: Vec<&str> = specifier[dots..]
-            .split('.')
-            .filter(|p| !p.is_empty())
-            .collect();
-        let found = if dots > 0 {
-            let mut base = from.parent()?;
-            for _ in 1..dots {
-                base = base.parent()?;
-            }
-            Self::module_file(base, &parts)
-        } else {
-            if parts.is_empty() {
-                return None;
-            }
-            self.search_roots(from)
-                .iter()
-                .find_map(|root| Self::module_file(root, &parts))
-        }?;
-        Some(self.canonical(&found))
+        let Some(dir) = from.parent() else {
+            return self.find_module(from, specifier);
+        };
+        if let Some(found) = self
+            .module_paths
+            .read()
+            .get(dir)
+            .and_then(|known| known.get(specifier))
+        {
+            return found.clone();
+        }
+        let found = self.find_module(from, specifier);
+        self.module_paths
+            .write()
+            .entry(dir.to_path_buf())
+            .or_default()
+            .insert(specifier.to_string(), found.clone());
+        found
     }
 
     fn submodule(&self, from: &Path, specifier: &str, name: &str) -> Option<String> {
