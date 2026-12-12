@@ -242,10 +242,22 @@ fn attempts_word(attempts: u32) -> String {
     }
 }
 
-/// A URL without its query: a CDN download URL is signed there, and must
-/// never be logged or shown.
-fn redact(url: &str) -> &str {
-    url.split(['?', '#']).next().unwrap_or(url)
+/// A URL safe to log or show: without its query and fragment (a CDN
+/// download URL is signed there; a custom registry may carry a token) and
+/// without user info (`https://user:secret@host/`).
+pub fn redact_url(url: &str) -> String {
+    let without_query = url.split(['?', '#']).next().unwrap_or(url);
+    let (scheme, rest) = match without_query.find("://") {
+        Some(index) => without_query.split_at(index + 3),
+        None => ("", without_query),
+    };
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(authority_end);
+    // The last `@` ends the user info: a password may itself contain `@`.
+    let host = authority
+        .rfind('@')
+        .map_or(authority, |at| &authority[at + 1..]);
+    format!("{scheme}{host}{path}")
 }
 
 /// Whether a request error is worth another try: no connection, a
@@ -318,8 +330,12 @@ async fn get_with_retry(
                 })
             }
             Err(error) if !retryable(&error) || last => return Err((error, attempts)),
-            Ok((status, ..)) => debug!("GET {} answered {status}; retrying", redact(url)),
-            Err(error) => debug!("GET {} failed ({}); retrying", redact(url), describe(error)),
+            Ok((status, ..)) => debug!("GET {} answered {status}; retrying", redact_url(url)),
+            Err(error) => debug!(
+                "GET {} failed ({}); retrying",
+                redact_url(url),
+                describe(error)
+            ),
         }
         tokio::time::sleep(RETRY_DELAYS[attempts as usize - 1]).await;
     }
@@ -339,7 +355,7 @@ pub async fn get_registry_with_retry(
         .await
         .map(|fetched| (fetched.status, fetched.body))
         .map_err(|(error, attempts)| RegistryError::RequestFailed {
-            url: redact(url).to_string(),
+            url: redact_url(url),
             attempts,
             cause: describe(error),
         })
@@ -682,7 +698,7 @@ impl RegistryClient {
         })
         .await
         .map_err(|(error, attempts)| RegistryError::RequestFailed {
-            url: redact(&url).to_string(),
+            url: redact_url(&url),
             attempts,
             cause: describe(error),
         })?;
@@ -700,7 +716,7 @@ impl RegistryClient {
             }
 
             return Err(RegistryError::FetchPackageInfoFailed {
-                url: redact(&url).to_string(),
+                url: redact_url(&url),
                 status: status.into(),
                 attempts: response.attempts,
                 message: String::from_utf8_lossy(&response.body).into_owned(),
@@ -886,7 +902,7 @@ impl RegistryClient {
         let head_size = match head_request.send().await {
             Ok(head) => head.content_length().filter(|size| *size > 0),
             Err(error) => {
-                debug!("HEAD {} failed: {}", redact(url), describe(error));
+                debug!("HEAD {} failed: {}", redact_url(url), describe(error));
                 None
             }
         };
@@ -904,7 +920,7 @@ impl RegistryClient {
         .map_err(|(error, attempts)| RegistryError::DownloadRequestFailed {
             message: format!(
                 "GET {} failed ({}): {}",
-                redact(url),
+                redact_url(url),
                 attempts_word(attempts),
                 describe(error)
             ),
@@ -912,7 +928,7 @@ impl RegistryClient {
 
         if !response.status.is_success() {
             return Err(RegistryError::DownloadFailed {
-                url: redact(url).to_string(),
+                url: redact_url(url),
                 status: response.status.into(),
                 attempts: response.attempts,
                 message: String::from_utf8_lossy(&response.body).into_owned(),
@@ -1200,6 +1216,41 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+
+    #[test]
+    fn redact_url_drops_user_info_query_and_fragment() {
+        assert_eq!(
+            redact_url("https://bob:s3cr@t@registry.example.com:8443/api/v1/x?token=abc#frag"),
+            "https://registry.example.com:8443/api/v1/x"
+        );
+        assert_eq!(
+            redact_url("https://tok@registry.example.com"),
+            "https://registry.example.com"
+        );
+        // An `@` in the path is not user info.
+        assert_eq!(
+            redact_url("https://cdn.example.com/pkg/@scope/name.tgz?X-Amz-Signature=1"),
+            "https://cdn.example.com/pkg/@scope/name.tgz"
+        );
+        assert_eq!(redact_url("http://127.0.0.1:9/a"), "http://127.0.0.1:9/a");
+    }
+
+    #[tokio::test]
+    async fn retry_error_never_shows_url_credentials() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = closed.local_addr().unwrap();
+        drop(closed);
+        let url = format!("http://bob:hunter2@{address}/api/v1/registry/search?token=letmein");
+        let client = registry_http_client().build().unwrap();
+        let error = get_registry_with_retry(&client, &url, |request| request)
+            .await
+            .expect_err("nothing listens");
+        let message = error.to_string();
+        assert!(message.contains(&format!("http://{address}/api/v1/registry/search")));
+        for secret in ["bob", "hunter2", "letmein", "token"] {
+            assert!(!message.contains(secret), "{secret} leaked: {message}");
+        }
+    }
 
     #[test]
     fn registry_validation_and_cache_recognize_typescript_workflows() {
