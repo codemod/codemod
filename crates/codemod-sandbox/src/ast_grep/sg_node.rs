@@ -107,6 +107,75 @@ impl SgRootInner {
     }
 }
 
+/// Texts at least this long are kept as JS strings by [`large_text`].
+const LARGE_TEXT: usize = 64 * 1024;
+/// How many of them a runtime keeps, most recently used first.
+const LARGE_TEXTS_KEPT: usize = 8;
+
+/// JS strings this runtime made for large texts (a whole bundle's
+/// `root.source()` or `program.text()`). Code that reads one again and
+/// again, such as a memo checked against `program.text()` on every lookup,
+/// gets the same string back instead of the file converted afresh each
+/// call, which on a large file costs more than the lookup itself.
+#[derive(Default)]
+pub(crate) struct LargeTexts<'js>(std::cell::RefCell<Vec<LargeText<'js>>>);
+
+struct LargeText<'js> {
+    /// Held weakly so the address can't be reused by another root while
+    /// the entry exists; the tree itself is not kept alive.
+    root: std::sync::Weak<SgRootInner>,
+    /// Byte range, and whether it is `root.source()` rather than a node.
+    key: (usize, usize, bool),
+    text: rquickjs::String<'js>,
+}
+
+unsafe impl<'js> JsLifetime<'js> for LargeTexts<'js> {
+    type Changed<'to> = LargeTexts<'to>;
+}
+
+/// `text` (the text of `key` in `root`, which never changes) as a JS string,
+/// shared by every call while it stays among the last few large ones.
+fn large_text<'js>(
+    ctx: &Ctx<'js>,
+    root: &Arc<SgRootInner>,
+    key: (usize, usize, bool),
+    text: &str,
+) -> Result<rquickjs::String<'js>> {
+    if text.len() < LARGE_TEXT {
+        return rquickjs::String::from_str(ctx.clone(), text);
+    }
+    if let Some(cache) = ctx.userdata::<LargeTexts<'js>>() {
+        let mut entries = cache.0.borrow_mut();
+        if let Some(at) = entries
+            .iter()
+            .position(|entry| entry.key == key && entry.root.as_ptr() == Arc::as_ptr(root))
+        {
+            let entry = entries.remove(at);
+            let found = entry.text.clone();
+            entries.insert(0, entry);
+            return Ok(found);
+        }
+    }
+    let made = rquickjs::String::from_str(ctx.clone(), text)?;
+    if ctx.userdata::<LargeTexts<'js>>().is_none() {
+        // Fails only while the cache is borrowed, which it is not here.
+        let _ = ctx.store_userdata(LargeTexts::default());
+    }
+    if let Some(cache) = ctx.userdata::<LargeTexts<'js>>() {
+        let mut entries = cache.0.borrow_mut();
+        entries.insert(
+            0,
+            LargeText {
+                root: Arc::downgrade(root),
+                key,
+                text: made.clone(),
+            },
+        );
+        entries.truncate(LARGE_TEXTS_KEPT);
+    }
+    Ok(made)
+}
+
 /// [`SgRootInner::text_id`] of a tree parsed from `text`.
 pub(crate) fn text_id_of(text: &str) -> usize {
     use std::hash::{Hash, Hasher};
@@ -126,6 +195,12 @@ pub(crate) struct SgRootInner {
     canonical_filename: std::sync::OnceLock<String>,
     /// See [`SgRootInner::text_id`].
     text_id: std::sync::OnceLock<u64>,
+    /// The last provider snapshot found equal to this root's text, held so
+    /// its address can't be reused: a query on a large file then compares
+    /// one pointer instead of the whole text (see
+    /// [`SgRootInner::snapshot_mismatch`]).
+    #[cfg(feature = "native")]
+    matched_snapshot: Mutex<Option<Arc<str>>>,
     /// Optional semantic provider for symbol indexing (native only)
     #[cfg(feature = "native")]
     pub(crate) semantic_provider: Option<Arc<dyn SemanticProvider>>,
@@ -186,8 +261,9 @@ impl<'js> SgRootRjs<'js> {
             .unwrap_or_else(|| self.inner.filename.clone().unwrap_or_default()))
     }
 
-    pub fn source(&self) -> Result<String> {
-        Ok(document_source(&self.inner.grep).into_owned())
+    pub fn source(&self, ctx: Ctx<'js>) -> Result<rquickjs::String<'js>> {
+        let source = document_source(&self.inner.grep);
+        large_text(&ctx, &self.inner, (0, source.len(), true), &source)
     }
 
     /// Node builders for this root's language, printing in its file's style:
@@ -710,10 +786,24 @@ impl SgRootInner {
     }
 
     #[cfg(feature = "native")]
-    fn snapshot_mismatch(&self, snapshot: &str, method: &str) -> Option<String> {
-        if *snapshot == *document_source(&self.grep) {
+    fn snapshot_mismatch(&self, snapshot: &Arc<str>, method: &str) -> Option<String> {
+        let mut matched = self
+            .matched_snapshot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // A provider hands back the same pinned text for the whole step:
+        // compare the text once, not on every query.
+        if matched
+            .as_ref()
+            .is_some_and(|known| Arc::ptr_eq(known, snapshot))
+        {
             return None;
         }
+        if **snapshot == *document_source(&self.grep) {
+            *matched = Some(Arc::clone(snapshot));
+            return None;
+        }
+        drop(matched);
         let name = self
             .relative_filename
             .as_deref()
@@ -818,6 +908,8 @@ impl<'js> SgRootRjs<'js> {
                     canonical_filename: std::sync::OnceLock::new(),
                     text_id: std::sync::OnceLock::new(),
                     #[cfg(feature = "native")]
+                    matched_snapshot: Mutex::new(None),
+                    #[cfg(feature = "native")]
                     semantic_provider: None,
                     #[cfg(feature = "native")]
                     current_file_path: None,
@@ -846,6 +938,8 @@ impl<'js> SgRootRjs<'js> {
                     canonical_filename: std::sync::OnceLock::new(),
                     text_id: std::sync::OnceLock::new(),
                     #[cfg(feature = "native")]
+                    matched_snapshot: Mutex::new(None),
+                    #[cfg(feature = "native")]
                     semantic_provider: None,
                     #[cfg(feature = "native")]
                     current_file_path: None,
@@ -871,6 +965,8 @@ impl<'js> SgRootRjs<'js> {
                 rename_to: Mutex::new(None),
                 canonical_filename: std::sync::OnceLock::new(),
                 text_id: std::sync::OnceLock::new(),
+                #[cfg(feature = "native")]
+                matched_snapshot: Mutex::new(None),
                 #[cfg(feature = "native")]
                 semantic_provider: None,
                 #[cfg(feature = "native")]
@@ -900,6 +996,7 @@ impl<'js> SgRootRjs<'js> {
                 rename_to: Mutex::new(None),
                 canonical_filename: std::sync::OnceLock::new(),
                 text_id: std::sync::OnceLock::new(),
+                matched_snapshot: Mutex::new(None),
                 semantic_provider,
                 current_file_path,
                 transformed_file: false,
@@ -1082,41 +1179,28 @@ unsafe impl<'js> JsLifetime<'js> for SgNodeRjs<'js> {
     type Changed<'to> = SgNodeRjs<'to>;
 }
 
-/// Helper to find the tightest node containing a byte range.
+/// Helper to find the tightest node containing a byte range: from `root`,
+/// go into the first child containing it until a node matches it exactly or
+/// no child contains it.
 #[cfg(feature = "native")]
 fn find_node_at_range<'a>(
     root: &'a Node<'a, TSDoc>,
     start: usize,
     end: usize,
 ) -> Option<Node<'a, TSDoc>> {
-    let mut current = root.clone();
-
-    // traverse down to find the tightest node containing the range
+    let mut current = root.get_inner_node();
     loop {
-        let mut found_child = None;
-        for child in current.children() {
-            let child_range = child.range();
-            if child_range.start <= start && child_range.end >= end {
-                // This child contains our range, go deeper
-                found_child = Some(child);
-                break;
-            }
-        }
-
-        match found_child {
+        match first_child_containing(current, start, end) {
             Some(child) => {
-                // check if this child exactly matches or is tighter
-                let child_range = child.range();
-                if child_range.start == start && child_range.end == end {
-                    return Some(child);
+                if child.start_byte() == start && child.end_byte() == end {
+                    return Some(root.root().adopt(child));
                 }
                 current = child;
             }
             None => {
                 // no child contains the range, current is the tightest
-                let current_range = current.range();
-                if current_range.start <= start && current_range.end >= end {
-                    return Some(current);
+                if current.start_byte() <= start && current.end_byte() >= end {
+                    return Some(root.root().adopt(current));
                 }
                 return None;
             }
@@ -1124,10 +1208,50 @@ fn find_node_at_range<'a>(
     }
 }
 
+/// The first child of `node` whose range contains `start..end`.
+///
+/// Children are in order and do not overlap, so their ends never decrease:
+/// the ones ending before `start` come first, and tree-sitter skips them
+/// without making a node for each. That matters in a bundle, where one
+/// function body can hold thousands of statements and every semantic answer
+/// is turned back into a node this way.
+#[cfg(feature = "native")]
+fn first_child_containing(
+    node: tree_sitter::Node<'_>,
+    start: usize,
+    end: usize,
+) -> Option<tree_sitter::Node<'_>> {
+    let mut cursor = node.walk();
+    // Lands on the first child ending after `start - 1`, that is at or
+    // after `start`. With `start` 0 every child is a candidate.
+    let landed = if start == 0 {
+        cursor.goto_first_child()
+    } else {
+        cursor.goto_first_child_for_byte(start - 1).is_some()
+    };
+    if !landed {
+        return None;
+    }
+    loop {
+        let child = cursor.node();
+        if child.start_byte() > start {
+            return None;
+        }
+        if child.end_byte() >= end {
+            return Some(child);
+        }
+        if !cursor.goto_next_sibling() {
+            return None;
+        }
+    }
+}
+
 #[methods]
 impl<'js> SgNodeRjs<'js> {
-    pub fn text(&self) -> Result<String> {
-        Ok(self.inner_node.text().to_string())
+    pub fn text(&self, ctx: Ctx<'js>) -> Result<rquickjs::String<'js>> {
+        let text = self.inner_node.text();
+        let range = self.inner_node.range();
+        large_text(&ctx, &self.root, (range.start, range.end, false), &text)
     }
 
     pub fn is(&self, kind: String) -> Result<bool> {
@@ -2653,7 +2777,7 @@ impl<'js> SgNodeRjs<'js> {
         let file_path = std::path::PathBuf::from(filename);
         let snapshot = provider.snapshot_content(&file_path);
         if let Some(message) = snapshot
-            .as_deref()
+            .as_ref()
             .and_then(|text| self.root.snapshot_mismatch(text, method))
         {
             return Err(message);
@@ -3493,6 +3617,127 @@ mod splice_tests {
         for edit in [(2, 4, String::new()), (12, 30, String::new())] {
             let error = splice_edits("a = 1;", 10, vec![edit]).unwrap_err();
             assert!(error.contains("outside this node"), "{error}");
+        }
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod large_text_tests {
+    use super::SgRootRjs;
+
+    /// Large texts are handed back from a cache: each root still gets its
+    /// own text, the same one on every call, for nodes and `source()`.
+    #[test]
+    fn each_root_gets_its_own_large_text() {
+        let runtime = rquickjs::Runtime::new().unwrap();
+        let context = rquickjs::Context::full(&runtime).unwrap();
+        // Same length, different text: only the root tells them apart.
+        let text = |name: &str| {
+            (0..20_000)
+                .map(|i| format!("{name}{i};\n"))
+                .collect::<String>()
+        };
+        let (a, b) = (text("a"), text("b"));
+        assert!(a.len() > super::LARGE_TEXT);
+        context.with(|ctx| {
+            for (name, source) in [("a", &a), ("b", &b)] {
+                let root =
+                    SgRootRjs::try_new("javascript".into(), source.clone(), None, None).unwrap();
+                ctx.globals().set(name, root).unwrap();
+            }
+            ctx.globals().set("A", a.clone()).unwrap();
+            ctx.globals().set("B", b.clone()).unwrap();
+            let checks: Vec<bool> = ctx
+                .eval(
+                    r#"[
+                        a.root().text() === A,
+                        b.root().text() === B,
+                        a.root().text() === A,
+                        a.source() === A,
+                        b.source() === B,
+                        a.root().child(0).text() === A.slice(0, A.indexOf(";") + 1),
+                        a.root().text() !== b.root().text(),
+                    ]"#,
+                )
+                .unwrap();
+            assert_eq!(checks, vec![true; 7]);
+        });
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod find_node_at_range_tests {
+    use super::{find_node_at_range, AstGrep, Lang, Node, TSDoc};
+    use std::str::FromStr;
+
+    /// The scan `find_node_at_range` replaced: every child of every level.
+    fn by_scanning<'a>(
+        root: &'a Node<'a, TSDoc>,
+        start: usize,
+        end: usize,
+    ) -> Option<Node<'a, TSDoc>> {
+        let mut current = root.clone();
+        loop {
+            let found = current.children().find(|child| {
+                let range = child.range();
+                range.start <= start && range.end >= end
+            });
+            match found {
+                Some(child) => {
+                    let range = child.range();
+                    if range.start == start && range.end == end {
+                        return Some(child);
+                    }
+                    current = child;
+                }
+                None => {
+                    let range = current.range();
+                    return (range.start <= start && range.end >= end).then_some(current);
+                }
+            }
+        }
+    }
+
+    /// Same node as the scan for every node's range, empty ranges at every
+    /// node boundary and a few ranges no node has, on a bundle-shaped file
+    /// (one function with thousands of statements, minified lines).
+    #[test]
+    fn finds_the_node_the_scan_found() {
+        let mut source = String::from("(function(){\n");
+        for i in 0..400 {
+            source.push_str(&format!(
+                "var a{i}=function(x){{return x+{i}}};a{i}(/*c*/{i});"
+            ));
+            if i % 150 == 0 {
+                source.push('\n');
+            }
+        }
+        source.push_str("})();\n");
+        let grep = AstGrep::new(source.as_str(), Lang::from_str("javascript").unwrap());
+        let root = grep.root();
+        let mut ranges = Vec::new();
+        // Every fifth node keeps the slow scan's run short.
+        for node in root.dfs().step_by(5) {
+            let range = node.range();
+            ranges.push((range.start, range.end));
+            ranges.push((range.start, range.start));
+            ranges.push((range.end, range.end));
+            ranges.push((range.start + 1, range.end));
+        }
+        ranges.push((0, 0));
+        ranges.push((source.len(), source.len()));
+        ranges.push((0, source.len() + 1));
+        for (start, end) in ranges {
+            if start > end {
+                continue;
+            }
+            let fast = find_node_at_range(&root, start, end);
+            let slow = by_scanning(&root, start, end);
+            assert_eq!(
+                fast.map(|node| node.get_inner_node().id()),
+                slow.map(|node| node.get_inner_node().id()),
+                "{start}..{end}"
+            );
         }
     }
 }
