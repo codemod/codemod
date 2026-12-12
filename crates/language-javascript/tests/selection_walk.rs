@@ -1,4 +1,4 @@
-//! `with_selection_walk`: whole-workspace lookups read only the files the
+//! `with_selection`: whole-workspace lookups read only the files the
 //! provider was told about (a `forEachFile` step's selection) and those
 //! lookups resolve to, instead of walking the workspace.
 
@@ -63,9 +63,28 @@ fn the_default_is_the_workspace_walk() {
     let default = files_referencing_sign(&root, OxcSemanticProvider::workspace_scope(root.clone()));
     let explicit = files_referencing_sign(
         &root,
-        OxcSemanticProvider::workspace_scope(root.clone()).with_selection_walk(false),
+        OxcSemanticProvider::workspace_scope(root.clone()).with_selection(None),
     );
     assert_eq!(default, explicit);
+}
+
+#[test]
+fn a_file_read_outside_the_selection_is_not_searched() {
+    // A dry run's pending edit outside the selection is told about (for a
+    // lookup that resolves into it), and a lookup may index other.ts on the
+    // way; neither makes it part of what references() searches, whatever
+    // the order.
+    let (_dir, root) = workspace();
+    let selection = [root.join("lib.ts"), root.join("selected.ts")];
+    let provider =
+        OxcSemanticProvider::workspace_scope(root.clone()).with_selection(Some(&selection));
+    let other = root.join("other.ts");
+    provider.notify_file_processed(&other, OTHER).unwrap();
+    let start = OTHER.find("sign(").unwrap() as u32;
+    let _ = provider.get_definition(&other, ByteRange::new(start, start + 4), Default::default());
+    let found = files_referencing_sign(&root, provider);
+    assert!(found.contains("selected.ts"), "{found:?}");
+    assert!(!found.contains("other.ts"), "{found:?}");
 }
 
 #[test]
@@ -73,7 +92,8 @@ fn the_selection_walk_sees_only_the_selection() {
     let (_dir, root) = workspace();
     let found = files_referencing_sign(
         &root,
-        OxcSemanticProvider::workspace_scope(root.clone()).with_selection_walk(true),
+        OxcSemanticProvider::workspace_scope(root.clone())
+            .with_selection(Some(&[root.join("lib.ts"), root.join("selected.ts")])),
     );
     assert!(found.contains("selected.ts"), "{found:?}");
     assert!(!found.contains("other.ts"), "{found:?}");

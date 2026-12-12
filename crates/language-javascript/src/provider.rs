@@ -187,12 +187,13 @@ impl OxcSemanticProvider {
     }
 
     /// Keep whole-workspace lookups (references of an export, callers,
-    /// importers) to the files the provider was told about and those
-    /// lookups resolve to, instead of walking the workspace. Workspace
-    /// scope only; a file-scope provider never walks.
-    pub fn with_selection_walk(mut self, enabled: bool) -> Self {
-        if let (true, AnalyzerKind::WorkspaceScope(analyzer)) = (enabled, &mut self.analyzer) {
-            analyzer.use_selection_walk();
+    /// importers, `.md`/`.mdx` imports) to `files` (a step's selection)
+    /// instead of walking the workspace; `None` keeps the walk. A file
+    /// outside the set is read only to resolve to it, never searched.
+    /// Workspace scope only; a file-scope provider never walks.
+    pub fn with_selection(mut self, files: Option<&[PathBuf]>) -> Self {
+        if let (Some(files), AnalyzerKind::WorkspaceScope(analyzer)) = (files, &mut self.analyzer) {
+            analyzer.use_selection(files);
         }
         self
     }

@@ -436,7 +436,8 @@ impl HostedRun {
                     .map(|path| self.context.target.join(path))
                     .collect();
                 // Asked for by code that uses codemod/semantic: 2.2's resolution.
-                for_each_file::step_provider(&task, &mode, &files, true, false)
+                // The files the step's callbacks get: `containing` is applied.
+                for_each_file::step_provider(&task, &mode, &files, None, true, false)
             }
             // A function step's analysis reads files only when a lookup asks.
             None => {

@@ -182,10 +182,9 @@ pub struct AccurateAnalyzer {
     /// Set once a query needs facts for every workspace file (the callers
     /// table): from then on, indexing a file builds its facts in the same parse.
     flow_everywhere: AtomicBool,
-    /// A whole-workspace lookup reads only the files the provider was told
-    /// about and those lookups resolve to: no walk of the target
-    /// ([`Self::use_selection_walk`]).
-    selection_walk: bool,
+    /// The files whole-workspace lookups read, when not the workspace: a
+    /// step's selection ([`Self::use_selection`]). Canonical, sorted.
+    selection: Option<Vec<PathBuf>>,
     /// `canonicalize()` results, so a path is resolved once per run rather
     /// than on every lookup. Only successes are kept: a path that does not
     /// exist yet is tried again.
@@ -273,7 +272,7 @@ impl AccurateAnalyzer {
             importers_index: Default::default(),
             parse_errors: RwLock::new(HashMap::new()),
             flow_everywhere: AtomicBool::new(false),
-            selection_walk: false,
+            selection: None,
             canonical_paths: RwLock::new(HashMap::new()),
             unreadable_files: RwLock::new(HashSet::new()),
             workspace_packages: RwLock::new(None),
@@ -307,13 +306,36 @@ impl AccurateAnalyzer {
     /// Resolve modules as codemod 2.1 did, for 2.1 compatibility mode: no
     /// extension alias, so `./a.js` names only `a.js` (and `a.js.ts` and
     /// the like), not `a.ts`. Call it before the first query.
-    /// Keep the workspace to the files the provider was told about (a
-    /// step's selection, handed over up front) and those lookups resolve
-    /// to: references of an export, callers and importers no longer walk
-    /// the target, so a use in any other file is not seen. Call it before
-    /// the first query.
-    pub fn use_selection_walk(&mut self) {
-        self.selection_walk = true;
+    /// Keep whole-workspace lookups (references of an export, callers,
+    /// importers, members, `.md`/`.mdx` imports) to `files`, a step's
+    /// selection, instead of walking the target: a use in any other file is
+    /// not seen, even one a lookup indexed on the way (an import's target,
+    /// a file told about for its text). The set is fixed, so answers don't
+    /// depend on the order of lookups. Call it before the first query.
+    pub fn use_selection(&mut self, files: &[PathBuf]) {
+        let mut files: Vec<PathBuf> = files.iter().map(|file| self.canonical_path(file)).collect();
+        files.sort();
+        files.dedup();
+        self.selection = Some(files);
+    }
+
+    /// The files a whole-workspace lookup reads: the selection's script
+    /// files, or every indexed file (after the walk).
+    fn walk_files(&self) -> Vec<PathBuf> {
+        match &self.selection {
+            Some(files) => files
+                .iter()
+                .filter(|file| {
+                    let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+                    matches!(
+                        ext,
+                        "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
+                    )
+                })
+                .cloned()
+                .collect(),
+            None => self.cache.files(),
+        }
     }
 
     pub fn use_2_1_resolution(&mut self) {
@@ -1041,9 +1063,10 @@ impl AccurateAnalyzer {
                     )
                 };
 
-                // Search all indexed files for imports / re-exports that
-                // reach this symbol, directly or through barrels.
-                for cached_path in self.cache.files() {
+                // Search all indexed files (the selection's, with one) for
+                // imports / re-exports that reach this symbol, directly or
+                // through barrels.
+                for cached_path in self.walk_files() {
                     if cached_path == canonical {
                         continue;
                     }
@@ -1219,7 +1242,10 @@ impl AccurateAnalyzer {
     /// to the real-disk `ignore` walker or a VFS-backed recursion based
     /// on [`Self::walker`].
     fn index_workspace_files(&self) -> SemanticResult<()> {
-        if self.selection_walk {
+        if self.selection.is_some() {
+            // The selection is indexed when the provider is told about it;
+            // a file of it the provider wasn't told about is read now.
+            self.index_files(&self.walk_files());
             return Ok(());
         }
         match self.walker {
@@ -1286,7 +1312,17 @@ impl AccurateAnalyzer {
     /// the imports they hold. Only on the real filesystem; a VFS workspace
     /// answers none.
     fn markup_files(&self) -> Vec<PathBuf> {
-        if self.selection_walk || !matches!(self.walker, WorkspaceWalker::Ignore) {
+        if let Some(files) = &self.selection {
+            return files
+                .iter()
+                .filter(|file| {
+                    let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+                    matches!(ext, "mdx" | "md")
+                })
+                .cloned()
+                .collect();
+        }
+        if !matches!(self.walker, WorkspaceWalker::Ignore) {
             return Vec::new();
         }
         ignore::WalkBuilder::new(&self.workspace_root)
@@ -2485,7 +2521,7 @@ impl AccurateAnalyzer {
                 // Wildcard entry modules can themselves be barrels. Look for
                 // source matches rather than walking the unbuilt output dir.
                 let _ = self.index_workspace_files();
-                modules.extend(self.cache.files().into_iter().filter(|file| {
+                modules.extend(self.walk_files().into_iter().filter(|file| {
                     if !file.starts_with(&package.dir) {
                         return false;
                     }
@@ -2684,7 +2720,7 @@ impl FlowHost for AccurateAnalyzer {
         // indexing parse.
         self.flow_everywhere.store(true, Ordering::Relaxed);
         let _ = self.index_workspace_files();
-        self.cache.files()
+        self.walk_files()
     }
 
     fn import_parse_error(&self, from: &Path, specifier: &str) -> Option<UnparsedFile> {

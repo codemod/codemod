@@ -2378,3 +2378,76 @@ export default async function main() {
     },
   );
 }
+
+/**
+ * `semanticScope: "selection"`: `references()` searches the step's final
+ * selection only, the same on both hosts. c.ts matches the include but not
+ * `containing`, so it is not one of the step's files.
+ */
+const SELECTION_REFERENCES = `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step("Refs", forEachFile({ include: "src/*.ts", containing: "// picked", semanticScope: "selection" }, (file) => {
+    if (!file.path.endsWith("lib.ts")) return [];
+    const name = parse(file).root().find("function helper() {}")!.field("name")!;
+    return [...new Set((symbols("typescript").references.get(name) ?? []).map((edge: any) => edge.node.getRoot().filename().split("/").pop()))].sort();
+  }));
+  return found.outputs.flat();
+}
+`;
+const SELECTION_TARGET = {
+  "src/lib.ts": "// picked\nexport function helper() {}\n",
+  "src/a.ts":
+    '// picked\nimport { helper } from "./lib";\nexport function run() {\n  helper();\n}\n',
+  "src/c.ts": 'import { helper } from "./lib";\nhelper();\n',
+};
+
+for (const host of Object.keys(HOSTS)) {
+  test(
+    `${host}: semanticScope "selection" leaves out files without the containing text`,
+    HOSTS[host],
+    async () => {
+      const dir = scratch({ "workflow.ts": SELECTION_REFERENCES });
+      const result = await run(join(dir, "workflow.ts"), { target: SELECTION_TARGET, host });
+      assert.equal(result.status, "succeeded", result.error);
+      assert.deepEqual(result.output, ["a.ts"]);
+    },
+  );
+}
+
+test(
+  'node: semanticScope "selection" leaves out an earlier step\'s edit outside it, dry or not',
+  HOSTS.node,
+  async () => {
+    const { runWorkflow: runOnHost } = await import("../runtime/host.mjs");
+    const files = {
+      "src/lib.ts": "export function helper() {}\n",
+      "src/a.ts": 'import { helper } from "./lib";\nhelper();\n',
+      "other/b.ts": "export {};\n",
+      "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  await step("Add a caller", forEachFile({ include: "other/b.ts" }, (file) => {
+    file.write('import { helper } from "../src/lib";\\nhelper();\\n');
+  }));
+  const found = await step("Refs", forEachFile({ include: ["src/lib.ts", "src/a.ts"], semanticScope: "selection" }, (file) => {
+    if (!file.path.endsWith("lib.ts")) return [];
+    const name = parse(file).root().find("function helper() {}")!.field("name")!;
+    return [...new Set((symbols("typescript").references.get(name) ?? []).map((edge: any) => edge.node.getRoot().filename().split("/").pop()))].sort();
+  }));
+  return found.outputs.flat();
+}
+`,
+    };
+    for (const dryRun of [true, false]) {
+      const dir = scratch(files);
+      const result = await runOnHost(join(dir, "workflow.ts"), { target: dir, dryRun });
+      assert.equal(result.status, "succeeded", `dryRun ${dryRun}: ${result.error}`);
+      assert.deepEqual(result.output, ["a.ts"], `dryRun ${dryRun}`);
+    }
+  },
+);

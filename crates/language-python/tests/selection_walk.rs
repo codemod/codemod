@@ -1,4 +1,4 @@
-//! `with_selection_walk`: whole-workspace lookups of the flow host
+//! `with_selection`: whole-workspace lookups of the flow host
 //! (callers, importers, entry points) read only the files read so far (a
 //! `forEachFile` step's selection, handed over up front, and what lookups
 //! resolved to) instead of every `.py` under the root.
@@ -75,7 +75,7 @@ fn the_default_is_the_workspace_walk() {
     let default = files_calling_sign(&root, RuffSemanticProvider::workspace_scope(root.clone()));
     let explicit = files_calling_sign(
         &root,
-        RuffSemanticProvider::workspace_scope(root.clone()).with_selection_walk(false),
+        RuffSemanticProvider::workspace_scope(root.clone()).with_selection(None),
     );
     assert_eq!(default, explicit);
 }
@@ -85,7 +85,10 @@ fn the_selection_walk_sees_only_the_selection() {
     let (_dir, root) = workspace();
     let found = files_calling_sign(
         &root,
-        RuffSemanticProvider::workspace_scope(root.clone()).with_selection_walk(true),
+        RuffSemanticProvider::workspace_scope(root.clone()).with_selection(Some(&[
+            root.join("pkg/lib.py"),
+            root.join("pkg/selected.py"),
+        ])),
     );
     assert!(found.contains("pkg/selected.py"), "{found:?}");
     assert!(!found.contains("pkg/other.py"), "{found:?}");

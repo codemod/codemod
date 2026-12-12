@@ -69,6 +69,71 @@ export default async function main() {
     assert_eq!(run(r#", semanticScope: "selection""#), json!(["a.ts"]));
 }
 
+/// Step 1 makes other/b.ts call `helper`; steps 2 and 3 ask for its
+/// references from a selection without other/b.ts.
+const REFERENCES_AFTER_AN_EDIT_OUTSIDE_THE_SELECTION: &str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  await step("Add a caller", forEachFile({ include: "other/b.ts" }, (file) => {
+    file.write("import { helper } from \"../src/lib\";\nhelper();\n");
+  }));
+  const selection = await step("Selection", forEachFile({ include: ["src/lib.ts", "src/a.ts"], semanticScope: "selection" }, (file) => {
+    if (!file.path.endsWith("lib.ts")) return [];
+    const name = parse(file).root().find("function helper() {}").field("name");
+    return [...new Set((symbols("typescript").references.get(name) ?? []).map((edge) => edge.node.getRoot().filename().split("/").pop()))].sort();
+  }));
+  const workspace = await step("Workspace", forEachFile({ include: ["src/lib.ts", "src/a.ts"] }, (file) => {
+    if (!file.path.endsWith("lib.ts")) return [];
+    const name = parse(file).root().find("function helper() {}").field("name");
+    return [...new Set((symbols("typescript").references.get(name) ?? []).map((edge) => edge.node.getRoot().filename().split("/").pop()))].sort();
+  }));
+  return { selection: selection.outputs.flat(), workspace: workspace.outputs.flat() };
+}
+"#;
+
+#[test]
+fn semantic_scope_selection_leaves_out_an_earlier_edit_outside_it_in_a_dry_run_and_a_real_run() {
+    let expected = json!({ "selection": ["a.ts"], "workspace": ["a.ts", "b.ts"] });
+    let h = harness();
+    h.write("other/b.ts", "export {};\n");
+    let dry = h.dry_run(REFERENCES_AFTER_AN_EDIT_OUTSIDE_THE_SELECTION);
+    assert_eq!(output(&dry).unwrap(), expected);
+    let h = harness();
+    h.write("other/b.ts", "export {};\n");
+    let real = h.start(REFERENCES_AFTER_AN_EDIT_OUTSIDE_THE_SELECTION, Value::Null);
+    assert_eq!(output(&real).unwrap(), expected);
+}
+
+#[test]
+fn semantic_scope_selection_leaves_out_files_without_the_containing_text() {
+    let h = harness();
+    h.write("src/lib.ts", "// picked\nexport function helper() {}\n");
+    h.write(
+        "src/a.ts",
+        "// picked\nimport { helper } from \"./lib\";\nexport function run() {\n  helper();\n}\n",
+    );
+    // Matches the include, not `containing`: not one of the step's files.
+    h.write("src/c.ts", "import { helper } from \"./lib\";\nhelper();\n");
+    let code = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/*.ts", containing: "// picked" SCOPE }, (file) => {
+    if (!file.path.endsWith("lib.ts")) return [];
+    const name = parse(file).root().find("function helper() {}").field("name");
+    return [...new Set((symbols("typescript").references.get(name) ?? []).map((edge) => edge.node.getRoot().filename().split("/").pop()))].sort();
+  }));
+  return found.outputs.flat();
+}
+"#;
+    let run = |scope: &str| output(&h.start(&code.replace("SCOPE", scope), Value::Null)).unwrap();
+    assert_eq!(run(""), json!(["a.ts", "c.ts"]));
+    assert_eq!(run(r#", semanticScope: "selection""#), json!(["a.ts"]));
+}
+
 #[test]
 fn an_unknown_semantic_scope_fails_the_step() {
     let h = harness();
