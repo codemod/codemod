@@ -250,7 +250,13 @@ impl FlowHost for RsFlow {
     fn workspace_files(&self) -> Vec<PathBuf> {
         match &self.root {
             Some(root) => match self.workspace(root).ok().as_deref() {
-                Some(Ok(ws)) => ws.local_files(),
+                Some(Ok(ws)) => {
+                    // A walk of every file follows (the callers table): ask
+                    // the conditional views about all of them first, one view
+                    // at a time, instead of holding every view's database.
+                    ws.prepare_views(root);
+                    ws.local_files()
+                }
                 _ => Vec::new(),
             },
             None => self.files.read().keys().cloned().collect(),

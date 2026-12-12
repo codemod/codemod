@@ -3844,6 +3844,7 @@ dependencies = [
  "glob",
  "language-core",
  "language-flow",
+ "libc",
  "log",
  "parking_lot",
  "ra_ap_hir",

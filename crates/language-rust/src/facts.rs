@@ -113,8 +113,11 @@ pub(crate) struct Built {
 /// Facts for `path` (a file rust-analyzer knows).
 pub(crate) fn build(workspace: &RaWorkspace, path: &Path, root: &Path) -> Option<Built> {
     let mut built = build_view(workspace, path)?;
-    let views = workspace.conditional_views(root);
-    if !views.is_empty() && !built.flow.calls.is_empty() {
+    if built.flow.calls.is_empty() {
+        return Some(built);
+    }
+    let views = workspace.view_calls(path, root);
+    if !views.is_empty() {
         let indices: FxHashMap<_, _> = built
             .flow
             .calls
@@ -123,29 +126,53 @@ pub(crate) fn build(workspace: &RaWorkspace, path: &Path, root: &Path) -> Option
             .map(|(index, call)| (call.range, index))
             .collect();
         for view in views.iter() {
-            if let Some(other) = build_view(view, path) {
-                built.merge_calls(&indices, other);
-            }
+            built.merge_calls(&indices, view);
         }
     }
     Some(built)
 }
 
+/// What one conditional view resolved for the calls of one file, in the
+/// view's call order: each call's range, its targets and, for a trait call
+/// without a local body, its declaration. All `build` takes from a view, so
+/// a view's database can be dropped once every file has its part.
+pub(crate) type ViewCalls = Vec<(ByteRange, Option<Vec<Target>>, Option<FunctionRef>)>;
+
+/// The calls of `path` as the conditional view `view` resolves them.
+pub(crate) fn view_calls(view: &RaWorkspace, path: &Path) -> Option<ViewCalls> {
+    let Built { flow, resolved } = build_view(view, path)?;
+    let Resolved {
+        calls,
+        mut declarations,
+        ..
+    } = resolved;
+    Some(
+        calls
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, targets)| {
+                let range = flow.calls.get(index)?.range;
+                Some((range, targets, declarations.remove(&index)))
+            })
+            .collect(),
+    )
+}
+
 impl Built {
-    fn merge_calls(&mut self, indices: &FxHashMap<ByteRange, usize>, other: Self) {
-        for (index, targets) in other.resolved.calls.into_iter().enumerate() {
-            let Some(&original) = indices.get(&other.flow.calls[index].range) else {
+    fn merge_calls(&mut self, indices: &FxHashMap<ByteRange, usize>, view: &ViewCalls) {
+        for (range, targets, declaration) in view {
+            let Some(&original) = indices.get(range) else {
                 continue;
             };
-            if let Some(targets) = targets.filter(|targets| !targets.is_empty()) {
+            if let Some(targets) = targets.as_ref().filter(|targets| !targets.is_empty()) {
                 let all = self.resolved.calls[original].get_or_insert_with(Vec::new);
                 for target in targets {
                     if !all.iter().any(|old| old.0 == target.0 && old.1 == target.1) {
-                        all.push(target);
+                        all.push(target.clone());
                     }
                 }
             }
-            if let Some(declaration) = other.resolved.declarations.get(&index) {
+            if let Some(declaration) = declaration {
                 self.resolved
                     .declarations
                     .entry(original)
