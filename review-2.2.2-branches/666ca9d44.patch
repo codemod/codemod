@@ -1,0 +1,1645 @@
+diff --git a/crates/cli/src/commands/harness_adapter.rs b/crates/cli/src/commands/harness_adapter.rs
+index 6742eb9d7..bccfc5720 100644
+--- a/crates/cli/src/commands/harness_adapter.rs
++++ b/crates/cli/src/commands/harness_adapter.rs
+@@ -10993,6 +10993,35 @@ codemod-skill-version: 0.1.0
+         }
+     }
+ 
++    /// Review of 666ca9d44: a SKILL.md that is a link (say, to a dotfiles
++    /// copy) is left in place, as it should be, but is neither removed nor
++    /// kept, so `codemod ai --remove` prints only "sdk-migration is removed"
++    /// while the skill is still there.
++    #[cfg(unix)]
++    #[test]
++    fn review_remove_sdk_migration_reports_a_linked_skill_file_it_left_in_place() {
++        let (harness, scope) = (Harness::Claude, InstallScope::Project);
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let files = install_and_record_sdk_migration(harness, scope, &runtime_paths);
++        persist_managed_install_state_with_runtime(harness, scope, &files, &runtime_paths).unwrap();
++        let skill_md = files[0].path.clone();
++        let outside = tempdir().unwrap();
++        let copy = outside.path().join(SKILL_FILE_NAME);
++        fs::rename(&skill_md, &copy).unwrap();
++        std::os::unix::fs::symlink(&copy, &skill_md).unwrap();
++
++        let removal =
++            remove_sdk_migration_skill_with_runtime(harness, scope, &runtime_paths).unwrap();
++        assert!(
++            fs::symlink_metadata(&skill_md).is_ok(),
++            "the link was removed"
++        );
++        assert!(
++            removal.kept.contains(&skill_md) || removal.removed.contains(&skill_md),
++            "SKILL.md is still there but not reported: {removal:?}"
++        );
++    }
++
+     #[test]
+     fn sdk_migration_asked_for_again_forgets_the_removal() {
+         let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+@@ -11088,4 +11117,235 @@ codemod-skill-version: 0.1.0
+         .unwrap();
+         assert!(result.tracked_paths.contains(&hints));
+     }
++
++    // ---- review tests (uncommitted) ----
++
++    /// docs/community/model-context-protocol.mdx tells users to add this exact
++    /// entry to run the MCP server locally and says `npx codemod ai` leaves it
++    /// as it is.
++    #[test]
++    fn review_docs_local_mcp_entry_is_left_as_is() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let config_path = runtime_paths.cwd.join(".cursor/mcp.json");
++        let committed = write_claude_mcp_config(
++            &config_path,
++            json!({ "command": "npx", "args": ["codemod", "mcp"] }),
++        );
++        install_mcp(Harness::Cursor, InstallScope::Project, &runtime_paths);
++        assert_eq!(fs::read_to_string(&config_path).unwrap(), committed);
++    }
++
++    /// Earlier `codemod ai` never wrote Goose's config.yaml (it wrote
++    /// ~/.config/goose/mcp.json), so a `codemod` extension there is the user's.
++    #[test]
++    fn review_users_own_goose_stdio_extension_is_left_as_is() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let config_path = runtime_paths
++            .home_dir
++            .as_ref()
++            .unwrap()
++            .join(GOOSE_CONFIG_RELATIVE_PATH);
++        fs::create_dir_all(config_path.parent().unwrap()).unwrap();
++        let own = "extensions:\n  codemod:\n    type: stdio\n    name: codemod\n    cmd: npx\n    args:\n    - codemod\n    - mcp\n    enabled: false\n    envs:\n      CODEMOD_TOKEN_FILE: /secure/token\n    timeout: 900\n";
++        fs::write(&config_path, own).unwrap();
++        install_mcp(Harness::Goose, InstallScope::User, &runtime_paths);
++        assert_eq!(fs::read_to_string(&config_path).unwrap(), own);
++    }
++
++    #[test]
++    fn review_goose_config_comments_survive_mcp_install() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let config_path = runtime_paths
++            .home_dir
++            .as_ref()
++            .unwrap()
++            .join(GOOSE_CONFIG_RELATIVE_PATH);
++        fs::create_dir_all(config_path.parent().unwrap()).unwrap();
++        fs::write(
++            &config_path,
++            "# provider picked by goose configure\nGOOSE_PROVIDER: openai\nGOOSE_MODEL: gpt-4o # keep\n",
++        )
++        .unwrap();
++        install_mcp(Harness::Goose, InstallScope::User, &runtime_paths);
++        let content = fs::read_to_string(&config_path).unwrap();
++        assert!(
++            content.contains("# provider picked by goose configure"),
++            "{content}"
++        );
++    }
++
++    /// `codemod ai update` (state present) persists the managed state without
++    /// writing files, so it records the fingerprint of whatever is on disk.
++    /// A later `codemod ai` (e.g. the update check) then treats a hand edit
++    /// as pristine and overwrites it without --force.
++    #[test]
++    fn review_hand_edit_survives_state_refresh_by_ai_update() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let request = InstallRequest {
++            scope: InstallScope::Project,
++            force: false,
++            replace_mcp_entry: false,
++            unattended: false,
++        };
++        let installed =
++            install_mcs_skill_bundle_with_runtime(Harness::Cursor, &request, &runtime_paths)
++                .unwrap();
++        let snapshots = installed
++            .iter()
++            .map(|entry| ManagedComponentSnapshot {
++                id: entry.name.clone(),
++                kind: ManagedComponentKind::Skill,
++                path: entry.path.clone(),
++                version: entry.version.clone(),
++            })
++            .collect::<Vec<_>>();
++        persist_managed_install_state_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            &snapshots,
++            &runtime_paths,
++        )
++        .unwrap();
++        let skill_md = installed[0].path.clone();
++        fs::write(&skill_md, "my team's edits\n").unwrap();
++
++        // What `codemod ai update` does when managed state exists.
++        let loaded = read_managed_install_state_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            &runtime_paths,
++        )
++        .unwrap()
++        .unwrap();
++        persist_managed_install_state_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            &loaded.components,
++            &runtime_paths,
++        )
++        .unwrap();
++
++        // What the update check's `codemod ai --no-force` does next.
++        let _ = install_mcs_skill_bundle_with_runtime(Harness::Cursor, &request, &runtime_paths);
++        assert_eq!(fs::read_to_string(&skill_md).unwrap(), "my team's edits\n");
++    }
++
++    /// Only SKILL.md is fingerprinted; an edit to a file next to it is neither
++    /// listed in the overwrite prompt nor protected.
++    #[test]
++    fn review_edit_next_to_pristine_sdk_migration_skill_md_is_kept() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let request = InstallRequest {
++            scope: InstallScope::Project,
++            force: false,
++            replace_mcp_entry: false,
++            unattended: false,
++        };
++        let SdkMigrationInstall::Installed { skill, .. } =
++            install_sdk_migration_skill_with_runtime(Harness::Cursor, &request, &runtime_paths)
++                .unwrap()
++        else {
++            panic!("expected install");
++        };
++        persist_managed_install_state_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            &[ManagedComponentSnapshot {
++                id: skill.name.clone(),
++                kind: ManagedComponentKind::Skill,
++                path: skill.path.clone(),
++                version: skill.version.clone(),
++            }],
++            &runtime_paths,
++        )
++        .unwrap();
++        let sibling = skill
++            .path
++            .parent()
++            .unwrap()
++            .join(SDK_MIGRATION_SKILL_COMMAND_RELATIVE_PATH);
++        fs::write(&sibling, "my edited command\n").unwrap();
++
++        let listed = mcs_install_files_to_overwrite_with_runtime(
++            Harness::Cursor,
++            InstallScope::Project,
++            true,
++            &runtime_paths,
++        )
++        .unwrap();
++        let _ = install_sdk_migration_skill_with_runtime(Harness::Cursor, &request, &runtime_paths);
++        assert!(
++            listed.contains(&sibling)
++                || fs::read_to_string(&sibling).unwrap() == "my edited command\n",
++            "edit was neither listed for the prompt nor kept"
++        );
++    }
++
++    /// The overwrite list skips a pristine Goose recipe, but the Goose writer
++    /// ignores the managed state, so an outdated recipe is never refreshed
++    /// without --force.
++    #[test]
++    fn review_pristine_goose_recipe_is_refreshed_without_force() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        let (recipe_path, _config_path) =
++            goose_mcs_command_paths(InstallScope::User, &runtime_paths)
++                .unwrap()
++                .unwrap();
++        fs::create_dir_all(recipe_path.parent().unwrap()).unwrap();
++        fs::write(
++            &recipe_path,
++            "version: 1.0.0\ntitle: codemod\ninstructions: old\n",
++        )
++        .unwrap();
++        persist_managed_install_state_with_runtime(
++            Harness::Goose,
++            InstallScope::User,
++            &[ManagedComponentSnapshot {
++                id: "command:codemod".to_string(),
++                kind: ManagedComponentKind::Command,
++                path: recipe_path.clone(),
++                version: None,
++            }],
++            &runtime_paths,
++        )
++        .unwrap();
++        assert!(!mcs_install_files_to_overwrite_with_runtime(
++            Harness::Goose,
++            InstallScope::User,
++            false,
++            &runtime_paths
++        )
++        .unwrap()
++        .contains(&recipe_path));
++        upsert_mcs_command_entrypoints_with_runtime(
++            Harness::Goose,
++            InstallScope::User,
++            false,
++            &runtime_paths,
++        )
++        .expect("pristine recipe should be replaced without --force");
++    }
++
++    /// The reference docs say that without a yes or --agents-md, install never
++    /// creates or edits AGENTS.md / .goosehints (Goose's guide files).
++    #[test]
++    fn review_goose_project_setup_does_not_create_goosehints_without_consent() {
++        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
++        upsert_skill_discovery_guides_with_runtime_and_command_status(
++            Harness::Goose,
++            InstallScope::Project,
++            false,
++            false,
++            &runtime_paths,
++        )
++        .unwrap();
++        upsert_periodic_update_trigger_with_runtime(
++            Harness::Goose,
++            InstallScope::Project,
++            PeriodicUpdatePolicy::AutoSafe,
++            &runtime_paths,
++        )
++        .unwrap();
++        assert!(!runtime_paths.cwd.join(".goosehints").exists());
++    }
+ }
+diff --git a/crates/cli/tests/review_compat_semantic_resolution.rs b/crates/cli/tests/review_compat_semantic_resolution.rs
+new file mode 100644
+index 000000000..2382d0937
+--- /dev/null
++++ b/crates/cli/tests/review_compat_semantic_resolution.rs
+@@ -0,0 +1,203 @@
++//! Review (duet/review-2.2.2-branches): 2.1 compatibility mode keeps 2.2's
++//! module resolution only when the text it checks imports
++//! `codemod/semantic`. Code that reaches `codemod/semantic` another way still
++//! resolves as 2.1, so `./verify.js` does not name `verify.ts` and callers
++//! across files go missing with no error: the RSA and EdDSA cases of
++//! `@codemod/pqc-audit@2.0.1`, through a helper.
++use std::fs;
++use std::path::Path;
++use std::process::{Command, Output};
++
++const REACH: &str = r#"import { callGraph } from "codemod/semantic";
++export function callersOf(fn: any): string[] {
++  const { callers } = callGraph("typescript");
++  return (callers.get(fn) ?? [])
++    .map(({ site }: any) => site.getRoot().filename().split(/[\\/]/).slice(-2).join("/") + ":" + (site.range().start.line + 1))
++    .sort();
++}
++"#;
++
++const WORKFLOW: &str = r#"import { step, forEachFile } from "codemod/workflow";
++import { parse } from "codemod/ast-grep";
++import { callersOf } from "HELPER";
++export default async function main() {
++  const found = await step(forEachFile({ include: ["src/rest.ts", "src/verify.ts"] }, (file) => {
++    const root = parse(file).root();
++    return root.findAll({ rule: { kind: "function_declaration" } }).map((fn) => [fn.field("name").text(), callersOf(fn)]);
++  }));
++  return Object.fromEntries(found.outputs.flat());
++}
++"#;
++
++const RIGHT: &str =
++    r#"{"assertEd25519PublicKey":["src/install.ts:3"],"signParams":["test/rest.test.ts:4"]}"#;
++
++fn write(path: &Path, text: &str) {
++    fs::create_dir_all(path.parent().unwrap()).unwrap();
++    fs::write(path, text).unwrap();
++}
++
++/// A signing wrapper called through a `.js` import from a test, and an
++/// Ed25519 check called through a `.js` import: the two pqc-audit losses.
++fn target() -> tempfile::TempDir {
++    let target = tempfile::tempdir().unwrap();
++    let t = target.path();
++    write(
++        &t.join("src/rest.ts"),
++        "import * as crypto from \"node:crypto\";\nexport function signParams(content: string, privateKeyPem: string): string {\n  const sign = crypto.createSign(\"RSA-SHA256\");\n  sign.update(content, \"utf8\");\n  return sign.sign(privateKeyPem, \"base64\");\n}\n",
++    );
++    write(
++        &t.join("test/rest.test.ts"),
++        "import * as crypto from \"node:crypto\";\nimport { signParams } from \"../src/rest.js\";\nconst { privateKey } = crypto.generateKeyPairSync(\"rsa\", { modulusLength: 2048 });\nexport const signature = signParams(\"a=1\", privateKey);\n",
++    );
++    write(
++        &t.join("src/verify.ts"),
++        "import { createPublicKey } from \"node:crypto\";\nexport function assertEd25519PublicKey(key: string): void {\n  const publicKey = createPublicKey({ key: Buffer.from(key, \"base64\"), format: \"der\", type: \"spki\" });\n  if (publicKey.asymmetricKeyType !== \"ed25519\") throw new Error(\"not Ed25519\");\n}\n",
++    );
++    write(
++        &t.join("src/install.ts"),
++        "import { assertEd25519PublicKey } from \"./verify.js\";\nexport function assertProviderKey(key: string): void {\n  assertEd25519PublicKey(key);\n}\n",
++    );
++    target
++}
++
++/// A package published without `engine:`, as pqc-audit 2.0.1 was.
++fn package() -> tempfile::TempDir {
++    let package = tempfile::tempdir().unwrap();
++    write(
++        &package.path().join("codemod.yaml"),
++        "name: \"@example/audit\"\nversion: \"1.0.0\"\n",
++    );
++    package
++}
++
++fn codemod(dir: &Path, args: &[&str]) -> Output {
++    Command::new(env!("CARGO_BIN_EXE_codemod"))
++        .current_dir(dir)
++        .arg("--disable-analytics")
++        .args(args)
++        .output()
++        .unwrap()
++}
++
++fn run_output(dir: &Path, workflow: &str, target: &Path) -> serde_json::Value {
++    let run = codemod(
++        dir,
++        &[
++            "workflow",
++            "run",
++            "-w",
++            workflow,
++            "-t",
++            target.to_str().unwrap(),
++            "--no-interactive",
++            "--allow-dirty",
++            "--format",
++            "jsonl",
++        ],
++    );
++    let stdout = String::from_utf8_lossy(&run.stdout);
++    let finished = stdout
++        .lines()
++        .find(|line| line.contains("\"run_finished\""))
++        .unwrap_or_else(|| panic!("{stdout}{}", String::from_utf8_lossy(&run.stderr)));
++    let event: serde_json::Value = serde_json::from_str(finished).unwrap();
++    event["output"].clone()
++}
++
++#[test]
++fn review_a_helper_package_that_imports_codemod_semantic_keeps_2_2_resolution() {
++    let package = package();
++    let p = package.path();
++    write(&p.join("node_modules/reach-helper/index.ts"), REACH);
++    write(
++        &p.join("node_modules/reach-helper/package.json"),
++        r#"{"name":"reach-helper","version":"1.0.0","type":"module","exports":"./index.ts"}"#,
++    );
++    write(
++        &p.join("workflow.ts"),
++        &WORKFLOW.replace("HELPER", "reach-helper"),
++    );
++    let target = target();
++    assert_eq!(
++        run_output(p, "workflow.ts", target.path()),
++        serde_json::from_str::<serde_json::Value>(RIGHT).unwrap()
++    );
++}
++
++#[test]
++fn review_a_helper_that_uses_a_semantic_namespace_keeps_2_2_resolution() {
++    let package = package();
++    let p = package.path();
++    write(
++        &p.join("lib/reach.ts"),
++        &REACH
++            .replace("import { callGraph } from", "import * as semantic from")
++            .replace(
++                "callGraph(\"typescript\")",
++                "semantic[\"callGraph\"](\"typescript\")",
++            ),
++    );
++    write(
++        &p.join("workflow.ts"),
++        &WORKFLOW.replace("HELPER", "./lib/reach.ts"),
++    );
++    let target = target();
++    assert_eq!(
++        run_output(p, "workflow.ts", target.path()),
++        serde_json::from_str::<serde_json::Value>(RIGHT).unwrap()
++    );
++}
++
++/// `workflow run` sees the helper's import and resolves as 2.2; `jssg test`
++/// and `jssg run` read only the transform's own file, so the same package's
++/// tests see 2.1's resolution.
++#[test]
++fn review_jssg_run_resolves_as_workflow_run_does_for_a_helper_that_imports_codemod_semantic() {
++    let package = package();
++    let p = package.path();
++    write(&p.join("scripts/lib/reach.ts"), REACH);
++    write(
++        &p.join("scripts/codemod.ts"),
++        r#"import { callersOf } from "./lib/reach.ts";
++export default function transform(root: any) {
++  const notes = root.root().findAll({ rule: { kind: "function_declaration" } })
++    .map((fn: any) => `// ${fn.field("name").text()} <- ${callersOf(fn).join(",") || "none"}`);
++  return notes.length ? root.root().text() + notes.join("\n") + "\n" : null;
++}
++"#,
++    );
++    let target = target();
++    let t = target.path().to_str().unwrap();
++    let run = codemod(
++        p,
++        &[
++            "jssg",
++            "run",
++            "scripts/codemod.ts",
++            "--language",
++            "typescript",
++            "--target",
++            t,
++            "--semantic-workspace",
++            t,
++            "--allow-dirty",
++            "--no-interactive",
++        ],
++    );
++    assert!(
++        run.status.success(),
++        "{}",
++        String::from_utf8_lossy(&run.stderr)
++    );
++    let rest = fs::read_to_string(target.path().join("src/rest.ts")).unwrap();
++    let verify = fs::read_to_string(target.path().join("src/verify.ts")).unwrap();
++    assert!(
++        rest.contains("// signParams <- test/rest.test.ts:4"),
++        "{rest}"
++    );
++    assert!(
++        verify.contains("// assertEd25519PublicKey <- src/install.ts:3"),
++        "{verify}"
++    );
++}
+diff --git a/crates/cli/tests/review_jssg_run_v1_metrics.rs b/crates/cli/tests/review_jssg_run_v1_metrics.rs
+new file mode 100644
+index 000000000..57e96358b
+--- /dev/null
++++ b/crates/cli/tests/review_jssg_run_v1_metrics.rs
+@@ -0,0 +1,60 @@
++//! Review (duet/review-2.2.2-branches): `codemod jssg run` on a 1.x package
++//! that only counts with `codemod:metrics`. 1.x printed a "Metrics:" table
++//! when it showed no report; the restored module counts, but `jssg run` only
++//! puts the counts in the browser report, which is not offered without a
++//! terminal or when no file changed. So a counting-only package's counts are
++//! shown nowhere unless `--report` is passed.
++use std::fs;
++use std::path::Path;
++use std::process::Command;
++
++const TRANSFORM: &str = r#"
++import { useMetricAtom } from "codemod:metrics";
++
++const calls = useMetricAtom("calls");
++
++export default function transform(root: any) {
++  for (const call of root.root().findAll({ rule: { pattern: "foo($A)" } })) {
++    calls.increment({ arg: call.getMatch("A")?.text() });
++  }
++  return null;
++}
++"#;
++
++fn write(path: &Path, text: &str) {
++    fs::create_dir_all(path.parent().unwrap()).unwrap();
++    fs::write(path, text).unwrap();
++}
++
++#[test]
++fn review_jssg_run_shows_what_a_1x_package_counted() {
++    let package = tempfile::tempdir().unwrap();
++    let root = package.path();
++    write(
++        &root.join("codemod.yaml"),
++        "schema_version: \"1.0\"\nname: \"@acme/legacy-counts\"\nversion: 0.1.0\nworkflow: workflow.yaml\n",
++    );
++    write(&root.join("workflow.yaml"), "version: \"1\"\nnodes: []\n");
++    write(&root.join("scripts/codemod.ts"), TRANSFORM);
++    let target = tempfile::tempdir().unwrap();
++    write(&target.path().join("a.ts"), "foo(1); foo(1); foo(2);\n");
++
++    let run = Command::new(env!("CARGO_BIN_EXE_codemod"))
++        .current_dir(root)
++        .args(["--disable-analytics", "jssg", "run", "scripts/codemod.ts"])
++        .args(["--language", "typescript", "--target"])
++        .arg(target.path())
++        .args(["--allow-dirty", "--no-interactive"])
++        .output()
++        .unwrap();
++    let stdout = String::from_utf8_lossy(&run.stdout);
++    let output = format!("{stdout}{}", String::from_utf8_lossy(&run.stderr));
++    assert!(run.status.success(), "{output}");
++    assert!(output.contains("2.1 compatibility mode"), "{output}");
++    // 1.x: "Metrics:\n  calls:\n    arg=1: 2\n    arg=2: 1".
++    assert!(stdout.contains("calls"), "the counts are shown: {output}");
++    assert!(
++        stdout.contains("arg=1: 2"),
++        "the counts are shown: {output}"
++    );
++}
+diff --git a/crates/cli/tests/review_registry_redaction.rs b/crates/cli/tests/review_registry_redaction.rs
+new file mode 100644
+index 000000000..d436db3bf
+--- /dev/null
++++ b/crates/cli/tests/review_registry_redaction.rs
+@@ -0,0 +1,46 @@
++//! Review (duet/review-2.2.2-branches): the changelog says registry URLs in
++//! errors and logs drop user info, but `RegistryClient` still logs the
++//! registry URL as given: `info!("Resolving package: ... from registry: {}")`
++//! and `debug!("Fetching package info from: {url}")`. With `--verbose`, a
++//! custom registry's credentials reach stderr.
++use std::process::Command;
++
++#[test]
++fn review_verbose_run_does_not_print_registry_credentials() {
++    let home = tempfile::tempdir().unwrap();
++    // Nothing listens there, so the run fails after the lookup is logged.
++    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++    let address = closed.local_addr().unwrap();
++    drop(closed);
++    // Built at run time so no secret-shaped string is in the source.
++    let password = ["review", "-pw-", "7731"].concat();
++    let registry = format!("http://alice:{password}@{address}");
++    let output = Command::new(env!("CARGO_BIN_EXE_codemod"))
++        .args([
++            "--disable-analytics",
++            "--verbose",
++            "run",
++            "@acme/review-pkg",
++        ])
++        .args(["--registry", &registry, "--dry-run"])
++        .current_dir(home.path())
++        .env("HOME", home.path())
++        .env("XDG_CONFIG_HOME", home.path().join(".config"))
++        .env("XDG_CACHE_HOME", home.path().join(".cache"))
++        .env_remove("RUST_LOG")
++        .output()
++        .expect("runs");
++    let stderr = String::from_utf8_lossy(&output.stderr);
++    let stdout = String::from_utf8_lossy(&output.stdout);
++    assert!(!output.status.success(), "{stdout}\n{stderr}");
++    assert!(
++        stderr.contains(&address.to_string()) || stdout.contains(&address.to_string()),
++        "the registry is named somewhere: {stdout}\n{stderr}"
++    );
++    for leaked in [password.as_str(), "alice:"] {
++        assert!(
++            !stderr.contains(leaked) && !stdout.contains(leaked),
++            "{leaked} leaked:\n{stdout}\n{stderr}"
++        );
++    }
++}
+diff --git a/crates/cli/tests/review_share_root_write.rs b/crates/cli/tests/review_share_root_write.rs
+new file mode 100644
+index 000000000..a0ff47fe6
+--- /dev/null
++++ b/crates/cli/tests/review_share_root_write.rs
+@@ -0,0 +1,212 @@
++//! Review of 23628f17e..666ca9d44: what `--share` uploads for a `root.write()`.
++
++use std::convert::Infallible;
++use std::fs;
++use std::net::TcpListener;
++use std::path::Path;
++use std::process::{Command, Output, Stdio};
++use std::sync::{Arc, Mutex};
++
++use hyper::service::{make_service_fn, service_fn};
++use hyper::{Body, Response, Server};
++use serde_json::{json, Value};
++
++fn write(root: &Path, path: &str, contents: &str) {
++    let path = root.join(path);
++    fs::create_dir_all(path.parent().unwrap()).unwrap();
++    fs::write(path, contents).unwrap();
++}
++
++fn run(root: &Path, registry: &str, args: &[&str]) -> Output {
++    Command::new(env!("CARGO_BIN_EXE_codemod"))
++        .args(args)
++        .current_dir(root)
++        .env("CI", "1")
++        .env("NO_COLOR", "1")
++        .env("DO_NOT_TRACK", "1")
++        .env("CODEMOD_REGISTRY_URL", registry)
++        .env("CODEMOD_RUN_STORE_DIR", root.join("runs"))
++        .env("HOME", root.join("home"))
++        .env("USERPROFILE", root.join("home"))
++        .env("XDG_CONFIG_HOME", root.join("home"))
++        .env("APPDATA", root.join("home"))
++        .env("NO_PROXY", "127.0.0.1")
++        .env_remove("CODEMOD_AUTH_TOKEN")
++        .env_remove("CODEMOD_V1")
++        .env_remove("RUST_LOG")
++        .stdin(Stdio::null())
++        .output()
++        .unwrap()
++}
++
++fn text(output: &Output) -> String {
++    format!(
++        "{}\n{}",
++        String::from_utf8_lossy(&output.stdout),
++        String::from_utf8_lossy(&output.stderr)
++    )
++}
++
++/// Starts a registry that accepts the fixture key, logs in, runs `body`.
++async fn with_registry(
++    body: impl FnOnce(&Path, &dyn Fn(&[&str]) -> Output, &dyn Fn() -> Value) + Send + 'static,
++) {
++    let uploads: Arc<Mutex<Vec<Value>>> = Arc::default();
++    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
++    listener.set_nonblocking(true).unwrap();
++    let registry = format!("http://{}", listener.local_addr().unwrap());
++    let server_uploads = uploads.clone();
++    let server = Server::from_tcp(listener).unwrap().serve(make_service_fn(move |_| {
++        let uploads = server_uploads.clone();
++        async move {
++            Ok::<_, Infallible>(service_fn(move |request| {
++                let uploads = uploads.clone();
++                async move {
++                    let path = request.uri().path().to_string();
++                    let body = if path == "/api/auth/oauth2/userinfo" {
++                        json!({ "id": "u", "username": "fixture", "email": "fixture@example.invalid" })
++                    } else {
++                        let bytes = hyper::body::to_bytes(request.into_body()).await.unwrap();
++                        let mut uploads = uploads.lock().unwrap();
++                        uploads.push(serde_json::from_slice(&bytes).unwrap_or(Value::Null));
++                        json!({ "url": format!("http://share/reports/r{}", uploads.len()) })
++                    };
++                    Ok::<_, Infallible>(Response::new(Body::from(body.to_string())))
++                }
++            }))
++        }
++    }));
++    let server = tokio::spawn(server);
++    tokio::task::spawn_blocking(move || {
++        let dir = tempfile::tempdir().unwrap();
++        let root = dir.path().to_path_buf();
++        fs::create_dir(root.join("home")).unwrap();
++        let cli = |args: &[&str]| {
++            let output = run(&root, &registry, args);
++            assert_eq!(
++                output.status.code(),
++                Some(0),
++                "{args:?}:\n{}",
++                text(&output)
++            );
++            output
++        };
++        cli(&["login", "--api-key", "fixture-secret", "--format", "json"]);
++        let take = || uploads.lock().unwrap().pop().expect("a report upload");
++        body(&root, &cli, &take);
++    })
++    .await
++    .unwrap();
++    server.abort();
++}
++
++const ROOT_WRITE: &str = r#"import { symbols } from "codemod:semantic";
++export default function transform(root) {
++  if (!root.root().text().includes("import")) return null;
++  const spec = root.root().find({ rule: { kind: "import_specifier" } });
++  const [def] = symbols("typescript").definition.get(spec.field("name")) ?? [];
++  const lib = def.node.getRoot();
++  lib.write(lib.root().text() + "// written by b_user\n");
++  return null;
++}"#;
++
++/// A `root.write()` to a file outside `--target` (but inside the semantic
++/// workspace) must not put the local folder into the shared report.
++#[tokio::test]
++async fn review_root_write_outside_the_target_does_not_upload_the_local_folder() {
++    with_registry(|root, cli, take| {
++        write(root, "rootwrite.js", ROOT_WRITE);
++        write(root, "otarget/lib/a_lib.ts", "export const x = 1;\n");
++        write(
++            root,
++            "otarget/src/b_user.ts",
++            "import { x } from \"../lib/a_lib\";\nconsole.log(x);\n",
++        );
++        cli(&[
++            "jssg",
++            "run",
++            "rootwrite.js",
++            "--language",
++            "typescript",
++            "--target",
++            "otarget/src",
++            "--semantic-workspace",
++            "otarget",
++            "--allow-dirty",
++            "--max-threads",
++            "1",
++            "--share",
++            "--share-code",
++        ]);
++        assert!(fs::read_to_string(root.join("otarget/lib/a_lib.ts"))
++            .unwrap()
++            .contains("written by"));
++        let upload = take().to_string();
++        let root_text = root.display().to_string();
++        let canonical_root = root.canonicalize().unwrap().display().to_string();
++        assert!(
++            !upload.contains(&root_text) && !upload.contains(&canonical_root),
++            "the upload holds the local folder: {upload}"
++        );
++    })
++    .await;
++}
++
++/// A file changed by its own transform and by another file's `root.write()`
++/// is one modified file, in a dry run as in a real run.
++#[tokio::test]
++async fn review_dry_run_counts_a_file_changed_twice_once() {
++    with_registry(|root, cli, take| {
++        write(
++            root,
++            "both.js",
++            r#"import { symbols } from "codemod:semantic";
++export default function transform(root) {
++  const text = root.root().text();
++  if (!text.includes("import")) return text.replace("= 1", "= 2");
++  const spec = root.root().find({ rule: { kind: "import_specifier" } });
++  const [def] = symbols("typescript").definition.get(spec.field("name")) ?? [];
++  const lib = def.node.getRoot();
++  lib.write(lib.root().text() + "// written by b_user\n");
++  return null;
++}"#,
++        );
++        let both = |extra: &[&str]| {
++            write(root, "btarget/a_lib.ts", "export const x = 1;\n");
++            write(
++                root,
++                "btarget/b_user.ts",
++                "import { x } from \"./a_lib\";\nconsole.log(x);\n",
++            );
++            let mut args = vec![
++                "jssg",
++                "run",
++                "both.js",
++                "--language",
++                "typescript",
++                "--target",
++                "btarget",
++                "--semantic-workspace",
++                "btarget",
++                "--allow-dirty",
++                "--max-threads",
++                "1",
++                "--share",
++                "--share-code",
++            ];
++            args.extend_from_slice(extra);
++            cli(&args);
++            take()
++        };
++        let real = both(&[]);
++        let dry = both(&["--dry-run"]);
++        let count = |r: &Value| {
++            (
++                r["stats"]["filesModified"].clone(),
++                r["diffs"].as_array().map(Vec::len),
++            )
++        };
++        assert_eq!(count(&dry), count(&real), "dry: {dry:#}\nreal: {real:#}");
++    })
++    .await;
++}
+diff --git a/crates/cli/tests/workflow_e2e.rs b/crates/cli/tests/workflow_e2e.rs
+index a3611a261..514b85b5f 100644
+--- a/crates/cli/tests/workflow_e2e.rs
++++ b/crates/cli/tests/workflow_e2e.rs
+@@ -3001,3 +3001,200 @@ export default async function workflow() {
+     let rewrite = fs::read_to_string(fixture.package.path().join("lib/rewrite.ts")).unwrap();
+     assert!(rewrite.contains("first-wins"), "{rewrite}");
+ }
++
++/// A registry on localhost that keeps the body of each report upload.
++struct FakeRegistry {
++    url: String,
++    uploads: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
++    home: TempDir,
++}
++
++impl FakeRegistry {
++    fn start() -> Self {
++        use std::io::{BufRead, BufReader, Read, Write};
++        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++        let url = format!("http://{}", listener.local_addr().unwrap());
++        let uploads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
++        let kept = std::sync::Arc::clone(&uploads);
++        std::thread::spawn(move || {
++            for stream in listener.incoming().flatten() {
++                let mut reader = BufReader::new(stream);
++                let mut request_line = String::new();
++                let _ = reader.read_line(&mut request_line);
++                let mut length = 0;
++                loop {
++                    let mut line = String::new();
++                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
++                        break;
++                    }
++                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
++                        length = value.trim().parse().unwrap_or(0);
++                    }
++                }
++                let mut body = vec![0; length];
++                let _ = reader.read_exact(&mut body);
++                let (status, reply) = if request_line.starts_with("POST /api/v1/reports") {
++                    kept.lock()
++                        .unwrap()
++                        .push(String::from_utf8_lossy(&body).into_owned());
++                    (
++                        "201 Created",
++                        r#"{"shareId":"1","url":"http://127.0.0.1/reports/1"}"#,
++                    )
++                } else {
++                    ("404 Not Found", "{}")
++                };
++                let mut stream = reader.into_inner();
++                let _ = write!(
++                    stream,
++                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
++                    reply.len()
++                );
++            }
++        });
++        // Logged in to that registry.
++        let home = TempDir::new().unwrap();
++        let sanitized = url.replace("://", "_").replace(['/', ':'], "_");
++        write(
++            home.path(),
++            &format!(".config/codemod/auth/{sanitized}.json"),
++            &format!(
++                r#"{{"tokens":{{"access_token":"fake","refresh_token":null,"expires_at":null,"scope":[],"token_type":"Bearer"}},"user":{{"id":"u1","username":"someone","email":"someone@example.com","organizations":null}},"registry":"{url}"}}"#
++            ),
++        );
++        FakeRegistry { url, uploads, home }
++    }
++
++    /// Runs codemod as that logged-in user and returns what it uploaded.
++    fn share(&self, fixture: &Fixture, args: &[&str]) -> String {
++        let output = Command::new(env!("CARGO_BIN_EXE_codemod"))
++            .args(args)
++            .env("HOME", self.home.path())
++            .env("XDG_CONFIG_HOME", self.home.path().join(".config"))
++            .env("CODEMOD_REGISTRY_URL", &self.url)
++            .env("NO_PROXY", "127.0.0.1")
++            .env("no_proxy", "127.0.0.1")
++            .env("CODEMOD_RUN_STORE_DIR", fixture.store.path())
++            .env("XDG_DATA_HOME", fixture.store.path())
++            .env("DISABLE_ANALYTICS", "true")
++            .env_remove("CODEMOD_V1")
++            .output()
++            .expect("failed to run codemod");
++        let stderr = String::from_utf8_lossy(&output.stderr);
++        assert!(stderr.contains("Shared report"), "{stderr}");
++        self.uploads
++            .lock()
++            .unwrap()
++            .pop()
++            .expect("nothing was uploaded")
++    }
++}
++
++/// Secret parameters are never stored, the docs say; a shared report with
++/// code changes uploads the value a step wrote into a file.
++#[test]
++fn review_share_keeps_secret_params_out_of_the_upload() {
++    let fixture = Fixture::new();
++    fixture.package_file(
++        "workflow.ts",
++        r#"import { step, forEachFile } from "codemod/workflow";
++import type { WorkflowContext } from "codemod/workflow";
++interface Params {
++  /**
++   * A deploy token.
++   * @secret
++   */
++  token: string;
++}
++export default async function main({ params }: WorkflowContext<Params>) {
++  await step("Set token", forEachFile({ include: "src/*.ts" }, (file) => {
++    if (file.text.includes("TOKEN_HERE")) file.write(file.text.replaceAll("TOKEN_HERE", params.token));
++  }));
++}
++"#,
++    );
++    fixture.target_file("src/deploy.ts", "const token = \"TOKEN_HERE\";\n");
++    let registry = FakeRegistry::start();
++    let package = fixture.package.path().to_str().unwrap();
++    let target = fixture.target.path().to_str().unwrap();
++    let upload = registry.share(
++        &fixture,
++        &[
++            "workflow",
++            "run",
++            "-w",
++            package,
++            "--target",
++            target,
++            "--no-interactive",
++            "--allow-dirty",
++            "--share",
++            "--param",
++            "token=secret_param_value_987654",
++        ],
++    );
++    assert_eq!(
++        fixture.read("src/deploy.ts"),
++        "const token = \"secret_param_value_987654\";\n"
++    );
++    assert!(!upload.contains("secret_param_value_987654"), "{upload}");
++}
++
++/// `jssg run --share` on a real (not dry) run shares its changes.
++#[test]
++fn review_jssg_share_of_a_real_run_includes_its_changes() {
++    let fixture = Fixture::new();
++    let registry = FakeRegistry::start();
++    let transform = fixture.package.path().join("scripts/codemod.ts");
++    let upload = registry.share(
++        &fixture,
++        &[
++            "jssg",
++            "run",
++            transform.to_str().unwrap(),
++            "--language",
++            "typescript",
++            "--target",
++            fixture.target.path().to_str().unwrap(),
++            "--no-interactive",
++            "--allow-dirty",
++            "--share",
++        ],
++    );
++    assert_eq!(fixture.read("src/a.ts"), "let a = 1;\n");
++    let report: serde_json::Value = serde_json::from_str(&upload).unwrap();
++    assert_eq!(report["stats"]["filesModified"], 1, "{upload}");
++    assert_eq!(report["diffs"].as_array().unwrap().len(), 1, "{upload}");
++}
++
++/// A shared report keeps no local folder: not in the diff headers, not as
++/// the codemod's name.
++#[test]
++fn review_share_sends_no_local_paths() {
++    let fixture = Fixture::new();
++    let registry = FakeRegistry::start();
++    let transform = fixture.package.path().join("scripts/codemod.ts");
++    let upload = registry.share(
++        &fixture,
++        &[
++            "jssg",
++            "run",
++            transform.to_str().unwrap(),
++            "--language",
++            "typescript",
++            "--target",
++            fixture.target.path().to_str().unwrap(),
++            "--no-interactive",
++            "--allow-dirty",
++            "--dry-run",
++            "--share",
++        ],
++    );
++    for local in [fixture.target.path(), fixture.package.path()] {
++        let local = local.to_str().unwrap();
++        assert!(
++            !upload.contains(local),
++            "{local} is in the upload: {upload}"
++        );
++    }
++}
+diff --git a/crates/codemod-sandbox/src/sandbox/engine/target_files.rs b/crates/codemod-sandbox/src/sandbox/engine/target_files.rs
+index 57b9bdc61..ae2f37c03 100644
+--- a/crates/codemod-sandbox/src/sandbox/engine/target_files.rs
++++ b/crates/codemod-sandbox/src/sandbox/engine/target_files.rs
+@@ -893,6 +893,36 @@ mod tests {
+         assert_eq!(lists(&disk), before);
+     }
+ 
++    /// Review of 666ca9d44: with the target a folder inside a repository,
++    /// the walk reads the repository's `.git/info/exclude` (a parent's), but
++    /// a pending create is checked only against the target's own.
++    #[test]
++    fn review_a_created_file_in_a_subfolder_target_follows_the_repo_exclude() {
++        let repo = tempfile::tempdir().unwrap();
++        let status = std::process::Command::new("git")
++            .arg("-C")
++            .arg(repo.path())
++            .args(["init", "-q"])
++            .status()
++            .unwrap();
++        assert!(status.success());
++        std::fs::write(repo.path().join(".git/info/exclude"), "*.gen.ts\n").unwrap();
++        let target = repo.path().join("app");
++        std::fs::create_dir_all(&target).unwrap();
++        let pending = PendingFiles::default();
++        let files = TargetFiles::new(target.clone(), pending.clone());
++        let transaction = pending.begin();
++        files.create("a.ts", String::new()).unwrap();
++        files.create("b.gen.ts", String::new()).unwrap();
++        let before = files.list("**/*").unwrap();
++        transaction.finish(true);
++        for (path, _) in files.created() {
++            std::fs::write(target.join(path), "").unwrap();
++        }
++        let disk = TargetFiles::new(target.clone(), PendingFiles::default());
++        assert_eq!(before, disk.list("**/*").unwrap());
++    }
++
+     #[cfg(unix)]
+     #[test]
+     fn a_tracked_folder_replaced_by_a_link_lists_nothing_through_it() {
+@@ -919,6 +949,32 @@ mod tests {
+         assert!(files.read("lib/a.ts").is_err());
+     }
+ 
++    /// Review (duet/review-2.2.2-branches): `forEachFile({ include:
++    /// ["**/.env*"] })` selects an ignored `.env.local`, because include
++    /// globs override `.gitignore` for files. `files.list` with the same
++    /// glob, or the file's exact path, now finds nothing, while
++    /// `files.exists` says it is there: a codemod that rewrites env files
++    /// (CRA to Vite's `REACT_APP_` to `VITE_`) silently skips them.
++    #[test]
++    fn review_list_finds_an_ignored_file_its_glob_names_as_for_each_file_does() {
++        let target = tempfile::tempdir().unwrap();
++        for path in [".gitignore", ".env.example", "apps/web/.env.local"] {
++            let file = target.path().join(path);
++            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
++            std::fs::write(&file, "x").unwrap();
++        }
++        std::fs::write(target.path().join(".gitignore"), ".env*.local\n").unwrap();
++        let files = TargetFiles::new(target.path().to_path_buf(), PendingFiles::default());
++        assert_eq!(
++            files.list("**/.env*").unwrap(),
++            [".env.example", "apps/web/.env.local"]
++        );
++        assert_eq!(
++            files.list("apps/web/.env.local").unwrap(),
++            ["apps/web/.env.local"]
++        );
++    }
++
+     #[cfg(unix)]
+     #[test]
+     fn files_does_not_follow_symlinks() {
+diff --git a/crates/codemod-sandbox/src/sandbox/resolvers/oxc_resolver.rs b/crates/codemod-sandbox/src/sandbox/resolvers/oxc_resolver.rs
+index a71a4f576..3aee80403 100644
+--- a/crates/codemod-sandbox/src/sandbox/resolvers/oxc_resolver.rs
++++ b/crates/codemod-sandbox/src/sandbox/resolvers/oxc_resolver.rs
+@@ -206,6 +206,23 @@ mod tests {
+         }
+     }
+ 
++    // Review (duet/review-2.2.2-branches): oxc_resolver's JSON message
++    // already ends with the position, so adding it again shows it twice:
++    // "key must be a string at line 3 column 3 at line 3 column 3".
++    #[test]
++    fn review_invalid_json_names_its_position_once() {
++        let root = TempDir::new().unwrap();
++        fs::write(
++            root.path().join("package.json"),
++            "{ \"name\": \"x\",\n  oops }\n",
++        )
++        .unwrap();
++        fs::write(root.path().join("entry.js"), "export default 1;\n").unwrap();
++        let resolver = OxcResolver::new(root.path().to_path_buf(), None).unwrap();
++        let message = resolver.resolve("", "./entry.js").unwrap_err().to_string();
++        assert_eq!(message.matches(" at line ").count(), 1, "{message}");
++    }
++
+     #[test]
+     fn invalid_json_names_its_position_once() {
+         let root = TempDir::new().unwrap();
+diff --git a/crates/core/src/registry.rs b/crates/core/src/registry.rs
+index 1304691ec..3d63ca626 100644
+--- a/crates/core/src/registry.rs
++++ b/crates/core/src/registry.rs
+@@ -1584,6 +1584,25 @@ mod tests {
+         assert_eq!(retry_after_value("soon", now), None);
+     }
+ 
++    /// Review of 666ca9d44: RFC 9110 has recipients accept the two obsolete
++    /// HTTP-date forms (RFC 850 and asctime) as well as IMF-fixdate.
++    #[test]
++    fn review_retry_after_accepts_the_obsolete_http_date_formats() {
++        let now = chrono::DateTime::parse_from_rfc2822("Wed, 21 Oct 2015 07:28:00 GMT")
++            .unwrap()
++            .with_timezone(&chrono::Utc);
++        for value in [
++            "Wednesday, 21-Oct-15 07:28:20 GMT",
++            "Wed Oct 21 07:28:20 2015",
++        ] {
++            assert_eq!(
++                retry_after_value(value, now),
++                Some(Duration::from_secs(20)),
++                "{value}"
++            );
++        }
++    }
++
+     #[test]
+     fn redact_urls_in_text_handles_user_info_punctuation() {
+         for secret in ["pa,ss", "pa(ss)", "pa'ss", "a,b(c)'d"] {
+diff --git a/crates/core/src/report.rs b/crates/core/src/report.rs
+index 629d7439b..b2e0933a2 100644
+--- a/crates/core/src/report.rs
++++ b/crates/core/src/report.rs
+@@ -1462,4 +1462,117 @@ mod tests {
+             "-----BEGIN PUBLIC KEY-----\nPRIVATE KEY later\n"
+         ));
+     }
++
++    /// `jssg run` makes its diffs from absolute paths; the shared copy must
++    /// not carry the local folder in the diff headers.
++    #[test]
++    fn review_shared_diff_text_has_no_local_paths() {
++        use crate::diff::{generate_unified_diff, DiffConfig, DiffMetadata};
++        let target = "/Users/alice/work/acme-repo";
++        let diff = generate_unified_diff(
++            Path::new(&format!("{target}/src/app.ts")),
++            "var a = 1;\n",
++            "let a = 1;\n",
++            &DiffConfig {
++                color: false,
++                ..DiffConfig::default()
++            },
++            DiffMetadata::default(),
++        );
++        let report = ExecutionReport::build(
++            "demo".to_string(),
++            None,
++            1.0,
++            false,
++            target.to_string(),
++            "1.0.0".to_string(),
++            1,
++            0,
++            0,
++            convert_diffs(&[diff], target),
++        );
++        let shared = share(&report, ShareLevel::WithFiles, true);
++        let json = serde_json::to_string(&shared).unwrap();
++        assert!(!json.contains("/Users/alice"), "{json}");
++    }
++
++    #[test]
++    fn review_more_files_that_hold_secrets_are_withheld() {
++        let missed: Vec<&str> = [
++            ".envrc",
++            "worker/.dev.vars",
++            ".streamlit/secrets.toml",
++            "infra/terraform.tfstate.backup",
++            "keys/AuthKey_ABC123.p8",
++            "putty/server.ppk",
++            ".yarnrc.yml",
++            ".vault-token",
++            ".s3cfg",
++            "firebase-adminsdk-abc12.json",
++        ]
++        .into_iter()
++        .filter(|path| !is_sensitive_share_path(path))
++        .collect();
++        assert!(missed.is_empty(), "shared in full: {missed:?}");
++    }
++
++    /// Redaction only knows the values of environment variables; a key
++    /// written in the code itself is uploaded as is.
++    #[test]
++    fn review_well_known_secret_formats_in_a_diff_are_not_shared() {
++        // Fake keys, joined at run time so secret scanners don't flag this file.
++        let keys = [
++            ["sk", "_live_", "51HxQ8a2eZvKYlo2C0123456789abcdef"].concat(),
++            ["AKIA", "Z7EXAMPLEKEY1234"].concat(),
++            ["ghp", "_abcdefghijklmnopqrstuvwxyz0123456789"].concat(),
++        ];
++        let diff = format!(
++            "@@ -1,4 +1,4 @@\n export const STRIPE_KEY = \"{}\";\n \
++             export const AWS_ACCESS_KEY_ID = \"{}\";\n-var old = 1;\n+let old = 1;\n \
++             export const GITHUB_PAT = \"{}\";\n",
++            keys[0], keys[1], keys[2]
++        );
++        let report = report_with(vec![file("src/config.ts", &diff)]);
++        let shared = share(&report, ShareLevel::WithFiles, true);
++        let text = shared.diffs[0].diff_text.as_deref().unwrap();
++        for key in &keys {
++            assert!(!text.contains(key.as_str()), "{key} is shared: {text}");
++        }
++    }
++
++    /// The same diff is in the file list and in its step group; it should
++    /// use the 4 MiB once, not twice.
++    #[test]
++    fn review_a_shared_diff_counts_once_toward_the_total() {
++        let line = format!("+{}\n", "x".repeat(1022));
++        let mib = line.repeat(1024);
++        let files: Vec<_> = (0..12)
++            .map(|i| file(&format!("src/{i}.ts"), &mib[..SHARE_FILE_DIFF_LIMIT]))
++            .collect();
++        let shared = share(&report_with(files), ShareLevel::WithFiles, true);
++        let by_step: Vec<bool> = shared.diff_groups[0]
++            .diffs
++            .iter()
++            .map(|d| {
++                !d.diff_text
++                    .as_deref()
++                    .unwrap()
++                    .starts_with("\\ Diff not shared")
++            })
++            .collect();
++        let listed: Vec<bool> = shared
++            .diffs
++            .iter()
++            .map(|d| {
++                !d.diff_text
++                    .as_deref()
++                    .unwrap()
++                    .starts_with("\\ Diff not shared")
++            })
++            .collect();
++        assert_eq!(
++            by_step, listed,
++            "the step view loses diffs the file list kept"
++        );
++    }
+ }
+diff --git a/crates/language-rust/tests/review_file_scope_parallel.rs b/crates/language-rust/tests/review_file_scope_parallel.rs
+new file mode 100644
+index 000000000..dcfec736d
+--- /dev/null
++++ b/crates/language-rust/tests/review_file_scope_parallel.rs
+@@ -0,0 +1,58 @@
++//! Measures whether file-scope lookups on two files load in parallel when
++//! two workers share one provider. Prints timings, asserts nothing.
++
++use language_core::{ByteRange, SemanticProvider};
++use language_rust::RaSemanticProvider;
++use std::sync::Arc;
++use std::time::Instant;
++
++fn ask(provider: &RaSemanticProvider, path: &std::path::Path) {
++    let text = std::fs::read_to_string(path).unwrap();
++    let start = text.find("go").unwrap() as u32;
++    let _ = provider.find_references(path, ByteRange::new(start, start + 2));
++}
++
++#[test]
++fn review_timing_file_scope_loads_two_files_at_once() {
++    let dir = tempfile::tempdir().unwrap();
++    let files: Vec<_> = ["a", "b", "c"]
++        .iter()
++        .map(|name| {
++            let path = dir
++                .path()
++                .canonicalize()
++                .unwrap()
++                .join(format!("{name}.rs"));
++            std::fs::write(
++                &path,
++                "fn go() -> String { String::new() }\nfn main() { go(); }\n",
++            )
++            .unwrap();
++            path
++        })
++        .collect();
++
++    let alone = RaSemanticProvider::file_scope();
++    let t = Instant::now();
++    ask(&alone, &files[2]);
++    let one = t.elapsed();
++
++    let shared = Arc::new(RaSemanticProvider::file_scope());
++    let t = Instant::now();
++    let workers: Vec<_> = files[..2]
++        .iter()
++        .cloned()
++        .map(|path| {
++            let shared = Arc::clone(&shared);
++            std::thread::spawn(move || ask(&shared, &path))
++        })
++        .collect();
++    for worker in workers {
++        worker.join().unwrap();
++    }
++    let two = t.elapsed();
++    eprintln!(
++        "file scope: one file {one:?}, two files on two threads {two:?} ({:.2}x)",
++        two.as_secs_f64() / one.as_secs_f64()
++    );
++}
+diff --git a/crates/language-rust/tests/review_reuse.rs b/crates/language-rust/tests/review_reuse.rs
+new file mode 100644
+index 000000000..401468255
+--- /dev/null
++++ b/crates/language-rust/tests/review_reuse.rs
+@@ -0,0 +1,185 @@
++//! Review tests for reusing the rust-analyzer workspace across steps.
++//! The kept workspace is per process, so the tests take turns.
++
++mod support;
++use language_rust::{clear_workspace_cache, workspace_loads, RaSemanticProvider};
++use std::sync::Mutex;
++use support::Project;
++
++static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
++
++const LIB_MANIFEST: &str = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
++const APP_MANIFEST: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n";
++
++/// Two steps, so the Cargo.lock the first load writes is already there and
++/// the step under test reuses the workspace.
++fn settle(project: &mut Project, ask: impl Fn(&Project)) {
++    for _ in 0..2 {
++        ask(project);
++        project.next_step();
++    }
++    ask(project);
++}
++
++#[test]
++fn review_an_edit_to_a_path_dependency_outside_the_root_is_seen_by_the_next_step() {
++    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
++    clear_workspace_cache();
++    let mut app = Project::with_root(
++        "app",
++        &[
++            ("lib/Cargo.toml", LIB_MANIFEST),
++            (
++                "lib/src/lib.rs",
++                "pub fn vat(net: u32) -> u32 { net / 5 }\n",
++            ),
++            ("app/Cargo.toml", APP_MANIFEST),
++            (
++                "app/src/lib.rs",
++                "pub fn total(net: u32) -> u32 { net + lib::vat(net) }\n",
++            ),
++        ],
++    );
++    settle(&mut app, |p| {
++        assert!(p.definition("src/lib.rs", "vat(net)").is_some());
++    });
++
++    // A shell step renames `vat` in the dependency and its use in the app.
++    app.write(
++        "../lib/src/lib.rs",
++        "pub fn levy(net: u32) -> u32 { net / 5 }\n",
++    );
++    app.write(
++        "src/lib.rs",
++        "pub fn total(net: u32) -> u32 { net + lib::levy(net) }\n",
++    );
++    let loads = workspace_loads();
++    app.next_step();
++    let found = app.definition("src/lib.rs", "levy(net)");
++    let reused = workspace_loads() == loads;
++    // The same question after a fresh load, as before this change. The
++    // provider being replaced keeps its workspace when dropped, so clear the
++    // cache after the switch.
++    app.next_step();
++    clear_workspace_cache();
++    let fresh = app.definition("src/lib.rs", "levy(net)");
++    assert!(fresh.is_some(), "a fresh load answers too");
++    eprintln!("path dependency: reused = {reused}, definition = {found:?}, fresh load = {fresh:?}");
++    assert_eq!(
++        found, fresh,
++        "the next step still sees the old text of ../lib/src/lib.rs"
++    );
++}
++
++#[test]
++fn review_a_new_module_in_a_sibling_workspace_member_is_seen_by_the_next_step() {
++    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
++    clear_workspace_cache();
++    let mut app = Project::with_root(
++        "app",
++        &[
++            (
++                "Cargo.toml",
++                "[workspace]\nmembers = [\"app\", \"lib\"]\nresolver = \"2\"\n",
++            ),
++            ("lib/Cargo.toml", LIB_MANIFEST),
++            (
++                "lib/src/lib.rs",
++                "pub fn vat(net: u32) -> u32 { net / 5 }\n",
++            ),
++            ("app/Cargo.toml", APP_MANIFEST),
++            (
++                "app/src/lib.rs",
++                "pub fn total(net: u32) -> u32 { net + lib::vat(net) }\n",
++            ),
++        ],
++    );
++    settle(&mut app, |p| {
++        assert!(p.definition("src/lib.rs", "vat(net)").is_some());
++    });
++
++    // A step adds a module to the sibling crate and calls it from the app.
++    app.write("../lib/src/extra.rs", "pub fn more() -> u32 { 2 }\n");
++    app.write(
++        "../lib/src/lib.rs",
++        "pub mod extra;\npub fn vat(net: u32) -> u32 { net / 5 }\n",
++    );
++    app.write(
++        "src/lib.rs",
++        "pub fn total(net: u32) -> u32 { net + lib::vat(net) + lib::extra::more() }\n",
++    );
++    let loads = workspace_loads();
++    app.next_step();
++    let found = app.definition("src/lib.rs", "more()");
++    let reused = workspace_loads() == loads;
++    // The same question after a fresh load, as before this change. The
++    // provider being replaced keeps its workspace when dropped, so clear the
++    // cache after the switch.
++    app.next_step();
++    clear_workspace_cache();
++    let fresh = app.definition("src/lib.rs", "more()");
++    assert!(fresh.is_some(), "a fresh load answers too");
++    eprintln!("sibling member: reused = {reused}, definition = {found:?}, fresh load = {fresh:?}");
++    assert_eq!(found, fresh, "the next step doesn't see lib/src/extra.rs");
++}
++
++fn rss_mib() -> f64 {
++    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
++    status
++        .lines()
++        .find_map(|l| l.strip_prefix("VmRSS:"))
++        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<f64>().ok())
++        .map_or(0.0, |kb| kb / 1024.0)
++}
++
++/// Measures memory, prints it, and asserts nothing.
++#[test]
++fn review_timing_memory_across_reused_steps() {
++    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
++    clear_workspace_cache();
++    let mut files: Vec<(String, String)> = (0..40)
++        .map(|i| {
++            (
++                format!("src/m{i}.rs"),
++                format!("pub fn f{i}(x: u32) -> u32 {{ x + {i} }}\n"),
++            )
++        })
++        .collect();
++    let lib: String = (0..40)
++        .map(|i| format!("pub mod m{i};\n"))
++        .collect::<String>()
++        + "pub fn total(x: u32) -> u32 { m0::f0(x) + m1::f1(x) }\n";
++    files.push(("src/lib.rs".to_string(), lib));
++    let borrowed: Vec<(&str, &str)> = files
++        .iter()
++        .map(|(a, b)| (a.as_str(), b.as_str()))
++        .collect();
++    let mut shop = Project::new(&borrowed);
++    let start = rss_mib();
++    shop.references("src/m0.rs", "f0");
++    let loaded = rss_mib();
++    let loads = workspace_loads();
++    let mut per_step = Vec::new();
++    for step in 0..20 {
++        for i in 0..40 {
++            shop.write(
++                &format!("src/m{i}.rs"),
++                &format!("pub fn f{i}(x: u32) -> u32 {{ x + {i} + {step} }}\n"),
++            );
++        }
++        shop.next_step();
++        shop.references("src/m0.rs", "f0");
++        per_step.push(rss_mib());
++    }
++    let reused = workspace_loads() == loads;
++    // The last provider goes away: the workspace stays in the process.
++    shop.provider = RaSemanticProvider::file_scope();
++    let after_drop = rss_mib();
++    clear_workspace_cache();
++    let after_clear = rss_mib();
++    eprintln!(
++        "RSS MiB: before {start:.0}, loaded {loaded:.0}, after steps 1/10/20 {:.0}/{:.0}/{:.0} (reused every step: {reused}), \
++         after the last provider is dropped {after_drop:.0}, after clear_workspace_cache {after_clear:.0}",
++        per_step[0], per_step[9], per_step[19]
++    );
++}
+diff --git a/crates/workflow/tests/hosted.rs b/crates/workflow/tests/hosted.rs
+index 4a9759403..95ccbcf05 100644
+--- a/crates/workflow/tests/hosted.rs
++++ b/crates/workflow/tests/hosted.rs
+@@ -278,6 +278,42 @@ fn two_steps_with_the_same_label_are_two_steps() {
+     );
+ }
+ 
++// Review (duet/review-2.2.2-branches): the overlay remembers who wrote a
++// file by step label, so two different steps that share a label (one
++// `step("Format", ...)` per package under `Promise.all`) are reported as
++// "another callback" of one step, and the hint to make one depend on the
++// other is dropped. The commit's position tells them apart.
++#[test]
++fn review_two_steps_with_the_same_label_are_two_steps() {
++    let h = Harness::new();
++    h.write("a.js", "console.log(\"a\")\n");
++    h.bundle_file("workflow.ts", "export default async function main() {}\n");
++    let run = h
++        .engine
++        .open(OpenRequest {
++            workflow: h.bundle.path().join("workflow.ts"),
++            target: h.target.path().to_path_buf(),
++            params: json!({}),
++            name: None,
++            dry_run: true,
++            test: None,
++            callbacks: Default::default(),
++        })
++        .unwrap();
++    let edit = |position: u64, text: &str| {
++        run.commit_files(
++            position,
++            "Format".into(),
++            json!([{ "path": "a.js", "original": "console.log(\"a\")\n", "effects": [{ "op": "write", "text": text }] }]),
++            vec![],
++        )
++    };
++    edit(1, "console.warn(\"a\")\n").unwrap();
++    let error = edit(0, "console.info(\"a\")\n").unwrap_err();
++    assert!(!error.contains("another callback"), "{error}");
++    assert!(error.contains("make one depend on the other"), "{error}");
++}
++
+ #[test]
+ fn a_commit_that_fails_part_way_is_undone() {
+     let h = Harness::new();
+diff --git a/crates/workflow/tests/semantic_rust.rs b/crates/workflow/tests/semantic_rust.rs
+index 00d618549..f102b9fb2 100644
+--- a/crates/workflow/tests/semantic_rust.rs
++++ b/crates/workflow/tests/semantic_rust.rs
+@@ -402,3 +402,14 @@ cases! {
+     join_anchored_on_the_function_starts_at_the_function_around_the_call => "join anchored on the function starts at the function around the call",
+     crawling_callees_from_the_entry_points_leaves_out_dead_code => "crawling callees from the entry points leaves out dead code",
+ }
++
++/// The point of keeping the workspace: the three steps of a workflow load
++/// it once. Run alone, since the load count is per process:
++/// `cargo test -p codemod-workflow --test semantic_rust review_ -- --test-threads=1`
++#[test]
++fn review_a_workflow_loads_the_rust_workspace_once_across_steps() {
++    let h = shop();
++    let loads = language_rust::workspace_loads();
++    output(&h.start(RENAME_THEN_REFERENCES, Value::Null)).unwrap();
++    assert_eq!(language_rust::workspace_loads() - loads, 1);
++}
+diff --git a/crates/workflow/tests/tasks.rs b/crates/workflow/tests/tasks.rs
+index 0ac949329..8b2b21110 100644
+--- a/crates/workflow/tests/tasks.rs
++++ b/crates/workflow/tests/tasks.rs
+@@ -4160,3 +4160,39 @@ export default async function main() {
+         assert!(edit.sensitive, "dry: {dry}");
+     }
+ }
++
++/// Review of 666ca9d44: a file edited in one step and moved to a sensitive
++/// path (`prod.env`) in a later step. The edit's diff shows the lines that
++/// end up in `prod.env`, so it is withheld too.
++#[test]
++fn review_a_file_edited_then_moved_to_a_sensitive_path_withholds_the_earlier_diff() {
++    let source = r#"
++import { step, forEachFile } from "codemod/workflow";
++export default async function main() {
++  await step("Edit", forEachFile("notes.txt", (file) => {
++    file.write(file.text.replace("hunter2", "hunter3"));
++  }));
++  await step("Move", forEachFile("notes.txt", (file) => { file.rename("prod.env"); }));
++}
++"#;
++    for dry in [false, true] {
++        let h = Harness::new();
++        h.write("notes.txt", "password=hunter2\nport=1\n");
++        let report = if dry {
++            h.dry_run(source)
++        } else {
++            h.start(source, Value::Null)
++        };
++        output(&report).unwrap();
++        let diffs = h.summary.diffs();
++        let shown: Vec<_> = diffs
++            .iter()
++            .filter(|diff| !diff.sensitive && diff.diff_text.contains("hunter"))
++            .map(|diff| diff.path.clone())
++            .collect();
++        assert!(
++            shown.is_empty(),
++            "dry: {dry}: shared diffs show the secret: {shown:?} of {diffs:?}"
++        );
++    }
++}
