@@ -110,6 +110,10 @@ pub trait FlowHost: Sync {
     fn contextual_callbacks(&self) -> bool {
         false
     }
+    /// Whether directly nested receiver calls may use the fluent-chain budget.
+    fn fluent_receiver_chains(&self) -> bool {
+        false
+    }
     /// Workspace field sites, for providers that resolve field declarations.
     fn field_index(&self) -> Option<&crate::FieldIndexSlot> {
         None
@@ -1338,14 +1342,21 @@ fn declared_targets(
     found
 }
 
-/// Calls whose returns are being followed nest at most this deep.
+/// Non-syntactic hops through returned values (factories, aliases, etc.).
 const MAX_RETURN_DEPTH: usize = 8;
+/// Absolute stack bound even when following a chain of explicit receivers.
+const MAX_CHAIN_DEPTH: usize = 32;
 
 type ReturnKey = (PathBuf, u32, Option<ReceiverContext>);
 
+struct ReturnFrame {
+    key: ReturnKey,
+    non_chain_depth: usize,
+}
+
 thread_local! {
     /// The calls returned_origins is resolving, on this thread.
-    static RETURNS_IN_PROGRESS: std::cell::RefCell<Vec<ReturnKey>> =
+    static RETURNS_IN_PROGRESS: std::cell::RefCell<Vec<ReturnFrame>> =
         const { std::cell::RefCell::new(Vec::new()) };
     /// The targets of the calls returned_origins resolved in the walk under
     /// way on this thread.
@@ -1390,7 +1401,9 @@ fn returned_origins(
     }
     // Resolving the call starts a fresh receiver walk, which can come back
     // here through chains of factories or construct signatures. Don't
-    // reenter a call on the stack or go deeper than MAX_RETURN_DEPTH.
+    // reenter a call on the stack. A receiver that is itself a call,
+    // `x.f().g()`, walks strictly into the source expression; give those
+    // links their own budget without deepening general return searches.
     let key = (
         path.to_path_buf(),
         call_node,
@@ -1398,10 +1411,29 @@ fn returned_origins(
     );
     let entered = RETURNS_IN_PROGRESS.with(|calls| {
         let mut calls = calls.borrow_mut();
-        if calls.len() >= MAX_RETURN_DEPTH || calls.contains(&key) {
+        let mut non_chain_depth = calls.last().map_or(1, |parent| parent.non_chain_depth + 1);
+        if host.fluent_receiver_chains() {
+            if let Some(parent) = calls.last().filter(|parent| parent.key.0 == path) {
+                if let Some(&id) = flow.call_by_node.get(&parent.key.1) {
+                    if matches!(
+                        flow.calls[id as usize].callee,
+                        CalleeFact::Member { object, .. } if object == call_node
+                    ) {
+                        non_chain_depth = parent.non_chain_depth;
+                    }
+                }
+            }
+        }
+        if non_chain_depth > MAX_RETURN_DEPTH
+            || calls.len() >= MAX_CHAIN_DEPTH
+            || calls.iter().any(|frame| frame.key == key)
+        {
             false
         } else {
-            calls.push(key.clone());
+            calls.push(ReturnFrame {
+                key: key.clone(),
+                non_chain_depth,
+            });
             true
         }
     });
@@ -1518,7 +1550,7 @@ fn returned_origins(
     }
     let walk_done = RETURNS_IN_PROGRESS.with(|calls| {
         let mut calls = calls.borrow_mut();
-        calls.retain(|k| k != &key);
+        calls.pop();
         calls.is_empty()
     });
     // What a call resolves to inside a walk depends on the calls that walk

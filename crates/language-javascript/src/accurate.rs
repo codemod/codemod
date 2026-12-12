@@ -2503,6 +2503,10 @@ impl FlowHost for AccurateAnalyzer {
         !self.resolver.is_2_1_compatible()
     }
 
+    fn fluent_receiver_chains(&self) -> bool {
+        !self.resolver.is_2_1_compatible()
+    }
+
     fn canonical(&self, path: &Path) -> PathBuf {
         self.canonical_path(path)
     }
@@ -5779,5 +5783,42 @@ function other(o: any) { o.total; o.log(1); o.start; }
         // q.done() still resolves through the chain, and so does what it returns.
         assert_eq!(callers("done"), 1);
         assert_eq!(callers("finish"), 1);
+    }
+
+    #[test]
+    fn callers_follow_long_explicit_receiver_chains() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("builder.ts");
+        let chain: String = (1..=26).map(|n| format!("\n    .step({n})")).collect();
+        let source = format!(
+            "class Builder {{\n  step(n: number): this {{ return this; }}\n  finish() {{}}\n}}\n\
+             new Builder(){chain}.finish();\n\
+             new Builder().step(0).missing().finish();\n"
+        );
+        fs::write(&path, &source).unwrap();
+        let count = |analyzer: &AccurateAnalyzer, name| {
+            analyzer
+                .call_graph(
+                    &path,
+                    &source,
+                    range_of(&source, name),
+                    CallGraphOptions {
+                        direction: language_core::CallGraphDirection::Callers,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .files
+                .iter()
+                .map(|file| file.entries.len())
+                .sum::<usize>()
+        };
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(count(&analyzer, "step"), 27);
+        assert_eq!(count(&analyzer, "finish"), 1);
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert_eq!(count(&compat, "step"), 10);
+        assert_eq!(count(&compat, "finish"), 0);
     }
 }
