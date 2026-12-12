@@ -2379,7 +2379,7 @@ impl AccurateAnalyzer {
     }
 
     /// What the public entry modules of the package in `dir` export: the
-    /// modules its `exports` or, without `exports`, its `main`/`module`/`source` name.
+    /// modules its `exports` or, without `exports`, its legacy entry fields name.
     fn package_exports(&self, package: &PackageInfo) -> Arc<PackageExports> {
         if let Some(found) = self.package_exports.read().get(&package.dir) {
             return Arc::clone(found);
@@ -2393,18 +2393,29 @@ impl AccurateAnalyzer {
         let layout = self.build_layout(&package.dir);
         let mut modules: Vec<PathBuf> = targets
             .iter()
-            .filter(|target| !target.contains('*') && !target.ends_with(".d.ts"))
+            .filter(|target| !target.contains('*'))
             .filter_map(|target| {
-                let relative = format!("./{}", target.trim_start_matches("./"));
-                self.resolve_module_path(&manifest, &relative).or_else(|| {
-                    // Build output not built yet: its source.
+                let source_module = || {
                     let source = workspace_packages::source_of_build_target(
                         &package.dir,
                         target,
                         layout.as_ref(),
                     )?;
                     self.resolve_module_path(&manifest, &format!("./{source}"))
-                })
+                };
+                if target.ends_with(".d.ts") {
+                    // A legacy `types` entry can be the only way to find a
+                    // source barrel (e.g. `main` names a bundled index.cjs.js).
+                    // Follow the source, not the declarations themselves.
+                    return if package.exports.is_none() && layout.is_some() {
+                        source_module()
+                    } else {
+                        None
+                    };
+                }
+                let relative = format!("./{}", target.trim_start_matches("./"));
+                self.resolve_module_path(&manifest, &relative)
+                    .or_else(source_module)
             })
             .collect();
         if !self.resolver.is_2_1_compatible() {
@@ -4506,6 +4517,39 @@ console.log(x);
     #[test]
     fn package_entry_points_with_a_workspace_config() {
         package_entry_points(true);
+    }
+
+    #[test]
+    fn legacy_types_entry_follows_source_barrel() {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir(dir.path().join("src")).unwrap();
+        for (file, source) in [
+            (
+                "package.json",
+                r#"{ "name": "pkg", "main": "dist/index.cjs.js", "types": "dist/index.d.ts" }"#,
+            ),
+            (
+                "src/index.ts",
+                "export { named } from './named';\nexport * from './star';\nimport { local } from './local';\nexport { local as alias };\n",
+            ),
+            ("src/named.ts", "export function named() {}"),
+            ("src/star.ts", "export function star() {}"),
+            ("src/local.ts", "export function local() {}"),
+        ] {
+            fs::write(dir.path().join(file), source).unwrap();
+        }
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(
+            export_entries(&analyzer),
+            [
+                "local.ts:export:pkg#alias",
+                "named.ts:export:pkg#named",
+                "star.ts:export:pkg#star",
+            ]
+        );
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert!(export_entries(&compat).is_empty());
     }
 
     fn package_entry_points(workspace_config: bool) {
