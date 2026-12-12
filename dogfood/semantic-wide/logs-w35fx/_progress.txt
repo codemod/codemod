@@ -1,0 +1,3 @@
+py-generic-param-sub # WALL .126833225 s  EXIT 0
+py-generic-param-plain # WALL .100101999 s  EXIT 0
+ALLDONE

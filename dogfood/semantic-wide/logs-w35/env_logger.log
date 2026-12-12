@@ -1,0 +1,206 @@
+# 2026-12-12T11:09:11Z codemod 2.2.2 target=/home/user/wide/targets/env_logger commit=81832d4ce79659dbaa2a4ee812acd26ea8b05166
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/env_logger --param spec=@specs/env_logger.json --no-interactive --allow-dirty --disable-analytics
+Run 9d42bf77-9c52-41b7-9a92-1e49e7ca90be
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (20.3s)
+Q {"id":"q1","api":"callers","at":"crates/env_filter/src/filter.rs:64 insert_directive","node":"crates/env_filter/src/filter.rs:64:8 <identifier>","fn":"crates/env_filter/src/filter.rs:64:5 insert_directive","count":3,"ans":["method filter @crates/env_filter/src/filter.rs:90:5 site=crates/env_filter/src/filter.rs:91:9 self.insert_directive(Directive { name: module.map(|s| s.to_owned()), ","method parse @crates/env_filter/src/filter.rs:104:5 site=crates/env_filter/src/filter.rs:120:13 self.insert_directive(directive)","method try_parse @crates/env_filter/src/filter.rs:130:5 site=crates/env_filter/src/filter.rs:136:13 self.insert_directive(directive)"],"ms":19517}
+Q {"id":"q10","api":"callers","at":"crates/env_filter/src/parser.rs:59 parse_spec","node":"crates/env_filter/src/parser.rs:59:15 <identifier>","fn":"crates/env_filter/src/parser.rs:59:1 parse_spec","count":25,"ans":["direct parse @crates/env_filter/src/filter.rs:104:5 site=crates/env_filter/src/filter.rs:111:13 parse_spec(filters)","direct try_parse @crates/env_filter/src/filter.rs:130:5 site=crates/env_filter/src/filter.rs:131:36 parse_spec(filters)","direct parse_spec_valid @crates/env_filter/src/parser.rs:132:5 site=crates/env_filter/src/parser.rs:137:13 parse_spec(\"crate1::mod1=error,crate1::mod2,crate2=debug\")","direct parse_spec_invalid_crate @crates/env_filter/src/parser.rs:154:5 site=crates/env_filter/src/parser.rs:160:13 parse_spec(\"crate1::mod1=warn=info,crate2=debug\")","direct parse_spec_invalid_level @crates/env_filter/src/parser.rs:175:5 site=crates/env_filter/src/parser.rs:181:13 parse_spec(\"crate1::mod1=noNumber,crate2=debug\")","direct parse_spec_string_level @crates/env_filter/src/parser.rs:193:5 site=crates/env_filter/src/parser.rs:199:13 parse_spec(\"crate1::mod1=wrong,crate2=warn\")","direct parse_spec_empty_level @crates/env_filter/src/parser.rs:211:5 site=crates/env_filter/src/parser.rs:217:13 parse_spec(\"crate1::mod1=wrong,crate2=\")","direct parse_spec_empty_level_isolated @crates/env_filter/src/parser.rs:229:5 site=crates/env_filter/src/parser.rs:235:13 parse_spec(\"\")","direct parse_spec_blank_level_isolated @crates/env_filter/src/parser.rs:242:5 site=crates/env_filter/src/parser.rs:249:13 parse_spec(\" \")","direct parse_spec_blank_level_isolated_comma_only @crates/env_filter/src/parser.rs:256:5 site=crates/env_filter/src/parser.rs:264:13 parse_spec(\",\")","direct parse_spec_blank_level_isolated_comma_blank @crates/env_filter/src/parser.rs:271:5 site=crates/env_filter/src/parser.rs:280:13 parse_spec(\", \")","direct parse_spec_blank_level_isolated_blank_comma @crates/env_filter/src/parser.rs:287:5 site=crates/env_filter/src/parser.rs:296:13 parse_spec(\" ,\")","direct parse_spec_global @crates/env_filter/src/parser.rs:303:5 site=crates/env_filter/src/parser.rs:309:13 parse_spec(\"warn,crate2=debug\")","direct parse_spec_global_bare_warn_lc @crates/env_filter/src/parser.rs:320:5 site=crates/env_filter/src/parser.rs:326:13 parse_spec(\"warn\")","direct parse_spec_global_bare_warn_uc @crates/env_filter/src/parser.rs:335:5 site=crates/env_filter/src/parser.rs:341:13 parse_spec(\"WARN\")","direct parse_spec_global_bare_warn_mixed @crates/env_filter/src/parser.rs:350:5 site=crates/env_filter/src/parser.rs:356:13 parse_spec(\"wArN\")","direct parse_spec_valid_filter @crates/env_filter/src/parser.rs:365:5 site=crates/env_filter/src/parser.rs:370:13 parse_spec(\"crate1::mod1=error,crate1::mod2,crate2=debug/abc\")","direct parse_spec_invalid_crate_filter @crates/env_filter/src/parser.rs:385:5 site=crates/env_filter/src/parser.rs:390:13 parse_spec(\"crate1::mod1=error=warn,crate2=debug/a.c\")","direct parse_spec_empty_with_filter @crates/env_filter/src/parser.rs:405:5 site=crates/env_filter/src/parser.rs:410:13 parse_spec(\"crate1/a*c\")","direct parse_spec_with_multiple_filters @crates/env_filter/src/parser.rs:419:5 site=crates/env_filter/src/parser.rs:424:13 parse_spec(\"debug/abc/a.c\")","direct parse_spec_multiple_invalid_crates @crates/env_filter/src/parser.rs:436:5 site=crates/env_filter/src/parser.rs:442:13 parse_spec(\"crate1::mod1=warn=info,crate2=debug,crate3=error=error\")","direct parse_spec_multiple_invalid_levels @crates/env_filter/src/parser.rs:461:5 site=crates/env_filter/src/parser.rs:467:13 parse_spec(\"crate1::mod1=noNumber,crate2=debug,crate3=invalid\")","direct parse_spec_invalid_crate_and_level @crates/env_filter/src/parser.rs:480:5 site=crates/env_filter/src/parser.rs:486:13 parse_spec(\"crate1::mod1=debug=info,crate2=debug,crate3=invalid\")","direct parse_error_message_single_error @crates/env_filter/src/parser.rs:502:5 site=crates/env_filter/src/parser.rs:503:21 parse_spec(\"crate1::mod1=debug=info,crate2=debug\")","direct parse_error_message_multiple_errors @crates/env_filter/src/parser.rs:513:5 site=crates/env_filter/src/parser.rs:514:21 parse_spec(\"crate1::mod1=debug=info,crate2=debug,crate3=invalid\")"],"ms":7}
+Q {"id":"q2","api":"callers","at":"crates/env_filter/src/filter.rs:269 make_logger_filter","node":"crates/env_filter/src/filter.rs:269:8 <identifier>","fn":"crates/env_filter/src/filter.rs:269:5 make_logger_filter","count":6,"ans":["direct match_full_path @crates/env_filter/src/filter.rs:503:5 site=crates/env_filter/src/filter.rs:504:22 make_logger_filter(vec![ Directive { name: Some(\"crate2\".to_owned()), ","direct no_match @crates/env_filter/src/filter.rs:521:5 site=crates/env_filter/src/filter.rs:522:22 make_logger_filter(vec![ Directive { name: Some(\"crate2\".to_owned()), ","direct match_beginning @crates/env_filter/src/filter.rs:536:5 site=crates/env_filter/src/filter.rs:537:22 make_logger_filter(vec![ Directive { name: Some(\"crate2\".to_owned()), ","direct match_beginning_longest_match @crates/env_filter/src/filter.rs:551:5 site=crates/env_filter/src/filter.rs:552:22 make_logger_filter(vec![ Directive { name: Some(\"crate2\".to_owned()), ","direct match_default @crates/env_filter/src/filter.rs:571:5 site=crates/env_filter/src/filter.rs:572:22 make_logger_filter(vec![ Directive { name: None, level: LevelFilter::I","direct zero_level @crates/env_filter/src/filter.rs:587:5 site=crates/env_filter/src/filter.rs:588:22 make_logger_filter(vec![ Directive { name: None, level: LevelFilter::I"],"ms":2}
+Q {"id":"q3","api":"callers","at":"crates/env_filter/src/parser.rs:25 add_error","node":"crates/env_filter/src/parser.rs:25:8 <identifier>","fn":"crates/env_filter/src/parser.rs:25:5 add_error","count":4,"ans":["method parse_spec @crates/env_filter/src/parser.rs:59:1 site=crates/env_filter/src/parser.rs:66:9 result.add_error(format!(\"invalid logging spec '{spec}' (too many '/'s","method parse_spec @crates/env_filter/src/parser.rs:59:1 site=crates/env_filter/src/parser.rs:90:29 result.add_error(format!(\"invalid logging spec '{part1}'\"))","method parse_spec @crates/env_filter/src/parser.rs:59:1 site=crates/env_filter/src/parser.rs:95:25 result.add_error(format!(\"invalid logging spec '{s}'\"))","method parse_spec @crates/env_filter/src/parser.rs:59:1 site=crates/env_filter/src/parser.rs:110:25 result.add_error(format!(\"invalid regex filter - {err}\"))"],"ms":19521}
+Q {"id":"q4","api":"callers","at":"crates/env_filter/src/filter.rs:77 filter_module","node":"crates/env_filter/src/filter.rs:77:12 <identifier>","fn":"crates/env_filter/src/filter.rs:77:5 filter_module","count":1,"ans":["method filter_module @src/logger.rs:372:5 site=src/logger.rs:373:9 self.filter.filter_module(module, level)"],"ms":6}
+Q {"id":"q5","api":"callers","at":"crates/env_filter/src/filter.rs:130 try_parse","node":"crates/env_filter/src/filter.rs:130:12 <identifier>","fn":"crates/env_filter/src/filter.rs:130:5 try_parse","count":19,"ans":["method parse_default @crates/env_filter/src/filter.rs:314:5 site=crates/env_filter/src/filter.rs:315:22 Builder::new() .try_parse(\"info,crate1::mod1=warn\")","method parse_default_bare_level_off_lc @crates/env_filter/src/filter.rs:324:5 site=crates/env_filter/src/filter.rs:325:22 Builder::new().try_parse(\"off\")","method parse_default_bare_level_off_uc @crates/env_filter/src/filter.rs:334:5 site=crates/env_filter/src/filter.rs:335:22 Builder::new().try_parse(\"OFF\")","method parse_default_bare_level_error_lc @crates/env_filter/src/filter.rs:344:5 site=crates/env_filter/src/filter.rs:345:22 Builder::new().try_parse(\"error\")","method parse_default_bare_level_error_uc @crates/env_filter/src/filter.rs:354:5 site=crates/env_filter/src/filter.rs:355:22 Builder::new().try_parse(\"ERROR\")","method parse_default_bare_level_warn_lc @crates/env_filter/src/filter.rs:364:5 site=crates/env_filter/src/filter.rs:365:22 Builder::new().try_parse(\"warn\")","method parse_default_bare_level_warn_uc @crates/env_filter/src/filter.rs:374:5 site=crates/env_filter/src/filter.rs:375:22 Builder::new().try_parse(\"WARN\")","method parse_default_bare_level_info_lc @crates/env_filter/src/filter.rs:384:5 site=crates/env_filter/src/filter.rs:385:22 Builder::new().try_parse(\"info\")","method parse_default_bare_level_info_uc @crates/env_filter/src/filter.rs:394:5 site=crates/env_filter/src/filter.rs:395:22 Builder::new().try_parse(\"INFO\")","method parse_default_bare_level_debug_lc @crates/env_filter/src/filter.rs:404:5 site=crates/env_filter/src/filter.rs:405:22 Builder::new().try_parse(\"debug\")","method parse_default_bare_level_debug_uc @crates/env_filter/src/filter.rs:414:5 site=crates/env_filter/src/filter.rs:415:22 Builder::new().try_parse(\"DEBUG\")","method parse_default_bare_level_trace_lc @crates/env_filter/src/filter.rs:424:5 site=crates/env_filter/src/filter.rs:425:22 Builder::new().try_parse(\"trace\")","method parse_default_bare_level_trace_uc @crates/env_filter/src/filter.rs:434:5 site=crates/env_filter/src/filter.rs:435:22 Builder::new().try_parse(\"TRACE\")","method parse_default_bare_level_debug_mixed @crates/env_filter/src/filter.rs:448:5 site=crates/env_filter/src/filter.rs:450:26 Builder::new().try_parse(\"Debug\")","method parse_default_bare_level_debug_mixed @crates/env_filter/src/filter.rs:448:5 site=crates/env_filter/src/filter.rs:458:26 Builder::new().try_parse(\"debuG\")","method parse_default_bare_level_debug_mixed @crates/env_filter/src/filter.rs:448:5 site=crates/env_filter/src/filter.rs:466:26 Builder::new().try_parse(\"deBug\")","method parse_default_bare_level_debug_mixed @crates/env_filter/src/filter.rs:448:5 site=crates/env_filter/src/filter.rs:474:26 Builder::new().try_parse(\"DeBuG\")","method try_parse_valid_filter @crates/env_filter/src/filter.rs:484:5 site=crates/env_filter/src/filter.rs:485:22 Builder::new() .try_parse(\"info,crate1::mod1=warn\")","method try_parse_invalid_filter @crates/env_filter/src/filter.rs:494:5 site=crates/env_filter/src/filter.rs:495:21 Builder::new().try_parse(\"info,crate1=invalid\")"],"ms":2}
+Q {"id":"q6","api":"callers","at":"crates/env_filter/src/parser.rs:29 ok","node":"crates/env_filter/src/parser.rs:29:19 <identifier>","fn":"crates/env_filter/src/parser.rs:29:5 ok","count":3,"ans":["method try_parse @crates/env_filter/src/filter.rs:130:5 site=crates/env_filter/src/filter.rs:131:36 parse_spec(filters).ok()","method parse_error_message_single_error @crates/env_filter/src/parser.rs:502:5 site=crates/env_filter/src/parser.rs:503:21 parse_spec(\"crate1::mod1=debug=info,crate2=debug\") .ok()","method parse_error_message_multiple_errors @crates/env_filter/src/parser.rs:513:5 site=crates/env_filter/src/parser.rs:514:21 parse_spec(\"crate1::mod1=debug=info,crate2=debug,crate3=invalid\") .ok("],"ms":3}
+Q {"id":"q7","api":"def","at":"crates/env_filter/src/parser.rs:108 new","node":"crates/env_filter/src/parser.rs:108:25 <identifier>","ans":["crates/env_filter/src/op.rs:14:19 kind=external name=crates/env_filter/src/op.rs:14:19 new export=null | new"],"ms":3}
+Q {"id":"q8","api":"callees","at":"crates/env_filter/src/parser.rs:59 parse_spec","node":"crates/env_filter/src/parser.rs:59:15 <identifier>","fn":"crates/env_filter/src/parser.rs:59:1 parse_spec","count":10,"ans":["method add_error @crates/env_filter/src/parser.rs:25:5 site=crates/env_filter/src/parser.rs:66:9 result.add_error(format!(\"invalid logging spec '{spec}' (too many '/'s","callback |ss| ss.trim() @crates/env_filter/src/parser.rs:70:35 site=crates/env_filter/src/parser.rs:70:18 m.split(',').map(|ss| ss.trim())","callback |s| s.trim() @crates/env_filter/src/parser.rs:76:55 site=crates/env_filter/src/parser.rs:76:38 parts.next().map(|s| s.trim())","method add_error @crates/env_filter/src/parser.rs:25:5 site=crates/env_filter/src/parser.rs:90:29 result.add_error(format!(\"invalid logging spec '{part1}'\"))","method add_error @crates/env_filter/src/parser.rs:25:5 site=crates/env_filter/src/parser.rs:95:25 result.add_error(format!(\"invalid logging spec '{s}'\"))","callback |s| s.to_owned() @crates/env_filter/src/parser.rs:101:32 site=crates/env_filter/src/parser.rs:101:23 name.map(|s| s.to_owned())","method add_directive @crates/env_filter/src/parser.rs:17:5 site=crates/env_filter/src/parser.rs:100:13 result.add_directive(Directive { name: name.map(|s| s.to_owned()), lev","method set_filter @crates/env_filter/src/parser.rs:21:5 site=crates/env_filter/src/parser.rs:109:30 result.set_filter(filter_op)","method add_error @crates/env_filter/src/parser.rs:25:5 site=crates/env_filter/src/parser.rs:110:25 result.add_error(format!(\"invalid regex filter - {err}\"))","direct new @crates/env_filter/src/op.rs:14:5 site=crates/env_filter/src/parser.rs:108:15 FilterOp::new(filter)"],"ms":89}
+Q {"id":"q9","api":"def","at":"src/logger.rs:373 filter_module","node":"src/logger.rs:373:21 <field_identifier>","ans":["crates/env_filter/src/filter.rs:77:12 kind=external name=crates/env_filter/src/filter.rs:77:12 filter_module export=null | filter_module"],"ms":3101}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":184,"byKind":{"export":75,"trait-impl":28,"test":69,"main":12},"ms":52}
+E crates/env_filter/src/filter.rs:43 new export:env_filter::Builder::new
+E crates/env_filter/src/filter.rs:53 from_env export:env_filter::Builder::from_env
+E crates/env_filter/src/filter.rs:77 filter_module export:env_filter::Builder::filter_module
+E crates/env_filter/src/filter.rs:82 filter_level export:env_filter::Builder::filter_level
+E crates/env_filter/src/filter.rs:90 filter export:env_filter::Builder::filter
+E crates/env_filter/src/filter.rs:104 parse export:env_filter::Builder::parse
+E crates/env_filter/src/filter.rs:130 try_parse export:env_filter::Builder::try_parse
+E crates/env_filter/src/filter.rs:142 build export:env_filter::Builder::build
+E crates/env_filter/src/filter.rs:173 default trait-impl:Default::default for Builder
+E crates/env_filter/src/filter.rs:179 fmt trait-impl:Debug::fmt for Builder
+E crates/env_filter/src/filter.rs:221 filter export:env_filter::Filter::filter
+E crates/env_filter/src/filter.rs:230 matches export:env_filter::Filter::matches
+E crates/env_filter/src/filter.rs:245 enabled export:env_filter::Filter::enabled
+E crates/env_filter/src/filter.rs:254 fmt trait-impl:Debug::fmt for Filter
+E crates/env_filter/src/filter.rs:276 filter_info test:env_filter::filter::tests::filter_info
+E crates/env_filter/src/filter.rs:283 filter_beginning_longest_match test:env_filter::filter::tests::filter_beginning_longest_match
+E crates/env_filter/src/filter.rs:306 ensure_tests_cover_level_universe test:env_filter::filter::tests::ensure_tests_cover_level_universe
+E crates/env_filter/src/filter.rs:314 parse_default test:env_filter::filter::tests::parse_default
+E crates/env_filter/src/filter.rs:324 parse_default_bare_level_off_lc test:env_filter::filter::tests::parse_default_bare_level_off_lc
+E crates/env_filter/src/filter.rs:334 parse_default_bare_level_off_uc test:env_filter::filter::tests::parse_default_bare_level_off_uc
+E crates/env_filter/src/filter.rs:344 parse_default_bare_level_error_lc test:env_filter::filter::tests::parse_default_bare_level_error_lc
+E crates/env_filter/src/filter.rs:354 parse_default_bare_level_error_uc test:env_filter::filter::tests::parse_default_bare_level_error_uc
+E crates/env_filter/src/filter.rs:364 parse_default_bare_level_warn_lc test:env_filter::filter::tests::parse_default_bare_level_warn_lc
+E crates/env_filter/src/filter.rs:374 parse_default_bare_level_warn_uc test:env_filter::filter::tests::parse_default_bare_level_warn_uc
+E crates/env_filter/src/filter.rs:384 parse_default_bare_level_info_lc test:env_filter::filter::tests::parse_default_bare_level_info_lc
+E crates/env_filter/src/filter.rs:394 parse_default_bare_level_info_uc test:env_filter::filter::tests::parse_default_bare_level_info_uc
+E crates/env_filter/src/filter.rs:404 parse_default_bare_level_debug_lc test:env_filter::filter::tests::parse_default_bare_level_debug_lc
+E crates/env_filter/src/filter.rs:414 parse_default_bare_level_debug_uc test:env_filter::filter::tests::parse_default_bare_level_debug_uc
+E crates/env_filter/src/filter.rs:424 parse_default_bare_level_trace_lc test:env_filter::filter::tests::parse_default_bare_level_trace_lc
+E crates/env_filter/src/filter.rs:434 parse_default_bare_level_trace_uc test:env_filter::filter::tests::parse_default_bare_level_trace_uc
+E crates/env_filter/src/filter.rs:448 parse_default_bare_level_debug_mixed test:env_filter::filter::tests::parse_default_bare_level_debug_mixed
+E crates/env_filter/src/filter.rs:484 try_parse_valid_filter test:env_filter::filter::tests::try_parse_valid_filter
+E crates/env_filter/src/filter.rs:494 try_parse_invalid_filter test:env_filter::filter::tests::try_parse_invalid_filter
+E crates/env_filter/src/filter.rs:503 match_full_path test:env_filter::filter::tests::match_full_path
+E crates/env_filter/src/filter.rs:521 no_match test:env_filter::filter::tests::no_match
+E crates/env_filter/src/filter.rs:536 match_beginning test:env_filter::filter::tests::match_beginning
+E crates/env_filter/src/filter.rs:551 match_beginning_longest_match test:env_filter::filter::tests::match_beginning_longest_match
+E crates/env_filter/src/filter.rs:571 match_default test:env_filter::filter::tests::match_default
+E crates/env_filter/src/filter.rs:587 zero_level test:env_filter::filter::tests::zero_level
+E crates/env_filter/src/filtered_log.rs:17 new export:env_filter::FilteredLog::new
+E crates/env_filter/src/op.rs:40 fmt trait-impl:Display::fmt for FilterOp
+E crates/env_filter/src/parser.rs:50 fmt trait-impl:Display::fmt for ParseError
+E crates/env_filter/src/parser.rs:132 parse_spec_valid test:env_filter::parser::tests::parse_spec_valid
+E crates/env_filter/src/parser.rs:154 parse_spec_invalid_crate test:env_filter::parser::tests::parse_spec_invalid_crate
+E crates/env_filter/src/parser.rs:175 parse_spec_invalid_level test:env_filter::parser::tests::parse_spec_invalid_level
+E crates/env_filter/src/parser.rs:193 parse_spec_string_level test:env_filter::parser::tests::parse_spec_string_level
+E crates/env_filter/src/parser.rs:211 parse_spec_empty_level test:env_filter::parser::tests::parse_spec_empty_level
+E crates/env_filter/src/parser.rs:229 parse_spec_empty_level_isolated test:env_filter::parser::tests::parse_spec_empty_level_isolated
+E crates/env_filter/src/parser.rs:242 parse_spec_blank_level_isolated test:env_filter::parser::tests::parse_spec_blank_level_isolated
+E crates/env_filter/src/parser.rs:256 parse_spec_blank_level_isolated_comma_only test:env_filter::parser::tests::parse_spec_blank_level_isolated_comma_only
+E crates/env_filter/src/parser.rs:271 parse_spec_blank_level_isolated_comma_blank test:env_filter::parser::tests::parse_spec_blank_level_isolated_comma_blank
+E crates/env_filter/src/parser.rs:287 parse_spec_blank_level_isolated_blank_comma test:env_filter::parser::tests::parse_spec_blank_level_isolated_blank_comma
+E crates/env_filter/src/parser.rs:303 parse_spec_global test:env_filter::parser::tests::parse_spec_global
+E crates/env_filter/src/parser.rs:320 parse_spec_global_bare_warn_lc test:env_filter::parser::tests::parse_spec_global_bare_warn_lc
+E crates/env_filter/src/parser.rs:335 parse_spec_global_bare_warn_uc test:env_filter::parser::tests::parse_spec_global_bare_warn_uc
+E crates/env_filter/src/parser.rs:350 parse_spec_global_bare_warn_mixed test:env_filter::parser::tests::parse_spec_global_bare_warn_mixed
+E crates/env_filter/src/parser.rs:365 parse_spec_valid_filter test:env_filter::parser::tests::parse_spec_valid_filter
+E crates/env_filter/src/parser.rs:385 parse_spec_invalid_crate_filter test:env_filter::parser::tests::parse_spec_invalid_crate_filter
+E crates/env_filter/src/parser.rs:405 parse_spec_empty_with_filter test:env_filter::parser::tests::parse_spec_empty_with_filter
+E crates/env_filter/src/parser.rs:419 parse_spec_with_multiple_filters test:env_filter::parser::tests::parse_spec_with_multiple_filters
+E crates/env_filter/src/parser.rs:436 parse_spec_multiple_invalid_crates test:env_filter::parser::tests::parse_spec_multiple_invalid_crates
+E crates/env_filter/src/parser.rs:461 parse_spec_multiple_invalid_levels test:env_filter::parser::tests::parse_spec_multiple_invalid_levels
+E crates/env_filter/src/parser.rs:480 parse_spec_invalid_crate_and_level test:env_filter::parser::tests::parse_spec_invalid_crate_and_level
+E crates/env_filter/src/parser.rs:502 parse_error_message_single_error test:env_filter::parser::tests::parse_error_message_single_error
+E crates/env_filter/src/parser.rs:513 parse_error_message_multiple_errors test:env_filter::parser::tests::parse_error_message_multiple_errors
+E examples/custom_default_format.rs:35 main main:custom_default_format main
+E examples/custom_format.rs:21 main main:custom_format main
+E examples/default.rs:22 main main:default main
+E examples/direct_logger.rs:34 main main:direct_logger main
+E examples/filters_from_code.rs:9 main main:filters_from_code main
+E examples/in_tests.rs:14 main main:in_tests main
+E examples/in_tests.rs:31 it_works test:in_tests::tests::it_works
+E examples/in_tests.rs:43 it_does_not_work test:in_tests::tests::it_does_not_work
+E examples/millis_since_init.rs:34 main main:millis_since_init main
+E examples/syslog_friendly_format.rs:3 main main:syslog_friendly_format main
+E src/fmt/humantime.rs:24 timestamp export:env_logger::fmt::Formatter::timestamp
+E src/fmt/humantime.rs:33 timestamp_seconds export:env_logger::fmt::Formatter::timestamp_seconds
+E src/fmt/humantime.rs:42 timestamp_millis export:env_logger::fmt::Formatter::timestamp_millis
+E src/fmt/humantime.rs:51 timestamp_micros export:env_logger::fmt::Formatter::timestamp_micros
+E src/fmt/humantime.rs:60 timestamp_nanos export:env_logger::fmt::Formatter::timestamp_nanos
+E src/fmt/humantime.rs:80 fmt trait-impl:Debug::fmt for Timestamp
+E src/fmt/humantime.rs:85 fmt trait-impl:Debug::fmt for TimestampValue
+E src/fmt/humantime.rs:97 fmt trait-impl:Display::fmt for Timestamp
+E src/fmt/humantime.rs:117 test_display_timestamp test:env_logger::fmt::humantime::tests::test_display_timestamp
+E src/fmt/mod.rs:107 default trait-impl:Default::default for TimestampPrecision
+E src/fmt/mod.rs:165 default_level_style export:env_logger::fmt::Formatter::default_level_style
+E src/fmt/mod.rs:183 write trait-impl:Write::write for Formatter
+E src/fmt/mod.rs:187 flush trait-impl:Write::flush for Formatter
+E src/fmt/mod.rs:193 fmt trait-impl:Debug::fmt for Formatter
+E src/fmt/mod.rs:263 fmt trait-impl:Display::fmt for StyledValue
+E src/fmt/mod.rs:295 format export:env_logger::fmt::ConfigurableFormat::format
+E src/fmt/mod.rs:308 level export:env_logger::fmt::ConfigurableFormat::level
+E src/fmt/mod.rs:314 file export:env_logger::fmt::ConfigurableFormat::file
+E src/fmt/mod.rs:322 line_number export:env_logger::fmt::ConfigurableFormat::line_number
+E src/fmt/mod.rs:328 module_path export:env_logger::fmt::ConfigurableFormat::module_path
+E src/fmt/mod.rs:334 target export:env_logger::fmt::ConfigurableFormat::target
+E src/fmt/mod.rs:341 indent export:env_logger::fmt::ConfigurableFormat::indent
+E src/fmt/mod.rs:347 timestamp export:env_logger::fmt::ConfigurableFormat::timestamp
+E src/fmt/mod.rs:353 suffix export:env_logger::fmt::ConfigurableFormat::suffix
+E src/fmt/mod.rs:379 default trait-impl:Default::default for ConfigurableFormat
+E src/fmt/mod.rs:569 write trait-impl:Write::write for IndentWrapper
+E src/fmt/mod.rs:588 flush trait-impl:Write::flush for IndentWrapper
+E src/fmt/mod.rs:660 format_with_header test:env_logger::fmt::tests::format_with_header
+E src/fmt/mod.rs:684 format_no_header test:env_logger::fmt::tests::format_no_header
+E src/fmt/mod.rs:708 format_indent_spaces test:env_logger::fmt::tests::format_indent_spaces
+E src/fmt/mod.rs:732 format_indent_zero_spaces test:env_logger::fmt::tests::format_indent_zero_spaces
+E src/fmt/mod.rs:756 format_indent_spaces_no_header test:env_logger::fmt::tests::format_indent_spaces_no_header
+E src/fmt/mod.rs:780 format_suffix test:env_logger::fmt::tests::format_suffix
+E src/fmt/mod.rs:804 format_suffix_with_indent test:env_logger::fmt::tests::format_suffix_with_indent
+E src/fmt/mod.rs:828 format_target test:env_logger::fmt::tests::format_target
+E src/fmt/mod.rs:855 format_empty_target test:env_logger::fmt::tests::format_empty_target
+E src/fmt/mod.rs:879 format_no_target test:env_logger::fmt::tests::format_no_target
+E src/fmt/mod.rs:906 format_with_source_file_and_line_number test:env_logger::fmt::tests::format_with_source_file_and_line_number
+E src/logger.rs:72 new export:env_logger::Builder::new
+E src/logger.rs:104 from_env export:env_logger::Builder::from_env
+E src/logger.rs:149 parse_env export:env_logger::Builder::parse_env
+E src/logger.rs:184 from_default_env export:env_logger::Builder::from_default_env
+E src/logger.rs:210 parse_default_env export:env_logger::Builder::parse_default_env
+E src/logger.rs:243 format export:env_logger::Builder::format
+E src/logger.rs:254 default_format export:env_logger::Builder::default_format
+E src/logger.rs:260 format_level export:env_logger::Builder::format_level
+E src/logger.rs:266 format_file export:env_logger::Builder::format_file
+E src/logger.rs:274 format_line_number export:env_logger::Builder::format_line_number
+E src/logger.rs:283 format_source_path export:env_logger::Builder::format_source_path
+E src/logger.rs:289 format_module_path export:env_logger::Builder::format_module_path
+E src/logger.rs:295 format_target export:env_logger::Builder::format_target
+E src/logger.rs:302 format_indent export:env_logger::Builder::format_indent
+E src/logger.rs:308 format_timestamp export:env_logger::Builder::format_timestamp
+E src/logger.rs:314 format_timestamp_secs export:env_logger::Builder::format_timestamp_secs
+E src/logger.rs:319 format_timestamp_millis export:env_logger::Builder::format_timestamp_millis
+E src/logger.rs:324 format_timestamp_micros export:env_logger::Builder::format_timestamp_micros
+E src/logger.rs:329 format_timestamp_nanos export:env_logger::Builder::format_timestamp_nanos
+E src/logger.rs:334 format_suffix export:env_logger::Builder::format_suffix
+E src/logger.rs:372 filter_module export:env_logger::Builder::filter_module
+E src/logger.rs:391 filter_level export:env_logger::Builder::filter_level
+E src/logger.rs:413 filter export:env_logger::Builder::filter
+E src/logger.rs:422 parse_filters export:env_logger::Builder::parse_filters
+E src/logger.rs:445 target export:env_logger::Builder::target
+E src/logger.rs:466 write_style export:env_logger::Builder::write_style
+E src/logger.rs:475 parse_write_style export:env_logger::Builder::parse_write_style
+E src/logger.rs:484 is_test export:env_logger::Builder::is_test
+E src/logger.rs:498 try_init export:env_logger::Builder::try_init
+E src/logger.rs:520 init export:env_logger::Builder::init
+E src/logger.rs:530 build export:env_logger::Builder::build
+E src/logger.rs:543 fmt trait-impl:Debug::fmt for Builder
+E src/logger.rs:607 from_env export:env_logger::Logger::from_env
+E src/logger.rs:631 from_default_env export:env_logger::Logger::from_default_env
+E src/logger.rs:637 filter export:env_logger::Logger::filter
+E src/logger.rs:642 matches export:env_logger::Logger::matches
+E src/logger.rs:718 fmt trait-impl:Debug::fmt for Logger
+E src/logger.rs:743 new export:env_logger::Env::new
+E src/logger.rs:748 filter export:env_logger::Env::filter
+E src/logger.rs:760 filter_or export:env_logger::Env::filter_or
+E src/logger.rs:773 default_filter_or export:env_logger::Env::default_filter_or
+E src/logger.rs:787 write_style export:env_logger::Env::write_style
+E src/logger.rs:799 write_style_or export:env_logger::Env::write_style_or
+E src/logger.rs:812 default_write_style_or export:env_logger::Env::default_write_style_or
+E src/logger.rs:830 from trait-impl:From::from for Env
+E src/logger.rs:836 default trait-impl:Default::default for Env
+E src/logger.rs:888 try_init export:env_logger::try_init
+E src/logger.rs:901 init export:env_logger::init
+E src/logger.rs:933 try_init_from_env export:env_logger::try_init_from_env
+E src/logger.rs:965 init_from_env export:env_logger::init_from_env
+E src/logger.rs:979 builder export:env_logger::builder
+E src/logger.rs:990 from_env export:env_logger::from_env
+E src/logger.rs:1002 env_get_filter_reads_from_var_if_set test:env_logger::logger::tests::env_get_filter_reads_from_var_if_set
+E src/logger.rs:1012 env_get_filter_reads_from_default_if_var_not_set test:env_logger::logger::tests::env_get_filter_reads_from_default_if_var_not_set
+E src/logger.rs:1025 env_get_write_style_reads_from_var_if_set test:env_logger::logger::tests::env_get_write_style_reads_from_var_if_set
+E src/logger.rs:1036 env_get_write_style_reads_from_default_if_var_not_set test:env_logger::logger::tests::env_get_write_style_reads_from_default_if_var_not_set
+E src/logger.rs:1049 builder_parse_env_overrides_existing_filters test:env_logger::logger::tests::builder_parse_env_overrides_existing_filters
+E src/writer/buffer.rs:140 fmt trait-impl:Debug::fmt for Buffer
+E src/writer/buffer.rs:162 fmt trait-impl:Debug::fmt for WritableTarget
+E src/writer/mod.rs:27 from trait-impl:From::from for WriteStyle
+E src/writer/mod.rs:39 from trait-impl:From::from
+E src/writer/mod.rs:150 default trait-impl:Default::default for Builder
+E src/writer/mod.rs:169 parse_write_style_valid test:env_logger::writer::tests::parse_write_style_valid
+E src/writer/mod.rs:182 parse_write_style_invalid test:env_logger::writer::tests::parse_write_style_invalid
+E src/writer/target.rs:15 fmt trait-impl:Debug::fmt for Target
+E tests/init-twice-retains-filter.rs:7 main main:init_twice_retains_filter main
+E tests/log-in-log.rs:14 fmt trait-impl:Display::fmt for Foo
+E tests/log-in-log.rs:20 main main:log_in_log main
+E tests/log_tls_dtors.rs:14 drop trait-impl:Drop::drop for DropMe
+E tests/log_tls_dtors.rs:46 main main:log_tls_dtors main
+E tests/regexp_filter.rs:10 main main:regexp_filter main
+TIMING {"queriesMs":20383,"entryMs":74,"totalMs":20457}
+Done
+# WALL 20.498543023 s  EXIT 0

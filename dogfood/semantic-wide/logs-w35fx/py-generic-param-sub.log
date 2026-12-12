@@ -1,0 +1,14 @@
+# 2026-12-12T11:12:19Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-generic-param-sub commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-generic-param-sub --param spec=@specs/fx-py-generic-param-sub.json --no-interactive --allow-dirty --disable-analytics
+Run a881b09d-22d6-4a9d-8a20-7a642ff86ef5
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"pkg/tree.py:7 walk","node":"pkg/tree.py:7:9 <identifier>","fn":"pkg/tree.py:7:5 walk","count":0,"ans":[],"ms":4}
+Q {"id":"q2","api":"def","at":"pkg/use.py:8 walk","node":"pkg/use.py:8:21 <identifier>","ans":["pkg/tree.py:7:9 kind=external name=pkg/tree.py:7:9 walk export=null | walk"],"ms":38}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":1}
+TIMING {"queriesMs":86,"entryMs":8,"totalMs":94}
+Done
+# WALL .126833225 s  EXIT 0

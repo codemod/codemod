@@ -1,0 +1,42 @@
+# 2026-12-12T11:09:10Z codemod 2.2.2 target=/home/user/wide/targets/lark commit=70bc2f773a047b2212e5af45771e9852b07e73f3
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/lark --param spec=@specs/lark.json --no-interactive --allow-dirty --disable-analytics
+Run f2b7a2d1-6165-45ed-82de-4e7386194f71
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.4s)
+Q {"id":"q1","api":"callers","at":"lark/utils.py:25 classify","node":"lark/utils.py:25:5 <identifier>","fn":"lark/utils.py:25:1 classify","count":7,"ans":["direct _create_unless @lark/lexer.py:372:1 site=lark/lexer.py:373:22 classify(terminals, lambda t: type(t.pattern))","direct _check_regex_collisions @lark/lexer.py:540:1 site=lark/lexer.py:551:18 classify(terminal_to_regexp, lambda t: t.priority)","direct compile @lark/load_grammar.py:692:5 site=lark/load_grammar.py:781:26 classify(compiled_rules, lambda x: x)","direct find_grammar_errors @lark/load_grammar.py:1010:1 site=lark/load_grammar.py:1024:22 classify(errors, lambda e: e[0].line)","direct __init__ @lark/parsers/grammar_analysis.py:141:5 site=lark/parsers/grammar_analysis.py:149:63 classify(rules, lambda r: r.origin)","direct __init__ @lark/parsers/grammar_analysis.py:141:5 site=lark/parsers/grammar_analysis.py:172:36 classify(lr0_rules, lambda r: r.origin)","direct step @lark/parsers/lalr_analysis.py:171:9 site=lark/parsers/lalr_analysis.py:174:17 classify(unsat, lambda rp: rp.next)"],"ms":342}
+Q {"id":"q10","api":"callers","at":"lark/tree.py:152 iter_subtrees_topdown","node":"lark/tree.py:152:9 <identifier>","fn":"lark/tree.py:152:5 iter_subtrees_topdown","count":1,"ans":["method test_iter_subtrees_topdown @tests/test_trees.py:59:5 site=tests/test_trees.py:62:22 self.tree1.iter_subtrees_topdown()"],"ms":330}
+Q {"id":"q2","api":"callers","at":"lark/utils.py:134 get_regexp_width","node":"lark/utils.py:134:5 <identifier>","fn":"lark/utils.py:134:1 get_regexp_width","count":2,"ans":["direct _get_width @lark/lexer.py:104:5 site=lark/lexer.py:106:27 get_regexp_width(self.to_regexp())","direct __init__ @lark/parser_frontends.py:293:5 site=lark/parser_frontends.py:298:25 get_regexp_width(regexp)"],"ms":3}
+Q {"id":"q3","api":"callers","at":"lark/utils.py:257 dedup_list","node":"lark/utils.py:257:5 <identifier>","fn":"lark/utils.py:257:1 dedup_list","count":3,"ans":["direct expansion @lark/load_grammar.py:389:5 site=lark/load_grammar.py:407:48 dedup_list(child.children)","direct expansions @lark/load_grammar.py:420:5 site=lark/load_grammar.py:424:29 dedup_list(tree.children)","direct parse @lark/parsers/earley.py:267:5 site=lark/parsers/earley.py:289:21 dedup_list(n.node for n in columns[-1] if n.is_complete and n.node is "],"ms":3}
+Q {"id":"q4","api":"callers","at":"lark/utils.py:324 classify_bool","node":"lark/utils.py:324:5 <identifier>","fn":"lark/utils.py:324:1 classify_bool","count":3,"ans":["direct compile @lark/load_grammar.py:692:5 site=lark/load_grammar.py:802:38 classify_bool(compiled_rules, lambda r: r.origin in used_rules)","direct compile @lark/load_grammar.py:692:5 site=lark/load_grammar.py:813:33 classify_bool(terminals, lambda t: t.name in used_terms or t.name in s","direct step @lark/parsers/lalr_analysis.py:171:9 site=lark/parsers/lalr_analysis.py:172:24 classify_bool(state.closure, lambda rp: rp.is_satisfied)"],"ms":1}
+Q {"id":"q5","api":"callers","at":"lark/utils.py:330 bfs","node":"lark/utils.py:330:5 <identifier>","fn":"lark/utils.py:330:1 bfs","count":3,"ans":["direct _remove_unused @lark/load_grammar.py:1297:5 site=lark/load_grammar.py:1307:21 bfs(used, rule_dependencies)","direct expand_rule @lark/parsers/grammar_analysis.py:180:5 site=lark/parsers/grammar_analysis.py:200:18 bfs([source_rule], _expand_rule)","direct compute_lr0_states @lark/parsers/lalr_analysis.py:166:5 site=lark/parsers/lalr_analysis.py:191:18 bfs(self.lr0_start_states.values(), step)"],"ms":0}
+Q {"id":"q6","api":"callers","at":"lark/utils.py:365 small_factors","node":"lark/utils.py:365:5 <identifier>","fn":"lark/utils.py:365:1 small_factors","count":3,"ans":["direct _generate_repeats @lark/load_grammar.py:315:5 site=lark/load_grammar.py:328:21 small_factors(mn, SMALL_FACTOR_THRESHOLD)","direct _generate_repeats @lark/load_grammar.py:315:5 site=lark/load_grammar.py:334:24 small_factors(diff, SMALL_FACTOR_THRESHOLD)","direct small_factors @lark/utils.py:365:1 site=lark/utils.py:385:20 small_factors(r, max_factor)"],"ms":1}
+Q {"id":"q7","api":"callers","at":"lark/utils.py:237 _test_unicode_category","node":"lark/utils.py:237:5 <identifier>","fn":"lark/utils.py:237:1 _test_unicode_category","count":3,"ans":["direct _test_unicode_category @lark/utils.py:237:1 site=lark/utils.py:239:20 _test_unicode_category(char, categories)","direct is_id_continue @lark/utils.py:242:1 site=lark/utils.py:247:12 _test_unicode_category(s, _ID_CONTINUE)","direct is_id_start @lark/utils.py:249:1 site=lark/utils.py:254:12 _test_unicode_category(s, _ID_START)"],"ms":1}
+Q {"id":"q8","api":"callees","at":"lark/utils.py:242 is_id_continue","node":"lark/utils.py:242:5 <identifier>","fn":"lark/utils.py:242:1 is_id_continue","count":1,"ans":["direct _test_unicode_category @lark/utils.py:237:1 site=lark/utils.py:247:12 _test_unicode_category(s, _ID_CONTINUE)"],"ms":1}
+Q {"id":"q9","api":"def","at":"lark/visitors.py:374 iter_subtrees_topdown","node":"lark/visitors.py:374:29 <identifier>","ans":["lark/tree.py:152:9 kind=external name=lark/tree.py:152:9 iter_subtrees_topdown export=null | iter_subtrees_topdown"],"ms":87}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":20,"byKind":{"main":20,"plugin":1},"ms":109}
+E examples/advanced/conf_earley.py:32 test main:python examples/advanced/conf_earley.py
+E examples/advanced/create_ast.py:106 parse main:python examples/advanced/create_ast.py
+E examples/advanced/custom_lexer.py:44 test main:python examples/advanced/custom_lexer.py
+E examples/advanced/error_reporting_earley.py:64 test main:python examples/advanced/error_reporting_earley.py
+E examples/advanced/error_reporting_lalr.py:64 test main:python examples/advanced/error_reporting_lalr.py
+E examples/advanced/py3to2.py:88 test main:python examples/advanced/py3to2.py
+E examples/advanced/python_parser.py:49 test_python_lib main:python examples/advanced/python_parser.py
+E examples/advanced/qscintilla_json.py:195 main main:python examples/advanced/qscintilla_json.py
+E examples/advanced/reconstruct_python.py:68 test main:python examples/advanced/reconstruct_python.py
+E examples/calc.py:66 main main:python -m examples.calc
+E examples/composition/main.py:40 main main:python examples/composition/main.py
+E examples/indented_tree.py:57 test main:python -m examples.indented_tree
+E examples/lark_grammar.py:30 test main:python -m examples.lark_grammar
+E examples/turtle_dsl.py:71 main main:python -m examples.turtle_dsl
+E lark/__pyinstaller/__init__.py:5 get_hook_dirs plugin:pyinstaller40:hook-dirs
+E lark/lark.py:715 parse main:python -m examples.fruitflies,main:python -m examples.json_parser
+E lark/tools/nearley.py:183 main main:python -m lark.tools.nearley
+E lark/tools/nearley.py:188 get_arg_parser main:python -m lark.tools.nearley
+E lark/tools/serialize.py:23 main main:python -m lark.tools.serialize
+E lark/tools/standalone.py:178 main main:python -m lark.tools.standalone
+TIMING {"queriesMs":406,"entryMs":124,"totalMs":530}
+Done
+# WALL .555758347 s  EXIT 0

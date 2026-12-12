@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 35 (6 more, on 06c07e503) is **58 right of 60** with one new finding, **P48**: in Python, `callers` misses a call through a parameter annotated with a subscripted generic class (`tree: Tree[_Leaf_T]`), though `def` at that call is right; lark loses one caller. The other miss is T36 in morgan.
+
 > Wave 34 (6 more, on 06c07e503) is **55 right of 60** with one new finding, **T40**: a TypeScript generic call signature (`<D>(x: D): D`) on its own line after another member with no semicolon is a parse error, and functions later in the file are lost; zx's src/core.ts has two, so three zx answers are wrong (fixtures `ts-generic-call-sig-asi`, `-semi`). The other misses are T32 and T36 in superagent.
 
 > Wave 33 (6 more, on 06c07e503) is **56 right of 60** with one new finding, **T39**: in TypeScript a value from a standard generic container (`arr[i]` on a `C[]`, `Map.get()`, `Array.find()`) gets no type, so method calls on it are lost to def, callers and callees (fixture `ts-declare-field-elem`, the small repro T17 lacked). All three magic-string misses are T39; the fourth miss is T32 in send.
@@ -3452,3 +3454,55 @@ answers are wrong. The other two misses are T32 and T36 in superagent.
   `backoff.on_exception` (through the package `__init__`) resolve.
 - rust-shlex: calls through the `Deref` newtype (`self.inner.quote`) resolve to the bytes-level method, and
   recursion (`unquoted_ok` calling itself) is reported.
+
+# Thirty-fifth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w35/`; fixture runs in
+`logs-w35fx/`. Specs in `specs/{execa,croner,morgan,lark,markupsafe,env_logger}.json`.
+
+**Result: 58 right of 60**, with one new finding, **P48**: in Python, `callers` misses a call through a
+parameter whose annotation is a subscripted generic class (`tree: Tree[_Leaf_T]`), though `def` of the same
+call is right. The other miss is T36 in morgan.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| execa | js (ESM) | 6f856d5 | 10/10 | | 0.7s |
+| croner | ts | e4fb041 | 10/10 | | 0.2s |
+| morgan | js (CommonJS) | b1272e7 | 9/10 | T36 | 0.1s |
+| lark | py | 70bc2f7 | 9/10 | **P48** | 0.6s |
+| markupsafe | py | 4e11127 | 10/10 | | 0.2s |
+| env_logger | rust | 81832d4 | 10/10 | | 20.5s |
+
+## New findings
+
+| ID | Repro |
+|---|---|
+| P48 | `fixtures/py-generic-param-sub`: `callers pkg/tree.py:7 walk` gives 0, expected pkg/use.py:8 (`visit`, where `tree: Tree[T]`). `def pkg/use.py:8 walk` is right (pkg/tree.py:7). `fixtures/py-generic-param-plain` is the same with `tree: Tree`, and `callers` finds the call |
+
+- **P48 medium. A subscripted generic annotation hides calls from `callers`.** lark q10: `callers` of
+  `Tree.iter_subtrees_topdown` (lark/tree.py:152) finds tests/test_trees.py:62 but not lark/visitors.py:374,
+  `for subtree in tree.iter_subtrees_topdown()` inside `visit_topdown(self, tree: Tree[_Leaf_T])`. q9 asked
+  `def` at that same call and got tree.py:152, so the type is known in one direction only: the reverse index
+  for `callers` seems to skip receivers typed `Class[...]`. Generic classes are common in typed Python
+  (`Tree[T]`, `list[Foo]` aside), so this can drop many call sites in typed libraries.
+
+## Known findings seen again
+
+- **T36.** morgan q9: `def` of `morgan.compile` at test/morgan.js:1864 (`var morgan = require('..')`,
+  index.js:18 `module.exports.compile = compile`) is empty. `callers` of `compile` finds the same call (q5).
+
+## Cases that worked (no fixture)
+
+- execa: ESM calls across `lib/` find every caller; `callees` of `normalizeOptions` gives all 18 first-party
+  calls in its body; `def` of `safeNormalizeFileUrl` lands on lib/arguments/file-url.js:4.
+- croner: method calls on `this` and on typed fields inside the `Cron` class are found (`getOnce`, 11 sites),
+  and `callees` lists the four `describe*` helpers.
+- morgan: `compile` callers include the test's `morgan.compile(...)` and the `.bind(morgan, ...)` references;
+  `getip` is also reported as a callback passed to `morgan.token`.
+- lark: module functions in `lark/utils.py` called with lambdas (`classify`, `classify_bool`, `bfs`) find all
+  callers across `lark/parsers/`.
+- markupsafe: `Markup.escape` (a classmethod) finds every `self.escape(...)` in `Markup` and none of the
+  same-named attributes on other classes; `def` of `_escape_inner` lands on the `_speedups.pyi` stub, which is
+  the first import branch.
+- env_logger: workspace crate `env_filter` resolves from the root crate (`self.filter.filter_module` → 
+  crates/env_filter/src/filter.rs:77); all 25 `parse_spec` and 19 `try_parse` callers are found.

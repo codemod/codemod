@@ -1,0 +1,2 @@
+fx-py-generic-param-sub fx/py-generic-param-sub py-generic-param-sub
+fx-py-generic-param-plain fx/py-generic-param-plain py-generic-param-plain
