@@ -1,0 +1,10 @@
+import os
+
+DEBUG = False
+BROKER_URL = os.environ.get("BROKER_URL", "redis://localhost:6379/0")
+CELERY_RESULT_BACKEND = "redis://localhost:6379/1"
+CELERY_ALWAYS_EAGER = DEBUG
+CELERYD_CONCURRENCY = 2
+CELERYBEAT_SCHEDULE = {}
+CELERY_TIMEZONE = "UTC"
+S3_BUCKET = "media"

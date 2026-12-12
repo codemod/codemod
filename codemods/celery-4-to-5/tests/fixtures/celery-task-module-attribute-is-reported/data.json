@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "celery.task",
+        "skipped": "module-removed"
+      }
+    ],
+    "file": "tasks.py"
+  }
+]

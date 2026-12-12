@@ -1,0 +1,51 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "BROKER_URL → broker_url"
+      },
+      {
+        "line": 6,
+        "rule": "CELERY_RESULT_BACKEND → result_backend"
+      },
+      {
+        "line": 7,
+        "rule": "CELERY_TASK_SERIALIZER → task_serializer"
+      },
+      {
+        "line": 8,
+        "rule": "CELERY_ACCEPT_CONTENT → accept_content"
+      },
+      {
+        "line": 9,
+        "rule": "CELERY_TIMEZONE → timezone"
+      },
+      {
+        "line": 10,
+        "rule": "CELERYD_CONCURRENCY → worker_concurrency"
+      },
+      {
+        "line": 11,
+        "rule": "CELERYBEAT_SCHEDULE → beat_schedule"
+      },
+      {
+        "line": 14,
+        "rule": "CELERY_ROUTES → task_routes"
+      },
+      {
+        "line": 15,
+        "rule": "CELERY_DEFAULT_QUEUE → task_default_queue"
+      },
+      {
+        "line": 16,
+        "rule": "CELERY_IMPORTS → imports"
+      },
+      {
+        "line": 18,
+        "rule": "CELERY_ALWAYS_EAGER → task_always_eager"
+      }
+    ],
+    "file": "celeryconfig.py"
+  }
+]

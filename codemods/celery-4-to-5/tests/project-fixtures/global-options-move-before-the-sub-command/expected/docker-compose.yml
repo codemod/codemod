@@ -1,0 +1,5 @@
+services:
+  worker:
+    command: "celery -Aproj -b redis://redis:6379/0 worker -l info"
+  flower:
+    command: celery -A proj flower --port=5555

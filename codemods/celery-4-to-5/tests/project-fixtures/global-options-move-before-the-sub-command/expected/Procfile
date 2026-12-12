@@ -1,0 +1,3 @@
+worker: celery -A proj worker --loglevel=info -c 2
+beat: celery --app=proj.celery:app beat -l info
+web: gunicorn proj.wsgi

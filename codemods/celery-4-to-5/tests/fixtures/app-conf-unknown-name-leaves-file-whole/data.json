@@ -1,0 +1,17 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "CELERY_CUSTOM_FLAG",
+        "skipped": "unknown-setting"
+      },
+      {
+        "line": 4,
+        "rule": "CELERY_ALWAYS_EAGER → task_always_eager",
+        "skipped": "file-left-whole: unknown-setting"
+      }
+    ],
+    "file": "proj.py"
+  }
+]

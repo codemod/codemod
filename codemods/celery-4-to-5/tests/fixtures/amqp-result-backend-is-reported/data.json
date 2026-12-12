@@ -1,0 +1,20 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "BROKER_URL → broker_url"
+      },
+      {
+        "line": 2,
+        "rule": "amqp result backend",
+        "skipped": "removed-in-5.0"
+      },
+      {
+        "line": 2,
+        "rule": "CELERY_RESULT_BACKEND → result_backend"
+      }
+    ],
+    "file": "celeryconfig.py"
+  }
+]

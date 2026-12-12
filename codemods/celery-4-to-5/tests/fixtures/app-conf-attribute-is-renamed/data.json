@@ -1,0 +1,19 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "CELERY_ALWAYS_EAGER → task_always_eager"
+      },
+      {
+        "line": 5,
+        "rule": "BROKER_URL → broker_url"
+      },
+      {
+        "line": 6,
+        "rule": "CELERYD_CONCURRENCY → worker_concurrency"
+      }
+    ],
+    "file": "proj.py"
+  }
+]

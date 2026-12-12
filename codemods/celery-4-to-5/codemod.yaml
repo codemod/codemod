@@ -1,0 +1,28 @@
+schema_version: "1.0"
+# The engine API the package is written for: 2.2 runs it without 2.1
+# compatibility mode.
+engine: "2.2"
+
+name: "celery-4-to-5"
+version: "0.1.0"
+description: "Move Celery 4 task imports and setting names to Celery 5"
+author: "Codemod"
+license: "MIT"
+
+targets:
+  # Keep this aligned with the files matched in src/workflow.ts. The command-line
+  # step also reads Procfiles, shell scripts, Dockerfiles and YAML as plain text.
+  languages: ["python"]
+
+keywords: ["transformation", "migration", "celery", "python"]
+
+registry:
+  access: "public"
+  visibility: "public"
+
+capabilities: []
+
+workflows:
+  - name: main
+    default: true
+    path: src/workflow.ts

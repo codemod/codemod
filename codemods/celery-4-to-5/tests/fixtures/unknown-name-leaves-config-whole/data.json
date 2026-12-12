@@ -1,0 +1,22 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "old setting names",
+        "skipped": "unknown-setting"
+      },
+      {
+        "line": 3,
+        "rule": "CELERYD_FORCE_EXECV",
+        "skipped": "unknown-setting"
+      },
+      {
+        "line": 4,
+        "rule": "CELERY_CUSTOM_FLAG",
+        "skipped": "unknown-setting"
+      }
+    ],
+    "file": "celeryconfig.py"
+  }
+]

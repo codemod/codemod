@@ -1,0 +1,23 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "CELERY_TASK_SERIALIZER → task_serializer"
+      },
+      {
+        "line": 6,
+        "rule": "CELERYD_PREFETCH_MULTIPLIER → worker_prefetch_multiplier"
+      },
+      {
+        "line": 9,
+        "rule": "CELERY_ALWAYS_EAGER → task_always_eager"
+      },
+      {
+        "line": 9,
+        "rule": "BROKER_URL → broker_url"
+      }
+    ],
+    "file": "proj.py"
+  }
+]

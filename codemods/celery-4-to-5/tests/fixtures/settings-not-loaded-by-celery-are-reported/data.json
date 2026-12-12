@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 2,
+        "rule": "old setting names",
+        "skipped": "config-module-not-found"
+      }
+    ],
+    "file": "settings.py"
+  }
+]

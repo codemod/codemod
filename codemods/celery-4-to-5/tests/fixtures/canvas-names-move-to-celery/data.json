@@ -1,0 +1,23 @@
+[
+  {
+    "data": [
+      {
+        "line": 2,
+        "rule": "celery.task.chord → celery.chord"
+      },
+      {
+        "line": 2,
+        "rule": "celery.task.group → celery.group"
+      },
+      {
+        "line": 8,
+        "rule": "celery.task.subtask → celery.signature"
+      },
+      {
+        "line": 8,
+        "rule": "celery.task.subtask → celery.signature"
+      }
+    ],
+    "file": "tasks.py"
+  }
+]

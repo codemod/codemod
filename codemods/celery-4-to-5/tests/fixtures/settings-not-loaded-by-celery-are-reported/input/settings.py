@@ -1,0 +1,3 @@
+DEBUG = True
+CELERY_ALWAYS_EAGER = DEBUG
+BROKER_URL = "redis://localhost:6379/0"

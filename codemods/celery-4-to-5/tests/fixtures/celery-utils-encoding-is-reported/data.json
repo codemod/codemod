@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "celery.utils.encoding",
+        "skipped": "moved-to-kombu.utils.encoding"
+      }
+    ],
+    "file": "util.py"
+  }
+]

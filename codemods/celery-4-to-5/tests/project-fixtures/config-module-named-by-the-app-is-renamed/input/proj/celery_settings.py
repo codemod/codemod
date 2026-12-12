@@ -1,0 +1,2 @@
+BROKER_URL = "redis://localhost:6379/0"
+CELERYD_MAX_TASKS_PER_CHILD = 100

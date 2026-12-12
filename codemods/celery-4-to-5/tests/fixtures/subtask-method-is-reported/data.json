@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 10,
+        "rule": "subtask()",
+        "skipped": "alias-of-signature"
+      }
+    ],
+    "file": "flows.py"
+  }
+]

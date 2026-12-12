@@ -1,0 +1,17 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "old setting names",
+        "skipped": "new-name-already-set"
+      },
+      {
+        "line": 1,
+        "rule": "BROKER_URL",
+        "skipped": "new-name-already-set"
+      }
+    ],
+    "file": "celeryconfig.py"
+  }
+]

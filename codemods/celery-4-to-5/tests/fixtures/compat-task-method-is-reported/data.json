@@ -1,0 +1,16 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "celery.task.task → celery.shared_task"
+      },
+      {
+        "line": 6,
+        "rule": "get_logger()",
+        "skipped": "compat-task-method"
+      }
+    ],
+    "file": "tasks.py"
+  }
+]

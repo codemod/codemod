@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 9,
+        "rule": "celery.task → celery.shared_task"
+      },
+      {
+        "line": 14,
+        "rule": "celery.task → celery.shared_task"
+      }
+    ],
+    "file": "tasks.py"
+  }
+]

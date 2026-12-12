@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "celery.task.Task → celery.Task",
+        "skipped": "subclass-was-auto-registered"
+      }
+    ],
+    "file": "tasks.py"
+  }
+]
