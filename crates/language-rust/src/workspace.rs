@@ -2,7 +2,7 @@
 //! project (or, without one, from the `.rs` files as standalone files), with
 //! file texts kept in step with what the codemod sees.
 
-use crate::{cfg_views::ConditionalFile, macro_expansions};
+use crate::{cfg_views::ConditionalFile, facts, macro_expansions};
 use parking_lot::{Mutex, RwLock};
 use ra_ap_ide::{AnalysisHost, FileId};
 use ra_ap_ide_db::{base_db::SourceDatabase, RootDatabase};
@@ -44,6 +44,7 @@ pub(crate) struct RaWorkspace {
     project: Option<(ProjectWorkspace, LoadedAs)>,
     conditional: Mutex<Option<Arc<Vec<Self>>>>,
     macro_references: Mutex<Option<Arc<macro_expansions::ReferenceIndex>>>,
+    block_impls: Mutex<Option<Arc<facts::BlockImpls>>>,
     /// Working texts, to replay into a newly constructed conditional view.
     updates: RwLock<FxHashMap<PathBuf, Arc<str>>>,
 }
@@ -295,6 +296,7 @@ impl RaWorkspace {
             project: None,
             conditional: Mutex::new(None),
             macro_references: Mutex::new(None),
+            block_impls: Mutex::new(None),
             updates: RwLock::default(),
         }
     }
@@ -407,6 +409,38 @@ impl RaWorkspace {
         }))
     }
 
+    /// Take the impl index and its database revision together. An edit can
+    /// cancel fact collection; in that case retry with both refreshed.
+    pub(crate) fn with_facts_db<T>(
+        &self,
+        extended: bool,
+        f: impl Fn(&RootDatabase, Option<&facts::BlockImpls>) -> T,
+    ) -> T {
+        if !extended {
+            return self.with_db(|db| f(db, None));
+        }
+        loop {
+            let (db, index) = {
+                let mut cached = self.block_impls.lock();
+                let index = cached.get_or_insert_with(|| {
+                    let files: Vec<_> = self
+                        .local_files()
+                        .iter()
+                        .filter_map(|path| self.file_id(path))
+                        .collect();
+                    Arc::new(self.with_db(|db| facts::block_impls(db, &files)))
+                });
+                (self.db(), Arc::clone(index))
+            };
+            let run =
+                std::panic::AssertUnwindSafe(|| ra_ap_hir::attach_db(&db, || f(&db, Some(&index))));
+            match ra_salsa::Cancelled::catch(run) {
+                Ok(value) => return value,
+                Err(_) => continue,
+            }
+        }
+    }
+
     /// The workspace's own `.rs` files that rust-analyzer knows.
     pub(crate) fn local_files(&self) -> Vec<PathBuf> {
         self.local.read().clone()
@@ -435,6 +469,7 @@ impl RaWorkspace {
             return;
         }
         let mut macro_references = self.macro_references.lock();
+        let mut block_impls = self.block_impls.lock();
         let mut change = ra_ap_hir::ChangeWithProcMacros::default();
         change.change_file(file_id, Some(text.to_string()));
         self.host.lock().apply_change(change);
@@ -443,6 +478,7 @@ impl RaWorkspace {
             .insert(path.to_path_buf(), Arc::from(text));
         *conditional = None;
         *macro_references = None;
+        *block_impls = None;
     }
 
     /// The `VfsPath` of a path, for messages.

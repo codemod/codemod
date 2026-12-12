@@ -13,9 +13,10 @@ use language_flow::{
     ImportFact, MutationFact, Name,
 };
 use ra_ap_hir::{
-    Access, AsAssocItem, AssocItem, AssocItemContainer, CallableKind, HasSource, ModuleDef,
-    PathResolution, Semantics,
+    Access, AsAssocItem, AssocItem, AssocItemContainer, CallableKind, HasSource, Impl, ModuleDef,
+    PathResolution, Semantics, Trait,
 };
+use ra_ap_ide::FileId;
 use ra_ap_ide_db::RootDatabase;
 use ra_ap_syntax::{
     ast::{self, HasArgList, HasAttrs, HasLoopBody, HasName},
@@ -27,6 +28,33 @@ use std::sync::Arc;
 
 /// A function a call resolves to: its file and range.
 pub(crate) type Target = (PathBuf, ByteRange, CallEdgeKind);
+
+pub(crate) type BlockImpls = FxHashMap<Trait, Vec<Impl>>;
+
+/// RA's trait-wide impl lookup indexes crate scopes, but can omit impls
+/// declared in another block. These are still globally applicable in Rust.
+pub(crate) fn block_impls(db: &RootDatabase, files: &[FileId]) -> BlockImpls {
+    let sema = Semantics::new(db);
+    let mut out = BlockImpls::default();
+    for &file in files {
+        let source = sema.parse_guess_edition(file);
+        for implementation in source.syntax().descendants().filter_map(ast::Impl::cast) {
+            if !implementation
+                .syntax()
+                .ancestors()
+                .any(|node| ast::BlockExpr::can_cast(node.kind()))
+            {
+                continue;
+            }
+            if let Some(imp) = sema.to_def(&implementation) {
+                if let Some(tr) = imp.trait_(db) {
+                    out.entry(tr).or_default().push(imp);
+                }
+            }
+        }
+    }
+    out
+}
 
 /// What the facts need besides [`FileFlow`]: what rust-analyzer resolved.
 #[derive(Debug, Default)]
@@ -172,7 +200,9 @@ impl Built {
 
 fn build_view(workspace: &RaWorkspace, path: &Path, resolution_2_1: bool) -> Option<Built> {
     let file_id = workspace.file_id(path)?;
-    workspace.with_db(|db| build_in(db, workspace, file_id, path, resolution_2_1))
+    workspace.with_facts_db(!resolution_2_1, |db, block_impls| {
+        build_in(db, workspace, file_id, path, resolution_2_1, block_impls)
+    })
 }
 
 fn build_in(
@@ -181,6 +211,7 @@ fn build_in(
     file_id: ra_ap_ide::FileId,
     path: &Path,
     resolution_2_1: bool,
+    block_impls: Option<&BlockImpls>,
 ) -> Option<Built> {
     let sema = Semantics::new(db);
     let source = sema.parse_guess_edition(file_id);
@@ -190,6 +221,7 @@ fn build_in(
         db,
         file_id,
         resolution_2_1,
+        block_impls,
         workspace,
         path,
         source: &text,
@@ -214,6 +246,7 @@ struct Builder<'a> {
     db: &'a RootDatabase,
     file_id: ra_ap_ide::FileId,
     resolution_2_1: bool,
+    block_impls: Option<&'a BlockImpls>,
     workspace: &'a RaWorkspace,
     path: &'a Path,
     source: &'a str,
@@ -1375,7 +1408,15 @@ impl<'a> Builder<'a> {
         if let Some(AssocItemContainer::Trait(tr)) = container {
             let name = function.name(self.db);
             let bindings = projection.map(|alias| projections::bindings(self.db, alias));
-            for implementation in ra_ap_hir::Impl::all_for_trait(self.db, tr) {
+            let mut impls = Impl::all_for_trait(self.db, tr);
+            if let Some(extra) = self.block_impls.and_then(|index| index.get(&tr)) {
+                for &implementation in extra {
+                    if !impls.contains(&implementation) {
+                        impls.push(implementation);
+                    }
+                }
+            }
+            for implementation in impls {
                 if implementation.is_negative(self.db) {
                     continue;
                 }

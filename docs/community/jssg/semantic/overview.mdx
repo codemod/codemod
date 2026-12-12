@@ -365,7 +365,8 @@ the project.
   as `<Card as Pay>::pay(...)`. When Rust analysis selects a concrete implementation, the call
   points to that implementation. When it only resolves the trait item (for example, `item.pay()`
   with `item: &dyn Pay`, `&impl Pay`, or a type parameter bounded by `Pay`), the graph includes
-  possible implementations in the workspace, with `via: "type"`. These edges do not identify
+  possible implementations in the workspace, including impls declared inside a function, with
+  `via: "type"`. These edges do not identify
   which implementation runs. For an unresolved receiver type such as `type Key<E> = <E as Env>::Key`,
   the candidates are limited to types bound to that associated item by known implementations.
   This also works through nested projections on non-generic traits. A function passed as a
