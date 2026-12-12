@@ -111,6 +111,30 @@ fn installed_sysroot(root: &Path) -> Option<Sysroot> {
 
 /// The `.rs` files under `root`, skipping `target/` and hidden directories.
 pub(crate) fn rust_files(root: &Path) -> Vec<PathBuf> {
+    files_under(root, |name| name.ends_with(".rs"))
+}
+
+/// Explicit Cargo workspace roots inside the analysis target. A package
+/// manifest on its own is not a workspace boundary: it can be a member of
+/// the enclosing workspace.
+pub(crate) fn nested_workspaces(root: &Path) -> Vec<PathBuf> {
+    files_under(root, |name| name == "Cargo.toml")
+        .into_iter()
+        .filter_map(|path| {
+            let directory = path.parent()?;
+            if directory == root {
+                return None;
+            }
+            let manifest = cargo_toml::Manifest::from_slice(&std::fs::read(&path).ok()?).ok()?;
+            manifest
+                .workspace
+                .is_some()
+                .then(|| directory.to_path_buf())
+        })
+        .collect()
+}
+
+fn files_under(root: &Path, accept: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -128,7 +152,7 @@ pub(crate) fn rust_files(root: &Path) -> Vec<PathBuf> {
                 if !SKIPPED_DIRS.contains(&name.as_ref()) && !name.starts_with('.') {
                     stack.push(path);
                 }
-            } else if kind.is_file() && name.ends_with(".rs") {
+            } else if kind.is_file() && accept(&name) {
                 found.push(path);
             }
         }
@@ -140,11 +164,21 @@ pub(crate) fn rust_files(root: &Path) -> Vec<PathBuf> {
 impl RaWorkspace {
     /// Load the Cargo project at (or above) `root`; without one, `files`
     /// as standalone files.
-    pub(crate) fn load(root: &Path, files: &[PathBuf]) -> Result<Self, String> {
+    pub(crate) fn load(root: &Path, scope: &Path, files: &[PathBuf]) -> Result<Self, String> {
         let progress = |_: String| {};
         let manifest = abs(root)
             .ok_or_else(|| format!("{} is not an absolute UTF-8 path", root.display()))
-            .and_then(|root| ProjectManifest::discover_single(&root).map_err(|e| e.to_string()));
+            .and_then(|path| {
+                if root == scope {
+                    ProjectManifest::discover_single(&path).map_err(|e| e.to_string())
+                } else {
+                    // This root came from an explicit nested Cargo manifest;
+                    // a parent rust-project.json must not shadow it.
+                    ManifestPath::try_from(path.join("Cargo.toml"))
+                        .map(ProjectManifest::CargoToml)
+                        .map_err(|e| e.to_string())
+                }
+            });
         if let Ok(manifest) = manifest {
             let config = cargo_config(false);
             match ProjectWorkspace::load(manifest.clone(), &config, &progress) {
@@ -169,7 +203,7 @@ impl RaWorkspace {
                         }
                         _ => LoadedAs::Cargo,
                     };
-                    match Self::load_project(workspace, root, loaded_as) {
+                    match Self::load_project(workspace, scope, loaded_as) {
                         Ok(workspace) => return Ok(workspace),
                         Err(e) => log::debug!("rust-analyzer: loading {root:?} failed: {e}"),
                     }
@@ -187,7 +221,7 @@ impl RaWorkspace {
                     // the sysroot itself. Keep its crate dependencies so the
                     // standard prelude can resolve `Result` and `Option`.
                     let workspace = ProjectWorkspace::load_inline(project, &config, &progress);
-                    match Self::load_project(workspace, root, LoadedAs::Manifests) {
+                    match Self::load_project(workspace, scope, LoadedAs::Manifests) {
                         Ok(workspace) => return Ok(workspace),
                         Err(e) => {
                             log::debug!("rust-analyzer: loading manifests for {root:?} failed: {e}")
@@ -196,7 +230,7 @@ impl RaWorkspace {
                 }
             }
         }
-        Self::load_detached(root, files)
+        Self::load_detached(scope, files)
     }
 
     pub(crate) fn load_detached(root: &Path, files: &[PathBuf]) -> Result<Self, String> {

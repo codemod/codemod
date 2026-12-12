@@ -4,6 +4,49 @@
 mod support;
 use support::Project;
 
+#[test]
+fn a_nested_cargo_workspace_has_definitions_and_callers() {
+    let project = Project::new(&[
+        (
+            "Cargo.toml",
+            "[workspace]\n[package]\nname = \"outer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("src/lib.rs", "pub fn outer() {}\n"),
+        (
+            "examples/Cargo.toml",
+            "[workspace]\nmembers = [\"hello\"]\nresolver = \"2\"\n",
+        ),
+        (
+            "examples/hello/Cargo.toml",
+            "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        (
+            "examples/hello/src/main.rs",
+            "fn handler() {}\nfn main() { handler(); }\n",
+        ),
+    ]);
+    let file = "examples/hello/src/main.rs";
+    assert_eq!(
+        project.definition(file, "handler#2").as_deref(),
+        Some("examples/hello/src/main.rs:handler")
+    );
+    assert!(support::has(&project.callers(file, "handler"), "fn main()"));
+    assert!(support::has(&project.entry_points(), "outer::outer"));
+    assert!(support::has(&project.entry_points(), "main hello main"));
+
+    use language_core::SemanticProvider;
+    let legacy = language_rust::RaSemanticProvider::workspace_scope(project.path(""))
+        .with_2_1_resolution(true);
+    assert!(legacy
+        .get_definition(
+            &project.path(file),
+            project.range(file, "handler#2"),
+            Default::default(),
+        )
+        .unwrap()
+        .is_none());
+}
+
 fn shop() -> Project {
     Project::new(&[
         ("src/lib.rs", "pub mod billing;\nmod report;\n"),

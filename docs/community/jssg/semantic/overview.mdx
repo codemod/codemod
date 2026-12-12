@@ -349,8 +349,9 @@ The same lookups work on `.rs` files, with `"rust"` as the language. Rust is ans
 [rust-analyzer](https://rust-analyzer.github.io/)'s own crates, run inside the CLI without compiling
 the project.
 
-- **Loading.** In workspace scope the Cargo workspace at the target is loaded with
-  `cargo metadata --offline`. If Cargo cannot resolve the workspace, the engine reads local
+- **Loading.** In workspace scope the engine loads the Cargo workspace at the target and any
+  nested Cargo workspaces with `cargo metadata --offline`. Files in a nested workspace are resolved
+  in that workspace's crate graph. If Cargo cannot resolve a workspace, the engine reads local
   manifests so calls and references can still cross crates through unconditional, non-optional
   path dependencies inside the workspace. If the checkout's toolchain is unavailable, the
   fallback can use Rust standard library sources (`rust-src`) from an installed toolchain

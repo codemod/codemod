@@ -3,7 +3,7 @@
 //! rust-analyzer instead of by following values.
 
 use crate::facts::{self, Built};
-use crate::workspace::{rust_files, RaWorkspace};
+use crate::workspace::{nested_workspaces, rust_files, RaWorkspace};
 use language_core::{
     ByteRange, CallEdgeKind, CallGraphDirection, CallGraphOptions, CallGraphResult, EntryPoint,
     EntryPointRule, FlowOptions, FlowResult, FunctionEntry, FunctionEntryPoints, FunctionRef,
@@ -14,7 +14,7 @@ use language_flow::{CallFact, FieldIndexSlot, FileFlow};
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Rust facts by file, over one rust-analyzer database per workspace (or,
 /// in file scope, per file).
@@ -22,8 +22,9 @@ pub struct RsFlow {
     /// The workspace root. None in file scope: each file stands alone.
     root: Option<PathBuf>,
     pub(crate) resolution_2_1: bool,
-    /// rust-analyzer databases by the root they were loaded from (the
-    /// workspace root, or in file scope the file itself).
+    nested_workspaces: OnceLock<Vec<PathBuf>>,
+    /// rust-analyzer databases keyed by Cargo workspace root (or by file
+    /// in file scope). The analysis target can contain independent workspaces.
     workspaces: RwLock<HashMap<PathBuf, Arc<Result<RaWorkspace, String>>>>,
     files: RwLock<HashMap<PathBuf, Arc<Built>>>,
     callers: CallerIndexSlot,
@@ -49,6 +50,7 @@ impl RsFlow {
         RsFlow {
             root: root.map(|r| canonical(&r)),
             resolution_2_1: false,
+            nested_workspaces: OnceLock::new(),
             workspaces: RwLock::default(),
             files: RwLock::default(),
             callers: CallerIndexSlot::default(),
@@ -64,20 +66,34 @@ impl RsFlow {
         self.fields.clear();
     }
 
+    fn nested_workspaces(&self, root: &Path) -> &[PathBuf] {
+        if self.resolution_2_1 {
+            return &[];
+        }
+        self.nested_workspaces
+            .get_or_init(|| nested_workspaces(root))
+    }
+
     /// The rust-analyzer database that knows `path`.
     pub(crate) fn workspace(
         &self,
         path: &Path,
     ) -> SemanticResult<Arc<Result<RaWorkspace, String>>> {
         let key = match &self.root {
-            Some(root) => root.clone(),
+            Some(root) => self
+                .nested_workspaces(root)
+                .iter()
+                .filter(|nested| path.starts_with(nested))
+                .max_by_key(|nested| nested.components().count())
+                .unwrap_or(root)
+                .clone(),
             None => path.to_path_buf(),
         };
         if let Some(found) = self.workspaces.read().get(&key) {
             return Ok(Arc::clone(found));
         }
         let loaded = match &self.root {
-            Some(root) => RaWorkspace::load(root, &rust_files(root)),
+            Some(root) => RaWorkspace::load(&key, root, &rust_files(&key)),
             None => {
                 RaWorkspace::load_detached(path.parent().unwrap_or(path), &[path.to_path_buf()])
             }
@@ -251,10 +267,17 @@ impl FlowHost for RsFlow {
 
     fn workspace_files(&self) -> Vec<PathBuf> {
         match &self.root {
-            Some(root) => match self.workspace(root).ok().as_deref() {
-                Some(Ok(ws)) => ws.local_files(),
-                _ => Vec::new(),
-            },
+            Some(root) => {
+                let mut files = Vec::new();
+                for project in std::iter::once(root).chain(self.nested_workspaces(root)) {
+                    if let Some(Ok(ws)) = self.workspace(project).ok().as_deref() {
+                        files.extend(ws.local_files());
+                    }
+                }
+                files.sort_unstable();
+                files.dedup();
+                files
+            }
             None => self.files.read().keys().cloned().collect(),
         }
     }
