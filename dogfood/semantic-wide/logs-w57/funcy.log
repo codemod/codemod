@@ -1,0 +1,24 @@
+# 2026-12-12T13:02:39Z codemod 2.2.2 target=/home/user/wide/targets/funcy commit=5c7f52591297cc9534d9a1491db5943c46832325
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/funcy --param spec=@specs/funcy.json --no-interactive --allow-dirty --disable-analytics
+Run a40fae04-c708-41d3-8955-969f78e6552d
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"funcy/seqs.py:361 _cut_seq","node":"funcy/seqs.py:361:5 <identifier>","fn":"funcy/seqs.py:361:1 _cut_seq","count":2,"ans":["direct _cut_iter @funcy/seqs.py:365:1 site=funcy/seqs.py:384:20 _cut_seq(drop_tail, n, step, pool)","direct _cut @funcy/seqs.py:386:1 site=funcy/seqs.py:392:16 _cut_seq(drop_tail, n, step, seq)"],"ms":34}
+Q {"id":"q10","api":"callees","at":"funcy/seqs.py:365 _cut_iter","node":"funcy/seqs.py:365:5 <identifier>","fn":"funcy/seqs.py:365:1 _cut_iter","count":5,"ans":["direct take @funcy/seqs.py:51:1 site=funcy/seqs.py:367:12 take(n, it)","direct take @funcy/seqs.py:51:1 site=funcy/seqs.py:376:20 take(n, it)","direct take @funcy/seqs.py:51:1 site=funcy/seqs.py:381:13 take(gap, it)","direct take @funcy/seqs.py:51:1 site=funcy/seqs.py:382:20 take(n, it)","direct _cut_seq @funcy/seqs.py:361:1 site=funcy/seqs.py:384:20 _cut_seq(drop_tail, n, step, pool)"],"ms":1}
+Q {"id":"q2","api":"callers","at":"funcy/seqs.py:386 _cut","node":"funcy/seqs.py:386:5 <identifier>","fn":"funcy/seqs.py:386:1 _cut","count":2,"ans":["direct partition @funcy/seqs.py:396:1 site=funcy/seqs.py:399:12 _cut(True, n, step, seq)","direct chunks @funcy/seqs.py:406:1 site=funcy/seqs.py:409:12 _cut(False, n, step, seq)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"funcy/seqs.py:498 _reductions","node":"funcy/seqs.py:498:5 <identifier>","fn":"funcy/seqs.py:498:1 _reductions","count":1,"ans":["direct reductions @funcy/seqs.py:504:1 site=funcy/seqs.py:508:12 _reductions(f, seq, acc)"],"ms":1}
+Q {"id":"q4","api":"def","at":"funcy/seqs.py:392 _cut_seq","node":"funcy/seqs.py:392:16 <identifier>","ans":["funcy/seqs.py:361:5 kind=local name=funcy/seqs.py:361:5 _cut_seq export=null | _cut_seq"],"ms":42}
+Q {"id":"q5","api":"sources","at":"funcy/seqs.py:370 pool","node":"funcy/seqs.py:370:19 <identifier>","ans":["variable/read name=pool funcy/seqs.py:367:5 pool"],"ms":0}
+Q {"id":"q6","api":"sources","at":"funcy/seqs.py:384 pool","node":"funcy/seqs.py:384:49 <identifier>","ans":["variable/read name=pool funcy/seqs.py:367:5 pool","variable/read name=pool funcy/seqs.py:371:13 pool","variable/read name=pool funcy/seqs.py:376:13 pool","variable/read name=pool funcy/seqs.py:382:13 pool"],"ms":1}
+Q {"id":"q7","api":"sources","at":"funcy/seqs.py:502 last","node":"funcy/seqs.py:502:15 <identifier>","ans":["variable/read name=last funcy/seqs.py:499:5 last"],"ms":0}
+Q {"id":"q8","api":"sources","at":"funcy/seqs.py:252 key","node":"funcy/seqs.py:252:17 <identifier>","ans":["parameter/read/boundary name=key i=1 funcy/seqs.py:240:19 key","variable/read name=key funcy/seqs.py:250:9 key"],"ms":1}
+Q {"id":"q9","api":"sources","at":"funcy/seqs.py:389 step","node":"funcy/seqs.py:389:18 <identifier>","ans":["parameter/read/boundary name=step i=2 funcy/seqs.py:386:24 step","variable/read name=step funcy/seqs.py:388:9 step"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":2,"byKind":{"main":2},"ms":33}
+E translate_pyih.py:641 main main:python translate_pyih.py
+E type_tests/run.py:413 main main:python type_tests/run.py
+TIMING {"queriesMs":120,"entryMs":41,"totalMs":161}
+Done
+# WALL .177300497 s  EXIT 0

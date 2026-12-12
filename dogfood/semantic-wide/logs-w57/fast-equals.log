@@ -1,0 +1,22 @@
+# 2026-12-12T13:02:39Z codemod 2.2.2 target=/home/user/wide/targets/fast-equals commit=85e359860e27e1221f5562e6da589f7629a2b74f
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fast-equals --param spec=@specs/fast-equals.json --no-interactive --allow-dirty --disable-analytics
+Run bb24c357-0046-44a8-add8-58509cfcf022
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"src/utils.ts:241 areSortedPairsEqual","node":"src/utils.ts:241:17 <identifier>","fn":"src/utils.ts:241:8 areSortedPairsEqual","count":2,"ans":["direct areUrlSearchParamsEqual @src/equals.ts:485:8 site=src/equals.ts:494:54 areSortedPairsEqual(serializedA, serializedB)","direct areUrlsEqual @src/equals.ts:648:8 site=src/equals.ts:694:34 areSortedPairsEqual(queryA, hrefB.slice(start + 1, end))"],"ms":46}
+Q {"id":"q10","api":"def","at":"src/equals.ts:694 areSortedPairsEqual","node":"src/equals.ts:694:34 <identifier>","ans":["src/utils.ts:241:17 kind=external name=src/utils.ts:241:17 areSortedPairsEqual export=areSortedPairsEqual | areSortedPairsEqual"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/utils.ts:221 isReactProperty","node":"src/utils.ts:221:17 <identifier>","fn":"src/utils.ts:221:8 isReactProperty","count":2,"ans":["direct areObjectsEqual @src/equals.ts:327:8 site=src/equals.ts:356:12 isReactProperty(a, b, property)","direct areStrictPropertiesEqual @src/utils.ts:54:8 site=src/utils.ts:74:8 isReactProperty(a, b, property)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/utils.ts:54 areStrictPropertiesEqual","node":"src/utils.ts:54:17 <identifier>","fn":"src/utils.ts:54:8 areStrictPropertiesEqual","count":3,"ans":["direct areObjectsEqualStrict @src/equals.ts:368:8 site=src/equals.ts:371:65 areStrictPropertiesEqual(a, b, state, properties, 0)","direct areOwnPropertiesEqualStrict @src/utils.ts:112:8 site=src/utils.ts:133:7 areStrictPropertiesEqual(a, b, state, properties, start)","direct areStrictPropertiesFrom @src/utils.ts:156:1 site=src/utils.ts:157:10 areStrictPropertiesEqual(a, b, state, getOwnKeys(a), start)"],"ms":0}
+Q {"id":"q4","api":"callers","at":"src/utils.ts:164 getStrictProperties","node":"src/utils.ts:164:17 <identifier>","fn":"src/utils.ts:164:8 getStrictProperties","count":5,"ans":["direct areObjectsEqualStrict @src/equals.ts:368:8 site=src/equals.ts:369:22 getStrictProperties(a)","direct areObjectsEqualStrict @src/equals.ts:368:8 site=src/equals.ts:371:10 getStrictProperties(b)","direct areOwnPropertiesEqualStrict @src/utils.ts:112:8 site=src/utils.ts:120:22 getOwnKeys(a)","direct areOwnPropertiesEqualStrict @src/utils.ts:112:8 site=src/utils.ts:123:7 getOwnKeys(b)","direct areStrictPropertiesFrom @src/utils.ts:156:1 site=src/utils.ts:157:48 getOwnKeys(a)"],"ms":1}
+Q {"id":"q5","api":"sources","at":"src/equals.ts:690 end","node":"src/equals.ts:690:41 <identifier>","ans":["variable/read name=end src/equals.ts:678:7 end"],"ms":2}
+Q {"id":"q6","api":"sources","at":"src/equals.ts:303 hasMatch","node":"src/equals.ts:303:10 <identifier>","ans":["variable/read name=hasMatch src/equals.ts:275:9 hasMatch"],"ms":2}
+Q {"id":"q7","api":"sources","at":"src/equals.ts:289 aResult","node":"src/equals.ts:289:22 <identifier>","ans":["variable/read name=aResult src/equals.ts:263:7 aResult"],"ms":1}
+Q {"id":"q8","api":"sources","at":"src/equals.ts:293 index","node":"src/equals.ts:293:44 <identifier>","ans":["variable/read name=index src/equals.ts:265:7 index"],"ms":2}
+Q {"id":"q9","api":"callees","at":"src/equals.ts:648 areUrlsEqual","node":"src/equals.ts:648:17 <identifier>","fn":"src/equals.ts:648:8 areUrlsEqual","count":1,"ans":["direct areSortedPairsEqual @src/utils.ts:241:8 site=src/equals.ts:694:34 areSortedPairsEqual(queryA, hrefB.slice(start + 1, end))"],"ms":10}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":15}
+TIMING {"queriesMs":85,"entryMs":21,"totalMs":106}
+Done
+# WALL .122854396 s  EXIT 0

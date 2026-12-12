@@ -1,0 +1,23 @@
+# 2026-12-12T13:02:39Z codemod 2.2.2 target=/home/user/wide/targets/dequal commit=37c21f675c1f538f2d4b63ebf19a161411e7a5fd
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/dequal --param spec=@specs/dequal.json --no-interactive --allow-dirty --disable-analytics
+Run 0cf018e8-e67b-49a8-9859-b36d81bf093e
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/index.js:3 find","node":"src/index.js:3:10 <identifier>","fn":"src/index.js:3:1 find","count":2,"ans":["direct dequal @src/index.js:9:8 site=src/index.js:31:12 find(bar, tmp)","direct dequal @src/index.js:9:8 site=src/index.js:46:12 find(bar, tmp)"],"ms":8}
+Q {"id":"q10","api":"sources","at":"src/index.js:14 ctor","node":"src/index.js:14:7 <identifier>","ans":["variable/read name=ctor src/index.js:10:6 ctor"],"ms":0}
+Q {"id":"q2","api":"callers","at":"src/index.js:9 dequal","node":"src/index.js:9:17 <identifier>","fn":"src/index.js:9:8 dequal","count":7,"ans":["direct find @src/index.js:3:1 site=src/index.js:5:7 dequal(key, tar)","direct dequal @src/index.js:9:8 site=src/index.js:19:21 dequal(foo[len], bar[len])","direct dequal @src/index.js:9:8 site=src/index.js:49:10 dequal(len[1], bar.get(tmp))","direct dequal @src/index.js:9:8 site=src/index.js:77:28 dequal(foo[ctor], bar[ctor])","direct same @test/index.js:5:1 site=test/index.js:6:12 dequal(a, b)","direct different @test/index.js:9:1 site=test/index.js:10:12 dequal(a, b)","callback () => { assert.type(dequal, 'function'); } @test/index.js:15:16 site=test/index.js:16:2 assert.type(dequal, 'function')"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/lite.js:3 dequal","node":"src/lite.js:3:17 <identifier>","fn":"src/lite.js:3:8 dequal","count":5,"ans":["direct dequal @src/lite.js:3:8 site=src/lite.js:13:21 dequal(foo[len], bar[len])","direct dequal @src/lite.js:3:8 site=src/lite.js:22:28 dequal(foo[ctor], bar[ctor])","direct same @test/lite.js:5:1 site=test/lite.js:6:12 dequal(a, b)","direct different @test/lite.js:9:1 site=test/lite.js:10:12 dequal(a, b)","callback () => { assert.type(dequal, 'function'); } @test/lite.js:15:16 site=test/lite.js:16:2 assert.type(dequal, 'function')"],"ms":9}
+Q {"id":"q4","api":"callees","at":"src/index.js:9 dequal","node":"src/index.js:9:17 <identifier>","fn":"src/index.js:9:8 dequal","count":5,"ans":["direct dequal @src/index.js:9:8 site=src/index.js:19:21 dequal(foo[len], bar[len])","direct find @src/index.js:3:1 site=src/index.js:31:12 find(bar, tmp)","direct find @src/index.js:3:1 site=src/index.js:46:12 find(bar, tmp)","direct dequal @src/index.js:9:8 site=src/index.js:49:10 dequal(len[1], bar.get(tmp))","direct dequal @src/index.js:9:8 site=src/index.js:77:28 dequal(foo[ctor], bar[ctor])"],"ms":1}
+Q {"id":"q5","api":"sources","at":"src/index.js:34 tmp","node":"src/index.js:34:18 <identifier>","ans":["variable/read name=tmp src/index.js:10:17 tmp"],"ms":0}
+Q {"id":"q6","api":"sources","at":"src/index.js:49 tmp","node":"src/index.js:49:33 <identifier>","ans":["variable/read name=tmp src/index.js:10:17 tmp"],"ms":1}
+Q {"id":"q7","api":"sources","at":"src/index.js:66 foo","node":"src/index.js:66:26 <identifier>","ans":["parameter/read/boundary name=foo i=0 src/index.js:9:24 foo"],"ms":0}
+Q {"id":"q8","api":"sources","at":"src/index.js:21 len","node":"src/index.js:21:11 <identifier>","ans":["variable/read name=len src/index.js:10:12 len"],"ms":0}
+Q {"id":"q9","api":"def","at":"src/index.js:46 find","node":"src/index.js:46:12 <identifier>","ans":["src/index.js:3:10 kind=local name=src/index.js:3:10 find export=null | find"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":1,"byKind":{"export":1},"ms":5}
+E src/index.js:9 dequal export:dequal#dequal
+TIMING {"queriesMs":51,"entryMs":11,"totalMs":62}
+Done
+# WALL .080448670 s  EXIT 0

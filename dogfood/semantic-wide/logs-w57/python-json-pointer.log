@@ -1,0 +1,22 @@
+# 2026-12-12T13:02:39Z codemod 2.2.2 target=/home/user/wide/targets/python-json-pointer commit=72e81d892dcd9dda9596e4b3703cb6286fa53e7f
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/python-json-pointer --param spec=@specs/python-json-pointer.json --no-interactive --allow-dirty --disable-analytics
+Run 8cbb9cce-92ec-4ee3-b0ff-532f3e39bff6
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"jsonpointer.py:321 walk","node":"jsonpointer.py:321:9 <identifier>","fn":"jsonpointer.py:321:5 walk","count":3,"ans":["method to_last @jsonpointer.py:180:5 site=jsonpointer.py:187:19 self.walk(doc, part)","method resolve @jsonpointer.py:191:5 site=jsonpointer.py:197:23 self.walk(doc, part)","method set @jsonpointer.py:208:5 site=jsonpointer.py:235:26 self.walk(parent, part)"],"ms":37}
+Q {"id":"q10","api":"sources","at":"jsonpointer.py:233 child","node":"jsonpointer.py:233:51 <identifier>","ans":["variable/read name=child jsonpointer.py:230:21 child","variable/read name=child jsonpointer.py:232:25 child"],"ms":0}
+Q {"id":"q2","api":"callers","at":"jsonpointer.py:285 get_part","node":"jsonpointer.py:285:9 <identifier>","fn":"jsonpointer.py:285:5 get_part","count":4,"ans":["method to_last @jsonpointer.py:180:5 site=jsonpointer.py:189:21 JsonPointer.get_part(doc, self.parts[-1])","method _get_create_part @jsonpointer.py:244:5 site=jsonpointer.py:248:16 cls.get_part(doc, part)","decorator @classmethod @jsonpointer.py:284:5 site=jsonpointer.py:284:5 @classmethod","method walk @jsonpointer.py:321:5 site=jsonpointer.py:324:16 JsonPointer.get_part(doc, part)"],"ms":0}
+Q {"id":"q3","api":"callers","at":"jsonpointer.py:266 _set_child","node":"jsonpointer.py:266:9 <identifier>","fn":"jsonpointer.py:266:5 _set_child","count":3,"ans":["method set @jsonpointer.py:208:5 site=jsonpointer.py:233:21 self._set_child(parent, part, child)","method set @jsonpointer.py:208:5 site=jsonpointer.py:240:9 self._set_child(parent, part, value)","decorator @staticmethod @jsonpointer.py:265:5 site=jsonpointer.py:265:5 @staticmethod"],"ms":1}
+Q {"id":"q4","api":"def","at":"jsonpointer.py:187 walk","node":"jsonpointer.py:187:24 <identifier>","ans":["jsonpointer.py:321:9 kind=local name=jsonpointer.py:321:9 walk export=null | walk"],"ms":25}
+Q {"id":"q5","api":"callees","at":"jsonpointer.py:208 set","node":"jsonpointer.py:208:9 <identifier>","fn":"jsonpointer.py:208:5 set","count":7,"ans":["method _get_create_part @jsonpointer.py:244:5 site=jsonpointer.py:225:24 self._get_create_part(parent, part)","method _is_missing @jsonpointer.py:254:5 site=jsonpointer.py:226:20 self._is_missing(parent, part)","method _set_child @jsonpointer.py:266:5 site=jsonpointer.py:233:21 self._set_child(parent, part, child)","method walk @jsonpointer.py:321:5 site=jsonpointer.py:235:26 self.walk(parent, part)","method _get_create_part @jsonpointer.py:244:5 site=jsonpointer.py:236:20 self._get_create_part(parent, self.parts[-1])","method to_last @jsonpointer.py:180:5 site=jsonpointer.py:238:30 self.to_last(doc)","method _set_child @jsonpointer.py:266:5 site=jsonpointer.py:240:9 self._set_child(parent, part, value)"],"ms":1}
+Q {"id":"q6","api":"sources","at":"jsonpointer.py:204 doc","node":"jsonpointer.py:204:16 <identifier>","ans":["parameter/read/boundary name=doc i=1 jsonpointer.py:191:23 doc"],"ms":1}
+Q {"id":"q7","api":"sources","at":"jsonpointer.py:189 doc","node":"jsonpointer.py:189:16 <identifier>","ans":["parameter/read/boundary name=doc i=1 jsonpointer.py:180:23 doc"],"ms":0}
+Q {"id":"q8","api":"sources","at":"jsonpointer.py:240 parent","node":"jsonpointer.py:240:25 <identifier>","ans":["variable/read name=parent jsonpointer.py:223:13 parent","variable/read name=parent jsonpointer.py:235:17 parent","variable/read name=parent jsonpointer.py:238:14 parent"],"ms":0}
+Q {"id":"q9","api":"sources","at":"jsonpointer.py:240 part","node":"jsonpointer.py:240:33 <identifier>","ans":["variable/read name=part jsonpointer.py:224:20 part","variable/read name=part jsonpointer.py:225:17 part","variable/read name=part jsonpointer.py:236:13 part","variable/read name=part jsonpointer.py:238:22 part"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":7}
+TIMING {"queriesMs":108,"entryMs":13,"totalMs":121}
+Done
+# WALL .137420220 s  EXIT 0

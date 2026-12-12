@@ -1,0 +1,22 @@
+# 2026-12-12T13:02:39Z codemod 2.2.2 target=/home/user/wide/targets/mri commit=62b9ce4f25e1f7b476c99858c20882d86c010085
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/mri --param spec=@specs/mri.json --no-interactive --allow-dirty --disable-analytics
+Run 37927dab-fd13-474d-985b-0f59bae50544
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/index.js:1 toArr","node":"src/index.js:1:10 <identifier>","fn":"src/index.js:1:1 toArr","count":3,"ans":["direct function (args, opts) { args = args || []; opts = opts || {}; var k, a @src/index.js:15:16 site=src/index.js:27:16 toArr(opts.string)","direct function (args, opts) { args = args || []; opts = opts || {}; var k, a @src/index.js:15:16 site=src/index.js:28:17 toArr(opts.boolean)","direct function (args, opts) { args = args || []; opts = opts || {}; var k, a @src/index.js:15:16 site=src/index.js:32:26 toArr(opts.alias[k])"],"ms":11}
+Q {"id":"q10","api":"sources","at":"src/index.js:12 old","node":"src/index.js:12:13 <identifier>","ans":["variable/read name=old src/index.js:6:9 old"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/index.js:5 toVal","node":"src/index.js:5:10 <identifier>","fn":"src/index.js:5:1 toVal","count":1,"ans":["direct function (args, opts) { args = args || []; opts = opts || {}; var k, a @src/index.js:15:16 site=src/index.js:96:5 toVal(out, name, (idx + 1 < arr.length) || val, opts)"],"ms":0}
+Q {"id":"q3","api":"def","at":"src/index.js:96 toVal","node":"src/index.js:96:5 <identifier>","ans":["src/index.js:5:10 kind=local name=src/index.js:5:10 toVal export=null | toVal"],"ms":1}
+Q {"id":"q4","api":"def","at":"src/index.js:32 toArr","node":"src/index.js:32:26 <identifier>","ans":["src/index.js:1:10 kind=local name=src/index.js:1:10 toArr export=null | toArr"],"ms":0}
+Q {"id":"q5","api":"sources","at":"src/index.js:93 arr","node":"src/index.js:93:22 <identifier>","ans":["variable/read name=arr src/index.js:19:9 arr"],"ms":0}
+Q {"id":"q6","api":"sources","at":"src/index.js:80 name","node":"src/index.js:80:33 <identifier>","ans":["variable/read name=name src/index.js:19:19 name"],"ms":1}
+Q {"id":"q7","api":"sources","at":"src/index.js:65 args","node":"src/index.js:65:9 <identifier>","ans":["parameter/read/boundary name=args i=0 src/index.js:15:26 args"],"ms":0}
+Q {"id":"q8","api":"sources","at":"src/index.js:96 val","node":"src/index.js:96:48 <identifier>","ans":["variable/read name=val src/index.js:19:25 val"],"ms":0}
+Q {"id":"q9","api":"sources","at":"src/index.js:27 opts","node":"src/index.js:27:2 <identifier>","ans":["parameter/read/boundary name=opts i=1 src/index.js:15:32 opts"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":3}
+TIMING {"queriesMs":75,"entryMs":9,"totalMs":84}
+Done
+# WALL .115707053 s  EXIT 0

@@ -1,0 +1,27 @@
+# 2026-12-12T13:02:40Z codemod 2.2.2 target=/home/user/wide/targets/itoa commit=9339ca99a43c550b5ee36e2afe524d1c90413461
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/itoa --param spec=@specs/itoa.json --no-interactive --allow-dirty --disable-analytics
+Run f919591a-01ea-4cf1-aa2c-bba257c6c45d
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (22.0s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:231 divmod100","node":"src/lib.rs:231:4 <identifier>","fn":"src/lib.rs:231:1 divmod100","count":4,"ans":["direct fmt @src/lib.rs:336:5 site=src/lib.rs:371:34 divmod100(quad as u32)","direct fmt @src/lib.rs:336:5 site=src/lib.rs:388:32 divmod100(remain as u32)","direct enc_16lsd @src/lib.rs:414:1 site=src/lib.rs:423:30 divmod100(quad as u32)","direct enc_16lsd @src/lib.rs:414:1 site=src/lib.rs:437:26 divmod100(remain as u32)"],"ms":21193}
+Q {"id":"q10","api":"def","at":"src/lib.rs:388 divmod100","node":"src/lib.rs:388:32 <identifier>","ans":["src/lib.rs:231:4 kind=local name=src/lib.rs:231:4 divmod100 export=null | divmod100"],"ms":2}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:456 div_rem_1e16","node":"src/lib.rs:456:4 <identifier>","fn":"src/lib.rs:456:1 div_rem_1e16","count":2,"ans":["direct fmt @src/lib.rs:336:5 site=src/lib.rs:345:37 div_rem_1e16(self)","direct fmt @src/lib.rs:336:5 site=src/lib.rs:353:33 div_rem_1e16(quot_1e16)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:414 enc_16lsd","node":"src/lib.rs:414:4 <identifier>","fn":"src/lib.rs:414:1 enc_16lsd","count":2,"ans":["direct fmt @src/lib.rs:336:5 site=src/lib.rs:350:13 enc_16lsd::<{ u128::MAX_STR_LEN - 16 }>(buf, mod_1e16)","direct fmt @src/lib.rs:336:5 site=src/lib.rs:358:17 enc_16lsd::<{ u128::MAX_STR_LEN - 32 }>(buf, mod2)"],"ms":0}
+Q {"id":"q4","api":"callers","at":"src/u128_ext.rs:7 mulhi","node":"src/u128_ext.rs:7:15 <identifier>","fn":"src/u128_ext.rs:7:1 mulhi","count":1,"ans":["direct div_rem_1e16 @src/lib.rs:456:1 site=src/lib.rs:469:16 u128_ext::mulhi(n, M_HIGH)"],"ms":21196}
+Q {"id":"q5","api":"sources","at":"src/lib.rs:421 remain","node":"src/lib.rs:421:20 <identifier>","ans":["variable/read name=remain src/lib.rs:416:13 remain"],"ms":1}
+Q {"id":"q6","api":"sources","at":"src/lib.rs:437 remain","node":"src/lib.rs:437:36 <identifier>","ans":["variable/read name=remain src/lib.rs:416:13 remain"],"ms":0}
+Q {"id":"q7","api":"sources","at":"src/lib.rs:408 offset","node":"src/lib.rs:408:9 <identifier>","ans":["variable/read name=offset src/lib.rs:346:30 offset"],"ms":1}
+Q {"id":"q8","api":"sources","at":"src/lib.rs:353 quot_1e16","node":"src/lib.rs:353:46 <identifier>","ans":["variable/read name=quot_1e16 src/lib.rs:345:14 quot_1e16"],"ms":0}
+Q {"id":"q9","api":"callees","at":"src/lib.rs:336 fmt","node":"src/lib.rs:336:8 <identifier>","fn":"src/lib.rs:336:5 fmt","count":6,"ans":["direct div_rem_1e16 @src/lib.rs:456:1 site=src/lib.rs:345:37 div_rem_1e16(self)","direct enc_16lsd @src/lib.rs:414:1 site=src/lib.rs:350:13 enc_16lsd::<{ u128::MAX_STR_LEN - 16 }>(buf, mod_1e16)","direct div_rem_1e16 @src/lib.rs:456:1 site=src/lib.rs:353:33 div_rem_1e16(quot_1e16)","direct enc_16lsd @src/lib.rs:414:1 site=src/lib.rs:358:17 enc_16lsd::<{ u128::MAX_STR_LEN - 32 }>(buf, mod2)","direct divmod100 @src/lib.rs:231:1 site=src/lib.rs:371:34 divmod100(quad as u32)","direct divmod100 @src/lib.rs:231:1 site=src/lib.rs:388:32 divmod100(remain as u32)"],"ms":3}
+▸ entry points
+✓ entry points (7.1s)
+ENTRY {"size":5,"byKind":{"trait-impl":2,"export":2,"test":1},"ms":6974}
+E src/lib.rs:78 default trait-impl:Default::default for Buffer
+E src/lib.rs:88 clone trait-impl:Clone::clone for Buffer
+E src/lib.rs:98 new export:itoa::Buffer::new
+E src/lib.rs:106 format export:itoa::Buffer::format
+E tests/test.rs:34 test_max_str_len test:test::test_max_str_len
+TIMING {"queriesMs":21995,"entryMs":7084,"totalMs":29079}
+Done
+# WALL 29.133710942 s  EXIT 0
