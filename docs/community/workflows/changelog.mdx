@@ -59,6 +59,7 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 - **A `codemod` MCP entry you deleted stays deleted.** The update check added it back; now the removal is recorded in the managed state, and only running `npx codemod ai` yourself adds it again.
 - **Switching to `--update-policy manual` removes the update check an earlier install added.** The old hook kept running. Only the entry `codemod ai` wrote is removed, matched exactly, and the file is copied to `<file>.codemod-backup` first.
 - **`codemod ai --remove sdk-migration` removes the `sdk-migration` skill.** Only files unchanged since `codemod ai` wrote them are deleted; files you changed are kept and listed. Later runs and the update check don't add it back unless you pass `--sdk-migration`.
+- **`.goosehints` isn't created without a yes.** Goose's update check is a note in `.goosehints`, which `codemod ai` wrote for any Goose setup; now only when you picked Goose or agreed to the guide files (`--agents-md`).
 - **A Goose `/codemod` recipe `codemod ai` wrote and nobody changed is refreshed** without `--force`.
 - **User-scope Claude Code and Cursor update hooks** quote the runner path, so a home folder with a space works.
 - **A Codemod section in `AGENTS.md` whose end marker was deleted** no longer takes the text after it on the next run.

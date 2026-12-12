@@ -1001,11 +1001,16 @@ fn run_install_flow(
         }
         Vec::new()
     } else {
+        // `.goosehints` is a guide file: written only when the user picked
+        // Goose or agreed to the guide files.
+        let create_goose_hints = install_inputs.create_agent_guides
+            || (install_inputs.harness == Harness::Goose && !install_inputs.unattended);
         record_periodic_trigger_result(
             upsert_periodic_update_trigger(
                 resolved_adapter.harness,
                 install_inputs.scope,
                 periodic_policy_from_update_mode(install_inputs.update_policy),
+                create_goose_hints,
             ),
             messages,
             warnings,

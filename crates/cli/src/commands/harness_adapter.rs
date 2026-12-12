@@ -846,13 +846,24 @@ pub fn skill_discovery_guide_paths(
     discovery_guide_paths_with_runtime(harness, scope, &runtime_paths)
 }
 
+/// `create_goose_hints`: the user agreed to `.goosehints` (picked Goose, or
+/// said yes to the guide files / passed `--agents-md`). Without it Goose's
+/// update check, a block in `.goosehints`, is only kept up to date where an
+/// earlier run added it.
 pub fn upsert_periodic_update_trigger(
     harness: Harness,
     scope: InstallScope,
     periodic_policy: PeriodicUpdatePolicy,
+    create_goose_hints: bool,
 ) -> AdapterResult<PeriodicUpdateTriggerUpsertResult> {
     let runtime_paths = RuntimePaths::current()?;
-    upsert_periodic_update_trigger_with_runtime(harness, scope, periodic_policy, &runtime_paths)
+    upsert_periodic_update_trigger_with_options(
+        harness,
+        scope,
+        periodic_policy,
+        create_goose_hints,
+        &runtime_paths,
+    )
 }
 
 /// `--update-policy manual`: removes the update check an earlier install
@@ -887,12 +898,45 @@ fn upsert_periodic_update_trigger_with_runtime(
     periodic_policy: PeriodicUpdatePolicy,
     runtime_paths: &RuntimePaths,
 ) -> AdapterResult<PeriodicUpdateTriggerUpsertResult> {
+    upsert_periodic_update_trigger_with_options(
+        harness,
+        scope,
+        periodic_policy,
+        true,
+        runtime_paths,
+    )
+}
+
+fn upsert_periodic_update_trigger_with_options(
+    harness: Harness,
+    scope: InstallScope,
+    periodic_policy: PeriodicUpdatePolicy,
+    create_goose_hints: bool,
+    runtime_paths: &RuntimePaths,
+) -> AdapterResult<PeriodicUpdateTriggerUpsertResult> {
     let harness_root = harness_root_for_scope(harness, scope, runtime_paths)?;
     let trigger_strategy =
         periodic_update_trigger_strategy(harness, scope, runtime_paths, &harness_root)?;
     let periodic_root = harness_root.join(CODEMOD_PERIODIC_UPDATE_RELATIVE_DIR);
     let runner_path = periodic_root.join(CODEMOD_PERIODIC_UPDATE_RUNNER_FILE_NAME);
     let state_path = periodic_root.join(CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME);
+
+    // Goose's update check is a note in `.goosehints`, a guide file: it is
+    // created or added to only with the user's yes.
+    if harness == Harness::Goose
+        && !create_goose_hints
+        && !fs::read_to_string(&trigger_strategy.integration_path)
+            .is_ok_and(|content| content.contains(CODEMOD_PERIODIC_TRIGGER_GOOSE_HINTS_BEGIN))
+    {
+        return Ok(PeriodicUpdateTriggerUpsertResult {
+            tracked_paths: Vec::new(),
+            updated_paths: Vec::new(),
+            notes: vec![format!(
+                "No update check was added: for Goose it is a note in {}, which codemod ai writes only with --agents-md or when you pick Goose. Run `npx codemod ai update` to update.",
+                trigger_strategy.integration_path.display()
+            )],
+        });
+    }
 
     let tracked_paths = vec![
         runner_path.clone(),
@@ -10358,5 +10402,63 @@ codemod-skill-version: 0.1.0
             &runtime_paths,
             SDK_MIGRATION_SKILL_COMPONENT_ID
         ));
+    }
+
+    #[test]
+    fn goose_setup_does_not_create_goosehints_without_consent() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let hints = runtime_paths.cwd.join(".goosehints");
+        upsert_skill_discovery_guides_with_runtime_and_command_status(
+            Harness::Goose,
+            InstallScope::Project,
+            false,
+            false,
+            &runtime_paths,
+        )
+        .unwrap();
+        let result = upsert_periodic_update_trigger_with_options(
+            Harness::Goose,
+            InstallScope::Project,
+            PeriodicUpdatePolicy::AutoSafe,
+            false,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert!(!hints.exists());
+        assert!(result.tracked_paths.is_empty());
+
+        // A .goosehints of the user's own isn't edited either.
+        fs::write(&hints, "my hints\n").unwrap();
+        upsert_periodic_update_trigger_with_options(
+            Harness::Goose,
+            InstallScope::Project,
+            PeriodicUpdatePolicy::AutoSafe,
+            false,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&hints).unwrap(), "my hints\n");
+
+        // With consent it is written, and later runs keep it current.
+        upsert_periodic_update_trigger_with_options(
+            Harness::Goose,
+            InstallScope::Project,
+            PeriodicUpdatePolicy::AutoSafe,
+            true,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert!(fs::read_to_string(&hints)
+            .unwrap()
+            .contains(CODEMOD_PERIODIC_TRIGGER_GOOSE_HINTS_BEGIN));
+        let result = upsert_periodic_update_trigger_with_options(
+            Harness::Goose,
+            InstallScope::Project,
+            PeriodicUpdatePolicy::AutoSafe,
+            false,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert!(result.tracked_paths.contains(&hints));
     }
 }
