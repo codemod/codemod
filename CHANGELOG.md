@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(semantic)* TypeScript resolves package imports through tsconfig project references, even without package-manager workspaces or build output.
+- *(semantic)* TypeScript `entryPoints` follows re-exports from package entries declared with `main` or `types` instead of `exports`.
+- *(semantic)* Python method definitions can use a unique call target when direct symbol lookup has no answer.
 - *(semantic)* Rust's offline fallback follows explicit path dependencies from a nested Cargo workspace to sibling packages within the analysis target.
 - *(semantic)* Rust keeps the local default feature graph active when Cargo cannot resolve dependencies offline.
 - *(semantic)* JavaScript and TypeScript package self-imports resolve to source when the export points at an unbuilt file.

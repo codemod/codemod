@@ -327,6 +327,8 @@ The same methods and lookups work on `.py` files, with `"python"` as the languag
   `__init__`) resolve too. `types("python").typeOf` answers the annotation as written.
   For `def make(cls: type[T]) -> T`, a call like `make(OrderRepository).find()` resolves
   `find` on the class supplied at that call site.
+  When direct symbol lookup fails on a method call, `definition` uses the call graph if it
+  identifies exactly one target.
 - f-strings, `%` and `.format()` derive from their parts, so a request value is followed into
   `cursor.execute(f"…")` or SQLAlchemy's `text(f"…")`.
 - A decorator is a call of the decorator with the function: `@app.get("/")` and `@shared_task`

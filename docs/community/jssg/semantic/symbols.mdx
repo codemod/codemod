@@ -290,6 +290,8 @@ a workflow file, an SgRoot, or a node in one; `root` is an SgRoot or a node in o
 Imports of a package's own name can resolve through its `exports` to source, even before the
 exported build files exist. This also works for a private examples package that declares its
 enclosing package as a dependency, when no installed copy resolves.
+TypeScript can also resolve a sibling package by name or exported subpath from `tsconfig.json`
+project references, even when the root `package.json` has no `workspaces` field.
 
 `specifierFor` keeps to a workspace package's public API: for a file in another package it only
 offers that package's name and its `exports` subpaths (without `exports`, only the name), never a
