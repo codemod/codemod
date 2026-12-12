@@ -323,6 +323,10 @@ impl FlowHost for RsFlow {
                 let mut files = Vec::new();
                 for project in std::iter::once(root).chain(self.nested_workspaces(root)) {
                     if let Some(Ok(ws)) = self.workspace(project).ok().as_deref() {
+                        // A walk of every file follows (the callers table): ask
+                        // the conditional views about all of them first, one
+                        // view at a time, instead of holding every view's database.
+                        ws.prepare_views(root, self.resolution_2_1);
                         files.extend(ws.local_files());
                     }
                 }

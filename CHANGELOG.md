@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(semantic)* Less memory on Rust workspaces: cfg-gated variants are analyzed one at a time when a workflow asks about most files; on Linux a finished step's freed memory goes back to the system and the allocator keeps one arena per CPU (`@codemod/pqc-audit` on a 660-file Rust repo: 6.3 GB peak to 2.7 GB).
 - *(cli)* Ctrl-C pauses a run and exits `130`. If the run is still stopping, press it again at least 750 ms later to quit immediately; on Unix, this also kills the run's child processes.
 - *(workflow)* `files.list(glob)` leaves out ignored files, as `forEachFile` does; `files.list(glob, { includeIgnored: true })` lists them, and tracked files in ignored folders are listed.
 - *(semantic)* Definitions and references reuse parsed files, call graph and data flow avoid copying or re-resolving a file for each result, and type lookups reuse declaration files and `package.json`s. On macOS, the TypeScript checker no longer scans all known files on every read; the checker also doesn't repeatedly ask for a file it couldn't open.

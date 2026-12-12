@@ -2,6 +2,7 @@
 //! project (or, without one, from the `.rs` files as standalone files), with
 //! file texts kept in step with what the codemod sees.
 
+use crate::facts::ViewCalls;
 use crate::{cfg_views::ConditionalFile, facts, macro_expansions};
 use parking_lot::{Mutex, RwLock};
 use ra_ap_ide::{AnalysisHost, FileId};
@@ -16,6 +17,7 @@ use ra_ap_vfs::{Vfs, VfsPath};
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 /// How many workspaces (not conditional views) this process has loaded.
@@ -48,11 +50,111 @@ pub(crate) struct RaWorkspace {
     /// members and path dependencies outside it too.
     sources: Vec<PathBuf>,
     project: Option<(ProjectWorkspace, LoadedAs)>,
-    conditional: Mutex<Option<Arc<Vec<Self>>>>,
+    /// The conditional views (see [`Self::view_calls`]), for the input
+    /// version they were made from.
+    conditional: Mutex<Views>,
     macro_references: Mutex<Option<Arc<macro_expansions::ReferenceIndex>>>,
     block_impls: Mutex<Option<Arc<facts::BlockImpls>>>,
     /// Working texts, to replay into a newly constructed conditional view.
     updates: RwLock<FxHashMap<PathBuf, Arc<str>>>,
+    /// How many of this workspace's conditional views are loaded.
+    views_loaded: Arc<ViewCount>,
+    /// In a conditional view: its workspace's count, which it is in.
+    counted_in: Option<Arc<ViewCount>>,
+}
+
+impl Drop for RaWorkspace {
+    fn drop(&mut self) {
+        if let Some(count) = &self.counted_in {
+            count.now.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Conditional views loaded now, and the most at once: each holds a whole
+/// database, so this is what their memory scales with.
+#[derive(Default)]
+struct ViewCount {
+    now: AtomicUsize,
+    most: AtomicUsize,
+}
+
+impl ViewCount {
+    fn add(&self) {
+        let now = self.now.fetch_add(1, Ordering::Relaxed) + 1;
+        self.most.fetch_max(now, Ordering::Relaxed);
+    }
+}
+
+/// The conditional views of a workspace: loaded for lookups, or once every
+/// file was asked about, only the answers.
+#[derive(Default)]
+struct Views {
+    loaded: Option<Arc<Vec<RaWorkspace>>>,
+    calls: Option<Arc<FxHashMap<PathBuf, Vec<ViewCalls>>>>,
+    /// The files the loaded views were asked about.
+    asked: std::collections::HashSet<PathBuf>,
+}
+
+/// How many files lookups may ask the loaded views about before every
+/// file is asked at once, one view at a time ([`RaWorkspace::prepare_views`]).
+/// Below it a few lookups stay cheap; above it the views would hold a
+/// database each filled with the analysis of most of the workspace.
+const LAZY_VIEW_FILES: usize = 32;
+
+/// Give memory freed on other threads back to the system. glibc keeps freed
+/// memory in the arena of the thread that allocated it.
+fn release_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim only releases free memory; it has no
+    // preconditions.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// `answer` for each of `files` that has one, on a few threads at once.
+fn each_file<T: Send>(
+    files: &[PathBuf],
+    answer: impl Fn(&Path) -> Option<T> + Sync,
+) -> Vec<(PathBuf, T)> {
+    let next = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(files.len())
+        .max(1);
+    let mut found: Vec<(usize, T)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(path) = files.get(index) else {
+                            break mine;
+                        };
+                        if let Some(value) = answer(path) {
+                            mine.push((index, value));
+                        }
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    found.sort_by_key(|(index, _)| *index);
+    found
+        .into_iter()
+        .map(|(index, value)| (files[index].clone(), value))
+        .collect()
 }
 
 fn cargo_config(no_deps: bool) -> CargoConfig {
@@ -350,24 +452,89 @@ impl RaWorkspace {
             local: RwLock::new(local),
             sources,
             project: None,
-            conditional: Mutex::new(None),
+            conditional: Mutex::default(),
             macro_references: Mutex::new(None),
             block_impls: Mutex::new(None),
             updates: RwLock::default(),
+            views_loaded: Arc::default(),
+            counted_in: None,
         }
     }
 
-    /// Additional name-resolution views, built once per input version without
-    /// running Cargo again or changing the checkout or its original symbols.
-    pub(crate) fn conditional_views(&self, root: &Path) -> Arc<Vec<Self>> {
-        let mut cached = self.conditional.lock();
-        Arc::clone(cached.get_or_insert_with(|| Arc::new(self.load_conditional_views(root))))
+    /// How the conditional views resolve the calls of `path`, one entry per
+    /// view. The views are additional name-resolution views (cfg gates
+    /// removed, same-name siblings one at a time), built once per input
+    /// version without running Cargo again or changing the checkout or its
+    /// original symbols.
+    ///
+    /// After [`Self::prepare_views`] every file's answer is kept and no view
+    /// is loaded. Before it, the views are loaded together and asked about
+    /// the files one at a time, which suits a few lookups but holds a full
+    /// database per view.
+    pub(crate) fn view_calls(
+        &self,
+        path: &Path,
+        root: &Path,
+        resolution_2_1: bool,
+    ) -> Vec<ViewCalls> {
+        let views = {
+            let mut cached = self.conditional.lock();
+            if let Some(calls) = &cached.calls {
+                return calls.get(path).cloned().unwrap_or_default();
+            }
+            cached.asked.insert(path.to_path_buf());
+            if cached.asked.len() > LAZY_VIEW_FILES {
+                // Lookups are going through the workspace file by file:
+                // every view would end up analyzing all of it at once.
+                drop(cached);
+                self.prepare_views(root, resolution_2_1);
+                return self.view_calls(path, root, resolution_2_1);
+            }
+            Arc::clone(
+                cached
+                    .loaded
+                    .get_or_insert_with(|| Arc::new(self.load_conditional_views(root))),
+            )
+        };
+        views
+            .iter()
+            .filter_map(|view| crate::facts::view_calls(view, path, resolution_2_1))
+            .collect()
     }
 
-    fn load_conditional_views(&self, root: &Path) -> Vec<Self> {
-        let Some((project, loaded_as)) = &self.project else {
-            return Vec::new();
-        };
+    /// Ask the conditional views about every file of the workspace now, one
+    /// view at a time, and keep only the answers: before a walk of the whole
+    /// workspace (the callers table), which would otherwise fill a full
+    /// database per view and hold them all at once.
+    pub(crate) fn prepare_views(&self, root: &Path, resolution_2_1: bool) {
+        let mut cached = self.conditional.lock();
+        if cached.calls.is_some() {
+            return;
+        }
+        // Views loaded for earlier lookups go first: their answers are the
+        // same, and the memory is what this is for.
+        cached.loaded = None;
+        let files = self.local_files();
+        let (conditional, count) = self.conditional_inputs();
+        let mut calls: FxHashMap<PathBuf, Vec<ViewCalls>> = FxHashMap::default();
+        for index in 0..count {
+            let Some(view) = self.load_conditional_view(root, &conditional, index) else {
+                continue;
+            };
+            for (path, answer) in each_file(&files, |path| {
+                crate::facts::view_calls(&view, path, resolution_2_1)
+            }) {
+                calls.entry(path).or_default().push(answer);
+            }
+            drop(view);
+            // The view was filled on threads of its own, whose freed memory
+            // no other thread allocates from: give it back now.
+            release_freed_memory();
+        }
+        cached.calls = Some(Arc::new(calls));
+    }
+
+    fn conditional_inputs(&self) -> (Vec<(PathBuf, ConditionalFile)>, usize) {
         let files: Vec<_> = self
             .local_files()
             .into_iter()
@@ -381,38 +548,50 @@ impl RaWorkspace {
             .map(|(_, file)| file.view_count())
             .max()
             .unwrap_or(0);
-        let updates = self.updates.read();
+        (files, count)
+    }
+
+    fn load_conditional_views(&self, root: &Path) -> Vec<Self> {
+        let (files, count) = self.conditional_inputs();
         (0..count)
-            .filter_map(|index| {
-                let (db, vfs, _) = match ra_ap_load_cargo::load_workspace(
-                    project.clone(),
-                    &FxHashMap::default(),
-                    &load_config(),
-                ) {
-                    Ok(loaded) => loaded,
-                    Err(e) => {
-                        log::debug!(
-                            "rust-analyzer: loading conditional view of {root:?} failed: {e}"
-                        );
-                        return None;
-                    }
-                };
-                let view = Self::new(db, vfs, root, *loaded_as);
-                let mut change = ra_ap_hir::ChangeWithProcMacros::default();
-                for (path, text) in updates.iter() {
-                    if let Some(id) = view.file_id(path) {
-                        change.change_file(id, Some(text.to_string()));
-                    }
-                }
-                for (path, file) in &files {
-                    if let Some(id) = view.file_id(path) {
-                        change.change_file(id, Some(file.view(index)));
-                    }
-                }
-                view.host.lock().apply_change(change);
-                Some(view)
-            })
+            .filter_map(|index| self.load_conditional_view(root, &files, index))
             .collect()
+    }
+
+    fn load_conditional_view(
+        &self,
+        root: &Path,
+        files: &[(PathBuf, ConditionalFile)],
+        index: usize,
+    ) -> Option<Self> {
+        let (project, loaded_as) = self.project.as_ref()?;
+        let (db, vfs, _) = match ra_ap_load_cargo::load_workspace(
+            project.clone(),
+            &FxHashMap::default(),
+            &load_config(),
+        ) {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                log::debug!("rust-analyzer: loading conditional view of {root:?} failed: {e}");
+                return None;
+            }
+        };
+        let mut view = Self::new(db, vfs, root, *loaded_as);
+        self.views_loaded.add();
+        view.counted_in = Some(Arc::clone(&self.views_loaded));
+        let mut change = ra_ap_hir::ChangeWithProcMacros::default();
+        for (path, text) in self.updates.read().iter() {
+            if let Some(id) = view.file_id(path) {
+                change.change_file(id, Some(text.to_string()));
+            }
+        }
+        for (path, file) in files {
+            if let Some(id) = view.file_id(path) {
+                change.change_file(id, Some(file.view(index)));
+            }
+        }
+        view.host.lock().apply_change(change);
+        Some(view)
     }
 
     /// A database to query, for this thread.
@@ -532,7 +711,7 @@ impl RaWorkspace {
         self.updates
             .write()
             .insert(path.to_path_buf(), Arc::from(text));
-        *conditional = None;
+        *conditional = Views::default();
         *macro_references = None;
         *block_impls = None;
     }
@@ -587,5 +766,87 @@ impl RaWorkspace {
     #[allow(dead_code)]
     pub(crate) fn vfs_path(path: &Path) -> Option<VfsPath> {
         abs(path).map(VfsPath::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A crate whose `Key` is one of three backends by feature (three
+    /// conditional views), and `users` files that each call through it.
+    fn conditional_crate(users: usize) -> (tempfile::TempDir, PathBuf, Vec<PathBuf>) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "Cargo.toml",
+            "[package]\nname = \"views\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [features]\na = []\nb = []\n",
+        );
+        let mut lib = String::from(
+            "mod a;\nmod b;\nmod c;\n\
+             #[cfg(feature = \"a\")]\ntype Key = a::Key;\n\
+             #[cfg(feature = \"b\")]\ntype Key = b::Key;\n\
+             #[cfg(not(any(feature = \"a\", feature = \"b\")))]\ntype Key = c::Key;\n",
+        );
+        for backend in ["a", "b", "c"] {
+            write(
+                &format!("src/{backend}.rs"),
+                "pub struct Key;\nimpl Key { pub fn new() -> Self { Self } pub fn run(&self) {} }\n",
+            );
+        }
+        let mut files = Vec::new();
+        for user in 0..users {
+            lib.push_str(&format!("mod user{user};\n"));
+            write(
+                &format!("src/user{user}.rs"),
+                "pub fn call() { crate::Key::new().run(); }\n",
+            );
+            files.push(root.join(format!("src/user{user}.rs")));
+        }
+        write("src/lib.rs", &lib);
+        (dir, root, files)
+    }
+
+    fn answers(ws: &RaWorkspace, root: &Path, files: &[PathBuf]) -> Vec<String> {
+        files
+            .iter()
+            .map(|file| format!("{:?}", ws.view_calls(file, root, false)))
+            .collect()
+    }
+
+    #[test]
+    fn views_answer_the_same_one_at_a_time_and_only_one_is_loaded() {
+        let (_dir, root, files) = conditional_crate(LAZY_VIEW_FILES + 8);
+        let few = &files[..4];
+
+        // A few lookups: the views are loaded together, and stay.
+        let lazy = RaWorkspace::load(&root, &root, &rust_files(&root), true).unwrap();
+        let lazily = answers(&lazy, &root, few);
+        assert_eq!(lazy.views_loaded.most.load(Ordering::Relaxed), 3);
+        assert_eq!(lazy.views_loaded.now.load(Ordering::Relaxed), 3);
+        // Each call reaches all three backends through the views.
+        for answer in &lazily {
+            for backend in ["a.rs", "b.rs", "c.rs"] {
+                assert!(answer.contains(backend), "{backend} not in {answer}");
+            }
+        }
+
+        // Every file at once: one view at a time, none kept, same answers.
+        let bulk = RaWorkspace::load(&root, &root, &rust_files(&root), true).unwrap();
+        bulk.prepare_views(&root, false);
+        assert_eq!(bulk.views_loaded.most.load(Ordering::Relaxed), 1);
+        assert_eq!(bulk.views_loaded.now.load(Ordering::Relaxed), 0);
+        let all = answers(&bulk, &root, &files);
+        assert_eq!(&all[..few.len()], lazily.as_slice());
+
+        // Lookups past the limit switch to the same: the loaded views go.
+        assert_eq!(answers(&lazy, &root, &files), all);
+        assert_eq!(lazy.views_loaded.now.load(Ordering::Relaxed), 0);
     }
 }
