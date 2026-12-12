@@ -1,0 +1,17 @@
+# 2026-12-12T12:12:58Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-dc-ctor commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-dc-ctor --param spec=@specs/fx-py-dc-ctor.json --no-interactive --allow-dirty --disable-analytics
+Run 1cdc9eb6-d04b-4d78-b441-263437df498d
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callees","at":"u.py:18 f","node":"u.py:18:5 <identifier>","fn":"u.py:18:1 f","count":0,"ans":[],"ms":2}
+Q {"id":"q2","api":"callers","at":"u.py:14 bump","node":"u.py:14:9 <identifier>","fn":"u.py:14:5 bump","count":0,"ans":[],"ms":1}
+Q {"id":"q3","api":"callers","at":"u.py:33 h","node":"u.py:33:9 <identifier>","fn":"u.py:33:5 h","count":0,"ans":[],"ms":0}
+Q {"id":"q4","api":"def","at":"u.py:19 State","node":"u.py:19:9 <identifier>","ans":["dc.py:5:7 kind=external name=dc.py:5:7 State export=null | State"],"ms":44}
+Q {"id":"q5","api":"def","at":"u.py:20 Local","node":"u.py:20:9 <identifier>","ans":["u.py:6:7 kind=local name=u.py:6:7 Local export=null | Local"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":0}
+TIMING {"queriesMs":83,"entryMs":6,"totalMs":89}
+Done
+# WALL .106640712 s  EXIT 0

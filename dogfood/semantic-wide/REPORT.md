@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 47 (6 more, on 06c07e503) is **54 right of 60**, with one new finding: P55 (Python `isinstance` does not narrow the type). The other misses are T7 x2, T38 x2 and R8. See `wave47.md`.
+
 > Wave 46 (6 more, on 06c07e503) is **56 right of 60**, with one new finding: P54 (Python instance of a nested class has no type). See `wave46.md`.
 
 > Wave 45 (6 more, on 06c07e503) is **49 right of 60**, with three new Python findings: P51 (a subscripted annotation like `Registry[D]` is not read as `Registry`), P52 (`sources` skips assignments inside a `try` body) and P53 (`def` of a call to an imported class with an `__init__` is empty). See `wave45.md`.
@@ -4177,3 +4179,72 @@ class has no type, so no method call on it gets an edge.
   `onFinished.isFinished(...)` test calls.
 - dataclasses-json q8: `sources` of `xs` gives all five assignments in an `if`/`elif` chain (:305 to :315).
 - bstr q8: `def` follows the `crate::unicode` re-export; q7 resolves `scalar::inv_memrchr` to scalar.rs:61.
+
+# Forty-seventh wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w47/` (perfect-debounce q2 asked
+again at the right line in `logs-w47b/`, fixtures in `logs-w47fx/`). Specs in
+`specs/{listhen,content-disposition,perfect-debounce,itemadapter,typeguard,fst}.json`.
+
+**Result: 54 right of 60**, with one new Python finding (P55): `isinstance(x, C)` does not give `x` the type `C`
+inside the branch. The other misses are known (T7 twice, T38 twice, R8).
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| listhen | ts | 2466b69 | 9/10 | T7 | 0.1s |
+| content-disposition | ts | 01734c2 | 9/10 | T7 | 0.1s |
+| perfect-debounce | ts | 430686f | 8/10 | T38 x2 | 0.1s |
+| itemadapter | py | bab5cc7 | 9/10 | P55 | 0.1s |
+| typeguard | py | 0322f44 | 10/10 | | 0.3s |
+| fst | rust | 5907b47 | 9/10 | R8 | 17s |
+
+## New findings
+
+| ID | Repro |
+|---|---|
+| P55 | `fixtures/py-dc-ctor/u.py`: `def f(obj: object):` then `if isinstance(obj, Plain): obj.bump()`: `callers` of `Plain.bump` is empty and `callees` of `f` leaves out `obj.bump()`. The same with `isinstance(obj, cls)` in a classmethod: `callers` of `Holder.h` is empty. |
+
+- **P55** is medium. `isinstance` checks are the usual way to branch on a type in Python, and every method call
+  inside such a branch on a value typed `object`, `Any` or a union loses its edge. In itemadapter it hides
+  `obj.asdict()` in `ItemAdapter._asdict` (q6).
+
+## Known findings seen again
+
+- **T7 (listhen q6).** `sources` of `https` at listen.ts:125 answers `let https = false` (:120) and misses
+  `https = await resolveCertificate(httpsOptions)` (:124), the line just above the read.
+- **T7 (content-disposition q8).** `sources` of `result` at index.ts:509 answers `let result = type` (:475) and
+  misses the three `result += ...` lines (:486, :492, :505).
+- **T38 (perfect-debounce q7, q10).** `def` of `debounced.cancel()` and `debounced.isPending()` in the tests is
+  empty. `debounce()` returns `DebouncedReturn`, a type alias that intersects a function type with
+  `{ cancel: () => void; ... }`. `fixtures/ts-intersect-prop` shows that the interface, plain object type and
+  intersection forms all give an empty `def`, though `callees` of the caller does list the arrow functions
+  assigned to `cancel`.
+- **R8 (fst q8).** `sources` of `addr` at raw/build.rs:269 answers `let mut addr = NONE_ADDRESS` (:261) and
+  misses `addr = self.compile(&node)?` (:268).
+
+## Notes on judging
+
+- itemadapter q8 (`callees` of `ItemAdapter.get_json_schema`) lists `cls._get_adapter_class(...)` and resolves
+  `adapter_class.get_json_schema(...)` to `AdapterInterface.get_json_schema` through the return annotation
+  `type[AdapterInterface]`. It leaves out `_JsonSchemaState(...)`, a dataclass with no written `__init__`.
+  `fixtures/py-dc-ctor` shows that `callees` never lists a call to a dataclass, local or imported, while `def` of
+  the class name works. Since there is no `__init__` in the source to point at, this is not counted as wrong.
+- itemadapter q3 (`callees` of `ItemAdapter.__init__`) lists only `_find_adapter_class`; the other calls go
+  through loop variables or a variable holding a class.
+- typeguard q2 and q6: `def` of `evaluate_forwardref` (three definitions under `sys.version_info` branches) and
+  of the overloaded `check_type` answer the first definition, which is fine.
+- fst q7 (`callers` of `Builder::memory`) leaves out two calls inside `macro_rules!` bodies in raw/tests.rs.
+
+## Cases that worked (no fixture)
+
+- listhen q2: `callers` of `generateCACert` finds all 12 test calls through `_private.generateCACert(...)`, where
+  `_private` is an exported object literal holding the function.
+- listhen q9: `def` of `createDevServer` in cli.ts follows `export { createDevServer } from "./dev"` in
+  server/index.ts to dev.ts:49.
+- typeguard q8: `callees` of `check_return_type_internal` resolves `exc.append_path_element(...)`, where `exc`
+  comes from `except TypeCheckError as exc`.
+- typeguard q9: `sources` of `annotation` answers both the parameter and the reassignment inside `try`.
+- fst q3: `callees` of `compile` resolves `cell.insert(...)`, where `cell` is bound by
+  `if let RegistryEntry::NotFound(cell) = entry`, to registry.rs:124.
+- perfect-debounce q1: `callers` of the closure `applyFn` lists all four calls, each under the inner callback it
+  sits in.

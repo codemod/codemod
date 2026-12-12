@@ -1,0 +1,283 @@
+# 2026-12-12T12:11:22Z codemod 2.2.2 target=/home/user/wide/targets/fst commit=5907b4739793b3d5d7061eaa3f85274e09769d6a
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fst --param spec=@specs/fst.json --no-interactive --allow-dirty --disable-analytics
+Run 0a3d34be-ed1e-4b98-8e24-32b706696aa9
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (16.9s)
+Q {"id":"q1","api":"callers","at":"src/raw/build.rs:229 insert_output","node":"src/raw/build.rs:229:8 <identifier>","fn":"src/raw/build.rs:229:5 insert_output","count":2,"ans":["method add @src/raw/build.rs:141:5 site=src/raw/build.rs:146:9 self.insert_output(bs, None)","method insert @src/raw/build.rs:158:5 site=src/raw/build.rs:163:9 self.insert_output(bs, Some(Output::new(val)))"],"ms":16291}
+Q {"id":"q10","api":"callers","at":"src/raw/build.rs:369 top_last_freeze","node":"src/raw/build.rs:369:8 <identifier>","fn":"src/raw/build.rs:369:5 top_last_freeze","count":1,"ans":["method compile_from @src/raw/build.rs:260:5 site=src/raw/build.rs:271:9 self.unfinished.top_last_freeze(addr)"],"ms":0}
+Q {"id":"q2","api":"callees","at":"src/raw/build.rs:260 compile_from","node":"src/raw/build.rs:260:8 <identifier>","fn":"src/raw/build.rs:260:5 compile_from","count":5,"ans":["method len @src/raw/build.rs:335:5 site=src/raw/build.rs:262:28 self.unfinished.len()","method pop_empty @src/raw/build.rs:358:5 site=src/raw/build.rs:264:17 self.unfinished.pop_empty()","method pop_freeze @src/raw/build.rs:352:5 site=src/raw/build.rs:266:17 self.unfinished.pop_freeze(addr)","method compile @src/raw/build.rs:275:5 site=src/raw/build.rs:268:20 self.compile(&node)","method top_last_freeze @src/raw/build.rs:369:5 site=src/raw/build.rs:271:9 self.unfinished.top_last_freeze(addr)"],"ms":1}
+Q {"id":"q3","api":"callees","at":"src/raw/build.rs:275 compile","node":"src/raw/build.rs:275:8 <identifier>","fn":"src/raw/build.rs:275:5 compile","count":6,"ans":["method is_zero @src/raw/mod.rs:1299:5 site=src/raw/build.rs:278:16 node.final_output.is_zero()","method entry @src/raw/registry.rs:36:5 site=src/raw/build.rs:282:21 self.registry.entry(&node)","method insert @src/raw/registry.rs:124:5 site=src/raw/build.rs:290:13 cell.insert(self.last_addr)","method count @src/raw/counting_writer.rs:22:5 site=src/raw/build.rs:286:26 self.wtr.count()","method count @src/raw/counting_writer.rs:22:5 site=src/raw/build.rs:288:26 self.wtr.count()","method compile_to @src/raw/node.rs:269:5 site=src/raw/build.rs:287:9 node.compile_to(&mut self.wtr, self.last_addr, start_addr)"],"ms":11}
+Q {"id":"q4","api":"callers","at":"src/raw/build.rs:295 check_last_key","node":"src/raw/build.rs:295:8 <identifier>","fn":"src/raw/build.rs:295:5 check_last_key","count":2,"ans":["method add @src/raw/build.rs:141:5 site=src/raw/build.rs:145:9 self.check_last_key(bs.as_ref(), false)","method insert @src/raw/build.rs:158:5 site=src/raw/build.rs:162:9 self.check_last_key(bs.as_ref(), true)"],"ms":0}
+Q {"id":"q5","api":"def","at":"src/raw/build.rs:240 find_common_prefix_and_set_output","node":"src/raw/build.rs:240:29 <field_identifier>","ans":["src/raw/build.rs:399:8 kind=local name=src/raw/build.rs:399:8 find_common_prefix_and_set_output export=null | find_common_prefix_and_set_output"],"ms":3}
+Q {"id":"q6","api":"def","at":"src/raw/build.rs:287 compile_to","node":"src/raw/build.rs:287:14 <field_identifier>","ans":["src/raw/node.rs:269:12 kind=external name=src/raw/node.rs:269:12 compile_to export=null | compile_to"],"ms":1}
+Q {"id":"q7","api":"callers","at":"src/raw/build.rs:102 memory","node":"src/raw/build.rs:102:12 <identifier>","fn":"src/raw/build.rs:102:5 memory","count":11,"ans":["direct memory @src/map.rs:614:5 site=src/map.rs:615:20 raw::Builder::memory()","direct from_iter_set @src/raw/mod.rs:295:5 site=src/raw/mod.rs:300:27 Builder::memory()","direct from_iter_map @src/raw/mod.rs:317:5 site=src/raw/mod.rs:322:27 Builder::memory()","direct p @src/raw/node.rs:890:9 site=src/raw/node.rs:894:28 Builder::memory()","direct fst_set @src/raw/tests.rs:8:1 site=src/raw/tests.rs:13:20 Builder::memory()","direct fst_map @src/raw/tests.rs:26:1 site=src/raw/tests.rs:31:20 Builder::memory()","direct one_vec_multiple_fsts @src/raw/tests.rs:485:1 site=src/raw/tests.rs:486:21 Builder::memory()","direct bytes_written @src/raw/tests.rs:508:1 site=src/raw/tests.rs:509:21 Builder::memory()","direct verify_err @src/raw/tests.rs:573:1 site=src/raw/tests.rs:574:17 Builder::memory()","direct memory @src/set.rs:556:5 site=src/set.rs:557:20 raw::Builder::memory()","direct fst_set @tests/test.rs:16:1 site=tests/test.rs:21:20 Builder::memory()"],"ms":11}
+Q {"id":"q8","api":"sources","at":"src/raw/build.rs:269 addr","node":"src/raw/build.rs:269:21 <identifier>","ans":["variable/read name=addr src/raw/build.rs:261:17 addr"],"ms":0}
+Q {"id":"q9","api":"callers","at":"src/raw/build.rs:141 add","node":"src/raw/build.rs:141:12 <identifier>","fn":"src/raw/build.rs:141:5 add","count":14,"ans":["method from_iter_set @src/raw/mod.rs:295:5 site=src/raw/mod.rs:302:13 builder.add(k)","method p @src/raw/node.rs:890:9 site=src/raw/node.rs:896:17 bfst.add(word)","method fst_set @src/raw/tests.rs:8:1 site=src/raw/tests.rs:19:9 bfst.add(s)","method one_vec_multiple_fsts @src/raw/tests.rs:485:1 site=src/raw/tests.rs:487:5 bfst1.add(b\"bar\")","method one_vec_multiple_fsts @src/raw/tests.rs:485:1 site=src/raw/tests.rs:488:5 bfst1.add(b\"baz\")","method one_vec_multiple_fsts @src/raw/tests.rs:485:1 site=src/raw/tests.rs:493:5 bfst2.add(b\"bar\")","method one_vec_multiple_fsts @src/raw/tests.rs:485:1 site=src/raw/tests.rs:494:5 bfst2.add(b\"foo\")","method bytes_written @src/raw/tests.rs:508:1 site=src/raw/tests.rs:510:5 bfst1.add(b\"bar\")","method bytes_written @src/raw/tests.rs:508:1 site=src/raw/tests.rs:511:5 bfst1.add(b\"baz\")","method verify_err @src/raw/tests.rs:573:1 site=src/raw/tests.rs:575:5 b.add(b\"bar\")","method verify_err @src/raw/tests.rs:573:1 site=src/raw/tests.rs:576:5 b.add(b\"baz\")","method insert @src/set.rs:579:5 site=src/set.rs:580:9 self.0.add(key)","method extend_iter @src/set.rs:587:5 site=src/set.rs:593:13 self.0.add(key)","method fst_set @tests/test.rs:16:1 site=tests/test.rs:26:9 bfst.add(s)"],"ms":2}
+▸ entry points
+✓ entry points (0.2s)
+ENTRY {"size":261,"byKind":{"main":1,"trait-impl":35,"export":180,"test":45},"ms":145}
+E fst-bin/src/main.rs:8 main main:fst main
+E fst-bin/src/util.rs:113 next trait-impl:Iterator::next for ConcatLines
+E fst-bin/src/util.rs:165 next trait-impl:Iterator::next for ConcatCsv
+E src/automaton/mod.rs:36 start export:fst::Automaton::start
+E src/automaton/mod.rs:39 is_match export:fst::Automaton::is_match
+E src/automaton/mod.rs:50 can_match export:fst::Automaton::can_match
+E src/automaton/mod.rs:64 will_always_match export:fst::Automaton::will_always_match
+E src/automaton/mod.rs:69 accept export:fst::Automaton::accept
+E src/automaton/mod.rs:72 accept_eof export:fst::Automaton::accept_eof
+E src/automaton/mod.rs:78 starts_with export:fst::Automaton::starts_with
+E src/automaton/mod.rs:87 union export:fst::Automaton::union
+E src/automaton/mod.rs:96 intersection export:fst::Automaton::intersection
+E src/automaton/mod.rs:105 complement export:fst::Automaton::complement
+E src/automaton/mod.rs:176 new export:fst::automaton::Str::new
+E src/automaton/mod.rs:249 new export:fst::automaton::Subsequence::new
+E src/bytes.rs:138 prop_pack_in_out test:fst::bytes::tests::prop_pack_in_out
+E src/error.rs:21 from trait-impl:From::from for Error
+E src/error.rs:28 from trait-impl:From::from for Error
+E src/error.rs:34 fmt trait-impl:Display::fmt for Error
+E src/error.rs:43 source trait-impl:Error::source for Error
+E src/map.rs:67 from_iter export:fst::Map::from_iter
+E src/map.rs:99 new export:fst::Map::new
+E src/map.rs:115 contains_key export:fst::Map::contains_key
+E src/map.rs:133 get export:fst::Map::get
+E src/map.rs:170 stream export:fst::Map::stream
+E src/map.rs:193 keys export:fst::Map::keys
+E src/map.rs:217 values export:fst::Map::values
+E src/map.rs:253 range export:fst::Map::range
+E src/map.rs:304 search export:fst::Map::search
+E src/map.rs:357 search_with_state export:fst::Map::search_with_state
+E src/map.rs:366 len export:fst::Map::len
+E src/map.rs:372 is_empty export:fst::Map::is_empty
+E src/map.rs:420 op export:fst::Map::op
+E src/map.rs:426 as_fst export:fst::Map::as_fst
+E src/map.rs:432 into_fst export:fst::Map::into_fst
+E src/map.rs:456 map_data export:fst::Map::map_data
+E src/map.rs:467 default trait-impl:Default::default for Map
+E src/map.rs:473 fmt trait-impl:Debug::fmt for Map
+E src/map.rs:491 from trait-impl:From::from for Map
+E src/map.rs:499 as_ref trait-impl:AsRef::as_ref for Map
+E src/map.rs:614 memory export:fst::MapBuilder::memory
+E src/map.rs:620 into_map export:fst::MapBuilder::into_map
+E src/map.rs:628 new export:fst::MapBuilder::new
+E src/map.rs:641 insert export:fst::MapBuilder::insert
+E src/map.rs:653 extend_iter export:fst::MapBuilder::extend_iter
+E src/map.rs:671 extend_stream export:fst::MapBuilder::extend_stream
+E src/map.rs:682 finish export:fst::MapBuilder::finish
+E src/map.rs:688 into_inner export:fst::MapBuilder::into_inner
+E src/map.rs:693 get_ref export:fst::MapBuilder::get_ref
+E src/map.rs:698 bytes_written export:fst::MapBuilder::bytes_written
+E src/map.rs:725 into_byte_vec export:fst::map::Stream::into_byte_vec
+E src/map.rs:735 into_str_vec export:fst::map::Stream::into_str_vec
+E src/map.rs:742 into_byte_keys export:fst::map::Stream::into_byte_keys
+E src/map.rs:752 into_str_keys export:fst::map::Stream::into_str_keys
+E src/map.rs:757 into_values export:fst::map::Stream::into_values
+E src/map.rs:831 ge export:fst::map::StreamBuilder::ge
+E src/map.rs:836 gt export:fst::map::StreamBuilder::gt
+E src/map.rs:841 le export:fst::map::StreamBuilder::le
+E src/map.rs:846 lt export:fst::map::StreamBuilder::lt
+E src/map.rs:883 ge export:fst::map::StreamWithStateBuilder::ge
+E src/map.rs:891 gt export:fst::map::StreamWithStateBuilder::gt
+E src/map.rs:899 le export:fst::map::StreamWithStateBuilder::le
+E src/map.rs:907 lt export:fst::map::StreamWithStateBuilder::lt
+E src/map.rs:950 new export:fst::map::OpBuilder::new
+E src/map.rs:961 add export:fst::map::OpBuilder::add
+E src/map.rs:974 push export:fst::map::OpBuilder::push
+E src/map.rs:1023 union export:fst::map::OpBuilder::union
+E src/map.rs:1064 intersection export:fst::map::OpBuilder::intersection
+E src/map.rs:1109 difference export:fst::map::OpBuilder::difference
+E src/map.rs:1157 symmetric_difference export:fst::map::OpBuilder::symmetric_difference
+E src/map.rs:1167 extend trait-impl:Extend::extend for OpBuilder
+E src/map.rs:1182 from_iter trait-impl:FromIterator::from_iter for OpBuilder
+E src/raw/build.rs:102 memory export:fst::raw::Builder::memory
+E src/raw/build.rs:108 into_fst export:fst::raw::Builder::into_fst
+E src/raw/build.rs:116 new export:fst::raw::Builder::new
+E src/raw/build.rs:122 new_type export:fst::raw::Builder::new_type
+E src/raw/build.rs:141 add export:fst::raw::Builder::add
+E src/raw/build.rs:158 insert export:fst::raw::Builder::insert
+E src/raw/build.rs:174 extend_iter export:fst::raw::Builder::extend_iter
+E src/raw/build.rs:193 extend_stream export:fst::raw::Builder::extend_stream
+E src/raw/build.rs:208 finish export:fst::raw::Builder::finish
+E src/raw/build.rs:215 into_inner export:fst::raw::Builder::into_inner
+E src/raw/build.rs:318 get_ref export:fst::raw::Builder::get_ref
+E src/raw/build.rs:323 bytes_written export:fst::raw::Builder::bytes_written
+E src/raw/build.rs:450 clone trait-impl:Clone::clone for BuilderNode
+E src/raw/build.rs:458 clone_from trait-impl:Clone::clone_from for BuilderNode
+E src/raw/build.rs:467 default trait-impl:Default::default for BuilderNode
+E src/raw/counting_writer.rs:47 write trait-impl:Write::write for CountingWriter
+E src/raw/counting_writer.rs:54 flush trait-impl:Write::flush for CountingWriter
+E src/raw/counting_writer.rs:65 counts_bytes test:fst::raw::counting_writer::tests::counts_bytes
+E src/raw/error.rs:86 fmt trait-impl:Display::fmt for Error
+E src/raw/error.rs:140 fmt trait-impl:Debug::fmt for Error
+E src/raw/error.rs:146 source trait-impl:Error::source for Error
+E src/raw/error.rs:156 from trait-impl:From::from for Error
+E src/raw/mod.rs:295 from_iter_set export:fst::raw::Fst::from_iter_set
+E src/raw/mod.rs:317 from_iter_map export:fst::raw::Fst::from_iter_map
+E src/raw/mod.rs:343 new export:fst::raw::Fst::new
+E src/raw/mod.rs:412 get export:fst::raw::Fst::get
+E src/raw/mod.rs:418 contains_key export:fst::raw::Fst::contains_key
+E src/raw/mod.rs:432 get_key export:fst::raw::Fst::get_key
+E src/raw/mod.rs:451 get_key_into export:fst::raw::Fst::get_key_into
+E src/raw/mod.rs:458 stream export:fst::raw::Fst::stream
+E src/raw/mod.rs:467 range export:fst::raw::Fst::range
+E src/raw/mod.rs:473 search export:fst::raw::Fst::search
+E src/raw/mod.rs:481 search_with_state export:fst::raw::Fst::search_with_state
+E src/raw/mod.rs:490 len export:fst::raw::Fst::len
+E src/raw/mod.rs:496 is_empty export:fst::raw::Fst::is_empty
+E src/raw/mod.rs:502 size export:fst::raw::Fst::size
+E src/raw/mod.rs:518 verify export:fst::raw::Fst::verify
+E src/raw/mod.rs:541 op export:fst::raw::Fst::op
+E src/raw/mod.rs:551 is_disjoint export:fst::raw::Fst::is_disjoint
+E src/raw/mod.rs:565 is_subset export:fst::raw::Fst::is_subset
+E src/raw/mod.rs:584 is_superset export:fst::raw::Fst::is_superset
+E src/raw/mod.rs:605 fst_type export:fst::raw::Fst::fst_type
+E src/raw/mod.rs:611 root export:fst::raw::Fst::root
+E src/raw/mod.rs:619 node export:fst::raw::Fst::node
+E src/raw/mod.rs:625 to_vec export:fst::raw::Fst::to_vec
+E src/raw/mod.rs:631 as_bytes export:fst::raw::Fst::as_bytes
+E src/raw/mod.rs:644 into_inner export:fst::raw::Fst::into_inner
+E src/raw/mod.rs:650 as_inner export:fst::raw::Fst::as_inner
+E src/raw/mod.rs:656 map_data export:fst::raw::Fst::map_data
+E src/raw/mod.rs:820 ge export:fst::raw::StreamBuilder::ge
+E src/raw/mod.rs:826 gt export:fst::raw::StreamBuilder::gt
+E src/raw/mod.rs:832 le export:fst::raw::StreamBuilder::le
+E src/raw/mod.rs:838 lt export:fst::raw::StreamBuilder::lt
+E src/raw/mod.rs:888 ge export:fst::raw::StreamWithStateBuilder::ge
+E src/raw/mod.rs:897 gt export:fst::raw::StreamWithStateBuilder::gt
+E src/raw/mod.rs:906 le export:fst::raw::StreamWithStateBuilder::le
+E src/raw/mod.rs:915 lt export:fst::raw::StreamWithStateBuilder::lt
+E src/raw/mod.rs:988 into_byte_vec export:fst::raw::Stream::into_byte_vec
+E src/raw/mod.rs:1002 into_str_vec export:fst::raw::Stream::into_str_vec
+E src/raw/mod.rs:1014 into_byte_keys export:fst::raw::Stream::into_byte_keys
+E src/raw/mod.rs:1028 into_str_keys export:fst::raw::Stream::into_str_keys
+E src/raw/mod.rs:1038 into_values export:fst::raw::Stream::into_values
+E src/raw/mod.rs:1281 new export:fst::raw::Output::new
+E src/raw/mod.rs:1287 zero export:fst::raw::Output::zero
+E src/raw/mod.rs:1293 value export:fst::raw::Output::value
+E src/raw/mod.rs:1299 is_zero export:fst::raw::Output::is_zero
+E src/raw/mod.rs:1305 prefix export:fst::raw::Output::prefix
+E src/raw/mod.rs:1311 cat export:fst::raw::Output::cat
+E src/raw/mod.rs:1319 sub export:fst::raw::Output::sub
+E src/raw/mod.rs:1341 default trait-impl:Default::default for Transition
+E src/raw/mod.rs:1347 fmt trait-impl:Debug::fmt for Transition
+E src/raw/node.rs:35 fmt trait-impl:Debug::fmt for Node
+E src/raw/node.rs:123 transitions export:fst::raw::Node::transitions
+E src/raw/node.rs:129 transition export:fst::raw::Node::transition
+E src/raw/node.rs:163 transition_addr export:fst::raw::Node::transition_addr
+E src/raw/node.rs:182 find_input export:fst::raw::Node::find_input
+E src/raw/node.rs:196 final_output export:fst::raw::Node::final_output
+E src/raw/node.rs:203 is_final export:fst::raw::Node::is_final
+E src/raw/node.rs:211 len export:fst::raw::Node::len
+E src/raw/node.rs:217 is_empty export:fst::raw::Node::is_empty
+E src/raw/node.rs:223 addr export:fst::raw::Node::addr
+E src/raw/node.rs:229 as_slice export:fst::raw::Node::as_slice
+E src/raw/node.rs:235 state export:fst::raw::Node::state
+E src/raw/node.rs:790 next trait-impl:Iterator::next for Transitions
+E src/raw/node.rs:889 prop_emits_inputs test:fst::raw::node::tests::prop_emits_inputs
+E src/raw/node.rs:941 bin_no_trans test:fst::raw::node::tests::bin_no_trans
+E src/raw/node.rs:954 bin_one_trans_common test:fst::raw::node::tests::bin_one_trans_common
+E src/raw/node.rs:967 bin_one_trans_not_common test:fst::raw::node::tests::bin_one_trans_not_common
+E src/raw/node.rs:980 bin_many_trans test:fst::raw::node::tests::bin_many_trans
+E src/raw/node.rs:1000 node_max_trans test:fst::raw::node::tests::node_max_trans
+E src/raw/ops.rs:51 new export:fst::raw::OpBuilder::new
+E src/raw/ops.rs:62 add export:fst::raw::OpBuilder::add
+E src/raw/ops.rs:75 push export:fst::raw::OpBuilder::push
+E src/raw/ops.rs:93 union export:fst::raw::OpBuilder::union
+E src/raw/ops.rs:111 intersection export:fst::raw::OpBuilder::intersection
+E src/raw/ops.rs:135 difference export:fst::raw::OpBuilder::difference
+E src/raw/ops.rs:162 symmetric_difference export:fst::raw::OpBuilder::symmetric_difference
+E src/raw/ops.rs:176 extend trait-impl:Extend::extend for OpBuilder
+E src/raw/ops.rs:191 from_iter trait-impl:FromIterator::from_iter for OpBuilder
+E src/raw/ops.rs:448 partial_cmp trait-impl:PartialOrd::partial_cmp for Slot
+E src/raw/ops.rs:456 cmp trait-impl:Ord::cmp for Slot
+E src/raw/ops.rs:517 union_set test:fst::raw::ops::tests::union_set
+E src/raw/ops.rs:523 union_set_dupes test:fst::raw::ops::tests::union_set_dupes
+E src/raw/ops.rs:529 union_map test:fst::raw::ops::tests::union_map
+E src/raw/ops.rs:548 union_map_dupes test:fst::raw::ops::tests::union_map_dupes
+E src/raw/ops.rs:561 intersect_set test:fst::raw::ops::tests::intersect_set
+E src/raw/ops.rs:568 intersect_set_dupes test:fst::raw::ops::tests::intersect_set_dupes
+E src/raw/ops.rs:577 intersect_map test:fst::raw::ops::tests::intersect_map
+E src/raw/ops.rs:586 intersect_map_dupes test:fst::raw::ops::tests::intersect_map_dupes
+E src/raw/ops.rs:596 symmetric_difference test:fst::raw::ops::tests::symmetric_difference
+E src/raw/ops.rs:606 symmetric_difference_map test:fst::raw::ops::tests::symmetric_difference_map
+E src/raw/ops.rs:616 difference test:fst::raw::ops::tests::difference
+E src/raw/ops.rs:626 difference2 test:fst::raw::ops::tests::difference2
+E src/raw/ops.rs:635 difference_map test:fst::raw::ops::tests::difference_map
+E src/raw/registry.rs:161 empty_is_ok test:fst::raw::registry::tests::empty_is_ok
+E src/raw/registry.rs:172 one_final_is_ok test:fst::raw::registry::tests::one_final_is_ok
+E src/raw/registry.rs:183 one_with_trans_is_ok test:fst::raw::registry::tests::one_with_trans_is_ok
+E src/raw/registry.rs:217 cache_works test:fst::raw::registry::tests::cache_works
+E src/raw/registry.rs:230 promote test:fst::raw::registry::tests::promote
+E src/raw/tests.rs:106 fst_set_100000 test:fst::raw::tests::fst_set_100000
+E src/raw/tests.rs:181 fst_map_100000_increments test:fst::raw::tests::fst_map_100000_increments
+E src/raw/tests.rs:195 fst_map_100000_lengths test:fst::raw::tests::fst_map_100000_lengths
+E src/raw/tests.rs:208 invalid_version test:fst::raw::tests::invalid_version
+E src/raw/tests.rs:217 invalid_version_crate_too_old test:fst::raw::tests::invalid_version_crate_too_old
+E src/raw/tests.rs:230 invalid_format test:fst::raw::tests::invalid_format
+E src/raw/tests.rs:239 fst_set_zero test:fst::raw::tests::fst_set_zero
+E src/raw/tests.rs:485 one_vec_multiple_fsts test:fst::raw::tests::one_vec_multiple_fsts
+E src/raw/tests.rs:508 bytes_written test:fst::raw::tests::bytes_written
+E src/raw/tests.rs:520 get_key_simple test:fst::raw::tests::get_key_simple
+E src/raw/tests.rs:530 get_key_words test:fst::raw::tests::get_key_words
+E src/raw/tests.rs:543 get_key_words_discontiguous test:fst::raw::tests::get_key_words_discontiguous
+E src/raw/tests.rs:556 verify_ok_nonempty test:fst::raw::tests::verify_ok_nonempty
+E src/raw/tests.rs:567 verify_ok_empty test:fst::raw::tests::verify_ok_empty
+E src/raw/tests.rs:573 verify_err test:fst::raw::tests::verify_err
+E src/set.rs:42 from_iter export:fst::Set::from_iter
+E src/set.rs:74 new export:fst::Set::new
+E src/set.rs:90 contains export:fst::Set::contains
+E src/set.rs:122 stream export:fst::Set::stream
+E src/set.rs:152 range export:fst::Set::range
+E src/set.rs:192 search export:fst::Set::search
+E src/set.rs:245 search_with_state export:fst::Set::search_with_state
+E src/set.rs:254 len export:fst::Set::len
+E src/set.rs:260 is_empty export:fst::Set::is_empty
+E src/set.rs:287 op export:fst::Set::op
+E src/set.rs:310 is_disjoint export:fst::Set::is_disjoint
+E src/set.rs:337 is_subset export:fst::Set::is_subset
+E src/set.rs:364 is_superset export:fst::Set::is_superset
+E src/set.rs:374 as_fst export:fst::Set::as_fst
+E src/set.rs:380 into_fst export:fst::Set::into_fst
+E src/set.rs:404 map_data export:fst::Set::map_data
+E src/set.rs:415 default trait-impl:Default::default for Set
+E src/set.rs:421 fmt trait-impl:Debug::fmt for Set
+E src/set.rs:439 as_ref trait-impl:AsRef::as_ref for Set
+E src/set.rs:457 from trait-impl:From::from for Set
+E src/set.rs:556 memory export:fst::SetBuilder::memory
+E src/set.rs:562 into_set export:fst::SetBuilder::into_set
+E src/set.rs:570 new export:fst::SetBuilder::new
+E src/set.rs:579 insert export:fst::SetBuilder::insert
+E src/set.rs:587 extend_iter export:fst::SetBuilder::extend_iter
+E src/set.rs:602 extend_stream export:fst::SetBuilder::extend_stream
+E src/set.rs:613 finish export:fst::SetBuilder::finish
+E src/set.rs:619 into_inner export:fst::SetBuilder::into_inner
+E src/set.rs:624 get_ref export:fst::SetBuilder::get_ref
+E src/set.rs:629 bytes_written export:fst::SetBuilder::bytes_written
+E src/set.rs:651 into_strs export:fst::set::Stream::into_strs
+E src/set.rs:658 into_bytes export:fst::set::Stream::into_bytes
+E src/set.rs:711 ge export:fst::set::StreamBuilder::ge
+E src/set.rs:716 gt export:fst::set::StreamBuilder::gt
+E src/set.rs:721 le export:fst::set::StreamBuilder::le
+E src/set.rs:726 lt export:fst::set::StreamBuilder::lt
+E src/set.rs:763 ge export:fst::set::StreamWithStateBuilder::ge
+E src/set.rs:771 gt export:fst::set::StreamWithStateBuilder::gt
+E src/set.rs:779 le export:fst::set::StreamWithStateBuilder::le
+E src/set.rs:787 lt export:fst::set::StreamWithStateBuilder::lt
+E src/set.rs:827 new export:fst::set::OpBuilder::new
+E src/set.rs:838 add export:fst::set::OpBuilder::add
+E src/set.rs:851 push export:fst::set::OpBuilder::push
+E src/set.rs:878 union export:fst::set::OpBuilder::union
+E src/set.rs:901 intersection export:fst::set::OpBuilder::intersection
+E src/set.rs:926 difference export:fst::set::OpBuilder::difference
+E src/set.rs:956 symmetric_difference export:fst::set::OpBuilder::symmetric_difference
+E src/set.rs:966 extend trait-impl:Extend::extend for OpBuilder
+E src/set.rs:981 from_iter trait-impl:FromIterator::from_iter for OpBuilder
+E src/set.rs:1073 no_fsts test:fst::inner_set::tests::no_fsts
+E src/stream.rs:106 next export:fst::Streamer::next
+E src/stream.rs:120 into_stream export:fst::IntoStreamer::into_stream
+E tests/test.rs:149 str test:test::str
+E tests/test.rs:169 subsequence test:test::subsequence
+E tests/test.rs:179 implements_default test:test::implements_default
+TIMING {"queriesMs":16959,"entryMs":159,"totalMs":17118}
+Done
+# WALL 17.160122293 s  EXIT 0

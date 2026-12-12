@@ -1,0 +1,16 @@
+# 2026-12-12T12:12:58Z codemod 2.2.2 target=/home/user/wide/targets/fx/ts-intersect-prop commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-intersect-prop --param spec=@specs/fx-ts-intersect-prop.json --no-interactive --allow-dirty --disable-analytics
+Run 738e3ef2-65e5-45a5-8b16-d196d4a5bda1
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"a.ts:29 cancel","node":"a.ts:29:5 <property_identifier>","ans":[],"ms":3}
+Q {"id":"q2","api":"def","at":"a.ts:31 cancel","node":"a.ts:31:5 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q3","api":"def","at":"a.ts:33 cancel","node":"a.ts:33:5 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q4","api":"callees","at":"a.ts:27 use","node":"a.ts:27:17 <identifier>","fn":"a.ts:27:8 use","count":6,"ans":["direct make @a.ts:13:8 site=a.ts:28:13 make()","method () => {} @a.ts:15:14 site=a.ts:29:3 a.cancel()","direct makeObj @a.ts:19:8 site=a.ts:30:13 makeObj()","method () => {} @a.ts:20:20 site=a.ts:31:3 b.cancel()","direct makeLit @a.ts:23:8 site=a.ts:32:13 makeLit()","method () => {} @a.ts:24:20 site=a.ts:33:3 c.cancel()"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":2}
+TIMING {"queriesMs":51,"entryMs":8,"totalMs":59}
+Done
+# WALL .093009379 s  EXIT 0
