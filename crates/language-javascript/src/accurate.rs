@@ -788,6 +788,16 @@ impl AccurateAnalyzer {
     /// content still triggers a re-parse, preserving the "this
     /// notification is authoritative" contract for callers that
     /// legitimately hand new content in (e.g. editor-driven LSP use).
+    /// Keep `content`, the text a query is about to pass in, as the cached
+    /// copy of `file_path` when the cache already has that text. Queries
+    /// then check it is current by comparing a pointer, not the whole file,
+    /// which is what makes thousands of queries on one large bundle linear.
+    pub fn adopt_content(&self, file_path: &Path, content: &Arc<str>) {
+        let canonical = self.canonical_path(file_path);
+        self.cache.adopt(&canonical, content);
+        self.type_texts.adopt(&canonical, content);
+    }
+
     pub fn process_file(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
         self.type_texts
             .set(&self.canonical_path(file_path), content);
@@ -841,7 +851,9 @@ impl AccurateAnalyzer {
         self.process_file(file_path, content)?;
 
         let canonical = self.canonical_path(file_path);
-        let (file_symbols, _) =
+        // The cache's copy of `content` (process_file just checked they
+        // match): answers share it instead of copying the file.
+        let (file_symbols, cached) =
             self.cache
                 .get(&canonical)
                 .ok_or_else(|| JsSemanticError::FileNotCached {
@@ -849,10 +861,7 @@ impl AccurateAnalyzer {
                 })?;
 
         // Check if this is a reference
-        let reference = file_symbols
-            .references
-            .iter()
-            .find(|r| r.range.start <= range.start && r.range.end >= range.end);
+        let reference = file_symbols.reference_containing(range);
 
         if let Some(ref_info) = reference {
             if let Some(symbol) = file_symbols.find_symbol_by_id(ref_info.symbol_id) {
@@ -863,7 +872,7 @@ impl AccurateAnalyzer {
                         symbol.kind,
                         symbol.name.clone(),
                     ),
-                    content.to_string(),
+                    Arc::clone(&cached),
                     DefinitionKind::Local,
                 )));
             }
@@ -880,7 +889,7 @@ impl AccurateAnalyzer {
                         language_core::SymbolKind::Import,
                         import.local_name.clone(),
                     ),
-                    content.to_string(),
+                    Arc::clone(&cached),
                     DefinitionKind::Import,
                 )));
             }
@@ -894,7 +903,7 @@ impl AccurateAnalyzer {
                         language_core::SymbolKind::Import,
                         import.local_name.clone(),
                     ),
-                    content.to_string(),
+                    Arc::clone(&cached),
                     DefinitionKind::Import,
                 )
             };
@@ -921,7 +930,7 @@ impl AccurateAnalyzer {
                     language_core::SymbolKind::Export,
                     export.name.clone(),
                 ),
-                content.to_string(),
+                Arc::clone(&cached),
                 DefinitionKind::Import,
             );
             if !options.resolve_external {
@@ -949,7 +958,7 @@ impl AccurateAnalyzer {
         if let Some(symbol) = find_symbol_at_range(&file_symbols, range) {
             return Ok(Some(DefinitionResult::new(
                 SymbolLocation::new(canonical, symbol.range, symbol.kind, symbol.name.clone()),
-                content.to_string(),
+                Arc::clone(&cached),
                 DefinitionKind::Local,
             )));
         }
@@ -999,7 +1008,7 @@ impl AccurateAnalyzer {
         self.process_file(file_path, content)?;
 
         let canonical = self.canonical_path(file_path);
-        let (file_symbols, _) =
+        let (file_symbols, cached) =
             self.cache
                 .get(&canonical)
                 .ok_or_else(|| JsSemanticError::FileNotCached {
@@ -1223,13 +1232,13 @@ impl AccurateAnalyzer {
         let mut result = ReferencesResult::new();
         for (path, locations) in files_map {
             // Get content for each file
-            let file_content = if path == canonical {
-                content.to_string()
+            let file_content: Arc<str> = if path == canonical {
+                Arc::clone(&cached)
             } else {
                 self.cache
                     .get(&path)
-                    .map(|(_, c)| c.to_string())
-                    .unwrap_or_default()
+                    .map(|(_, c)| c)
+                    .unwrap_or_else(|| Arc::from(""))
             };
 
             result.add_file(FileReferences::new(path, file_content, locations));
@@ -2147,7 +2156,7 @@ impl AccurateAnalyzer {
             }
         };
         let (_, content) = self.cache.get(&path)?;
-        Some(DefinitionResult::new(location, content.to_string(), kind))
+        Some(DefinitionResult::new(location, content, kind))
     }
 
     /// Get the symbol cache (for testing/debugging).
