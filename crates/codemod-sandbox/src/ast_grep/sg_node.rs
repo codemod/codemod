@@ -3455,11 +3455,22 @@ mod moved_ranges_tests {
     }
 }
 
-/// Parses of the files semantic answers point into, kept for later answers
-/// and callbacks: a crawl's `callees()` calls name the same files again and
-/// again, large library `.d.ts` files among them. A copy shares the parsed
-/// tree, so every answer still gets roots of its own. A hit must have the
-/// same text, so a file that changed is parsed again.
+/// The tree for `content` of the file at `path`, shared with every other
+/// root of that text: see [`parses`].
+#[cfg(feature = "native")]
+pub(crate) fn shared_parse(path: &std::path::Path, content: &str, lang: Lang) -> AstGrep<TSDoc> {
+    parses::parse(path, content, lang)
+}
+
+/// Parses of the files semantic answers point into, and of the files
+/// callbacks parse, kept for later answers and callbacks: a crawl's
+/// `callees()` calls name the same files again and again, large library
+/// `.d.ts` files among them, and every forEachFile worker parses the files
+/// its lookups reach. A copy shares the parsed tree (it is never changed in
+/// place), so every root is still its own while one tree serves them all;
+/// eight workers holding roots of the same files held eight trees each. A
+/// hit must have the same text and grammar, so a file that changed is
+/// parsed again.
 #[cfg(feature = "native")]
 mod parses {
     use super::{AstGrep, Lang, TSDoc};
@@ -3467,8 +3478,11 @@ mod parses {
     use std::path::{Path, PathBuf};
     use std::sync::{LazyLock, Mutex};
 
-    /// Source bytes kept; least recently used files go first.
-    const BUDGET: usize = 32 << 20;
+    /// Source bytes kept; least recently used files go first. A syntax tree
+    /// takes about thirty times its source: 32 MiB of source held 1 GB of
+    /// trees on a large TypeScript repository. 8 MiB still keeps a crawl's
+    /// library `.d.ts` files.
+    const BUDGET: usize = 8 << 20;
 
     #[derive(Default)]
     struct Parses {
@@ -3486,7 +3500,9 @@ mod parses {
             parses.clock += 1;
             let now = parses.clock;
             if let Some((grep, used)) = parses.files.get_mut(path) {
-                if grep.get_text() == content {
+                // `parse(file, { language })` may read a file with another
+                // grammar than its extension's.
+                if grep.get_text() == content && grep.lang().to_string() == lang.to_string() {
                     *used = now;
                     return grep.clone();
                 }

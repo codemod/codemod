@@ -347,7 +347,13 @@ fn parse_request_root<'js>(ctx: &Ctx<'js>, request: ParseRequest) -> Result<SgRo
                 ),
             )
         })?;
-        let grep = ast_grep_core::AstGrep::new(request.text, language);
+        // A file's tree is shared with every other root of the same text.
+        let grep = match &request.filename {
+            Some(file) => {
+                sg_node::shared_parse(std::path::Path::new(file), &request.text, language)
+            }
+            None => ast_grep_core::AstGrep::new(request.text, language),
+        };
         return SgRootRjs::try_new_with_semantic(
             grep,
             request.filename,
