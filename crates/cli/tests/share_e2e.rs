@@ -1,0 +1,205 @@
+//! `--share` uploads what a real (not dry) run changed.
+
+use std::convert::Infallible;
+use std::fs;
+use std::net::TcpListener;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
+
+use hyper::service::{make_service_fn, service_fn};
+use hyper::{Body, Response, Server, StatusCode};
+use serde_json::{json, Value};
+
+fn write(root: &Path, path: &str, contents: &str) {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, contents).unwrap();
+}
+
+fn run(root: &Path, registry: &str, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_codemod"))
+        .args(args)
+        .current_dir(root)
+        .env("CI", "1")
+        .env("NO_COLOR", "1")
+        .env("DO_NOT_TRACK", "1")
+        .env("CODEMOD_REGISTRY_URL", registry)
+        .env("CODEMOD_RUN_STORE_DIR", root.join("runs"))
+        .env("HOME", root.join("home"))
+        .env("USERPROFILE", root.join("home"))
+        .env("XDG_CONFIG_HOME", root.join("home"))
+        .env("APPDATA", root.join("home"))
+        .env("NO_PROXY", "127.0.0.1")
+        .env_remove("CODEMOD_AUTH_TOKEN")
+        .env_remove("CODEMOD_V1")
+        .env_remove("RUST_LOG")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+#[tokio::test]
+async fn share_uploads_the_changes_of_a_real_run() {
+    let uploads: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let registry = format!("http://{}", listener.local_addr().unwrap());
+    let server_uploads = uploads.clone();
+    let registry_server = Server::from_tcp(listener)
+        .unwrap()
+        .serve(make_service_fn(move |_| {
+            let uploads = server_uploads.clone();
+            async move {
+                Ok::<_, Infallible>(service_fn(move |request| {
+                    let uploads = uploads.clone();
+                    async move {
+                        let authorized = request
+                            .headers()
+                            .get("authorization")
+                            .is_some_and(|header| header == "Bearer fixture-secret");
+                        let method = request.method().as_str().to_string();
+                        let path = request.uri().path().to_string();
+                        let body = match (method.as_str(), path.as_str(), authorized) {
+                            ("GET", "/api/auth/oauth2/userinfo", true) => json!({
+                                "id": "fixture-user",
+                                "username": "fixture",
+                                "email": "fixture@example.invalid",
+                            }),
+                            ("POST", "/api/v1/reports", true) => {
+                                let bytes = hyper::body::to_bytes(request.into_body())
+                                    .await
+                                    .unwrap();
+                                let mut uploads = uploads.lock().unwrap();
+                                uploads.push(serde_json::from_slice(&bytes).unwrap());
+                                json!({ "url": format!("{}/reports/r{}", "http://share", uploads.len()) })
+                            }
+                            _ => {
+                                return Ok::<_, Infallible>(
+                                    Response::builder()
+                                        .status(StatusCode::NOT_FOUND)
+                                        .body(Body::empty())
+                                        .unwrap(),
+                                )
+                            }
+                        };
+                        Ok(Response::new(Body::from(body.to_string())))
+                    }
+                }))
+            }
+        }));
+    let server = tokio::spawn(registry_server);
+
+    let reg = registry.clone();
+    let uploads_seen = uploads.clone();
+    tokio::task::spawn_blocking(move || {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("home")).unwrap();
+        let cli = |args: &[&str], code: i32| {
+            let output = run(root, &reg, args);
+            assert_eq!(output.status.code(), Some(code), "{args:?}:\n{}", text(&output));
+            output
+        };
+        let take_upload = || uploads_seen.lock().unwrap().pop().expect("a report upload");
+        cli(&["login", "--api-key", "fixture-secret", "--format", "json"], 0);
+
+        write(
+            root,
+            "transform.ts",
+            "export default function transform(root: any) { return root.root().text().replace('OLD', 'NEW'); }",
+        );
+        let jssg = |extra: &[&str]| {
+            write(root, "target/a.ts", "const a = 'OLD';\n");
+            write(root, "target/b.ts", "const b = 'OLD';\n");
+            write(root, "target/same.ts", "const same = 1;\n");
+            let mut args = vec![
+                "jssg", "run", "transform.ts", "--language", "typescript", "--target", "target",
+                "--allow-dirty", "--share",
+            ];
+            args.extend_from_slice(extra);
+            let output = cli(&args, 0);
+            assert!(text(&output).contains("Shared report"), "{}", text(&output));
+            assert_eq!(
+                fs::read_to_string(root.join("target/a.ts")).unwrap(),
+                "const a = 'NEW';\n",
+                "a real run"
+            );
+            take_upload()
+        };
+
+        let with_code = jssg(&["--share-code"]);
+        assert_eq!(with_code["codeIncluded"], true);
+        assert_eq!(with_code["stats"]["filesModified"], 2);
+        let diffs = with_code["diffs"].as_array().unwrap();
+        let paths: Vec<_> = diffs.iter().map(|d| d["path"].as_str().unwrap()).collect();
+        assert_eq!(paths, ["a.ts", "b.ts"]);
+        for diff in diffs {
+            let text = diff["diffText"].as_str().unwrap();
+            assert!(text.contains("-const") && text.contains("'OLD'"), "{text}");
+            assert!(text.contains("+const") && text.contains("'NEW'"), "{text}");
+            assert_eq!(diff["additions"], 1);
+        }
+
+        let without_code = jssg(&["--no-share-code"]);
+        assert_eq!(without_code["codeIncluded"], false);
+        let diffs = without_code["diffs"].as_array().unwrap();
+        assert_eq!(diffs.len(), 2);
+        assert!(diffs.iter().all(|d| d.get("diffText").is_none()));
+
+        // workflow run reports a real run's changes as well.
+        write(root, "wf-target/c.ts", "const c = 'OLD';\n");
+        write(
+            root,
+            "wf/workflow.ts",
+            r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Rewrite", forEachFile("*.ts", (file) => file.write(file.text.replace("OLD", "NEW"))));
+}
+"#,
+        );
+        let output = cli(
+            &["workflow", "run", "-w", "wf", "--target", "wf-target", "--allow-dirty", "--share"],
+            0,
+        );
+        assert!(text(&output).contains("Shared report"), "{}", text(&output));
+        let workflow = take_upload();
+        assert_eq!(workflow["codeIncluded"], true);
+        let diff = workflow["diffs"][0]["diffText"].as_str().unwrap_or_else(|| panic!("{workflow:#}"));
+        assert!(diff.contains("+const c = 'NEW';"), "{diff}");
+
+        // codemod 1.x can't share: refused before anything runs.
+        write(
+            root,
+            "v1pkg/codemod.yaml",
+            "schema_version: \"1.0\"\nname: v1-fixture\nversion: 1.0.0\ndescription: Fixture\nauthor: Test\nworkflow: workflow.yaml\n",
+        );
+        write(root, "v1pkg/workflow.yaml", "version: \"1\"\nnodes: []\n");
+        write(
+            root,
+            "v1pkg/scripts/codemod.ts",
+            "import type { Transform } from \"codemod:ast-grep\";\n",
+        );
+        for flag in ["--share", "--no-share-code"] {
+            let output = cli(&["run", "./v1pkg", "--v1", "--target", "wf-target", flag], 1);
+            assert!(
+                text(&output).contains(&format!("{flag} doesn't work with codemod 1.")),
+                "{}",
+                text(&output)
+            );
+        }
+        assert!(uploads_seen.lock().unwrap().is_empty());
+    })
+    .await
+    .unwrap();
+    server.abort();
+}

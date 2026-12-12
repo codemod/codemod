@@ -453,6 +453,17 @@ fn normalize_report_diff_path(diff_path: &Path, target_path: &Path) -> String {
         return relative.display().to_string();
     }
 
+    // The same folder spelled another way: through a symlink (macOS's
+    // `/var` is `/private/var`) or relative to the working directory.
+    if let Ok(canonical_target) = target_path.canonicalize() {
+        let canonical_diff = diff_path
+            .canonicalize()
+            .unwrap_or_else(|_| diff_path.to_path_buf());
+        if let Ok(relative) = canonical_diff.strip_prefix(&canonical_target) {
+            return relative.display().to_string();
+        }
+    }
+
     if let Some(relative) = relativize_managed_worktree_path(diff_path) {
         return relative.display().to_string();
     }
@@ -637,6 +648,24 @@ mod tests {
         );
         assert_eq!(report_diffs.by_step[0].step_name, "Outer Codemod");
         assert_eq!(report_diffs.by_step[0].diffs.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn normalize_report_diff_path_sees_through_symlinked_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir_all(real.join("src")).unwrap();
+        std::fs::write(real.join("src/app.ts"), "").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let canonical = real.canonicalize().unwrap().join("src/app.ts");
+        assert_eq!(normalize_report_diff_path(&canonical, &link), "src/app.ts");
+        assert_eq!(
+            normalize_report_diff_path(&link.join("src/app.ts"), &real),
+            "src/app.ts"
+        );
     }
 
     #[test]
