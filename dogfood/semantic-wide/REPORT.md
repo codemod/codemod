@@ -1,13 +1,14 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 26 (6 more, on 06c07e503) is **56 right of 60**, with 1 new finding (P46: Python `self()` inside a class is counted as a call to `__init__`, not `__call__`). The other misses are T31, P31 and R9.
 > Wave 25 (6 more, on 06c07e503) is **57 right of 60**, the best wave so far, with 1 new finding (T35: JavaScript `def` of a property assigned onto a function, `f.prop = g`, is empty though `callers` finds the call). The other misses are T7 and P33.
 > Wave 24 (6 more, on 06c07e503) is **53 right of 60**, with 2 new findings (P45: Python `refs` lose uses in other modules when a `.pyi` stub sits beside the module; T34: JavaScript `def` of a CommonJS export stops at the `module.exports = { name: name }` property). The other misses are P21 (wider), T32 and R9.
 > **On 06c07e503 (Dec 12, integration after the recursive-dataflow fix):** every answer of waves 3 to 10, 19 and 20 and the 24 Rust repos as cloned is the same as on 666ca9d44 (153 runs, nothing regressed); memchr peaks at 6.4 GB and takes 313s, as before. See "Reruns on 06c07e503".
@@ -2901,3 +2902,60 @@ right line in `logs-w25b/`; fixture run in `logs-w25fx/`. Specs in
 
 - aho-corasick q8 first asked one line too low (2223) and got "no node"; rerun on :2222 is right (`logs-w25b/`).
 - qs-style calls through a parameter that holds a function are not required, by our convention.
+
+# Twenty-sixth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w26/`; fixture run in `logs-w26fx/`.
+Specs in `specs/{node-semver,JSON-Patch,got,jsonschema,wtforms,async-channel}.json`.
+
+**Result: 56 right of 60**, with 1 new finding (P46). The other misses are T31, P31 and R9.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| node-semver | js (CommonJS) | b37b033 | 9/10 | T31 | 0.2s |
+| JSON-Patch | ts | 73fc967 | 10/10 | | 0.1s |
+| got | ts | 25cb4bf | 10/10 | | 0.7s |
+| jsonschema | py | c17aa66 | 10/10 | | 0.3s |
+| wtforms | py | 0b12826 | 8/10 | **P46**, P31 | 0.2s |
+| async-channel | rust | d9842d6 | 9/10 | R9 | 11s |
+
+## New finding
+
+- **P46 medium. Python `self()` inside a class is counted as a constructor call.** wtforms `Label.__str__` and
+  `Label.__html__` both `return self()`, which runs `Label.__call__`. `callers` of `Label.__init__` (core.py:467)
+  lists both as `constructor` calls, and `callers` of `__call__` stays empty. P25 already says calls on a callable
+  instance don't reach `__call__`; this is the other half: `self(...)` is sent to `__init__` instead, so a rename
+  of the constructor's parameters would touch two calls that never pass them. Repro: fixture
+  `py-self-call-ctor`:
+
+  ```python
+  class Label:
+      def __init__(self, text): self.text = text
+      def __str__(self): return self()             # callers of __init__ list this; callees of __str__ = __init__
+      def render(self): return self(prefix="> ")   # same
+      def __call__(self, prefix=""): return prefix + self.text   # callers: [] (expected :6, :9, use.py:6)
+  ```
+
+## Known findings seen again
+
+- **T31.** node-semver `def` of `compare` at functions/gt.js:4 answers the local `const compare = require('./compare')`
+  (:3), not `const compare = (a, b, loose) => ...` in functions/compare.js:4. `callers` of the function follows the
+  same `require` (12 calls in 10 files, plus the tests). Wave 24 saw `def` go through `require` for a member
+  (`utils.combine`); a bare name bound to the whole export still stops at the binding.
+- **P31.** wtforms `callers` of `SelectField.pre_validate` (choices.py:486) is empty; `Field.validate` calls
+  `self.pre_validate(form)` (core.py:246), which runs the override for every SelectField.
+- **R9.** async-channel `callers` of `Channel::close` (lib.rs:95) gives 3 of 4: it misses `this.channel.close()` at
+  :610 in `impl PinnedDrop for Receiver<T>`, which sits inside the `pin_project_lite::pin_project!` macro call.
+
+## Cases that worked (no fixture)
+
+- TypeScript imports written with a `.js` extension (`from './helpers.js'`) resolve to the `.ts` file (JSON-Patch,
+  got), including a renamed default import (`import timedOut from './timed-out.js'`).
+- Functions written as object-literal properties of a dispatch table (`objOps = { add: function (...) {...} }`) are
+  found as the enclosing functions of their calls (JSON-Patch q1, q8).
+- A function passed through `externalValidator || validator` and called as `validateFunction(...)` is listed as a
+  callee (JSON-Patch q4).
+- Rust calls through `Arc<Channel<T>>` (`self.channel.close()`), through a `pin_project` projection
+  (`this.sender.try_send(msg)`) and through `Pin<&mut Self>` (`self.try_recv()`) all resolve.
+- Python module-attribute calls in tests (`validators.validator_for(...)`, `validators.create(...)`) and
+  `from mod import (a, b)` lists resolve in full (jsonschema q1, q3, q10).

@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"source/core/index.ts","line":331,"name":"toRequestError"},
+{"id":"q2","api":"callers","file":"source/core/index.ts","line":320,"name":"parseContentLength"},
+{"id":"q3","api":"callers","file":"source/as-promise/index.ts","line":68,"name":"asPromise"},
+{"id":"q4","api":"callers","file":"source/core/timed-out.ts","line":83,"name":"timedOut"},
+{"id":"q5","api":"callers","file":"source/core/parse-link-header.ts","line":40,"name":"parseLinkHeader"},
+{"id":"q6","api":"callers","file":"source/core/response.ts","line":26,"name":"isResponseBodyless"},
+{"id":"q7","api":"callers","file":"source/core/index.ts","line":2339,"name":"_emitProgress"},
+{"id":"q8","api":"callers","file":"source/core/index.ts","line":2141,"name":"_sendBody"},
+{"id":"q9","api":"def","file":"source/core/index.ts","line":1954,"name":"timedOut"},
+{"id":"q10","api":"callees","file":"source/core/index.ts","line":1928,"name":"_onResponse"}
+]}

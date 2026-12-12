@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/lib.rs","line":95,"name":"close"},
+{"id":"q2","api":"callers","file":"src/lib.rs","line":230,"name":"try_send"},
+{"id":"q3","api":"callers","file":"src/lib.rs","line":637,"name":"try_recv"},
+{"id":"q4","api":"callers","file":"src/lib.rs","line":135,"name":"bounded"},
+{"id":"q5","api":"callees","file":"src/lib.rs","line":389,"name":"close"},
+{"id":"q6","api":"callers","file":"src/lib.rs","line":324,"name":"send_blocking"},
+{"id":"q7","api":"def","file":"src/lib.rs","line":390,"name":"close"},
+{"id":"q8","api":"callees","file":"src/lib.rs","line":324,"name":"send_blocking"},
+{"id":"q9","api":"callers","file":"src/lib.rs","line":1379,"name":"abort"},
+{"id":"q10","api":"callees","file":"src/lib.rs","line":924,"name":"poll_next"}
+]}

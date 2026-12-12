@@ -1,0 +1,12 @@
+{"lang":"javascript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"functions/compare.js","line":4,"name":"compare"},
+{"id":"q2","api":"callers","file":"classes/range.js","line":264,"name":"parseComparator"},
+{"id":"q3","api":"callers","file":"classes/range.js","line":278,"name":"isX"},
+{"id":"q4","api":"callers","file":"classes/range.js","line":543,"name":"testSet"},
+{"id":"q5","api":"callers","file":"classes/range.js","line":196,"name":"test"},
+{"id":"q6","api":"callees","file":"classes/range.js","line":264,"name":"parseComparator"},
+{"id":"q7","api":"def","file":"functions/gt.js","line":4,"name":"compare"},
+{"id":"q8","api":"callers","file":"classes/semver.js","line":109,"name":"compare"},
+{"id":"q9","api":"callers","file":"classes/range.js","line":348,"name":"replaceCaret"},
+{"id":"q10","api":"callers","file":"classes/range.js","line":245,"name":"isSatisfiable"}
+]}

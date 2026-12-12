@@ -1,0 +1,2 @@
+fx-py-self-call-ctor # WALL .085494171 s  EXIT 0
+ALLDONE

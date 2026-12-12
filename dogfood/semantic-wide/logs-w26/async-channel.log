@@ -1,0 +1,121 @@
+# 2026-12-12T10:25:06Z codemod 2.2.2 target=/home/user/wide/targets/async-channel commit=d9842d67c54a0e407a453384bb57917ab7a11552
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/async-channel --param spec=@specs/async-channel.json --no-interactive --allow-dirty --disable-analytics
+Run 2efa358a-32f5-42fa-87d6-9dad4a868a46
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (10.7s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:95 close","node":"src/lib.rs:95:8 <identifier>","fn":"src/lib.rs:95:5 close","count":3,"ans":["method close @src/lib.rs:389:5 site=src/lib.rs:390:9 self.channel.close()","method drop @src/lib.rs:554:5 site=src/lib.rs:557:13 self.channel.close()","method close @src/lib.rs:734:5 site=src/lib.rs:735:9 self.channel.close()"],"ms":10094}
+Q {"id":"q10","api":"callees","at":"src/lib.rs:924 poll_next","node":"src/lib.rs:924:8 <identifier>","fn":"src/lib.rs:924:5 poll_next","count":1,"ans":["method try_recv @src/lib.rs:637:5 site=src/lib.rs:937:23 self.try_recv()"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:230 try_send","node":"src/lib.rs:230:12 <identifier>","fn":"src/lib.rs:230:5 try_send","count":11,"ans":["method poll_with_strategy @src/lib.rs:1240:5 site=src/lib.rs:1250:19 this.sender.try_send(msg)","method move || { assert_eq!(s.try_send(1), Ok(())); assert_eq!(s.try_send(2), @tests/bounded.rs:146:14 site=tests/bounded.rs:147:26 try_send","method move || { assert_eq!(s.try_send(1), Ok(())); assert_eq!(s.try_send(2), @tests/bounded.rs:146:14 site=tests/bounded.rs:148:26 try_send","method move || { assert_eq!(s.try_send(1), Ok(())); assert_eq!(s.try_send(2), @tests/bounded.rs:146:14 site=tests/bounded.rs:150:26 try_send","method move || { assert_eq!(s.try_send(1), Ok(())); assert_eq!(s.try_send(2), @tests/bounded.rs:146:14 site=tests/bounded.rs:152:26 try_send","method send_after_close @tests/bounded.rs:236:1 site=tests/bounded.rs:246:18 try_send","method move || { sleep(ms(200)); assert!(future::block_on(s.send(3)).is_ok()) @tests/bounded.rs:435:14 site=tests/bounded.rs:440:23 try_send","method smoke @tests/unbounded.rs:20:1 site=tests/unbounded.rs:23:5 s.try_send(7)","method try_send @tests/unbounded.rs:129:1 site=tests/unbounded.rs:132:22 try_send","method try_send @tests/unbounded.rs:129:1 site=tests/unbounded.rs:136:18 try_send","method send_after_close @tests/unbounded.rs:151:1 site=tests/unbounded.rs:161:18 try_send"],"ms":6}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:637 try_recv","node":"src/lib.rs:637:12 <identifier>","fn":"src/lib.rs:637:5 try_recv","count":21,"ans":["method poll_next @src/lib.rs:924:5 site=src/lib.rs:937:23 self.try_recv()","method poll_with_strategy @src/lib.rs:1296:5 site=src/lib.rs:1305:19 this.receiver.try_recv()","method smoke @tests/bounded.rs:20:1 site=tests/bounded.rs:24:18 try_recv","method smoke @tests/bounded.rs:20:1 site=tests/bounded.rs:29:18 try_recv","method smoke_blocking @tests/bounded.rs:34:1 site=tests/bounded.rs:38:18 try_recv","method smoke_blocking @tests/bounded.rs:34:1 site=tests/bounded.rs:46:18 try_recv","method move || { assert_eq!(r.try_recv(), Err(TryRecvError::Empty)); sleep(ms @tests/bounded.rs:103:14 site=tests/bounded.rs:104:26 try_recv","method move || { assert_eq!(r.try_recv(), Err(TryRecvError::Empty)); sleep(ms @tests/bounded.rs:103:14 site=tests/bounded.rs:106:26 try_recv","method move || { assert_eq!(r.try_recv(), Err(TryRecvError::Empty)); sleep(ms @tests/bounded.rs:103:14 site=tests/bounded.rs:108:26 try_recv","method move || { sleep(ms(1000)); assert_eq!(r.try_recv(), Ok(1)); assert_eq! @tests/bounded.rs:154:14 site=tests/bounded.rs:156:26 try_recv","method move || { sleep(ms(1000)); assert_eq!(r.try_recv(), Ok(1)); assert_eq! @tests/bounded.rs:154:14 site=tests/bounded.rs:157:26 try_recv","method move || { sleep(ms(200)); assert_eq!(future::block_on(r.recv()), Ok(3) @tests/bounded.rs:407:14 site=tests/bounded.rs:412:26 try_recv","method smoke @tests/unbounded.rs:20:1 site=tests/unbounded.rs:24:18 try_recv","method smoke @tests/unbounded.rs:20:1 site=tests/unbounded.rs:28:18 try_recv","method smoke_blocking @tests/unbounded.rs:33:1 site=tests/unbounded.rs:37:18 try_recv","method smoke_blocking @tests/unbounded.rs:33:1 site=tests/unbounded.rs:45:18 try_recv","method move || { assert_eq!(r.try_recv(), Err(TryRecvError::Empty)); sleep(ms @tests/unbounded.rs:91:14 site=tests/unbounded.rs:92:26 try_recv","method move || { assert_eq!(r.try_recv(), Err(TryRecvError::Empty)); sleep(ms @tests/unbounded.rs:91:14 site=tests/unbounded.rs:94:26 try_recv","method move || { assert_eq!(r.try_recv(), Err(TryRecvError::Empty)); sleep(ms @tests/unbounded.rs:91:14 site=tests/unbounded.rs:96:26 try_recv","method mpmc @tests/unbounded.rs:269:1 site=tests/unbounded.rs:290:18 try_recv","method mpmc_stream @tests/unbounded.rs:299:1 site=tests/unbounded.rs:325:18 try_recv"],"ms":3}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:135 bounded","node":"src/lib.rs:135:8 <identifier>","fn":"src/lib.rs:135:1 bounded","count":23,"ans":["direct smoke @tests/bounded.rs:20:1 site=tests/bounded.rs:21:18 bounded(1)","direct smoke_blocking @tests/bounded.rs:34:1 site=tests/bounded.rs:35:18 bounded(1)","direct capacity @tests/bounded.rs:50:1 site=tests/bounded.rs:52:22 bounded::<()>(i)","direct len_empty_full @tests/bounded.rs:59:1 site=tests/bounded.rs:60:18 bounded(2)","direct try_recv @tests/bounded.rs:99:1 site=tests/bounded.rs:100:18 bounded(100)","direct recv @tests/bounded.rs:119:1 site=tests/bounded.rs:120:18 bounded(100)","direct try_send @tests/bounded.rs:142:1 site=tests/bounded.rs:143:18 bounded(1)","direct send @tests/bounded.rs:165:1 site=tests/bounded.rs:166:18 bounded(1)","direct closed @tests/bounded.rs:189:1 site=tests/bounded.rs:190:18 bounded(1)","direct force_send @tests/bounded.rs:212:1 site=tests/bounded.rs:213:18 bounded(1)","direct send_after_close @tests/bounded.rs:236:1 site=tests/bounded.rs:237:18 bounded(100)","direct recv_after_close @tests/bounded.rs:252:1 site=tests/bounded.rs:253:18 bounded(100)","direct len @tests/bounded.rs:269:1 site=tests/bounded.rs:273:18 bounded(CAP)","direct receiver_count @tests/bounded.rs:327:1 site=tests/bounded.rs:328:18 bounded::<()>(5)","direct sender_count @tests/bounded.rs:341:1 site=tests/bounded.rs:342:18 bounded::<()>(5)","direct close_wakes_sender @tests/bounded.rs:356:1 site=tests/bounded.rs:357:18 bounded(1)","direct close_wakes_receiver @tests/bounded.rs:373:1 site=tests/bounded.rs:374:18 bounded::<()>(1)","direct forget_blocked_sender @tests/bounded.rs:389:1 site=tests/bounded.rs:390:19 bounded(2)","direct forget_blocked_receiver @tests/bounded.rs:419:1 site=tests/bounded.rs:420:19 bounded(2)","direct spsc @tests/bounded.rs:447:1 site=tests/bounded.rs:450:18 bounded(3)","direct mpmc @tests/bounded.rs:469:1 site=tests/bounded.rs:473:18 bounded::<usize>(3)","direct mpmc_stream @tests/bounded.rs:497:1 site=tests/bounded.rs:501:18 bounded::<usize>(3)","direct weak @tests/bounded.rs:530:1 site=tests/bounded.rs:531:18 bounded::<usize>(3)"],"ms":1}
+Q {"id":"q5","api":"callees","at":"src/lib.rs:389 close","node":"src/lib.rs:389:12 <identifier>","fn":"src/lib.rs:389:5 close","count":1,"ans":["method close @src/lib.rs:95:5 site=src/lib.rs:390:9 self.channel.close()"],"ms":2}
+Q {"id":"q6","api":"callers","at":"src/lib.rs:324 send_blocking","node":"src/lib.rs:324:12 <identifier>","fn":"src/lib.rs:324:5 send_blocking","count":6,"ans":["method smoke_blocking @tests/bounded.rs:34:1 site=tests/bounded.rs:37:5 s.send_blocking(7)","method smoke_blocking @tests/bounded.rs:34:1 site=tests/bounded.rs:40:5 s.send_blocking(8)","method weak @tests/bounded.rs:530:1 site=tests/bounded.rs:539:9 s.send_blocking(3)","method smoke_blocking @tests/unbounded.rs:33:1 site=tests/unbounded.rs:36:5 s.send_blocking(7)","method smoke_blocking @tests/unbounded.rs:33:1 site=tests/unbounded.rs:39:5 s.send_blocking(8)","method weak @tests/unbounded.rs:334:1 site=tests/unbounded.rs:343:9 s.send_blocking(3)"],"ms":1}
+Q {"id":"q7","api":"def","at":"src/lib.rs:390 close","node":"src/lib.rs:390:22 <field_identifier>","ans":["src/lib.rs:95:8 kind=local name=src/lib.rs:95:8 close export=null | close"],"ms":3}
+Q {"id":"q8","api":"callees","at":"src/lib.rs:324 send_blocking","node":"src/lib.rs:324:12 <identifier>","fn":"src/lib.rs:324:5 send_blocking","count":1,"ans":["method send @src/lib.rs:266:5 site=src/lib.rs:325:9 self.send(msg)"],"ms":2}
+Q {"id":"q9","api":"callers","at":"src/lib.rs:1379 abort","node":"src/lib.rs:1379:4 <identifier>","fn":"src/lib.rs:1379:1 abort","count":4,"ans":["direct clone @src/lib.rs:569:5 site=src/lib.rs:574:13 abort()","direct clone @src/lib.rs:905:5 site=src/lib.rs:910:13 abort()","direct upgrade @src/lib.rs:982:5 site=src/lib.rs:995:21 abort()","direct upgrade @src/lib.rs:1029:5 site=src/lib.rs:1042:21 abort()"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":99,"byKind":{"export":38,"trait-impl":20,"test":41},"ms":32}
+E src/lib.rs:135 bounded export:async_channel::bounded
+E src/lib.rs:179 unbounded export:async_channel::unbounded
+E src/lib.rs:230 try_send export:async_channel::Sender::try_send
+E src/lib.rs:266 send export:async_channel::Sender::send
+E src/lib.rs:290 closed export:async_channel::Sender::closed
+E src/lib.rs:324 send_blocking export:async_channel::Sender::send_blocking
+E src/lib.rs:352 force_send export:async_channel::Sender::force_send
+E src/lib.rs:389 close export:async_channel::Sender::close
+E src/lib.rs:408 is_closed export:async_channel::Sender::is_closed
+E src/lib.rs:427 is_empty export:async_channel::Sender::is_empty
+E src/lib.rs:448 is_full export:async_channel::Sender::is_full
+E src/lib.rs:468 len export:async_channel::Sender::len
+E src/lib.rs:485 capacity export:async_channel::Sender::capacity
+E src/lib.rs:504 receiver_count export:async_channel::Sender::receiver_count
+E src/lib.rs:523 sender_count export:async_channel::Sender::sender_count
+E src/lib.rs:528 downgrade export:async_channel::Sender::downgrade
+E src/lib.rs:548 same_channel export:async_channel::Sender::same_channel
+E src/lib.rs:554 drop trait-impl:Drop::drop for Sender
+E src/lib.rs:563 fmt trait-impl:Debug::fmt for Sender
+E src/lib.rs:569 clone trait-impl:Clone::clone for Sender
+E src/lib.rs:637 try_recv export:async_channel::Receiver::try_recv
+E src/lib.rs:673 recv export:async_channel::Receiver::recv
+E src/lib.rs:710 recv_blocking export:async_channel::Receiver::recv_blocking
+E src/lib.rs:734 close export:async_channel::Receiver::close
+E src/lib.rs:753 is_closed export:async_channel::Receiver::is_closed
+E src/lib.rs:772 is_empty export:async_channel::Receiver::is_empty
+E src/lib.rs:793 is_full export:async_channel::Receiver::is_full
+E src/lib.rs:813 len export:async_channel::Receiver::len
+E src/lib.rs:830 capacity export:async_channel::Receiver::capacity
+E src/lib.rs:849 receiver_count export:async_channel::Receiver::receiver_count
+E src/lib.rs:868 sender_count export:async_channel::Receiver::sender_count
+E src/lib.rs:873 downgrade export:async_channel::Receiver::downgrade
+E src/lib.rs:893 same_channel export:async_channel::Receiver::same_channel
+E src/lib.rs:899 fmt trait-impl:Debug::fmt for Receiver
+E src/lib.rs:905 clone trait-impl:Clone::clone for Receiver
+E src/lib.rs:924 poll_next trait-impl:Stream::poll_next for Receiver
+E src/lib.rs:967 is_terminated trait-impl:FusedStream::is_terminated for Receiver
+E src/lib.rs:982 upgrade export:async_channel::WeakSender::upgrade
+E src/lib.rs:1006 clone trait-impl:Clone::clone for WeakSender
+E src/lib.rs:1014 fmt trait-impl:Debug::fmt for WeakSender
+E src/lib.rs:1029 upgrade export:async_channel::WeakReceiver::upgrade
+E src/lib.rs:1055 clone trait-impl:Clone::clone for WeakReceiver
+E src/lib.rs:1063 fmt trait-impl:Debug::fmt for WeakReceiver
+E src/lib.rs:1076 into_inner export:async_channel::SendError::into_inner
+E src/lib.rs:1085 fmt trait-impl:Debug::fmt for SendError
+E src/lib.rs:1091 fmt trait-impl:Display::fmt for SendError
+E src/lib.rs:1108 into_inner export:async_channel::TrySendError::into_inner
+E src/lib.rs:1116 is_full export:async_channel::TrySendError::is_full
+E src/lib.rs:1124 is_closed export:async_channel::TrySendError::is_closed
+E src/lib.rs:1136 fmt trait-impl:Debug::fmt for TrySendError
+E src/lib.rs:1145 fmt trait-impl:Display::fmt for TrySendError
+E src/lib.rs:1163 fmt trait-impl:Display::fmt for RecvError
+E src/lib.rs:1180 is_empty export:async_channel::TryRecvError::is_empty
+E src/lib.rs:1188 is_closed export:async_channel::TryRecvError::is_closed
+E src/lib.rs:1200 fmt trait-impl:Display::fmt for TryRecvError
+E src/lib.rs:1240 poll_with_strategy trait-impl:EventListenerFuture::poll_with_strategy for SendInner
+E src/lib.rs:1296 poll_with_strategy trait-impl:EventListenerFuture::poll_with_strategy for RecvInner
+E src/lib.rs:1351 poll_with_strategy trait-impl:EventListenerFuture::poll_with_strategy for ClosedInner
+E tests/bounded.rs:20 smoke test:bounded::smoke
+E tests/bounded.rs:34 smoke_blocking test:bounded::smoke_blocking
+E tests/bounded.rs:50 capacity test:bounded::capacity
+E tests/bounded.rs:59 len_empty_full test:bounded::len_empty_full
+E tests/bounded.rs:99 try_recv test:bounded::try_recv
+E tests/bounded.rs:119 recv test:bounded::recv
+E tests/bounded.rs:142 try_send test:bounded::try_send
+E tests/bounded.rs:165 send test:bounded::send
+E tests/bounded.rs:189 closed test:bounded::closed
+E tests/bounded.rs:212 force_send test:bounded::force_send
+E tests/bounded.rs:236 send_after_close test:bounded::send_after_close
+E tests/bounded.rs:252 recv_after_close test:bounded::recv_after_close
+E tests/bounded.rs:269 len test:bounded::len
+E tests/bounded.rs:327 receiver_count test:bounded::receiver_count
+E tests/bounded.rs:341 sender_count test:bounded::sender_count
+E tests/bounded.rs:356 close_wakes_sender test:bounded::close_wakes_sender
+E tests/bounded.rs:373 close_wakes_receiver test:bounded::close_wakes_receiver
+E tests/bounded.rs:389 forget_blocked_sender test:bounded::forget_blocked_sender
+E tests/bounded.rs:419 forget_blocked_receiver test:bounded::forget_blocked_receiver
+E tests/bounded.rs:447 spsc test:bounded::spsc
+E tests/bounded.rs:469 mpmc test:bounded::mpmc
+E tests/bounded.rs:497 mpmc_stream test:bounded::mpmc_stream
+E tests/bounded.rs:530 weak test:bounded::weak
+E tests/unbounded.rs:20 smoke test:unbounded::smoke
+E tests/unbounded.rs:33 smoke_blocking test:unbounded::smoke_blocking
+E tests/unbounded.rs:49 capacity test:unbounded::capacity
+E tests/unbounded.rs:56 len_empty_full test:unbounded::len_empty_full
+E tests/unbounded.rs:87 try_recv test:unbounded::try_recv
+E tests/unbounded.rs:107 recv test:unbounded::recv
+E tests/unbounded.rs:129 try_send test:unbounded::try_send
+E tests/unbounded.rs:140 send test:unbounded::send
+E tests/unbounded.rs:151 send_after_close test:unbounded::send_after_close
+E tests/unbounded.rs:165 recv_after_close test:unbounded::recv_after_close
+E tests/unbounded.rs:181 len test:unbounded::len
+E tests/unbounded.rs:202 receiver_count test:unbounded::receiver_count
+E tests/unbounded.rs:216 sender_count test:unbounded::sender_count
+E tests/unbounded.rs:231 close_wakes_receiver test:unbounded::close_wakes_receiver
+E tests/unbounded.rs:247 spsc test:unbounded::spsc
+E tests/unbounded.rs:269 mpmc test:unbounded::mpmc
+E tests/unbounded.rs:299 mpmc_stream test:unbounded::mpmc_stream
+E tests/unbounded.rs:334 weak test:unbounded::weak
+TIMING {"queriesMs":10685,"entryMs":40,"totalMs":10725}
+Done
+# WALL 10.755113826 s  EXIT 0
