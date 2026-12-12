@@ -34,9 +34,6 @@ const NPX_COMMAND: &str = "npx";
 const NPX_YES_ARG: &str = "-y";
 const NPX_CACHE_DIR_NAME: &str = "_npx";
 const CODEMOD_NPM_PACKAGE: &str = "codemod";
-/// Version of the running CLI. The npm `codemod` package is published from the
-/// same release tag, so generated launchers pin `codemod@<this version>`.
-const MCP_SERVER_ARG_COMMAND: &str = "mcp";
 const REQUIRED_FRONTMATTER_KEYS: [&str; 3] = ["name:", "description:", "allowed-tools:"];
 const MCS_SKILL_MD: &str = include_str!("../templates/ai-native-cli/codemod-cli/SKILL.md");
 const MCS_COMMAND_MD: &str =
@@ -9246,7 +9243,7 @@ codemod-skill-version: 0.1.0
     }
 
     #[test]
-    fn upsert_mcp_server_backfills_opencode_schema_on_existing_hosted_entry() {
+    fn upsert_mcp_server_leaves_existing_hosted_opencode_entry_without_schema() {
         let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
         let config_path = runtime_paths.cwd.join("opencode.json");
         fs::write(
@@ -9260,10 +9257,8 @@ codemod-skill-version: 0.1.0
 
         upsert_codemod_mcp_server(Harness::Opencode, &config_path, false).unwrap();
 
-        assert_eq!(
-            read_json(&config_path)["$schema"],
-            json!(OPENCODE_CONFIG_SCHEMA_URL)
-        );
+        // Only a new or empty file gets `$schema`; a user's file is left as is.
+        assert!(read_json(&config_path).get("$schema").is_none());
     }
 
     #[test]
@@ -9295,7 +9290,7 @@ codemod-skill-version: 0.1.0
         assert!(content.contains("/* keep me */"), "{content}");
         let parsed = parse_jsonc_value(&content).unwrap().unwrap();
         assert_eq!(parsed["theme"], json!("dark"));
-        assert_eq!(parsed["$schema"], json!(OPENCODE_CONFIG_SCHEMA_URL));
+        assert!(parsed.get("$schema").is_none(), "{content}");
         assert_eq!(
             parsed["mcp"]["other"],
             json!({ "type": "remote", "url": "https://example.com/mcp" })
