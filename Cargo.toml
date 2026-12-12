@@ -24,6 +24,7 @@ members = [
     "crates/node",
     "crates/agents",
     "crates/grep-proxy",
+    "crates/trace",
 ]
 resolver = "2"
 
@@ -52,6 +53,7 @@ codemod-workflow = { path = "crates/workflow" }
 codemod-agents = { path = "crates/agents" }
 codemod-grep-proxy = { path = "crates/grep-proxy" }
 codemod-telemetry = { path = "crates/telemetry" }
+codemod-trace = { path = "crates/trace" }
 codemod-mcp = { path = "crates/mcp" }
 testing-utils = { path = "crates/testing-utils" }
 rmcp = { version = "0.8", features = ["server"] }

@@ -88,7 +88,8 @@ pub fn select_files(
     exclude: &[String],
 ) -> Result<Vec<PathBuf>, String> {
     let overrides = glob_overrides(base, include, exclude)?;
-    let mut files: Vec<PathBuf> = file_walker(base, overrides)
+    let mut walking = codemod_trace::timer("select.walk", || "");
+    let mut files: Vec<PathBuf> = file_walker(base, overrides.clone())
         .threads(1)
         .build()
         .flatten()
@@ -96,6 +97,28 @@ pub fn select_files(
         .map(|entry| entry.into_path())
         .collect();
     files.sort();
+    if walking.on() {
+        walking.add("listed", files.len() as u64);
+        drop(walking);
+        // The files the ignore files left out: a second walk without them,
+        // only when asked, since it may cross `node_modules`.
+        if std::env::var_os("CODEMOD_TRACE_IGNORED").is_some() {
+            let mut counting = codemod_trace::timer("select.count_ignored", || "");
+            let mut walker = file_walker(base, overrides);
+            walker
+                .git_ignore(false)
+                .git_global(false)
+                .git_exclude(false)
+                .ignore(false)
+                .parents(false);
+            let all = walker
+                .build()
+                .flatten()
+                .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
+                .count();
+            counting.add("ignored", all.saturating_sub(files.len()) as u64);
+        }
+    }
     Ok(files)
 }
 

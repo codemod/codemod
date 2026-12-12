@@ -110,7 +110,10 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     let request: Request =
         serde_json::from_value(request).map_err(|e| format!("bad forEachFile task: {e}"))?;
     let run = task.run;
+    let selecting = codemod_trace::timer("step.select", || "");
     let (selector, files) = select_paths(run, request.selector)?;
+    drop(selecting);
+    let running = codemod_trace::timer("step.callbacks", || "");
     let Ran {
         outcomes,
         other_changes,
@@ -127,6 +130,8 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         true,
     )
     .map_err(|message| hard_file_failure(message, files.len()))?;
+    drop(running);
+    let committing = codemod_trace::timer("step.commit", || "");
     let assessed = run.assess.take(task.position);
     run.assess.finish_step(task.position);
     if let Some(usage) = &assessed {
@@ -359,6 +364,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     if let Some(v1) = v1 {
         result["v1"] = v1;
     }
+    drop(committing);
     Ok(TaskOutcome::new(result).with_failures(failed, total))
 }
 
@@ -557,7 +563,9 @@ fn run_callback(
             .as_ref()
             .is_some_and(|compat| compat.workspace);
     let selected: Vec<PathBuf> = files.iter().map(|selected| selected.file.clone()).collect();
+    let providing = codemod_trace::timer("step.provider_setup", || "");
     isolates.semantic_provider = step_provider(task, &mode, &selected, up_front);
+    drop(providing);
     let name = module_name(task, callback);
     let v1_host = isolates.v1.then(V1Host::new);
     let next = AtomicUsize::new(0);
@@ -1080,16 +1088,25 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                 // are done.
                 let mut indices = Vec::with_capacity(range.len());
                 let mut texts = Vec::with_capacity(range.len());
+                let mut reading = codemod_trace::timer("select.read", || "");
                 for index in range {
                     let read = read_text(&files[index], overlay);
                     let done = match read {
-                        None => Done::NotText,
+                        None => {
+                            reading.add("not_text", 1);
+                            Done::NotText
+                        }
                         Some(text) if containing.is_none_or(|needle| text.contains(needle)) => {
+                            reading.add("kept", 1);
+                            reading.add("bytes", text.len() as u64);
                             indices.push(index);
                             texts.push(text);
                             continue;
                         }
-                        Some(_) => Done::Skipped,
+                        Some(_) => {
+                            reading.add("skipped_containing", 1);
+                            Done::Skipped
+                        }
                     };
                     if let Some(in_order) = in_order {
                         in_order.put(index, None);
@@ -1097,9 +1114,12 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                     results.push((index, Ok(done)));
                     progress();
                 }
+                drop(reading);
                 if indices.is_empty() {
                     continue;
                 }
+                let mut calling = codemod_trace::timer("callback", || language.unwrap_or("").to_string());
+                calling.add("files", indices.len() as u64);
                 let mut attempts = 0;
                 // With `concurrency`, a batch's commits are kept in the order
                 // its callbacks made them, which is the order they finished
@@ -1256,6 +1276,13 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                     attach_commits(&mut outcomes, committed, indices[0]);
                     break outcomes;
                 };
+                if calling.on() {
+                    calling.add("failed", outcomes.iter().filter(|o| o.is_err()).count() as u64);
+                    if attempts > 0 {
+                        calling.add("retries", attempts as u64);
+                    }
+                }
+                drop(calling);
                 for ((index, outcome), text) in indices.iter().zip(outcomes).zip(texts) {
                     // The text is only needed to commit changes: a jssg
                     // transform's are in the step's unwritten files already.

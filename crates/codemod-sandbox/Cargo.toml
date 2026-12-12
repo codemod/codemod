@@ -4,6 +4,7 @@ version.workspace = true
 edition = "2021"
 
 [dependencies]
+codemod-trace = { workspace = true }
 dunce = "1"
 log = { workspace = true }
 rquickjs = { version = "0.11", default-features = false, optional = true }

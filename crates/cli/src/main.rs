@@ -140,6 +140,10 @@ enum Commands {
     /// Run a search tool on repositories indexed by Codemod Grep (experimental)
     #[command(hide = true)]
     Proxy(commands::proxy::Command),
+
+    /// Read a trace written with CODEMOD_TRACE=<file>.jsonl
+    #[command(hide = true)]
+    Trace(commands::trace::Command),
 }
 
 #[derive(Args, Debug)]
@@ -314,6 +318,7 @@ fn should_prompt_for_no_command_action() -> bool {
 }
 
 fn exit_with_code(code: i32) -> ! {
+    codemod_trace::finish();
     let _ = io::stdout().flush();
     let _ = io::stderr().flush();
     std::process::exit(code);
@@ -477,7 +482,9 @@ async fn handle_implicit_run_command(
 
 #[tokio::main]
 async fn main() {
-    if let Err(error) = run_cli().await {
+    let result = run_cli().await;
+    codemod_trace::finish();
+    if let Err(error) = result {
         if let Some(failed) = error.downcast_ref::<workflow_exec::FinishedWithFailedFiles>() {
             if !failed.quiet {
                 eprintln!("\n{}", console::style(failed).yellow().bold());
@@ -528,6 +535,12 @@ async fn run_cli() -> Result<()> {
     if let Some(Commands::Telemetry(args)) = &cli.command {
         return commands::telemetry::handler(args, invocation_opt_out);
     }
+    // Reading a trace never writes one.
+    if let Some(Commands::Trace(args)) = &cli.command {
+        return commands::trace::handler(args);
+    }
+    // CODEMOD_TRACE=<file>: meter the run (see crates/trace).
+    codemod_trace::start_sampler();
     // Before telemetry: updating sends nothing but the release download requests.
     if let Some(Commands::SelfUpdate(args)) = &cli.command {
         return commands::self_update::handler(args).await;
@@ -728,6 +741,7 @@ async fn dispatch_command(cli: &Cli, telemetry_sender: TelemetrySenderMutex) -> 
             args.run().await?;
         }
         Some(Commands::Proxy(_)) => unreachable!("handled before initializing telemetry"),
+        Some(Commands::Trace(_)) => unreachable!("handled before initializing telemetry"),
         None => {
             // Try to parse as implicit run command
             if !handle_implicit_run_command(cli.trailing_args.clone(), telemetry_sender.clone())

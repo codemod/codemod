@@ -7,6 +7,7 @@ authors.workspace = true
 description = "Factory for creating semantic analysis providers"
 
 [dependencies]
+codemod-trace = { workspace = true }
 language-core.workspace = true
 language-javascript.workspace = true
 language-python.workspace = true

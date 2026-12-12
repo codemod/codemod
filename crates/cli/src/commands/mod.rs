@@ -21,6 +21,7 @@ mod run_telemetry;
 pub mod search;
 pub mod self_update;
 pub mod telemetry;
+pub mod trace;
 pub mod unpublish;
 pub mod whoami;
 pub mod workflow;

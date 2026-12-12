@@ -39,12 +39,29 @@ impl<T: Send + Sync> BuildOnce<T> {
     /// thread builds it, wait for that build. If a build panics, the panic
     /// reaches its caller and the next caller builds again.
     pub fn get_or_build(&self, build: impl FnOnce() -> T + Send) -> Arc<T> {
+        // Metered as `index` [the table's type]: hits, waits and builds.
+        let label = || {
+            let name = std::any::type_name::<T>();
+            name.rsplit("::").next().unwrap_or(name)
+        };
         {
             let mut state = self.state.lock();
+            let mut waited: Option<codemod_trace::Timer> = None;
             loop {
                 match &*state {
-                    State::Built(value) => return Arc::clone(value),
-                    State::Building => self.ready.wait(&mut state),
+                    State::Built(value) => {
+                        match waited.as_mut() {
+                            Some(waiting) => waiting.add("waited", 1),
+                            None => codemod_trace::count("index", label, &[("hit", 1)]),
+                        }
+                        return Arc::clone(value);
+                    }
+                    State::Building => {
+                        if waited.is_none() {
+                            waited = Some(codemod_trace::timer("index.wait", label));
+                        }
+                        self.ready.wait(&mut state)
+                    }
                     State::Empty => {
                         *state = State::Building;
                         break;
@@ -52,7 +69,10 @@ impl<T: Send + Sync> BuildOnce<T> {
                 }
             }
         }
+        let mut building = codemod_trace::timer("index", label);
+        building.add("build", 1);
         let built = std::panic::catch_unwind(AssertUnwindSafe(|| on_build_pool(build)));
+        drop(building);
         let mut state = self.state.lock();
         match built {
             Ok(value) => {

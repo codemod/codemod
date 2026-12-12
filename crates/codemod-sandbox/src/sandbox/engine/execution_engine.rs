@@ -435,7 +435,10 @@ where
     })?;
 
     // Create AstGrep instance for the SgRootRjs
+    let mut parsing = codemod_trace::timer("parse", || options.language.to_string());
+    parsing.add("bytes", options.content.len() as u64);
     let ast_grep = AstGrep::new(options.content, options.language);
+    drop(parsing);
     let canonical_target_directory = options
         .target_directory
         .canonicalize()

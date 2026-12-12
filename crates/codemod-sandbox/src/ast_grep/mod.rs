@@ -326,6 +326,8 @@ fn parse_with<'js>(
 }
 
 fn parse_request_root<'js>(ctx: &Ctx<'js>, request: ParseRequest) -> Result<SgRootRjs<'js>> {
+    let mut parsing = codemod_trace::timer("parse", || request.language.clone());
+    parsing.add("bytes", request.text.len() as u64);
     #[cfg(feature = "native")]
     let target_directory = request.filename.as_ref().and_then(|_| {
         ctx.userdata::<crate::sandbox::engine::execution_engine::TargetDirectory>()

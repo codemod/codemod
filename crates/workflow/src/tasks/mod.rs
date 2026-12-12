@@ -250,6 +250,7 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
     {
         task.run.before_write(None).map_err(TaskError::Failed)?;
     }
+    let mut traced = codemod_trace::step(|| format!("{} {} ({kind})", task.position, task.label));
     let result = match kind.as_str() {
         "forEachFile" => for_each_file::run(task, content),
         "function" => function::run(task, content).map_err(TaskError::from),
@@ -270,6 +271,10 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
         "pullRequest" => git::pull_request(task, parse(content)?),
         other => Err(TaskError::Failed(format!("unknown task kind '{other}'"))),
     };
+    if let Ok(outcome) = &result {
+        traced.result(&outcome.result);
+    }
+    drop(traced);
     // A step stopped mid-way was canceled. An approval left unanswered
     // because the run was paused still waits: the paused run keeps its
     // question, and resuming it asks again (or `--approve` gives it).

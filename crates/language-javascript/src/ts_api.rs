@@ -179,9 +179,17 @@ impl TsTypes {
         }
         let mut guard = self.session.lock();
         if guard.is_none() {
-            match Session::start(&self.exe, &self.cwd, Arc::clone(&self.texts)) {
+            let starting = codemod_trace::timer("checker.ts.start", || "");
+            let started = Session::start(&self.exe, &self.cwd, Arc::clone(&self.texts));
+            drop(starting);
+            match started {
                 Ok(session) => *guard = Some(session),
                 Err(error) => {
+                    codemod_trace::event_once(
+                        "checker_unavailable",
+                        "ts start",
+                        || codemod_trace::json!({ "checker": "ts", "why": error }),
+                    );
                     log::warn!("TypeScript checker did not start: {error}");
                     self.dead.store(true, Ordering::Relaxed);
                     return T::default();
@@ -194,6 +202,11 @@ impl TsTypes {
             Err(error) => {
                 log::debug!("TypeScript checker: {error}");
                 if session.broken {
+                    codemod_trace::event_once(
+                        "checker_unavailable",
+                        "ts broken",
+                        || codemod_trace::json!({ "checker": "ts", "why": error }),
+                    );
                     log::warn!("TypeScript checker stopped answering: {error}");
                     *guard = None;
                     self.dead.store(true, Ordering::Relaxed);
@@ -415,6 +428,8 @@ struct Session {
     /// Round trips and time spent, by method (for the corpus metric).
     stats: HashMap<String, (u32, std::time::Duration)>,
     broken: bool,
+    /// Open projects last written to the trace.
+    traced_projects: usize,
 }
 
 impl Drop for Session {
@@ -458,6 +473,7 @@ impl Session {
             opened_ahead: HashSet::new(),
             stats: HashMap::new(),
             broken: false,
+            traced_projects: 0,
         };
         let init = session.request_json("initialize", &Value::Null)?;
         session.case_sensitive = init
@@ -505,6 +521,7 @@ impl Session {
         if previous != 0 {
             let _ = self.request_json("release", &json!({ "snapshot": previous }));
         }
+        codemod_trace::count("checker.ts.open", || "", &[("files", files.len() as u64)]);
         for project in snapshot
             .get("projects")
             .and_then(Value::as_array)
@@ -526,6 +543,25 @@ impl Session {
                 self.root_owner
                     .entry(server)
                     .or_insert_with(|| id.to_string());
+            }
+        }
+        if codemod_trace::on() {
+            // The checker's open projects and the files they list, when
+            // that changes: what the session holds on to.
+            let projects = snapshot
+                .get("projects")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            if projects != self.traced_projects {
+                self.traced_projects = projects;
+                codemod_trace::event("checker_ts_projects", || {
+                    codemod_trace::json!({
+                        "projects": projects,
+                        "root_files": self.root_owner.len(),
+                        "files_asked": self.file_project.len(),
+                        "asts": self.asts.len(),
+                    })
+                });
             }
         }
         Ok(())
@@ -672,7 +708,18 @@ impl Session {
 
     fn request(&mut self, method: &str, payload: String) -> Result<Vec<u8>, String> {
         let started = std::time::Instant::now();
+        let mut timer = codemod_trace::timer("checker.ts", || method.to_string());
         let result = self.exchange(method, payload.as_bytes());
+        if timer.on() {
+            timer.add(
+                "bytes",
+                result.as_ref().map_or(0, |bytes| bytes.len() as u64),
+            );
+            if result.is_err() {
+                timer.add("errors", 1);
+            }
+        }
+        drop(timer);
         let stat = self.stats.entry(method.to_string()).or_default();
         stat.0 += 1;
         stat.1 += started.elapsed();

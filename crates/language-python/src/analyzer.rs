@@ -281,6 +281,7 @@ impl WorkspaceScopeAnalyzer {
         if let Some(db) = slot.as_deref() {
             return Ok(db.clone());
         }
+        let _building = codemod_trace::timer("checker.ty.db", || "");
         let db = match &self.snapshot {
             Some(snapshot) => {
                 let root =

@@ -480,7 +480,18 @@ impl AccurateAnalyzer {
         };
 
         let with_flow = with_flow || self.flow_everywhere.load(Ordering::Relaxed);
-        let (file_symbols, flow) = match analyze(&canonical, &content, with_flow) {
+        let mut indexing = codemod_trace::timer("js.index_file", || {
+            if with_flow {
+                "symbols+flow"
+            } else {
+                "symbols"
+            }
+        });
+        indexing.add("files", 1);
+        indexing.add("bytes", content.len() as u64);
+        let analyzed = analyze(&canonical, &content, with_flow);
+        drop(indexing);
+        let (file_symbols, flow) = match analyzed {
             Ok(analyzed) => analyzed,
             Err(error) => {
                 if let JsSemanticError::ParseError { message, .. } = &error {
@@ -1075,6 +1086,7 @@ impl AccurateAnalyzer {
     /// to the real-disk `ignore` walker or a VFS-backed recursion based
     /// on [`Self::walker`].
     fn index_workspace_files(&self) -> SemanticResult<()> {
+        let _indexing = codemod_trace::timer("js.index_workspace", || "");
         match self.walker {
             WorkspaceWalker::Ignore => self.index_workspace_files_ignore(),
             WorkspaceWalker::Vfs => self.index_workspace_files_vfs(),
@@ -1160,6 +1172,11 @@ impl AccurateAnalyzer {
     /// Index files in parallel. Each file is parsed once, whichever thread
     /// gets to it first.
     fn index_files(&self, files: &[PathBuf]) {
+        codemod_trace::count(
+            "js.index_workspace",
+            || "",
+            &[("listed", files.len() as u64)],
+        );
         files.par_iter().for_each(|path| {
             let _ = self.ensure_indexed(path);
         });

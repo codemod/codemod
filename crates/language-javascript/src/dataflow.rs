@@ -172,7 +172,11 @@ impl FlowCache {
                 return Some(Arc::clone(&cached.flow));
             }
         }
-        let flow = Arc::new(build_file_flow(path, &content()?).ok()?);
+        let content = content()?;
+        let mut building = codemod_trace::timer("js.flow_facts", || "");
+        building.add("bytes", content.len() as u64);
+        let flow = Arc::new(build_file_flow(path, &content).ok()?);
+        drop(building);
         Some(self.keep(path.to_path_buf(), content_hash, flow))
     }
 

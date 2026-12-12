@@ -7,6 +7,7 @@ license.workspace = true
 description = "Rust semantic analysis for JSSG, on rust-analyzer's library crates"
 
 [dependencies]
+codemod-trace = { workspace = true }
 language-core = { workspace = true }
 language-flow = { workspace = true }
 thiserror = { workspace = true }

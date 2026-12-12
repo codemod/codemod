@@ -131,7 +131,11 @@ impl LazySemanticProvider {
         }
         self.inner[family(language)?]
             .get_or_init(|| {
-                let provider = SemanticFactory::create(language, self.config.clone())?;
+                let creating =
+                    codemod_trace::timer("semantic.provider_init", || language.to_string());
+                let provider = SemanticFactory::create(language, self.config.clone());
+                drop(creating);
+                let provider = provider?;
                 let rules = self
                     .entry_point_rules
                     .lock()
@@ -209,6 +213,8 @@ impl SemanticProvider for LazySemanticProvider {
         }
         for (lang, group) in by_language {
             if let Some(provider) = self.get_or_init(lang) {
+                let mut preparing = codemod_trace::timer("semantic.prepare", || lang);
+                preparing.add("files", group.len() as u64);
                 provider.prepare(&group);
             }
         }
@@ -222,7 +228,12 @@ impl SemanticProvider for LazySemanticProvider {
     ) -> SemanticResult<Option<DefinitionResult>> {
         let lang = Self::detect_language(file_path);
         match self.get_or_init(lang) {
-            Some(provider) => provider.get_definition(file_path, range, options),
+            Some(provider) => traced(
+                "semantic.definition",
+                lang,
+                || provider.get_definition(file_path, range, options),
+                |found| u64::from(found.is_some()),
+            ),
             None => Ok(None), // Unsupported language
         }
     }
@@ -234,7 +245,12 @@ impl SemanticProvider for LazySemanticProvider {
     ) -> SemanticResult<ReferencesResult> {
         let lang = Self::detect_language(file_path);
         match self.get_or_init(lang) {
-            Some(provider) => provider.find_references(file_path, range),
+            Some(provider) => traced(
+                "semantic.references",
+                lang,
+                || provider.find_references(file_path, range),
+                |found| found.total_count() as u64,
+            ),
             None => Ok(ReferencesResult::new()), // Unsupported language
         }
     }
@@ -247,7 +263,29 @@ impl SemanticProvider for LazySemanticProvider {
     fn get_type(&self, file_path: &Path, range: ByteRange) -> SemanticResult<Option<String>> {
         let lang = Self::detect_language(file_path);
         match self.get_or_init(lang) {
-            Some(provider) => provider.get_type(file_path, range),
+            Some(provider) => {
+                let mut timer = codemod_trace::timer("semantic.type", || lang);
+                let found = provider.get_type(file_path, range);
+                if timer.on() {
+                    match &found {
+                        Ok(Some(_)) => timer.add("results", 1),
+                        Ok(None) => match provider.types_unavailable(file_path) {
+                            // No checker answered: not an empty answer.
+                            Some(why) => {
+                                timer.add("checker_unavailable", 1);
+                                codemod_trace::event_once(
+                                    "checker_unavailable",
+                                    lang,
+                                    || codemod_trace::json!({ "language": lang, "why": why }),
+                                );
+                            }
+                            None => timer.add("empty", 1),
+                        },
+                        Err(_) => timer.add("errors", 1),
+                    }
+                }
+                found
+            }
             None => Ok(None), // Unsupported language
         }
     }
@@ -260,7 +298,12 @@ impl SemanticProvider for LazySemanticProvider {
     ) -> SemanticResult<FlowResult> {
         let lang = Self::detect_language(file_path);
         match self.get_or_init(lang) {
-            Some(provider) => provider.get_data_flow(file_path, range, options),
+            Some(provider) => traced(
+                "semantic.data_flow",
+                lang,
+                || provider.get_data_flow(file_path, range, options),
+                |found| found.files.len() as u64,
+            ),
             None => Ok(FlowResult::default()), // Unsupported language
         }
     }
@@ -273,7 +316,43 @@ impl SemanticProvider for LazySemanticProvider {
     ) -> SemanticResult<CallGraphResult> {
         let lang = Self::detect_language(file_path);
         match self.get_or_init(lang) {
-            Some(provider) => provider.get_call_graph(file_path, range, options),
+            Some(provider) => {
+                let phase = match options.direction {
+                    language_core::CallGraphDirection::Callers => "semantic.callers",
+                    language_core::CallGraphDirection::Callees => "semantic.callees",
+                };
+                let mut timer = codemod_trace::timer(phase, || {
+                    if options.transitive {
+                        format!("{lang} transitive")
+                    } else {
+                        lang.to_string()
+                    }
+                });
+                let found = provider.get_call_graph(file_path, range, options);
+                if timer.on() {
+                    match &found {
+                        Ok(graph) => {
+                            timer.add("files", graph.files.len() as u64);
+                            if graph.truncated {
+                                timer.add("truncated", 1);
+                            }
+                            if !graph.unparsed.is_empty() {
+                                timer.add("unparsed", graph.unparsed.len() as u64);
+                            }
+                        }
+                        Err(_) => timer.add("errors", 1),
+                    }
+                    if let Some(why) = provider.types_unavailable(file_path) {
+                        timer.add("checker_unavailable", 1);
+                        codemod_trace::event_once(
+                            "checker_unavailable",
+                            lang,
+                            || codemod_trace::json!({ "language": lang, "why": why }),
+                        );
+                    }
+                }
+                found
+            }
             None => Ok(CallGraphResult::default()), // Unsupported language
         }
     }
@@ -286,7 +365,12 @@ impl SemanticProvider for LazySemanticProvider {
     ) -> SemanticResult<MutationsResult> {
         let lang = Self::detect_language(file_path);
         match self.get_or_init(lang) {
-            Some(provider) => provider.get_mutations(file_path, range, options),
+            Some(provider) => traced(
+                "semantic.mutations",
+                lang,
+                || provider.get_mutations(file_path, range, options),
+                |found| found.mutations.len() as u64,
+            ),
             None => Ok(MutationsResult::default()), // Unsupported language
         }
     }
@@ -313,7 +397,12 @@ impl SemanticProvider for LazySemanticProvider {
         range: ByteRange,
     ) -> SemanticResult<Vec<language_core::EntryPoint>> {
         match self.get_or_init(Self::detect_language(file_path)) {
-            Some(provider) => provider.get_entry_points(file_path, range),
+            Some(provider) => traced(
+                "semantic.entry_points",
+                Self::detect_language(file_path),
+                || provider.get_entry_points(file_path, range),
+                |found| found.len() as u64,
+            ),
             None => Err(unsupported_language("entryPoints", file_path)),
         }
     }
@@ -323,7 +412,12 @@ impl SemanticProvider for LazySemanticProvider {
         language: &str,
     ) -> SemanticResult<Vec<language_core::FunctionEntryPoints>> {
         match self.get_or_init(language) {
-            Some(provider) => provider.list_entry_points(language),
+            Some(provider) => traced(
+                "semantic.list_entry_points",
+                language,
+                || provider.list_entry_points(language),
+                |found| found.len() as u64,
+            ),
             None => Err(language_core::SemanticError::Unsupported {
                 operation: "entryPoints".to_string(),
                 reason: format!("{language} has no semantic analysis"),
@@ -337,7 +431,12 @@ impl SemanticProvider for LazySemanticProvider {
         specifier: &str,
     ) -> SemanticResult<Option<std::path::PathBuf>> {
         match self.get_or_init(Self::detect_language(from_file)) {
-            Some(provider) => provider.resolve_module(from_file, specifier),
+            Some(provider) => traced(
+                "semantic.resolve_module",
+                Self::detect_language(from_file),
+                || provider.resolve_module(from_file, specifier),
+                |found| u64::from(found.is_some()),
+            ),
             None => Err(unsupported_language("resolveModule", from_file)),
         }
     }
@@ -348,7 +447,12 @@ impl SemanticProvider for LazySemanticProvider {
         export_name: &str,
     ) -> SemanticResult<Option<language_core::DefinitionResult>> {
         match self.get_or_init(Self::detect_language(module_path)) {
-            Some(provider) => provider.resolve_export(module_path, export_name),
+            Some(provider) => traced(
+                "semantic.resolve_export",
+                Self::detect_language(module_path),
+                || provider.resolve_export(module_path, export_name),
+                |found| u64::from(found.is_some()),
+            ),
             None => Err(unsupported_language("resolveExport", module_path)),
         }
     }
@@ -372,14 +476,24 @@ impl SemanticProvider for LazySemanticProvider {
             .get_or_init(Self::detect_language(target))
             .or_else(|| self.get_or_init("typescript"))
         {
-            Some(provider) => provider.importers(target),
+            Some(provider) => traced(
+                "semantic.importers",
+                Self::detect_language(target),
+                || provider.importers(target),
+                |found| found.files.len() as u64,
+            ),
             None => Ok(language_core::ImportersResult::default()),
         }
     }
 
     fn imports(&self, file: &Path) -> SemanticResult<Vec<language_core::Import>> {
         match self.get_or_init(Self::detect_language(file)) {
-            Some(provider) => provider.imports(file),
+            Some(provider) => traced(
+                "semantic.imports",
+                Self::detect_language(file),
+                || provider.imports(file),
+                |found| found.len() as u64,
+            ),
             // A module no provider analyzes (a CSS module, JSON) imports no
             // workspace modules: no edges, so a crawl of the graph walks on.
             None => Ok(Vec::new()),
@@ -396,7 +510,10 @@ impl SemanticProvider for LazySemanticProvider {
     fn notify_file_processed(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
         let lang = Self::detect_language(file_path);
         match self.get_or_init(lang) {
-            Some(provider) => provider.notify_file_processed(file_path, content),
+            Some(provider) => {
+                let _timer = codemod_trace::timer("semantic.notify_file", || lang);
+                provider.notify_file_processed(file_path, content)
+            }
             None => Ok(()), // Unsupported language - no-op
         }
     }
@@ -436,6 +553,25 @@ fn family(language: &str) -> Option<usize> {
 // OnceLock is already Send + Sync, and Arc<dyn SemanticProvider> is Send + Sync
 unsafe impl Send for LazySemanticProvider {}
 unsafe impl Sync for LazySemanticProvider {}
+
+/// Time one provider call under `phase`, labelled with its language, and
+/// count what it found (`results`) or that it failed (`errors`).
+fn traced<T>(
+    phase: &'static str,
+    language: &str,
+    call: impl FnOnce() -> SemanticResult<T>,
+    size: impl FnOnce(&T) -> u64,
+) -> SemanticResult<T> {
+    let mut timer = codemod_trace::timer(phase, || language.to_string());
+    let found = call();
+    if timer.on() {
+        match &found {
+            Ok(value) => timer.add("results", size(value)),
+            Err(_) => timer.add("errors", 1),
+        }
+    }
+    found
+}
 
 fn unsupported_language(operation: &str, path: &Path) -> language_core::SemanticError {
     language_core::SemanticError::Unsupported {

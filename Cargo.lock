@@ -763,6 +763,7 @@ dependencies = [
  "codemod-ai",
  "codemod-llrt-capabilities",
  "codemod-sandbox",
+ "codemod-trace",
  "dirs",
  "flate2",
  "futures-util",
@@ -1133,6 +1134,7 @@ dependencies = [
  "codemod-mcp",
  "codemod-sandbox",
  "codemod-telemetry",
+ "codemod-trace",
  "codemod-workflow",
  "console 0.15.11",
  "crossterm",
@@ -1327,6 +1329,7 @@ dependencies = [
  "ast-grep-language",
  "bytes",
  "codemod-llrt-capabilities",
+ "codemod-trace",
  "dashmap 6.2.1",
  "dunce",
  "globset",
@@ -1390,6 +1393,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "codemod-trace"
+version = "2.2.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "codemod-workflow"
 version = "2.2.0"
 dependencies = [
@@ -1404,6 +1415,7 @@ dependencies = [
  "codemod-deps",
  "codemod-llrt-capabilities",
  "codemod-sandbox",
+ "codemod-trace",
  "dirs",
  "dunce",
  "ignore",
@@ -3782,6 +3794,7 @@ dependencies = [
 name = "language-flow"
 version = "2.2.0"
 dependencies = [
+ "codemod-trace",
  "language-core",
  "parking_lot",
  "rayon",
@@ -3792,6 +3805,7 @@ dependencies = [
 name = "language-javascript"
 version = "2.2.0"
 dependencies = [
+ "codemod-trace",
  "ignore",
  "language-core",
  "language-flow",
@@ -3814,6 +3828,7 @@ name = "language-python"
 version = "2.2.0"
 dependencies = [
  "anyhow",
+ "codemod-trace",
  "language-core",
  "language-flow",
  "log",
@@ -3841,6 +3856,7 @@ name = "language-rust"
 version = "2.2.0"
 dependencies = [
  "cargo_toml",
+ "codemod-trace",
  "glob",
  "language-core",
  "language-flow",
@@ -9214,6 +9230,7 @@ checksum = "16c2f82143577edb4921b71ede051dac62ca3c16084e918bf7b40c96ae10eb33"
 name = "semantic-factory"
 version = "2.2.0"
 dependencies = [
+ "codemod-trace",
  "language-core",
  "language-javascript",
  "language-python",

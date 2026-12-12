@@ -3501,11 +3501,16 @@ mod parses {
             if let Some((grep, used)) = parses.files.get_mut(path) {
                 if grep.get_text() == content {
                     *used = now;
+                    codemod_trace::count("parse.answer_file", || "", &[("hit", 1)]);
                     return grep.clone();
                 }
             }
         }
+        let mut parsing = codemod_trace::timer("parse.answer_file", || "");
+        parsing.add("miss", 1);
+        parsing.add("bytes", content.len() as u64);
         let grep = AstGrep::new(content, lang);
+        drop(parsing);
         if content.len() > BUDGET / 4 {
             return grep;
         }

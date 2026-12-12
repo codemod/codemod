@@ -7,6 +7,7 @@ authors.workspace = true
 description = "Python semantic analysis provider using Ruff ty_ide"
 
 [dependencies]
+codemod-trace = { workspace = true }
 language-core.workspace = true
 language-flow.workspace = true
 rustc-hash = "2"

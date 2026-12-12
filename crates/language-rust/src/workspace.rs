@@ -220,13 +220,22 @@ impl RaWorkspace {
         root: &Path,
         loaded_as: LoadedAs,
     ) -> Result<Self, String> {
-        let (db, vfs, _) = ra_ap_load_cargo::load_workspace(
+        let mut loading = codemod_trace::timer("checker.rust_analyzer.load", || "");
+        let loaded = ra_ap_load_cargo::load_workspace(
             project.clone(),
             &FxHashMap::default(),
             &load_config(),
-        )
-        .map_err(|e| e.to_string())?;
+        );
+        if loaded.is_err() {
+            loading.add("errors", 1);
+        }
+        drop(loading);
+        let (db, vfs, _) = loaded.map_err(|e| e.to_string())?;
         let mut workspace = Self::new(db, vfs, root, loaded_as);
+        codemod_trace::event(
+            "checker_rust_analyzer_projects",
+            || codemod_trace::json!({ "root": root.display().to_string(), "files": workspace.paths.read().len() }),
+        );
         workspace.project = Some((project, loaded_as));
         Ok(workspace)
     }
@@ -290,6 +299,7 @@ impl RaWorkspace {
         let updates = self.updates.read();
         (0..count)
             .filter_map(|index| {
+                let _loading = codemod_trace::timer("checker.rust_analyzer.load", || "cfg view");
                 let (db, vfs, _) = match ra_ap_load_cargo::load_workspace(
                     project.clone(),
                     &FxHashMap::default(),
