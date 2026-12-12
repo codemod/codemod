@@ -52,6 +52,20 @@ fn manifest(package_dir: &Path) -> Option<Manifest> {
     })
 }
 
+/// Whether code run in 2.1 compatibility mode (`compat`) resolves modules
+/// as 2.1 did, where `./a.js` does not name `a.ts`. Code that imports
+/// `codemod/semantic`, which 2.2 added, was written against 2.2's
+/// resolution and keeps it: a 2.2 package published without `engine:`
+/// runs in compatibility mode, and its cross-file lookups must not lose
+/// the `.js` imports TypeScript ESM writes.
+pub fn resolves_modules_as_2_1(compat: bool, code: &str) -> bool {
+    static SEMANTIC: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?:\bfrom|\bimport)\s*\(?\s*["']codemod[/:]semantic["']"#)
+            .expect("a valid pattern")
+    });
+    compat && !SEMANTIC.is_match(code)
+}
+
 /// `engine` names 2.2 or later (`"2.2"`, `"2.2.0"`, `"3"`).
 pub fn is_current(engine: &str) -> bool {
     let mut parts = engine
@@ -173,6 +187,21 @@ pub(crate) fn decide(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_that_uses_codemod_semantic_keeps_2_2_resolution() {
+        let semantic = [
+            "import { callGraph } from \"codemod/semantic\";",
+            "import * as semantic from 'codemod:semantic';",
+            "const { symbols } = await import(\"codemod/semantic\");",
+        ];
+        for code in semantic {
+            assert!(!resolves_modules_as_2_1(true, code), "{code}");
+        }
+        let older = "export default function transform(root) { return root.root().text(); }";
+        assert!(resolves_modules_as_2_1(true, older));
+        assert!(!resolves_modules_as_2_1(false, older));
+    }
 
     #[test]
     fn engine_versions_from_2_2_are_current() {

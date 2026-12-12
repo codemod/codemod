@@ -1024,6 +1024,81 @@ export default function transform(root: any) {
     assert_eq!(result["outputs"], json!([["caller.ts"]]), "{result}");
 }
 
+/// A 2.2 package published without `engine:` runs in 2.1 compatibility
+/// mode, but its code uses codemod/semantic, so modules resolve as in 2.2:
+/// a wrapper imported as `./verify.js` still has its callers in other
+/// files. (`@codemod/pqc-audit@2.0.1` lost an RSA key passed through a
+/// signing wrapper and an EdDSA key import behind a wrapper without it.)
+#[test]
+fn a_package_without_engine_that_uses_codemod_semantic_resolves_modules_as_in_2_2() {
+    let h = Harness::new();
+    h.write(
+        "src/rest.ts",
+        "import * as crypto from \"node:crypto\";\n\
+         export function signParams(content: string, privateKeyPem: string): string {\n\
+         \x20 const sign = crypto.createSign(\"RSA-SHA256\");\n\
+         \x20 sign.update(content, \"utf8\");\n\
+         \x20 return sign.sign(privateKeyPem, \"base64\");\n\
+         }\n",
+    );
+    h.write(
+        "test/rest.test.ts",
+        "import * as crypto from \"node:crypto\";\n\
+         import { signParams } from \"../src/rest.js\";\n\
+         const { privateKey } = crypto.generateKeyPairSync(\"rsa\", { modulusLength: 2048 });\n\
+         export const signature = signParams(\"a=1\", privateKey);\n",
+    );
+    h.write(
+        "src/verify.ts",
+        "import { createPublicKey } from \"node:crypto\";\n\
+         export function assertEd25519PublicKey(key: string): void {\n\
+         \x20 const publicKey = createPublicKey({ key: Buffer.from(key, \"base64\"), format: \"der\", type: \"spki\" });\n\
+         \x20 if (publicKey.asymmetricKeyType !== \"ed25519\") throw new Error(\"not Ed25519\");\n\
+         }\n",
+    );
+    h.write(
+        "src/install.ts",
+        "import { assertEd25519PublicKey } from \"./verify.js\";\n\
+         export function assertProviderKey(key: string): void {\n\
+         \x20 assertEd25519PublicKey(key);\n\
+         }\n",
+    );
+    // No engine: 2.1 compatibility mode, as a registry package without the marker.
+    h.bundle_file("codemod.yaml", "name: \"@example/audit\"\n");
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
+
+export default async function main() {
+  const found = await step(forEachFile({ include: ["src/rest.ts", "src/verify.ts"] }, (file) => {
+    const root = parse(file).root();
+    const { callers } = callGraph("typescript");
+    return root.findAll({ rule: { kind: "function_declaration" } }).map((fn) => [
+      fn.field("name").text(),
+      (callers.get(fn) ?? [])
+        .map(({ site }) => site.getRoot().filename().split(/[\\/]/).slice(-2).join("/") + ":" + (site.range().start.line + 1))
+        .sort(),
+    ]);
+  }));
+  if (found.failures.length) throw new Error(found.failures[0].error);
+  return Object.fromEntries(found.outputs.flat());
+}
+"#,
+        Value::Null,
+    );
+    let value = output(&report).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        value,
+        json!({
+            "signParams": ["test/rest.test.ts:4"],
+            "assertEd25519PublicKey": ["src/install.ts:3"],
+        }),
+        "{value}"
+    );
+}
+
 /// A transform that imports `types` gets the checker, whatever
 /// `semantic_analysis` says: `types(lang).typeOf` answers when a checker is
 /// around (`CODEMOD_TS_API`, set in CI).

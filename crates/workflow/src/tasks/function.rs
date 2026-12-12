@@ -101,7 +101,7 @@ fn call_with(
         &mode,
         &[],
         &task.run.target,
-        task.run.compat,
+        crate::api_compat::resolves_modules_as_2_1(task.run.compat, module),
     );
     let options = isolates.worker_options(task, None);
     let name = module_name(task, callback);

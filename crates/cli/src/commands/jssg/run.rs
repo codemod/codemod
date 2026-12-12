@@ -202,12 +202,17 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
 
     let compat_mode = super::compat_mode(args.compat.as_deref(), js_file_path);
     // Create semantic provider once, shared across all files. 2.1
-    // compatibility mode resolves modules as 2.1 did.
+    // compatibility mode resolves modules as 2.1 did, unless the transform
+    // uses codemod/semantic (2.2's).
+    let resolution_2_1 = codemod_workflow::api_compat::resolves_modules_as_2_1(
+        compat_mode,
+        &std::fs::read_to_string(js_file_path).unwrap_or_default(),
+    );
     let semantic_provider: Option<Arc<dyn SemanticProvider>> =
         if let Some(workspace_root) = &args.semantic_workspace {
             Some(Arc::new(LazySemanticProvider::new(
                 SemanticConfig::workspace_scope(workspace_root.clone())
-                    .with_2_1_resolution(compat_mode),
+                    .with_2_1_resolution(resolution_2_1),
             )))
         } else {
             Some(Arc::new(LazySemanticProvider::file_scope()))
