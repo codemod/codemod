@@ -1,0 +1,22 @@
+# 2026-12-12T12:48:14Z codemod 2.2.2 target=/home/user/wide/targets/connect commit=98ab0c435852b311ed57fe48a1846c2dae84e266
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/connect --param spec=@specs/connect.json --no-interactive --allow-dirty --disable-analytics
+Run cd4c7826-31ca-4f23-bc3a-607eaae9482a
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"index.js:225 call","node":"index.js:225:10 <identifier>","fn":"index.js:225:1 call","count":1,"ans":["direct next @index.js:135:3 site=index.js:183:5 call(layer.handle, route, err, req, res, next)"],"ms":13}
+Q {"id":"q10","api":"def","at":"index.js:183 call","node":"index.js:183:5 <identifier>","ans":["index.js:225:10 kind=local name=index.js:225:10 call export=null | call"],"ms":0}
+Q {"id":"q2","api":"callers","at":"index.js:269 getProtohost","node":"index.js:269:10 <identifier>","fn":"index.js:269:1 getProtohost","count":1,"ans":["direct handle @index.js:119:16 site=index.js:121:19 getProtohost(req.url)"],"ms":0}
+Q {"id":"q3","api":"callers","at":"index.js:135 next","node":"index.js:135:12 <identifier>","fn":"index.js:135:3 next","count":4,"ans":["direct next @index.js:135:3 site=index.js:161:14 next(err)","direct next @index.js:135:3 site=index.js:167:14 next(err)","callback next @index.js:135:3 site=index.js:183:5 call(layer.handle, route, err, req, res, next)","direct handle @index.js:119:16 site=index.js:186:3 next()"],"ms":0}
+Q {"id":"q4","api":"sources","at":"index.js:248 error","node":"index.js:248:8 <identifier>","ans":["variable/read name=error index.js:227:7 error"],"ms":1}
+Q {"id":"q5","api":"sources","at":"index.js:106 handle","node":"index.js:106:35 <identifier>","ans":["variable/read name=handle index.js:77:7 handle"],"ms":0}
+Q {"id":"q6","api":"sources","at":"index.js:106 path","node":"index.js:106:22 <identifier>","ans":["variable/read name=path index.js:78:7 path"],"ms":0}
+Q {"id":"q7","api":"sources","at":"index.js:173 removed","node":"index.js:173:63 <identifier>","ans":["variable/read name=removed index.js:122:7 removed"],"ms":1}
+Q {"id":"q8","api":"callees","at":"index.js:119 handle","node":"index.js:119:7 <property_identifier>","fn":"index.js:119:16 handle","count":2,"ans":["direct getProtohost @index.js:269:1 site=index.js:121:19 getProtohost(req.url)","direct next @index.js:135:3 site=index.js:186:3 next()"],"ms":0}
+Q {"id":"q9","api":"callees","at":"index.js:135 next","node":"index.js:135:12 <identifier>","fn":"index.js:135:3 next","count":5,"ans":["direct function(fn){ process.nextTick(fn.bind.apply(fn, arguments)) } @index.js:41:5 site=index.js:151:7 defer(done, err)","direct next @index.js:135:3 site=index.js:161:14 next(err)","direct next @index.js:135:3 site=index.js:167:14 next(err)","direct call @index.js:225:1 site=index.js:183:5 call(layer.handle, route, err, req, res, next)","callback next @index.js:135:3 site=index.js:183:5 call(layer.handle, route, err, req, res, next)"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":3}
+TIMING {"queriesMs":78,"entryMs":10,"totalMs":88}
+Done
+# WALL .124109611 s  EXIT 0

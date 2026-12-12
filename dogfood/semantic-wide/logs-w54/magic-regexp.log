@@ -1,0 +1,54 @@
+# 2026-12-12T12:48:15Z codemod 2.2.2 target=/home/user/wide/targets/magic-regexp commit=3de99786a5beda4d64931f562ec9322f07a842e4
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/magic-regexp --param spec=@specs/magic-regexp.json --no-interactive --allow-dirty --disable-analytics
+Run 8220424e-b79a-4456-b36c-391e46730611
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.2s)
+Q {"id":"q1","api":"callers","at":"src/converter.ts:559 chain","node":"src/converter.ts:559:10 <identifier>","fn":"src/converter.ts:559:1 chain","count":17,"ans":["direct buildQuantifier @src/converter.ts:333:1 site=src/converter.ts:340:12 chain(expr, `times(${node.min})`)","direct buildQuantifier @src/converter.ts:333:1 site=src/converter.ts:346:14 chain(expr, `times.any${fewest}()`)","direct buildQuantifier @src/converter.ts:333:1 site=src/converter.ts:361:12 chain(expr, `times.atLeast${fewest}(${min})`)","direct buildQuantifier @src/converter.ts:333:1 site=src/converter.ts:365:12 chain(expr, `times.atMost${fewest}(${max})`)","direct buildQuantifier @src/converter.ts:333:1 site=src/converter.ts:368:10 chain(expr, `times.between${fewest}(${min}, ${max})`)","direct buildAssertion @src/converter.ts:371:1 site=src/converter.ts:374:14 chain('', 'at.lineStart()')","direct buildAssertion @src/converter.ts:371:1 site=src/converter.ts:377:14 chain('', 'at.lineEnd()')","direct buildAssertion @src/converter.ts:371:1 site=src/converter.ts:383:14 chain('', `${node.negate ? 'notAfter' : 'after'}(${buildAlternatives(n","direct buildAssertion @src/converter.ts:371:1 site=src/converter.ts:386:14 chain('', `${node.negate ? 'notBefore' : 'before'}(${buildAlternatives","direct buildGroup @src/converter.ts:394:1 site=src/converter.ts:395:16 chain(buildAlternatives(node.alternatives))","direct buildGroup @src/converter.ts:394:1 site=src/converter.ts:401:14 chain(result, `with(${modifierArguments(modifiers.add.raw)})`)","direct buildGroup @src/converter.ts:394:1 site=src/converter.ts:403:14 chain(result, `without(${modifierArguments(modifiers.remove.raw)})`)","direct buildElement @src/converter.ts:407:1 site=src/converter.ts:417:11 chain('', `and.referenceTo('${element.ref}')`)","direct buildElement @src/converter.ts:407:1 site=src/converter.ts:420:14 chain( buildAlternatives(element.alternatives), element.name === null ","direct attachAssertion @src/converter.ts:447:1 site=src/converter.ts:454:7 chain(neighbour, helper)","direct buildElements @src/converter.ts:457:1 site=src/converter.ts:496:19 chain(`exactly(${built.join(', ')})`, `and.referenceTo('${expr.ref}')`","direct buildAlternatives @src/converter.ts:516:1 site=src/converter.ts:525:14 chain(result, `or(${alternativeSource})`)"],"ms":124}
+Q {"id":"q10","api":"def","at":"src/converter.ts:513 buildElements","node":"src/converter.ts:513:10 <identifier>","ans":["src/converter.ts:457:10 kind=local name=src/converter.ts:457:10 buildElements export=null | buildElements"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/converter.ts:66 getSimpleChar","node":"src/converter.ts:66:10 <identifier>","fn":"src/converter.ts:66:1 getSimpleChar","count":3,"ans":["direct combineContinuousSimpleChars @src/converter.ts:72:1 site=src/converter.ts:80:9 getSimpleChar(expr)","direct buildChar @src/converter.ts:105:1 site=src/converter.ts:106:16 getSimpleChar(node)","direct buildMemberArgument @src/converter.ts:186:1 site=src/converter.ts:188:18 getSimpleChar(node)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/converter.ts:72 combineContinuousSimpleChars","node":"src/converter.ts:72:10 <identifier>","fn":"src/converter.ts:72:1 combineContinuousSimpleChars","count":2,"ans":["direct buildCharacterClass @src/converter.ts:260:1 site=src/converter.ts:264:17 combineContinuousSimpleChars(node.elements)","direct buildElements @src/converter.ts:457:1 site=src/converter.ts:458:17 combineContinuousSimpleChars(elements)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/converter.ts:260 buildCharacterClass","node":"src/converter.ts:260:10 <identifier>","fn":"src/converter.ts:260:1 buildCharacterClass","count":2,"ans":["direct buildClassMember @src/converter.ts:152:1 site=src/converter.ts:175:14 buildCharacterClass(node)","direct buildElement @src/converter.ts:407:1 site=src/converter.ts:431:14 buildCharacterClass(element)"],"ms":1}
+Q {"id":"q5","api":"sources","at":"src/converter.ts:528 result","node":"src/converter.ts:528:10 <identifier>","ans":["variable/read name=result src/converter.ts:517:7 result"],"ms":1}
+Q {"id":"q6","api":"sources","at":"src/converter.ts:404 result","node":"src/converter.ts:404:10 <identifier>","ans":["variable/read name=result src/converter.ts:395:7 result"],"ms":0}
+Q {"id":"q7","api":"callees","at":"src/converter.ts:516 buildAlternatives","node":"src/converter.ts:516:10 <identifier>","fn":"src/converter.ts:516:1 buildAlternatives","count":4,"ans":["direct buildSequence @src/converter.ts:509:1 site=src/converter.ts:517:16 buildSequence(alternatives[0])","direct buildSequence @src/converter.ts:509:1 site=src/converter.ts:521:19 buildSequence(alternative)","direct isArgumentList @src/converter.ts:532:1 site=src/converter.ts:522:31 isArgumentList(right)","direct chain @src/converter.ts:559:1 site=src/converter.ts:525:14 chain(result, `or(${alternativeSource})`)"],"ms":2}
+Q {"id":"q8","api":"callers","at":"src/converter.ts:34 escapeSimpleChar","node":"src/converter.ts:34:10 <identifier>","fn":"src/converter.ts:34:1 escapeSimpleChar","count":2,"ans":["direct escapedChar @src/converter.ts:58:1 site=src/converter.ts:59:10 escapeSimpleChar(String.fromCodePoint(node.value))","direct element => escapeSimpleChar(String.fromCodePoint(element.value)) @src/converter.ts:198:10 site=src/converter.ts:198:21 escapeSimpleChar(String.fromCodePoint(element.value))"],"ms":1}
+Q {"id":"q9","api":"sources","at":"src/converter.ts:236 current","node":"src/converter.ts:236:32 <identifier>","ans":["variable/read name=current src/converter.ts:226:7 current"],"ms":0}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":32,"byKind":{"export":32},"ms":57}
+E packages/compat/src/index.ts:34 compat export:@magic-regexp/compat#compat
+E packages/engine/src/compile.ts:221 compile export:@magic-regexp/engine#compile
+E packages/engine/src/coverage.ts:317 createCoverage export:@magic-regexp/engine#createCoverage
+E packages/engine/src/coverage.ts:867 createCoverageSet export:@magic-regexp/engine#createCoverageSet
+E packages/engine/src/exec.ts:46 toExecArray export:@magic-regexp/engine#toExecArray
+E packages/engine/src/exec.ts:136 exec export:@magic-regexp/engine#exec
+E packages/engine/src/exec.ts:642 trace export:@magic-regexp/engine#trace
+E packages/engine/src/parse.ts:37 parse export:@magic-regexp/engine#parse
+E packages/engine/src/parse.ts:104 childNodes export:@magic-regexp/engine#childNodes
+E packages/engine/src/steps.ts:12 createStepHistogram export:@magic-regexp/engine#createStepHistogram
+E packages/engine/src/steps.ts:23 stepsByPosition export:@magic-regexp/engine#stepsByPosition
+E packages/engine/src/trace.ts:108 createRecorder export:@magic-regexp/engine#createRecorder
+E packages/engine/src/trace.ts:145 replay export:@magic-regexp/engine#replay
+E packages/engine/src/trace.ts:159 eventAt export:@magic-regexp/engine#eventAt
+E packages/engine/src/trace.ts:204 parents export:@magic-regexp/engine#parents
+E packages/engine/src/trace.ts:236 pathAt export:@magic-regexp/engine#pathAt
+E packages/engine/src/trace.ts:286 capturesAt export:@magic-regexp/engine#capturesAt
+E packages/explain/src/explain.ts:42 explain export:@magic-regexp/explain#explain
+E packages/railroad/src/layout.ts:68 layout export:@magic-regexp/railroad#layout
+E packages/railroad/src/svg.ts:19 toSvg export:@magic-regexp/railroad#toSvg
+E packages/regexp-arbitrary/src/alphabet.ts:46 alphabet export:@magic-regexp/regexp-arbitrary#alphabet
+E packages/regexp-arbitrary/src/features.ts:56 featuresOf export:@magic-regexp/regexp-arbitrary#featuresOf
+E packages/regexp-arbitrary/src/features.ts:62 parsePattern export:@magic-regexp/regexp-arbitrary#parsePattern
+E packages/regexp-arbitrary/src/features.ts:70 featuresOfPattern export:@magic-regexp/regexp-arbitrary#featuresOfPattern
+E packages/regexp-arbitrary/src/index.ts:24 regexpArbitrary export:@magic-regexp/regexp-arbitrary#regexpArbitrary
+E packages/standard-schema/src/index.ts:85 toStandardSchema export:@magic-regexp/standard-schema#toStandardSchema
+E src/converter.ts:599 convert export:magic-regexp/converter#convert
+E src/core/inputs.ts:134 anyOf export:magic-regexp#anyOf
+E src/core/inputs.ts:182 arrow_function export:magic-regexp#unicodeProperty
+E src/core/inputs.ts:239 exactly export:magic-regexp#exactly
+E src/core/inputs.ts:263 arrow_function export:magic-regexp#raw
+E src/index.ts:24 arrow_function export:magic-regexp#createRegExp
+TIMING {"queriesMs":194,"entryMs":71,"totalMs":265}
+Done
+# WALL .284423549 s  EXIT 0

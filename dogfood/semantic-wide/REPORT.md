@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more), wave 48 (6 more), wave 49 (6 more), wave 50 (6 more), wave 51 (6 more), wave 52 (6 more), wave 53 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more), wave 48 (6 more), wave 49 (6 more), wave 50 (6 more), wave 51 (6 more), wave 52 (6 more), wave 53 (6 more), wave 54 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 54 (6 more, on 06c07e503) is **52 right of 60** with no new findings. All 8 misses are `sources` dropping a reassignment (T7 x7 in connect and magic-regexp, R8 x1 in xshell); the 8 Python `sources` questions are right, none of them in the P59 shape. See `wave54.md`.
+
 > Wave 53 (6 more, on 06c07e503) is **49 right of 60**, with one new Python finding: P59 (at the top level of a function, an assignment inside a `try` or `with` block doesn't replace an earlier assignment, so `sources` names only the earlier one; quart `finalize_request` misses the returned `response`; fixture `fixtures/py-except-shapes`). All 11 misses are `sources` dropping a reassignment (T7 x6, R8 x4, P2 x1); the 44 `callers`, `callees` and `def` answers are right. See `wave53.md`.
 
 > Wave 52 (6 more, on 06c07e503) is **60 right of 60** (the third clean wave, after 40 and 42), with no new finding. It had only two `sources` queries, so T7 was not exercised. See `wave52.md`.
@@ -4723,3 +4725,68 @@ right.
   `classmethod` in the enclosing function, goes to `_RetryContextIterator.with_name` (:636).
 - rustc-demangle q8: `legacy::demangle` and `v0::demangle`, two functions with the same name in sibling modules,
   each resolved to its own file.
+
+# Fifty-fourth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w54/`. Specs in
+`specs/{connect,confbox,magic-regexp,flask-wtf,tablib,xshell}.json`.
+
+**Result: 52 right of 60.** No new finding. All 8 misses are `sources` answers that leave out a reassignment:
+T7 seven times (JS and TS) and R8 once (Rust). The 8 Python `sources` questions are all right, and each one fits
+what P59 (wave 53) predicts: the reassignments sit inside an `if`, or the variable had no earlier value. The
+`callers`, `callees` and `def` answers are all right.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| connect (senchalabs) | js (CJS) | 98ab0c4 | 6/10 | q4-q7 T7 | 0.1s |
+| confbox | ts | 199e223 | 10/10 | | 0.1s |
+| magic-regexp | ts | 3de9978 | 7/10 | q5, q6, q9 T7 | 0.3s |
+| flask-wtf | py | a69cdab | 10/10 | | 0.1s |
+| tablib | py | b5181e1 | 10/10 | | 0.2s |
+| xshell | rust | 52f71ba | 9/10 | q8 R8 | 45s |
+
+## New findings
+
+None.
+
+## Known findings seen again
+
+- **T7** (JS/TS `sources` drops a reassignment), 7 times:
+  - connect `proto.use` (index.js): `sources` of `handle` at :106 gives `var handle = fn` (:77) and misses :82, :90
+    and :97; `sources` of `path` at :106 gives :78 and misses :83 and :102.
+  - connect `call`: `sources` of `error` at :248 gives `var error = err` (:227) and misses `error = e` (:244) in the
+    `catch`.
+  - connect `proto.handle`: `sources` of `removed` at :173 (inside the nested `next` function) gives
+    `var removed = ''` (:122) from the outer function and misses `removed = route` (:172) on the line before. The
+    answer names a value that can't reach :173.
+  - magic-regexp converter.ts: `sources` of `result` at :528 gives :517 and misses `result = chain(...)` (:525)
+    in the loop; `result` at :404 gives :395 and misses :401 and :403; `current` at :236 gives :226 and misses
+    `current = current.left` (:233) in the `while`.
+- **R8** (Rust `sources` drops every reassignment): xshell `sources` of `sleep_ms` at exec.rs:62 gives
+  `let mut sleep_ms = 1` (:50) and misses `sleep_ms = std::cmp::min(...)` (:63) at the end of the loop.
+
+## Notes on judging
+
+- P59 check: flask-wtf `sources` of `token` at csrf.py:63 finds both `token = s.dumps(...)` (:58, in `try`) and
+  :61 (in `except`); that `try` sits inside `if field_name not in g:`. tablib `sources` of `fmt_title` at core.py:951
+  finds :940 and :944; :944 is inside an `if` inside `try` inside `for`. flask-wtf `sources` of `token` at :116
+  (top-level `try`, no earlier `token`) is right too. None of these is the P59 shape.
+- tablib q2 (`callers` of `insert_col`) leaves out two test calls on `data`, a `global` set in `setUp` by
+  `data = tablib.Dataset()`. That is P21 (`import pkg; x = pkg.Cls()` leaves `x` untyped) plus a global; not
+  required. tablib q3 does find the 11 `tablib.detect_format(...)` test calls, which go through the module
+  attribute but need no receiver type.
+- flask-wtf q2 finds all 21 calls of `generate_csrf`, including `pytest.raises(RuntimeError, generate_csrf)` as an
+  argument edge. The other grep hits are docstrings and `app.jinja_env.globals[...] = generate_csrf` (no call).
+- confbox q10 (`def`) points at the right function with `kind=external`; cosmetic.
+- connect q3 (`callers` of the inner `next`) lists `next()` (:186) in `proto.handle`, the two recursive calls and the
+  `call(..., next)` argument edge.
+
+## Cases that worked (no fixture)
+
+- confbox q9: `confbox.parseJSON(...)` through `import * as confbox from "../src"` and an `export *` re-export,
+  5 of 5.
+- tablib q9: `callers` of `Row.insert` gives only the two `self.insert` calls in `Row`, not the four
+  `self.insert` calls in `Dataset`, which has its own `insert`.
+- xshell q1: `callers` of `Shell::path` gives all 13 `sh.path(...)` and `self.path(...)` calls, and none of the
+  `entry.path()` (std) or `TempDir::path` calls.
+- magic-regexp q1: all 17 calls of `chain`, across 7 functions.

@@ -1,0 +1,6 @@
+connect connect connect
+confbox confbox confbox
+magic-regexp magic-regexp magic-regexp
+flask-wtf flask-wtf flask-wtf
+tablib tablib tablib
+xshell xshell xshell

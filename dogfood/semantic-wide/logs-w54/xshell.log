@@ -1,0 +1,143 @@
+# 2026-12-12T12:48:15Z codemod 2.2.2 target=/home/user/wide/targets/xshell commit=52f71bac326aaac291d07146ea790ad886dd8131
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/xshell --param spec=@specs/xshell.json --no-interactive --allow-dirty --disable-analytics
+Run 4c058a03-ffbe-4b02-9d99-6dffdd6fd1fa
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (26.8s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:666 path","node":"src/lib.rs:666:8 <identifier>","fn":"src/lib.rs:666:5 path","count":13,"ans":["method inner @src/lib.rs:492:9 site=src/lib.rs:493:24 sh.path(path)","method inner @src/lib.rs:501:9 site=src/lib.rs:502:24 sh.path(path)","method inner @src/lib.rs:514:9 site=src/lib.rs:515:24 sh.path(path)","method inner @src/lib.rs:527:9 site=src/lib.rs:528:23 sh.path(src)","method inner @src/lib.rs:527:9 site=src/lib.rs:529:23 sh.path(dst)","method inner @src/lib.rs:547:9 site=src/lib.rs:548:23 sh.path(src)","method inner @src/lib.rs:547:9 site=src/lib.rs:549:23 sh.path(dst)","method inner @src/lib.rs:561:9 site=src/lib.rs:562:23 sh.path(src)","method inner @src/lib.rs:561:9 site=src/lib.rs:563:23 sh.path(dst)","method inner @src/lib.rs:572:9 site=src/lib.rs:573:24 sh.path(path)","method inner @src/lib.rs:596:9 site=src/lib.rs:597:24 sh.path(path)","method inner @src/lib.rs:636:9 site=src/lib.rs:637:24 sh.path(path)","method path_exists @src/lib.rs:656:5 site=src/lib.rs:657:9 self.path(path.as_ref())"],"ms":25442}
+Q {"id":"q10","api":"def","at":"src/lib.rs:895 check_exec_result","node":"src/lib.rs:895:14 <field_identifier>","ans":["src/lib.rs:899:8 kind=local name=src/lib.rs:899:8 check_exec_result export=null | check_exec_result"],"ms":3}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:899 check_exec_result","node":"src/lib.rs:899:8 <identifier>","fn":"src/lib.rs:899:5 check_exec_result","count":4,"ans":["method run @src/lib.rs:885:5 site=src/lib.rs:895:9 self.check_exec_result(&mut result)","method read @src/lib.rs:976:5 site=src/lib.rs:985:9 self.check_exec_result(&mut result)","method read_stderr @src/lib.rs:992:5 site=src/lib.rs:1001:9 self.check_exec_result(&mut result)","method output @src/lib.rs:1018:5 site=src/lib.rs:1026:9 self.check_exec_result(&mut result)"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:1005 chomp","node":"src/lib.rs:1005:8 <identifier>","fn":"src/lib.rs:1005:5 chomp","count":2,"ans":["method read @src/lib.rs:976:5 site=src/lib.rs:986:9 self.chomp(result.stdout)","method read_stderr @src/lib.rs:992:5 site=src/lib.rs:1002:9 self.chomp(result.stderr)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:756 arg_inner","node":"src/lib.rs:756:8 <identifier>","fn":"src/lib.rs:756:5 arg_inner","count":2,"ans":["method arg @src/lib.rs:752:5 site=src/lib.rs:753:9 self.arg_inner(arg.as_ref())","method |it| self.arg_inner(it.as_ref()) @src/lib.rs:766:35 site=src/lib.rs:766:40 self.arg_inner(it.as_ref())"],"ms":2}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:1076 remove_dir_all","node":"src/lib.rs:1076:4 <identifier>","fn":"src/lib.rs:1076:1 remove_dir_all","count":2,"ans":["direct inner @src/lib.rs:636:9 site=src/lib.rs:640:40 remove_dir_all(&path)","direct drop @src/lib.rs:1070:5 site=src/lib.rs:1071:17 remove_dir_all(&self.path)"],"ms":1}
+Q {"id":"q6","api":"callees","at":"src/lib.rs:885 run","node":"src/lib.rs:885:12 <identifier>","fn":"src/lib.rs:885:5 run","count":3,"ans":["method to_command @src/lib.rs:1043:5 site=src/lib.rs:886:23 self.to_command()","method check_exec_result @src/lib.rs:899:5 site=src/lib.rs:895:9 self.check_exec_result(&mut result)","direct exec @src/exec.rs:67:1 site=src/lib.rs:888:26 exec::exec( command, self.stdin_contents.as_deref(), Some(STREAM_SUFFI"],"ms":2}
+Q {"id":"q7","api":"callers","at":"src/exec.rs:67 exec","node":"src/exec.rs:67:15 <identifier>","fn":"src/exec.rs:67:1 exec","count":4,"ans":["direct run @src/lib.rs:885:5 site=src/lib.rs:888:26 exec::exec( command, self.stdin_contents.as_deref(), Some(STREAM_SUFFI","direct read @src/lib.rs:976:5 site=src/lib.rs:978:26 exec::exec( command, self.stdin_contents.as_deref(), None, Some(STREAM","direct read_stderr @src/lib.rs:992:5 site=src/lib.rs:994:26 exec::exec( command, self.stdin_contents.as_deref(), Some(STREAM_SUFFI","direct output @src/lib.rs:1018:5 site=src/lib.rs:1025:13 exec::exec(command, self.stdin_contents.as_deref(), None, None, self.d"],"ms":25447}
+Q {"id":"q8","api":"sources","at":"src/exec.rs:62 sleep_ms","node":"src/exec.rs:62:50 <identifier>","ans":["variable/read name=sleep_ms src/exec.rs:50:13 sleep_ms"],"ms":0}
+Q {"id":"q9","api":"sources","at":"src/lib.rs:986 result","node":"src/lib.rs:986:20 <identifier>","ans":["variable/read name=result src/lib.rs:978:17 result"],"ms":1}
+▸ entry points
+✓ entry points (18.1s)
+ENTRY {"size":121,"byKind":{"main":6,"trait-impl":8,"test":61,"export":46},"ms":16778}
+E examples/ci.rs:8 main main:ci main
+E examples/ci.rs:83 drop trait-impl:Drop::drop for Section
+E examples/clone_and_publish.rs:4 main main:clone_and_publish main
+E examples/timeout.rs:6 main main:timeout main
+E src/error.rs:36 from trait-impl:From::from for Error
+E src/error.rs:57 fmt trait-impl:Display::fmt for Error
+E src/error.rs:105 fmt trait-impl:Debug::fmt for Error
+E src/error.rs:112 fmt trait-impl:Display::fmt for CmdError
+E src/error.rs:232 error_send_sync test:xshell::error::error_send_sync
+E src/lib.rs:386 new export:xshell::Shell::new
+E src/lib.rs:396 current_dir export:xshell::Shell::current_dir
+E src/lib.rs:404 set_current_dir export:xshell::Shell::set_current_dir
+E src/lib.rs:416 with_current_dir export:xshell::Shell::with_current_dir
+E src/lib.rs:429 var export:xshell::Shell::var
+E src/lib.rs:447 var_os export:xshell::Shell::var_os
+E src/lib.rs:460 vars_os export:xshell::Shell::vars_os
+E src/lib.rs:470 set_var export:xshell::Shell::set_var
+E src/lib.rs:480 with_var export:xshell::Shell::with_var
+E src/lib.rs:491 read_file export:xshell::Shell::read_file
+E src/lib.rs:500 read_binary_file export:xshell::Shell::read_binary_file
+E src/lib.rs:513 write_file export:xshell::Shell::write_file
+E src/lib.rs:526 copy_file export:xshell::Shell::copy_file
+E src/lib.rs:542 copy_file_to_dir export:xshell::Shell::copy_file_to_dir
+E src/lib.rs:560 hard_link export:xshell::Shell::hard_link
+E src/lib.rs:571 read_dir export:xshell::Shell::read_dir
+E src/lib.rs:595 create_dir export:xshell::Shell::create_dir
+E src/lib.rs:614 create_temp_dir export:xshell::Shell::create_temp_dir
+E src/lib.rs:635 remove_path export:xshell::Shell::remove_path
+E src/lib.rs:656 path_exists export:xshell::Shell::path_exists
+E src/lib.rs:661 cmd export:xshell::Shell::cmd
+E src/lib.rs:710 fmt trait-impl:Display::fmt for Cmd
+E src/lib.rs:730 from trait-impl:From::from for Command
+E src/lib.rs:752 arg export:xshell::Cmd::arg
+E src/lib.rs:761 args export:xshell::Cmd::args
+E src/lib.rs:771 __extend_arg export:xshell::Cmd::__extend_arg
+E src/lib.rs:787 env export:xshell::Cmd::env
+E src/lib.rs:796 envs export:xshell::Cmd::envs
+E src/lib.rs:808 env_remove export:xshell::Cmd::env_remove
+E src/lib.rs:817 env_clear export:xshell::Cmd::env_clear
+E src/lib.rs:823 stdin export:xshell::Cmd::stdin
+E src/lib.rs:832 ignore_status export:xshell::Cmd::ignore_status
+E src/lib.rs:838 set_ignore_status export:xshell::Cmd::set_ignore_status
+E src/lib.rs:843 timeout export:xshell::Cmd::timeout
+E src/lib.rs:849 set_timeout export:xshell::Cmd::set_timeout
+E src/lib.rs:854 deadline export:xshell::Cmd::deadline
+E src/lib.rs:860 set_deadline export:xshell::Cmd::set_deadline
+E src/lib.rs:868 secret export:xshell::Cmd::secret
+E src/lib.rs:874 set_secret export:xshell::Cmd::set_secret
+E src/lib.rs:885 run export:xshell::Cmd::run
+E src/lib.rs:935 run_echo export:xshell::Cmd::run_echo
+E src/lib.rs:956 run_interactive export:xshell::Cmd::run_interactive
+E src/lib.rs:976 read export:xshell::Cmd::read
+E src/lib.rs:992 read_stderr export:xshell::Cmd::read_stderr
+E src/lib.rs:1018 output export:xshell::Cmd::output
+E src/lib.rs:1043 to_command export:xshell::Cmd::to_command
+E src/lib.rs:1064 path export:xshell::TempDir::path
+E src/lib.rs:1070 drop trait-impl:Drop::drop for TempDir
+E tests/compile_time.rs:6 fixed_cost_compile_times test:compile_time::fixed_cost_compile_times
+E tests/data/baseline/src/main.rs:3 main main:baseline main
+E tests/data/ducted/src/main.rs:3 main main:ducted main
+E tests/data/xshelled/src/main.rs:3 main main:xshelled main
+E tests/it/compile_failures.rs:49 not_a_string_literal test:it::compile_failures::not_a_string_literal
+E tests/it/compile_failures.rs:54 not_raw_string_literal test:it::compile_failures::not_raw_string_literal
+E tests/it/compile_failures.rs:59 interpolate_complex_expression test:it::compile_failures::interpolate_complex_expression
+E tests/it/compile_failures.rs:67 interpolate_splat_concat_prefix test:it::compile_failures::interpolate_splat_concat_prefix
+E tests/it/compile_failures.rs:75 interpolate_splat_concat_suffix test:it::compile_failures::interpolate_splat_concat_suffix
+E tests/it/compile_failures.rs:83 interpolate_splat_concat_mixfix test:it::compile_failures::interpolate_splat_concat_mixfix
+E tests/it/compile_failures.rs:91 empty_command test:it::compile_failures::empty_command
+E tests/it/compile_failures.rs:96 spalt_program test:it::compile_failures::spalt_program
+E tests/it/compile_failures.rs:101 unclosed_quote test:it::compile_failures::unclosed_quote
+E tests/it/compile_failures.rs:106 unclosed_curly test:it::compile_failures::unclosed_curly
+E tests/it/compile_failures.rs:111 interpolate_integer test:it::compile_failures::interpolate_integer
+E tests/it/compile_failures.rs:121 splat_fn_pointer test:it::compile_failures::splat_fn_pointer
+E tests/it/env.rs:8 test_env test:it::env::test_env
+E tests/it/env.rs:60 test_env_clear test:it::env::test_env_clear
+E tests/it/main.rs:32 smoke test:it::smoke
+E tests/it/main.rs:41 into_command test:it::into_command
+E tests/it/main.rs:49 multiline test:it::multiline
+E tests/it/main.rs:64 interpolation test:it::interpolation
+E tests/it/main.rs:73 program_interpolation test:it::program_interpolation
+E tests/it/main.rs:82 interpolation_concatenation test:it::interpolation_concatenation
+E tests/it/main.rs:92 program_concatenation test:it::program_concatenation
+E tests/it/main.rs:101 interpolation_move test:it::interpolation_move
+E tests/it/main.rs:111 interpolation_spat test:it::interpolation_spat
+E tests/it/main.rs:122 splat_option test:it::splat_option
+E tests/it/main.rs:132 splat_idiom test:it::splat_idiom
+E tests/it/main.rs:145 exit_status test:it::exit_status
+E tests/it/main.rs:164 exit_status_signal test:it::exit_status_signal
+E tests/it/main.rs:179 ignore_status test:it::ignore_status
+E tests/it/main.rs:187 ignore_status_no_such_command test:it::ignore_status_no_such_command
+E tests/it/main.rs:196 ignore_status_signal test:it::ignore_status_signal
+E tests/it/main.rs:204 read_stderr test:it::read_stderr
+E tests/it/main.rs:212 unknown_command test:it::unknown_command
+E tests/it/main.rs:220 args_with_spaces test:it::args_with_spaces
+E tests/it/main.rs:229 escape test:it::escape
+E tests/it/main.rs:237 stdin_redirection test:it::stdin_redirection
+E tests/it/main.rs:257 no_deadlock test:it::no_deadlock
+E tests/it/main.rs:267 test_push_dir test:it::test_push_dir
+E tests/it/main.rs:288 test_push_and_change_dir test:it::test_push_and_change_dir
+E tests/it/main.rs:305 push_dir_parent_dir test:it::push_dir_parent_dir
+E tests/it/main.rs:318 test_subshells_env test:it::test_subshells_env
+E tests/it/main.rs:341 test_push_env_and_set_env_var test:it::test_push_env_and_set_env_var
+E tests/it/main.rs:359 test_copy_file test:it::test_copy_file
+E tests/it/main.rs:383 test_exists test:it::test_exists
+E tests/it/main.rs:402 write_makes_directory test:it::write_makes_directory
+E tests/it/main.rs:412 test_remove_path test:it::test_remove_path
+E tests/it/main.rs:425 recovers_from_panics test:it::recovers_from_panics
+E tests/it/main.rs:448 string_escapes test:it::string_escapes
+E tests/it/main.rs:457 nonexistent_current_directory test:it::nonexistent_current_directory
+E tests/it/tidy.rs:4 versions_match test:it::tidy::versions_match
+E tests/it/tidy.rs:22 formatting test:it::tidy::formatting
+E tests/it/tidy.rs:29 current_version_in_changelog test:it::tidy::current_version_in_changelog
+E tests/it/timeout.rs:7 test_run_timeout_success test:it::timeout::test_run_timeout_success
+E tests/it/timeout.rs:17 test_run_timeout_failure test:it::timeout::test_run_timeout_failure
+E tests/it/timeout.rs:27 test_read_timeout_success test:it::timeout::test_read_timeout_success
+E tests/it/timeout.rs:38 test_read_timeout_failure test:it::timeout::test_read_timeout_failure
+E tests/it/timeout.rs:48 test_read_stderr_timeout_success test:it::timeout::test_read_stderr_timeout_success
+E tests/it/timeout.rs:59 test_read_stderr_timeout_failure test:it::timeout::test_read_stderr_timeout_failure
+E tests/it/timeout.rs:69 test_output_timeout_success test:it::timeout::test_output_timeout_success
+E tests/it/timeout.rs:81 test_output_timeout_failure test:it::timeout::test_output_timeout_failure
+E xshell-macros/src/lib.rs:12 __cmd export:xshell_macros::__cmd
+TIMING {"queriesMs":26821,"entryMs":18080,"totalMs":44901}
+Done
+# WALL 44.973168048 s  EXIT 0
