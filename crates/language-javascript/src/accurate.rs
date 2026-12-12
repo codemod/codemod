@@ -213,10 +213,55 @@ pub struct AccurateAnalyzer {
     /// By package directory: the declarations its public entry modules
     /// export (file, name range), with each one's label (`@acme/ui#Button`).
     package_exports: RwLock<HashMap<PathBuf, Arc<PackageExports>>>,
+    /// Set for a provider whose state is kept for the next provider of the
+    /// same workspace (see [`crate::kept`]): what it is kept under, and the
+    /// walk it started with.
+    kept: Option<KeptInfo>,
+    /// Symbols and texts an earlier provider left (see [`crate::kept`]): a
+    /// file is taken from here instead of parsed when its text is the same.
+    pool: RwLock<HashMap<PathBuf, crate::kept::Pooled>>,
+    /// The workspace's script files, walked once when the provider started,
+    /// for a provider whose state is kept. Answers describe the workspace as
+    /// it was when the step started, so a file written later is not walked
+    /// to (it is still read when a lookup reaches it).
+    catalog: Option<Arc<Vec<PathBuf>>>,
+    /// The cache generation at which every re-export source of the cached
+    /// files was last known to be cached (see `index_reexport_sources`).
+    reexports_closed_at: std::sync::atomic::AtomicU64,
+}
+
+/// What a kept provider's state is kept under (see [`crate::kept`]).
+struct KeptInfo {
+    key: crate::kept::Key,
+    epoch: u64,
+    walk: Arc<crate::kept::Walk>,
 }
 
 /// Importing file's directory, module specifier, export name.
 type ImportKey = (PathBuf, String, String);
+
+/// How many files workspace analyses parsed for their symbols, for tests.
+pub(crate) static PARSES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+thread_local! {
+    /// Search every file for references, as before the name postings.
+    static POSTINGS_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many reference searches fell back to every file.
+    static REFERENCE_FALLBACKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether reference searches skip the name postings (tests compare both).
+fn postings_off() -> bool {
+    #[cfg(test)]
+    {
+        POSTINGS_OFF.with(|off| off.get())
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
 
 impl AccurateAnalyzer {
     /// Create a new accurate analyzer for a workspace.
@@ -282,7 +327,61 @@ impl AccurateAnalyzer {
             type_texts: Default::default(),
             entry_point_rules: Default::default(),
             package_exports: Default::default(),
+            kept: None,
+            pool: Default::default(),
+            catalog: None,
+            reexports_closed_at: std::sync::atomic::AtomicU64::new(u64::MAX),
         }
+    }
+
+    /// Keep this provider's state for the next provider of the same
+    /// workspace and settings, and take what the previous one kept (see
+    /// [`crate::kept`]). Call it after the settings (types, 2.1
+    /// resolution), before the first query. Only for a workspace on the real
+    /// filesystem, walked with ignore rules.
+    pub fn keep_between_providers(&mut self) {
+        if !matches!(self.walker, WorkspaceWalker::Ignore) {
+            return;
+        }
+        let key = crate::kept::Key {
+            root: self.workspace_root.clone(),
+            resolution_2_1: self.resolver.is_2_1_compatible(),
+            types: self.types_enabled.load(Ordering::Relaxed),
+        };
+        let epoch = crate::kept::epoch();
+        let walk = Arc::new(crate::kept::Walk::read(&self.workspace_root));
+        if let Some(state) = crate::kept::take(&key) {
+            let crate::kept::State {
+                files,
+                flows,
+                walk: then,
+                derived,
+            } = state;
+            // Facts are looked up by a hash of the text: always safe to keep.
+            self.flows = flows;
+            let unchanged = then.unchanged(&walk, |path| {
+                files.get(path).map(|(_, text)| Arc::clone(text))
+            });
+            *self.pool.get_mut() = files;
+            if unchanged {
+                *self.module_paths.get_mut() = derived.module_paths;
+                *self.declaration_files.get_mut() = derived.declaration_files;
+                self.callers.offer(derived.callers);
+                if let Some(importers) = derived.importers {
+                    self.importers_index.offer(importers);
+                }
+            }
+        }
+        self.catalog = Some(Arc::new(walk.scripts()));
+        self.kept = Some(KeptInfo { key, epoch, walk });
+    }
+
+    /// The pooled symbols and text of `path` if its text is `content`. The
+    /// entry leaves the pool either way: a stale one is never used.
+    fn take_pooled(&self, path: &Path, content: &str) -> Option<crate::kept::Pooled> {
+        self.kept.as_ref()?;
+        let pooled = self.pool.write().remove(path)?;
+        (*pooled.1 == *content).then_some(pooled)
     }
 
     /// The resolvers for `walker`. `alias`: `./a.js` also names `./a.ts`
@@ -498,7 +597,29 @@ impl AccurateAnalyzer {
             }
         };
 
+        // The same text an earlier provider parsed: take its symbols (its
+        // facts are in the facts cache, by the text's hash).
+        if let Some((file_symbols, text)) = self.take_pooled(&canonical, &content) {
+            std::mem::forget(claim);
+            let imports: Vec<String> = file_symbols
+                .imports
+                .iter()
+                .map(|import| import.module_specifier.clone())
+                .collect();
+            self.cache
+                .insert_shared(canonical.clone(), file_symbols, text);
+            self.indexed_files.write().insert(canonical.clone());
+            self.indexing_in_progress.write().remove(&canonical);
+            for specifier in &imports {
+                if let Ok(resolved) = self.resolve_module(specifier, &canonical) {
+                    let _ = self.ensure_indexed(&resolved);
+                }
+            }
+            return Ok(());
+        }
+
         let with_flow = with_flow || self.flow_everywhere.load(Ordering::Relaxed);
+        PARSES.fetch_add(1, Ordering::Relaxed);
         let (file_symbols, flow) = match analyze(
             &canonical,
             &content,
@@ -773,7 +894,17 @@ impl AccurateAnalyzer {
         {
             return Ok(());
         }
+        if let Some((file_symbols, text)) = self.take_pooled(&canonical, content) {
+            self.parse_errors.write().remove(&canonical);
+            self.cache
+                .insert_shared(canonical.clone(), file_symbols, text);
+            self.indexed_files.write().insert(canonical);
+            // New content may move exports.
+            self.import_targets.write().clear();
+            return Ok(());
+        }
 
+        PARSES.fetch_add(1, Ordering::Relaxed);
         let (file_symbols, flow) = analyze(
             file_path,
             content,
@@ -1027,122 +1158,163 @@ impl AccurateAnalyzer {
                     )
                 };
 
-                // Search all indexed files for imports / re-exports that
-                // reach this symbol, directly or through barrels.
-                for cached_path in self.cache.files() {
-                    if cached_path == canonical {
-                        continue;
-                    }
+                // Search the indexed files for imports / re-exports that
+                // reach this symbol, directly or through barrels: first only
+                // the files whose imports or re-exports can name it (see
+                // `SymbolCache::reference_candidates`). If a file was indexed
+                // meanwhile (a barrel the names did not know about), search
+                // every file again, as without the names.
+                // The files searched are the ones cached now, as in a full
+                // search. The names are complete only if every module a
+                // cached file re-exports from is cached too: index those
+                // (a full search reaches them through the re-exports, after
+                // taking its list of files).
+                let files = self.cache.files();
+                if !postings_off() {
+                    self.index_reexport_sources();
+                }
+                let generation = self.cache.generation();
+                let names: Vec<String> = file_symbols
+                    .exports
+                    .iter()
+                    .filter(|e| e.local_symbol_id == Some(sym.symbol_id))
+                    .map(|e| e.name.clone())
+                    .collect();
+                let candidates = self.cache.reference_candidates(&names);
+                let before = files_map.clone();
+                let mut only = (!postings_off()).then_some(&candidates);
+                loop {
+                    for cached_path in files.iter().cloned() {
+                        if cached_path == canonical {
+                            continue;
+                        }
+                        if only.is_some_and(|only| !only.contains(&cached_path)) {
+                            continue;
+                        }
 
-                    let Some((other_symbols, _)) = self.cache.get(&cached_path) else {
-                        continue;
-                    };
-
-                    // `const { a } = await import('./x')` binds `a` as
-                    // `import { a } from './x'` does.
-                    for import in other_symbols
-                        .imports
-                        .iter()
-                        .chain(&other_symbols.dynamic_imports)
-                    {
-                        let Ok(module) =
-                            self.resolve_module(&import.module_specifier, &cached_path)
-                        else {
+                        let Some((other_symbols, _)) = self.cache.get(&cached_path) else {
                             continue;
                         };
-                        // `import * as ns`: each `ns.name` / `ns["name"]`
-                        // whose export lands on this symbol.
-                        if import.is_namespace {
-                            let Some((_, other_content)) = self.cache.get(&cached_path) else {
+
+                        // `const { a } = await import('./x')` binds `a` as
+                        // `import { a } from './x'` does.
+                        for import in other_symbols
+                            .imports
+                            .iter()
+                            .chain(&other_symbols.dynamic_imports)
+                        {
+                            let Ok(module) =
+                                self.resolve_module(&import.module_specifier, &cached_path)
+                            else {
                                 continue;
                             };
-                            let ns_symbol = other_symbols.symbols.iter().find(|s| {
+                            // `import * as ns`: each `ns.name` / `ns["name"]`
+                            // whose export lands on this symbol.
+                            if import.is_namespace {
+                                let Some((_, other_content)) = self.cache.get(&cached_path) else {
+                                    continue;
+                                };
+                                let ns_symbol = other_symbols.symbols.iter().find(|s| {
+                                    s.name == import.local_name
+                                        && import.range.start <= s.range.start
+                                        && import.range.end >= s.range.end
+                                });
+                                let Some(ns_symbol) = ns_symbol else {
+                                    continue;
+                                };
+                                for use_site in
+                                    other_symbols.find_references_to(ns_symbol.symbol_id)
+                                {
+                                    let Some((name, name_range)) =
+                                        member_after(&other_content, use_site.range.end)
+                                    else {
+                                        continue;
+                                    };
+                                    if lands_on_sym(
+                                        self.resolve_export_memo(&module, &name, &mut memo),
+                                    ) {
+                                        files_map.entry(cached_path.clone()).or_default().push(
+                                            SymbolLocation::new(
+                                                cached_path.clone(),
+                                                name_range,
+                                                sym.kind,
+                                                name,
+                                            ),
+                                        );
+                                    }
+                                }
+                                continue;
+                            }
+                            let name = import_export_name(import);
+                            if !lands_on_sym(self.resolve_export_memo(&module, name, &mut memo)) {
+                                continue;
+                            }
+
+                            files_map.entry(cached_path.clone()).or_default().push(
+                                SymbolLocation::new(
+                                    cached_path.clone(),
+                                    import.range,
+                                    language_core::SymbolKind::Import,
+                                    import.local_name.clone(),
+                                ),
+                            );
+
+                            // Also find references to this import in the file
+                            let import_symbol = other_symbols.symbols.iter().find(|s| {
                                 s.name == import.local_name
                                     && import.range.start <= s.range.start
                                     && import.range.end >= s.range.end
                             });
-                            let Some(ns_symbol) = ns_symbol else {
-                                continue;
-                            };
-                            for use_site in other_symbols.find_references_to(ns_symbol.symbol_id) {
-                                let Some((name, name_range)) =
-                                    member_after(&other_content, use_site.range.end)
-                                else {
-                                    continue;
-                                };
-                                if lands_on_sym(self.resolve_export_memo(&module, &name, &mut memo))
+
+                            if let Some(imp_sym) = import_symbol {
+                                for ref_in_other in
+                                    other_symbols.find_references_to(imp_sym.symbol_id)
                                 {
                                     files_map.entry(cached_path.clone()).or_default().push(
                                         SymbolLocation::new(
                                             cached_path.clone(),
-                                            name_range,
+                                            ref_in_other.range,
                                             sym.kind,
-                                            name,
+                                            import.local_name.clone(),
                                         ),
                                     );
                                 }
                             }
-                            continue;
-                        }
-                        let name = import_export_name(import);
-                        if !lands_on_sym(self.resolve_export_memo(&module, name, &mut memo)) {
-                            continue;
                         }
 
-                        files_map.entry(cached_path.clone()).or_default().push(
-                            SymbolLocation::new(
-                                cached_path.clone(),
-                                import.range,
-                                language_core::SymbolKind::Import,
-                                import.local_name.clone(),
-                            ),
-                        );
-
-                        // Also find references to this import in the file
-                        let import_symbol = other_symbols.symbols.iter().find(|s| {
-                            s.name == import.local_name
-                                && import.range.start <= s.range.start
-                                && import.range.end >= s.range.end
-                        });
-
-                        if let Some(imp_sym) = import_symbol {
-                            for ref_in_other in other_symbols.find_references_to(imp_sym.symbol_id)
-                            {
+                        // Re-exports (`export { a } from './x'`) that forward this symbol
+                        for export in &other_symbols.exports {
+                            let (Some(source), Some(local_name), Some(local_range)) = (
+                                &export.re_export_from,
+                                &export.local_name,
+                                export.local_range,
+                            ) else {
+                                continue;
+                            };
+                            let Ok(module) = self.resolve_module(source, &cached_path) else {
+                                continue;
+                            };
+                            if lands_on_sym(
+                                self.resolve_export_memo(&module, local_name, &mut memo),
+                            ) {
                                 files_map.entry(cached_path.clone()).or_default().push(
                                     SymbolLocation::new(
                                         cached_path.clone(),
-                                        ref_in_other.range,
-                                        sym.kind,
-                                        import.local_name.clone(),
+                                        local_range,
+                                        language_core::SymbolKind::Export,
+                                        local_name.clone(),
                                     ),
                                 );
                             }
                         }
                     }
-
-                    // Re-exports (`export { a } from './x'`) that forward this symbol
-                    for export in &other_symbols.exports {
-                        let (Some(source), Some(local_name), Some(local_range)) = (
-                            &export.re_export_from,
-                            &export.local_name,
-                            export.local_range,
-                        ) else {
-                            continue;
-                        };
-                        let Ok(module) = self.resolve_module(source, &cached_path) else {
-                            continue;
-                        };
-                        if lands_on_sym(self.resolve_export_memo(&module, local_name, &mut memo)) {
-                            files_map.entry(cached_path.clone()).or_default().push(
-                                SymbolLocation::new(
-                                    cached_path.clone(),
-                                    local_range,
-                                    language_core::SymbolKind::Export,
-                                    local_name.clone(),
-                                ),
-                            );
-                        }
+                    if only.is_none() || self.cache.generation() == generation {
+                        break;
                     }
+                    files_map = before.clone();
+                    only = None;
+                    #[cfg(test)]
+                    REFERENCE_FALLBACKS.with(|count| count.set(count.get() + 1));
                 }
             }
         }
@@ -1215,6 +1387,10 @@ impl AccurateAnalyzer {
     /// hidden-file exclusion. Only useful when the underlying fs_root is
     /// a PhysicalFS whose tree matches `self.workspace_root` on disk.
     fn index_workspace_files_ignore(&self) -> SemanticResult<()> {
+        if let Some(files) = &self.catalog {
+            self.index_files(files);
+            return Ok(());
+        }
         // The same walk, on several threads: directories are read in
         // parallel, the set of files is the same.
         let files = parking_lot::Mutex::new(Vec::new());
@@ -1285,6 +1461,38 @@ impl AccurateAnalyzer {
             })
             .map(|path| self.canonical_path(&path))
             .collect()
+    }
+
+    /// Index the modules the cached files re-export from (`export … from`,
+    /// `export * from`), and theirs, until no new file comes. Indexing a file
+    /// follows its imports but not its re-exports.
+    fn index_reexport_sources(&self) {
+        loop {
+            let generation = self.cache.generation();
+            if self.reexports_closed_at.load(Ordering::SeqCst) == generation {
+                return;
+            }
+            let mut sources: Vec<(PathBuf, String)> = Vec::new();
+            for path in self.cache.files() {
+                let Some((symbols, _)) = self.cache.get(&path) else {
+                    continue;
+                };
+                for export in &symbols.exports {
+                    if let Some(source) = &export.re_export_from {
+                        sources.push((path.clone(), source.clone()));
+                    }
+                }
+            }
+            for (from, source) in sources {
+                if let Ok(module) = self.resolve_module(&source, &from) {
+                    let _ = self.ensure_indexed(&module);
+                }
+            }
+            if self.cache.generation() == generation {
+                self.reexports_closed_at.store(generation, Ordering::SeqCst);
+                return;
+            }
+        }
     }
 
     /// Index files in parallel. Each file is parsed once, whichever thread
@@ -1469,8 +1677,10 @@ impl AccurateAnalyzer {
 
     /// The importers table, built on first use.
     fn importers_index(&self) -> Arc<ImportersIndex> {
-        self.importers_index
-            .get_or_build(|| self.build_importers_index())
+        self.importers_index.get_or_build_stamped(
+            || FlowHost::domain_stamp(self),
+            || self.build_importers_index(),
+        )
     }
 
     fn build_importers_index(&self) -> ImportersIndex {
@@ -2119,6 +2329,7 @@ impl AccurateAnalyzer {
         self.declaration_files.write().clear();
         *self.workspace_packages.write() = None;
         self.build_layouts.write().clear();
+        self.pool.write().clear();
     }
 
     /// The type of the expression or declaration name at exactly this
@@ -2700,6 +2911,33 @@ impl FlowHost for AccurateAnalyzer {
         Some(&self.callers)
     }
 
+    /// The workspace files with a hash of each one's text, and the parse
+    /// failures: for a provider whose state is kept, so the next one can
+    /// tell whether a table it kept is the one it would build.
+    fn domain_stamp(&self) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        self.kept.as_ref()?;
+        let mut files: Vec<(PathBuf, u64)> = FlowHost::workspace_files(self)
+            .into_iter()
+            .filter_map(|file| {
+                let hash = self.cache.content_hash(&file)?;
+                Some((file, hash))
+            })
+            .collect();
+        files.sort_unstable();
+        let mut failures: Vec<(PathBuf, String)> = self
+            .parse_errors
+            .read()
+            .iter()
+            .map(|(path, message)| (path.clone(), message.clone()))
+            .collect();
+        failures.sort_unstable();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        files.hash(&mut hasher);
+        failures.hash(&mut hasher);
+        Some(hasher.finish())
+    }
+
     fn entry_points_of(&self, path: &Path, flow: &FileFlow, function: u32) -> Vec<EntryPoint> {
         let Some(fact) = flow.functions.get(function as usize) else {
             return Vec::new();
@@ -2938,6 +3176,34 @@ fn import_export_name(import: &ImportedSymbol) -> &str {
     }
 }
 
+/// A provider whose state is kept leaves it for the next one (see
+/// [`crate::kept`]). Not with a running TypeScript checker: it holds texts
+/// of its own.
+impl Drop for AccurateAnalyzer {
+    fn drop(&mut self) {
+        let Some(info) = self.kept.take() else {
+            return;
+        };
+        if matches!(self.types.get(), Some(Some(_))) {
+            return;
+        }
+        let mut files = std::mem::take(self.pool.get_mut());
+        files.extend(self.cache.drain());
+        let state = crate::kept::State {
+            files,
+            flows: std::mem::take(&mut self.flows),
+            walk: info.walk,
+            derived: crate::kept::Derived {
+                module_paths: std::mem::take(self.module_paths.get_mut()),
+                declaration_files: std::mem::take(self.declaration_files.get_mut()),
+                callers: self.callers.kept(),
+                importers: self.importers_index.kept(),
+            },
+        };
+        crate::kept::keep(info.key, info.epoch, state);
+    }
+}
+
 impl std::fmt::Debug for AccurateAnalyzer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AccurateAnalyzer")
@@ -3130,7 +3396,7 @@ fn walk_vfs_tree(start: &VfsPath, prefix: &str, on_file: &mut dyn FnMut(&Path)) 
 type FileRefs = (PathBuf, Arc<str>, Vec<(PathBuf, language_core::Importer)>);
 
 #[derive(Default)]
-struct ImportersIndex {
+pub(crate) struct ImportersIndex {
     by_target: HashMap<PathBuf, Vec<(PathBuf, language_core::Importer)>>,
     /// The same references by the file that makes them, with their targets.
     by_file: HashMap<PathBuf, Vec<(PathBuf, language_core::Importer)>>,
@@ -6086,5 +6352,126 @@ function other(o: any) { o.total; o.log(1); o.start; }
         compat.use_2_1_resolution();
         assert_eq!(count(&compat, "step"), 10);
         assert_eq!(count(&compat, "finish"), 0);
+    }
+
+    /// Name postings narrow the files a reference search resolves; answers
+    /// are the same as searching every file, for every alias shape the
+    /// resolver follows: renamed and star re-exports (with a star cycle),
+    /// local re-exports of imports, default and `export =` imports,
+    /// namespace members (also computed), dynamic imports, and a barrel the
+    /// workspace walk leaves out, which only the search itself indexes.
+    #[test]
+    fn reference_postings_answer_as_a_full_search() {
+        let dir = TempDir::new().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let root = base.join("ws");
+        fs::create_dir_all(root.join("lib")).unwrap();
+        fs::create_dir_all(root.join("gen")).unwrap();
+        // `gen/` is left out of the workspace walk.
+        fs::write(root.join(".ignore"), "gen/\n").unwrap();
+        let files: &[(&str, &str)] = &[
+            ("lib/p.ts", "export function foo() {}\nexport default function bar() {}\nexport const unused = 1;\nfoo();\n"),
+            ("lib/eq.ts", "function q() {}\nexport = q;\n"),
+            ("barrel.ts", "export { foo as renamed } from './lib/p';\nexport * from './lib/p';\n"),
+            ("barrel2.ts", "export * from './barrel';\nexport * from './cycle';\n"),
+            ("cycle.ts", "export * from './barrel2';\n"),
+            ("reexp.ts", "import { foo as f } from './lib/p';\nexport { f as g };\nexport default f;\n"),
+            ("use1.ts", "import { renamed, foo } from './barrel2';\nrenamed();\nfoo();\n"),
+            ("use2.ts", "import * as ns from './lib/p';\nns.foo();\nns['foo']();\nns.default();\n"),
+            ("use3.ts", "import { g } from './reexp';\nimport gd from './reexp';\ng();\ngd();\n"),
+            ("use4.ts", "export async function load() {\n  const { foo } = await import('./lib/p');\n  foo();\n}\n"),
+            ("use5.ts", "import def from './lib/p';\ndef();\n"),
+            ("use6.ts", "import q = require('./lib/eq');\nimport qd from './lib/eq';\nq();\nqd();\n"),
+            ("use7.ts", "import { d3 } from './barrel3';\nd3();\n"),
+            ("barrel3.ts", "export { deepName as d3 } from './gen/deep';\n"),
+            ("other.ts", "export function other() {}\n"),
+            ("use8.ts", "import { other } from './other';\nother();\n"),
+            ("use9.ts", "import { other as foo } from './other';\nfoo();\n"),
+        ];
+        for (path, text) in files {
+            fs::write(root.join(path), text).unwrap();
+        }
+        fs::write(
+            root.join("gen/deep.ts"),
+            "export { foo as deepName } from '../lib/p';\n",
+        )
+        .unwrap();
+
+        // Every reference, as (file, range) pairs in a stable order.
+        // The name is `len` bytes at `skip` into the first `needle`.
+        let answer =
+            |analyzer: &AccurateAnalyzer, path: &str, (needle, skip, len): (&str, u32, u32)| {
+                let path = root.join(path);
+                let text = fs::read_to_string(&path).unwrap();
+                let at = text.find(needle).unwrap() as u32 + skip;
+                let found = analyzer
+                    .find_references(&path, &text, ByteRange::new(at, at + len))
+                    .unwrap();
+                let mut pairs: Vec<(String, u32, u32)> = found
+                    .files
+                    .iter()
+                    .flat_map(|file| {
+                        file.locations.iter().map(|location| {
+                            (
+                                file.file_path.to_string_lossy().into_owned(),
+                                location.range.start,
+                                location.range.end,
+                            )
+                        })
+                    })
+                    .collect();
+                pairs.sort();
+                pairs
+            };
+        let foo = ("foo", 0, 3);
+        let cases = [
+            ("lib/p.ts", foo),
+            ("lib/p.ts", ("bar", 0, 3)),
+            ("lib/p.ts", ("unused", 0, 6)),
+            ("lib/eq.ts", ("q()", 0, 1)),
+            ("reexp.ts", ("as f", 3, 1)),
+            ("other.ts", ("other", 0, 5)),
+        ];
+        for (path, name) in cases {
+            let full = {
+                let analyzer = AccurateAnalyzer::new(root.clone());
+                POSTINGS_OFF.with(|off| off.set(true));
+                let found = answer(&analyzer, path, name);
+                POSTINGS_OFF.with(|off| off.set(false));
+                found
+            };
+            let narrowed = answer(&AccurateAnalyzer::new(root.clone()), path, name);
+            assert_eq!(narrowed, full, "references of {name:?} in {path}");
+        }
+        // The ignored barrel is indexed by the search itself: the
+        // names did not know it, so the search ran again over every file.
+        let analyzer = AccurateAnalyzer::new(root.clone());
+        REFERENCE_FALLBACKS.with(|count| count.set(0));
+        let found = answer(&analyzer, "lib/p.ts", foo);
+        assert!(
+            found.iter().any(|(file, ..)| file.ends_with("use7.ts")),
+            "d3() in use7.ts reaches foo through the ignored barrel: {found:?}"
+        );
+        // Re-export sources are not followed when files are indexed: the
+        // search indexed the ignored barrel before using the names.
+        assert!(analyzer
+            .cache
+            .contains(&root.join("gen/deep.ts").canonicalize().unwrap()));
+        let before = REFERENCE_FALLBACKS.with(|count| count.get());
+        // The same search again now also searches the barrel, as a full
+        // search would; nothing new is indexed, so no fallback.
+        let again = answer(&analyzer, "lib/p.ts", foo);
+        assert_eq!(REFERENCE_FALLBACKS.with(|count| count.get()), before);
+        POSTINGS_OFF.with(|off| off.set(true));
+        let full = answer(&analyzer, "lib/p.ts", foo);
+        POSTINGS_OFF.with(|off| off.set(false));
+        assert_eq!(again, full);
+        assert!(again.len() > found.len());
+        // `other` is named by two files only: the rest are never resolved.
+        let candidates = analyzer.cache.reference_candidates(&["other".to_string()]);
+        assert!(
+            candidates.len() < analyzer.cache.len() / 2,
+            "{candidates:?}"
+        );
     }
 }

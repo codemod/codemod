@@ -2,8 +2,9 @@
 
 use language_core::{ByteRange, SymbolKind};
 use parking_lot::RwLock;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// The export name TypeScript gives `export = x`: what
@@ -176,11 +177,153 @@ struct CacheEntry {
     content: Arc<str>,
 }
 
+/// A file's symbols and text, shared.
+pub(crate) type SharedEntry = (Arc<FileSymbols>, Arc<str>);
+
 /// Thread-safe symbol cache for multiple files.
 #[derive(Debug, Default)]
 pub struct SymbolCache {
     /// Map from file path to cached symbols and content
     files: RwLock<HashMap<PathBuf, CacheEntry>>,
+    /// Which cached files import or re-export which export names, kept up
+    /// to date with `files` (written under its lock).
+    postings: RwLock<NamePostings>,
+    /// Bumped whenever a file is added, replaced or removed.
+    generation: AtomicU64,
+}
+
+/// The import name of an import: `default` for a default import, else the
+/// name imported (the local name when it is not renamed).
+pub(crate) fn import_export_name(import: &ImportedSymbol) -> &str {
+    if import.is_default {
+        "default"
+    } else {
+        import
+            .imported_name
+            .as_deref()
+            .unwrap_or(&import.local_name)
+    }
+}
+
+/// What one file adds to [`NamePostings`].
+struct FileKeys {
+    /// Export names it imports (not as a namespace, statically or from a
+    /// dynamic import) or re-exports from another module.
+    names: Vec<String>,
+    /// It imports a module as a namespace: any member may be used.
+    namespace: bool,
+    /// (name in the source module, name exported): its `export { a as b }
+    /// from` and its exports of imported bindings.
+    edges: Vec<(String, String)>,
+}
+
+impl FileKeys {
+    fn of(symbols: &FileSymbols) -> Self {
+        let mut names = Vec::new();
+        let mut namespace = false;
+        for import in symbols.imports.iter().chain(&symbols.dynamic_imports) {
+            if import.is_namespace {
+                namespace = true;
+            } else {
+                names.push(import_export_name(import).to_string());
+            }
+        }
+        let mut edges = Vec::new();
+        for export in &symbols.exports {
+            if export.name == "*" {
+                continue;
+            }
+            if export.re_export_from.is_some() {
+                if let Some(local) = &export.local_name {
+                    names.push(local.clone());
+                    edges.push((local.clone(), export.name.clone()));
+                }
+                continue;
+            }
+            // `import { a } …; export { a as b }`: `b` forwards `a`.
+            let Some(symbol) = export
+                .local_symbol_id
+                .and_then(|id| symbols.find_symbol_by_id(id))
+            else {
+                continue;
+            };
+            let import = symbols.imports.iter().find(|i| {
+                i.local_name == symbol.name
+                    && i.range.start <= symbol.range.start
+                    && i.range.end >= symbol.range.end
+            });
+            if let Some(import) = import.filter(|i| !i.is_namespace) {
+                edges.push((import_export_name(import).to_string(), export.name.clone()));
+            }
+        }
+        names.sort();
+        names.dedup();
+        FileKeys {
+            names,
+            namespace,
+            edges,
+        }
+    }
+}
+
+/// Reverse postings over the cached files: by export name, the files whose
+/// imports or re-exports name it, and the names exports forward under
+/// another name. Used to narrow which files can reach an exported symbol
+/// before resolving their imports (see [`SymbolCache::reference_candidates`]).
+#[derive(Debug, Default)]
+struct NamePostings {
+    names: HashMap<String, HashSet<Arc<Path>>>,
+    namespace: HashSet<Arc<Path>>,
+    /// Name in a source module -> names it is exported under, with how many
+    /// exports say so.
+    edges: HashMap<String, HashMap<String, u32>>,
+}
+
+impl NamePostings {
+    fn add(&mut self, path: &Path, symbols: &FileSymbols) {
+        let keys = FileKeys::of(symbols);
+        let path: Arc<Path> = Arc::from(path);
+        for name in keys.names {
+            self.names
+                .entry(name)
+                .or_default()
+                .insert(Arc::clone(&path));
+        }
+        if keys.namespace {
+            self.namespace.insert(path);
+        }
+        for (from, to) in keys.edges {
+            *self.edges.entry(from).or_default().entry(to).or_default() += 1;
+        }
+    }
+
+    fn remove(&mut self, path: &Path, symbols: &FileSymbols) {
+        let keys = FileKeys::of(symbols);
+        for name in keys.names {
+            if let Some(files) = self.names.get_mut(&name) {
+                files.remove(path);
+                if files.is_empty() {
+                    self.names.remove(&name);
+                }
+            }
+        }
+        if keys.namespace {
+            self.namespace.remove(path);
+        }
+        for (from, to) in keys.edges {
+            if let Some(targets) = self.edges.get_mut(&from) {
+                if let Some(count) = targets.get_mut(&to) {
+                    *count -= 1;
+                    if *count == 0 {
+                        targets.remove(&to);
+                    }
+                }
+                if targets.is_empty() {
+                    self.edges.remove(&from);
+                }
+            }
+        }
+    }
 }
 
 impl SymbolCache {
@@ -239,27 +382,100 @@ impl SymbolCache {
 
     /// Insert or update cached symbols and content for a file.
     pub fn insert(&self, path: PathBuf, symbols: FileSymbols, content: String) {
-        self.files.write().insert(
-            path,
-            CacheEntry {
-                symbols: Arc::new(symbols),
-                content: content.into(),
-            },
-        );
+        self.insert_shared(path, Arc::new(symbols), content.into());
+    }
+
+    /// The generation of the cache: it changes whenever a file is added,
+    /// replaced or removed.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    /// The cached files that may import or re-export a symbol exported under
+    /// `names` (the names its own module exports it as): files whose imports
+    /// or re-exports name one of them, or a name an export forwards one of
+    /// them under (`export { a as b }`, followed until no new name comes),
+    /// and every file with a namespace import. A superset only for the files
+    /// cached now: compare [`Self::generation`] before and after using it.
+    pub(crate) fn reference_candidates(&self, names: &[String]) -> HashSet<PathBuf> {
+        let postings = self.postings.read();
+        let mut reached: HashSet<String> = names.iter().cloned().collect();
+        let mut queue: Vec<String> = names.to_vec();
+        while let Some(name) = queue.pop() {
+            let mut next: Vec<String> = postings
+                .edges
+                .get(&name)
+                .into_iter()
+                .flat_map(|targets| targets.keys().cloned())
+                .collect();
+            // A default import binds `export =` when there is no default.
+            if name == EXPORT_EQUALS {
+                next.push("default".to_string());
+            }
+            for name in next {
+                if reached.insert(name.clone()) {
+                    queue.push(name);
+                }
+            }
+        }
+        let mut files: HashSet<PathBuf> = postings
+            .namespace
+            .iter()
+            .map(|path| path.to_path_buf())
+            .collect();
+        for name in &reached {
+            if let Some(found) = postings.names.get(name) {
+                files.extend(found.iter().map(|path| path.to_path_buf()));
+            }
+        }
+        files
+    }
+
+    /// Insert symbols and content already shared elsewhere (a file an
+    /// earlier provider parsed).
+    pub(crate) fn insert_shared(
+        &self,
+        path: PathBuf,
+        symbols: Arc<FileSymbols>,
+        content: Arc<str>,
+    ) {
+        let mut files = self.files.write();
+        let mut postings = self.postings.write();
+        let added = Arc::clone(&symbols);
+        if let Some(old) = files.insert(path.clone(), CacheEntry { symbols, content }) {
+            postings.remove(&path, &old.symbols);
+        }
+        postings.add(&path, &added);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Take every entry out of the cache.
+    pub(crate) fn drain(&self) -> Vec<(PathBuf, SharedEntry)> {
+        let mut files = self.files.write();
+        *self.postings.write() = NamePostings::default();
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        std::mem::take(&mut *files)
+            .into_iter()
+            .map(|(path, entry)| (path, (entry.symbols, entry.content)))
+            .collect()
     }
 
     /// Remove a file from the cache.
     #[allow(dead_code)]
     pub fn remove(&self, path: &Path) -> Option<(Arc<FileSymbols>, Arc<str>)> {
-        self.files
-            .write()
-            .remove(path)
-            .map(|e| (e.symbols, e.content))
+        let mut files = self.files.write();
+        let removed = files.remove(path)?;
+        self.postings.write().remove(path, &removed.symbols);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        Some((removed.symbols, removed.content))
     }
 
     /// Clear the entire cache.
     pub fn clear(&self) {
-        self.files.write().clear();
+        let mut files = self.files.write();
+        files.clear();
+        *self.postings.write() = NamePostings::default();
+        self.generation.fetch_add(1, Ordering::SeqCst);
     }
 
     /// Get the number of cached files.

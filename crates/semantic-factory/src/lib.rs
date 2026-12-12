@@ -40,8 +40,10 @@ pub use language_core::{
 pub use lazy::LazySemanticProvider;
 
 /// Drop the analyses kept between providers in this process (the Rust
-/// workspace a provider keeps for the next one, across workflow steps).
-/// A host that outlives its runs calls this when a run ends.
+/// workspace and the JavaScript analysis a provider keeps for the next one,
+/// across workflow steps). A host that outlives its runs calls this when a
+/// run ends.
 pub fn release_kept_analyses() {
     language_rust::clear_workspace_cache();
+    language_javascript::clear_workspace_cache();
 }

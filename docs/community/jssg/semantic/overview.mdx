@@ -478,8 +478,12 @@ it models and says where it stops. Build automatic rewrites only on complete ans
   touches it and cached by content.
 - `callees` builds facts only for the files it reaches, and so does a `crawl()` over it.
 - The first `callers` query in a step (and `references` in workspace scope) walks the whole
-  workspace once, in parallel, and keeps a table for the rest of the step. Each step that asks
-  builds its own, so a run that asks `callers` in many steps pays this once per step. Measured on a 2,500-file, 13 MB
+  workspace once, in parallel, and keeps a table for the rest of the step. For JavaScript and
+  TypeScript, later steps reuse what earlier steps built: a file is parsed again only when its text
+  changed, and the tables are built again only when the workspace changed (a file added, removed
+  or edited, a `node_modules` folder or a manifest changed). A step whose TypeScript checker ran
+  (`types: "ts7"`) leaves nothing for the next one. `references` of an exported symbol only
+  resolves the imports of files that can name it, through renames and `export *`. Measured on a 2,500-file, 13 MB
   workspace: about a second for that first query, then well under a millisecond per query. At
   24,000 files (132 MB of source) the first query takes about 13 seconds and the run peaks at about
   3.5 GB of memory: in very large repositories, prefer file-local queries or narrow the target.
