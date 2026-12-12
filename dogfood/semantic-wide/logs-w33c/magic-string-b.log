@@ -1,0 +1,13 @@
+# 2026-12-12T10:58:43Z codemod 2.2.2 target=/home/user/wide/targets/magic-string commit=5dcd2bcb714d5c5faa2da82f6dff4ce4ab569d35
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/magic-string --param spec=@specs/magic-string-b.json --no-interactive --allow-dirty --disable-analytics
+Run e0948075-ca02-487a-9af2-f541c3c36f85
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q9","api":"def","at":"src/MagicString.ts:925 edit","node":"src/MagicString.ts:925:13 <property_identifier>","ans":[],"ms":5}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":16}
+TIMING {"queriesMs":46,"entryMs":24,"totalMs":70}
+Done
+# WALL .086928212 s  EXIT 0

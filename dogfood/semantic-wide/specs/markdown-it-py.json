@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"markdown_it/common/utils.py","line":162,"name":"isSpace"},
+{"id":"q2","api":"callers","file":"markdown_it/common/utils.py","line":278,"name":"normalizeReference"},
+{"id":"q3","api":"callers","file":"markdown_it/common/utils.py","line":56,"name":"isValidEntityCode"},
+{"id":"q4","api":"callers","file":"markdown_it/common/utils.py","line":139,"name":"escapeHtml"},
+{"id":"q5","api":"callers","file":"markdown_it/main.py","line":160,"name":"enable"},
+{"id":"q6","api":"callers","file":"markdown_it/main.py","line":326,"name":"validateLink"},
+{"id":"q7","api":"def","file":"markdown_it/helpers/parse_link_destination.py","line":31,"name":"unescapeAll"},
+{"id":"q8","api":"callees","file":"markdown_it/main.py","line":255,"name":"parse"},
+{"id":"q9","api":"callers","file":"markdown_it/main.py","line":292,"name":"parseInline"},
+{"id":"q10","api":"callers","file":"markdown_it/common/utils.py","line":337,"name":"isLinkClose"}
+]}

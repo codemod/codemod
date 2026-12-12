@@ -1,0 +1,12 @@
+{"lang":"javascript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"index.js","line":938,"name":"parseHttpDate"},
+{"id":"q2","api":"callers","file":"index.js","line":903,"name":"hasListeners"},
+{"id":"q3","api":"callers","file":"index.js","line":842,"name":"createHtmlDocument"},
+{"id":"q4","api":"callers","file":"index.js","line":830,"name":"contentRange"},
+{"id":"q5","api":"callers","file":"index.js","line":919,"name":"normalizeList"},
+{"id":"q6","api":"callers","file":"index.js","line":165,"name":"function"},
+{"id":"q7","api":"callers","file":"index.js","line":80,"name":"send"},
+{"id":"q8","api":"def","file":"index.js","line":81,"name":"SendStream"},
+{"id":"q9","api":"callers","file":"index.js","line":883,"name":"decode"},
+{"id":"q10","api":"callers","file":"index.js","line":953,"name":"parseTokenList"}
+]}

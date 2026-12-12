@@ -1,0 +1,2 @@
+magic-string-b # WALL .086928212 s  EXIT 0
+ALLDONE

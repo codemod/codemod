@@ -1,0 +1,52 @@
+# 2026-12-12T10:57:25Z codemod 2.2.2 target=/home/user/wide/targets/rust-hex commit=e25a8701f7f6b5ec4acedffcb4a45cfb69cc34eb
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rust-hex --param spec=@specs/rust-hex.json --no-interactive --allow-dirty --disable-analytics
+Run 44f58e89-52ce-4b21-b91a-b59f7ac4cc31
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (9.6s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:195 val","node":"src/lib.rs:195:4 <identifier>","fn":"src/lib.rs:195:1 val","count":2,"ans":["direct decode_to_slice @src/lib.rs:321:1 site=src/lib.rs:332:17 val(data, 2 * i)","direct decode_in_slice @src/lib.rs:350:1 site=src/lib.rs:356:20 val(&in_out[2 * i..2 * i + 2], 2 * i)"],"ms":9052}
+Q {"id":"q10","api":"callers","at":"src/lib.rs:304 decode","node":"src/lib.rs:304:8 <identifier>","fn":"src/lib.rs:304:1 decode","count":2,"ans":["direct || hex::decode(&hex).unwrap() @benches/hex.rs:37:16 site=benches/hex.rs:37:19 hex::decode(&hex)","direct test_decode @src/lib.rs:509:5 site=src/lib.rs:511:13 decode"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:366 byte2hex","node":"src/lib.rs:366:4 <identifier>","fn":"src/lib.rs:366:1 byte2hex","count":1,"ans":["direct encode_to_slice_inner @src/lib.rs:373:1 site=src/lib.rs:383:27 byte2hex(*byte, table)"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:373 encode_to_slice_inner","node":"src/lib.rs:373:4 <identifier>","fn":"src/lib.rs:373:1 encode_to_slice_inner","count":2,"ans":["direct encode_to_slice @src/lib.rs:424:1 site=src/lib.rs:425:5 encode_to_slice_inner(input.as_ref(), output, HEX_CHARS_LOWER)","direct encode_to_slice_upper @src/lib.rs:445:1 site=src/lib.rs:449:5 encode_to_slice_inner(input.as_ref(), output, HEX_CHARS_UPPER)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:127 encode_to_iter","node":"src/lib.rs:127:4 <identifier>","fn":"src/lib.rs:127:1 encode_to_iter","count":2,"ans":["direct encode_hex @src/lib.rs:132:5 site=src/lib.rs:133:9 encode_to_iter(HEX_CHARS_LOWER, self.as_ref())","direct encode_hex_upper @src/lib.rs:136:5 site=src/lib.rs:137:9 encode_to_iter(HEX_CHARS_UPPER, self.as_ref())"],"ms":0}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:321 decode_to_slice","node":"src/lib.rs:321:8 <identifier>","fn":"src/lib.rs:321:1 decode_to_slice","count":5,"ans":["direct from_hex @src/lib.rs:223:5 site=src/lib.rs:230:9 decode_to_slice(hex, &mut out)","direct from_hex @src/lib.rs:238:5 site=src/lib.rs:240:9 decode_to_slice(hex, &mut out as &mut [u8])","direct test_decode_to_slice @src/lib.rs:484:5 site=src/lib.rs:486:9 decode_to_slice(b\"6b697769\", &mut output_1)","direct test_decode_to_slice @src/lib.rs:484:5 site=src/lib.rs:490:9 decode_to_slice(b\"6b69776973\", &mut output_2)","direct test_decode_to_slice @src/lib.rs:484:5 site=src/lib.rs:496:13 decode_to_slice"],"ms":1}
+Q {"id":"q6","api":"callers","at":"src/lib.rs:223 from_hex","node":"src/lib.rs:223:8 <identifier>","fn":"src/lib.rs:223:5 from_hex","count":12,"ans":["direct decode @src/lib.rs:304:1 site=src/lib.rs:305:5 FromHex::from_hex(data)","direct test_from_hex_okay_str @src/lib.rs:518:5 site=src/lib.rs:519:25 from_hex","direct test_from_hex_okay_str @src/lib.rs:518:5 site=src/lib.rs:520:25 from_hex","direct test_from_hex_okay_bytes @src/lib.rs:525:5 site=src/lib.rs:526:25 from_hex","direct test_from_hex_okay_bytes @src/lib.rs:525:5 site=src/lib.rs:527:25 from_hex","direct test_invalid_length @src/lib.rs:532:5 site=src/lib.rs:533:25 from_hex","direct test_invalid_length @src/lib.rs:532:5 site=src/lib.rs:535:18 from_hex","direct test_invalid_char @src/lib.rs:542:5 site=src/lib.rs:544:18 from_hex","direct test_empty @src/lib.rs:551:5 site=src/lib.rs:552:25 from_hex","direct test_from_hex_whitespace @src/lib.rs:557:5 site=src/lib.rs:559:18 from_hex","type visit_str @src/serde.rs:89:9 site=src/serde.rs:93:13 FromHex::from_hex(data)","type visit_borrowed_str @src/serde.rs:96:9 site=src/serde.rs:100:13 FromHex::from_hex(data)"],"ms":2}
+Q {"id":"q7","api":"callers","at":"src/lib.rs:261 encode","node":"src/lib.rs:261:8 <identifier>","fn":"src/lib.rs:261:1 encode","count":3,"ans":["direct || hex::encode(DATA) @benches/hex.rs:10:44 site=benches/hex.rs:10:47 hex::encode(DATA)","direct |b| { let hex = hex::encode(DATA); b.iter(|| hex::decode(&hex).unwrap( @benches/hex.rs:35:33 site=benches/hex.rs:36:19 hex::encode(DATA)","direct test_encode @src/lib.rs:503:5 site=src/lib.rs:504:20 encode"],"ms":2}
+Q {"id":"q8","api":"callees","at":"src/lib.rs:304 decode","node":"src/lib.rs:304:8 <identifier>","fn":"src/lib.rs:304:1 decode","count":1,"ans":["direct from_hex @src/lib.rs:223:5 site=src/lib.rs:305:5 FromHex::from_hex(data)"],"ms":0}
+Q {"id":"q9","api":"def","at":"src/lib.rs:128 new","node":"src/lib.rs:128:22 <identifier>","ans":["src/lib.rs:87:8 kind=local name=src/lib.rs:87:8 new export=null | new"],"ms":3}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":30,"byKind":{"trait-impl":4,"test":16,"export":10},"ms":15}
+E src/error.rs:24 fmt trait-impl:Display::fmt for FromHexError
+E src/error.rs:47 test_display test:hex::error::tests::test_display
+E src/lib.rs:70 encode_hex export:hex::ToHex::encode_hex
+E src/lib.rs:74 encode_hex_upper export:hex::ToHex::encode_hex_upper
+E src/lib.rs:100 next trait-impl:Iterator::next for BytesToHexChars
+E src/lib.rs:111 size_hint trait-impl:Iterator::size_hint for BytesToHexChars
+E src/lib.rs:118 len trait-impl:ExactSizeIterator::len for BytesToHexChars
+E src/lib.rs:166 from_hex export:hex::FromHex::from_hex
+E src/lib.rs:261 encode export:hex::encode
+E src/lib.rs:280 encode_upper export:hex::encode_upper
+E src/lib.rs:304 decode export:hex::decode
+E src/lib.rs:321 decode_to_slice export:hex::decode_to_slice
+E src/lib.rs:350 decode_in_slice export:hex::decode_in_slice
+E src/lib.rs:424 encode_to_slice export:hex::encode_to_slice
+E src/lib.rs:445 encode_to_slice_upper export:hex::encode_to_slice_upper
+E src/lib.rs:458 test_encode_to_slice test:hex::test::test_encode_to_slice
+E src/lib.rs:484 test_decode_to_slice test:hex::test::test_decode_to_slice
+E src/lib.rs:503 test_encode test:hex::test::test_encode
+E src/lib.rs:509 test_decode test:hex::test::test_decode
+E src/lib.rs:518 test_from_hex_okay_str test:hex::test::test_from_hex_okay_str
+E src/lib.rs:525 test_from_hex_okay_bytes test:hex::test::test_from_hex_okay_bytes
+E src/lib.rs:532 test_invalid_length test:hex::test::test_invalid_length
+E src/lib.rs:542 test_invalid_char test:hex::test::test_invalid_char
+E src/lib.rs:551 test_empty test:hex::test::test_empty
+E src/lib.rs:557 test_from_hex_whitespace test:hex::test::test_from_hex_whitespace
+E src/lib.rs:565 test_from_hex_array test:hex::test::test_from_hex_array
+E src/lib.rs:579 test_to_hex test:hex::test::test_to_hex
+E src/lib.rs:593 test_unsized_to_hex test:hex::test::test_unsized_to_hex
+E tests/version-number.rs:2 test_readme_deps test:version_number::test_readme_deps
+E tests/version-number.rs:7 test_html_root_url test:version_number::test_html_root_url
+TIMING {"queriesMs":9629,"entryMs":32,"totalMs":9661}
+Done
+# WALL 9.691308299 s  EXIT 0

@@ -1,0 +1,28 @@
+# 2026-12-12T10:58:27Z codemod 2.2.2 target=/home/user/wide/targets/fx/ts-declare-field-elem commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-declare-field-elem --param spec=@specs/fx-ts-declare-field-elem.json --no-interactive --allow-dirty --disable-analytics
+Run 16c874d4-df02-4bca-b452-d0507087a62d
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"c1","api":"def","at":"b.ts:10 edit","node":"b.ts:10:7 <property_identifier>","ans":["a.ts:2:3 kind=external name=a.ts:2:3 edit export=null | edit"],"ms":1}
+Q {"id":"c2","api":"def","at":"b.ts:11 edit","node":"b.ts:11:14 <property_identifier>","ans":["a.ts:2:3 kind=external name=a.ts:2:3 edit export=null | edit"],"ms":0}
+Q {"id":"c3","api":"def","at":"b.ts:13 edit","node":"b.ts:13:7 <property_identifier>","ans":[],"ms":1}
+Q {"id":"c4","api":"def","at":"b.ts:14 edit","node":"b.ts:14:18 <property_identifier>","ans":[],"ms":0}
+Q {"id":"c5","api":"def","at":"b.ts:16 edit","node":"b.ts:16:8 <property_identifier>","ans":[],"ms":0}
+Q {"id":"f1","api":"callers","at":"a.ts:2 edit","node":"a.ts:2:3 <property_identifier>","fn":"a.ts:2:3 edit","count":2,"ans":["method go @b.ts:8:3 site=b.ts:10:5 x.edit(\"x\")","method go @b.ts:8:3 site=b.ts:11:5 this.one.edit(\"one\")"],"ms":4}
+Q {"id":"f2","api":"def","at":"a.ts:19 edit","node":"a.ts:19:15 <property_identifier>","ans":[],"ms":1}
+Q {"id":"f3","api":"def","at":"a.ts:21 edit","node":"a.ts:21:15 <property_identifier>","ans":[],"ms":0}
+Q {"id":"f4","api":"def","at":"a.ts:24 edit","node":"a.ts:24:9 <property_identifier>","ans":[],"ms":0}
+Q {"id":"f5","api":"def","at":"a.ts:28 edit","node":"a.ts:28:14 <property_identifier>","ans":[],"ms":0}
+Q {"id":"f6","api":"def","at":"a.ts:30 edit","node":"a.ts:30:14 <property_identifier>","ans":[],"ms":0}
+Q {"id":"l1","api":"def","at":"c.ts:5 edit","node":"c.ts:5:10 <property_identifier>","ans":[],"ms":0}
+Q {"id":"l2","api":"def","at":"c.ts:7 edit","node":"c.ts:7:9 <property_identifier>","ans":[],"ms":0}
+Q {"id":"l3","api":"def","at":"c.ts:9 edit","node":"c.ts:9:14 <property_identifier>","ans":[],"ms":1}
+Q {"id":"l4","api":"def","at":"c.ts:11 edit","node":"c.ts:11:6 <property_identifier>","ans":[],"ms":0}
+Q {"id":"l5","api":"def","at":"c.ts:12 edit","node":"c.ts:12:26 <property_identifier>","ans":[],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":2}
+TIMING {"queriesMs":38,"entryMs":7,"totalMs":45}
+Done
+# WALL .062369011 s  EXIT 0

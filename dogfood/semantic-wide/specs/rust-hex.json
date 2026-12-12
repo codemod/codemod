@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/lib.rs","line":195,"name":"val"},
+{"id":"q2","api":"callers","file":"src/lib.rs","line":366,"name":"byte2hex"},
+{"id":"q3","api":"callers","file":"src/lib.rs","line":373,"name":"encode_to_slice_inner"},
+{"id":"q4","api":"callers","file":"src/lib.rs","line":127,"name":"encode_to_iter"},
+{"id":"q5","api":"callers","file":"src/lib.rs","line":321,"name":"decode_to_slice"},
+{"id":"q6","api":"callers","file":"src/lib.rs","line":223,"name":"from_hex"},
+{"id":"q7","api":"callers","file":"src/lib.rs","line":261,"name":"encode"},
+{"id":"q8","api":"callees","file":"src/lib.rs","line":304,"name":"decode"},
+{"id":"q9","api":"def","file":"src/lib.rs","line":128,"name":"new"},
+{"id":"q10","api":"callers","file":"src/lib.rs","line":304,"name":"decode"}
+]}

@@ -1,0 +1,2 @@
+magic-string # WALL 1.115739334 s  EXIT 0
+ALLDONE

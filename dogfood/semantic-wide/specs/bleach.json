@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"bleach/html5lib_shim.py","line":567,"name":"convert_entity"},
+{"id":"q2","api":"callers","file":"bleach/html5lib_shim.py","line":601,"name":"convert_entities"},
+{"id":"q3","api":"callers","file":"bleach/html5lib_shim.py","line":636,"name":"match_entity"},
+{"id":"q4","api":"callers","file":"bleach/html5lib_shim.py","line":699,"name":"next_possible_entity"},
+{"id":"q5","api":"callers","file":"bleach/sanitizer.py","line":209,"name":"attribute_filter_factory"},
+{"id":"q6","api":"callers","file":"bleach/sanitizer.py","line":475,"name":"sanitize_uri_value"},
+{"id":"q7","api":"callers","file":"bleach/linkifier.py","line":241,"name":"apply_callbacks"},
+{"id":"q8","api":"callers","file":"bleach/linkifier.py","line":513,"name":"extract_entities"},
+{"id":"q9","api":"callers","file":"bleach/linkifier.py","line":346,"name":"strip_non_url_bits"},
+{"id":"q10","api":"def","file":"bleach/sanitizer.py","line":450,"name":"match_entity"}
+]}

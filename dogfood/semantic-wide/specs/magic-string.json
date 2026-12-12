@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/MagicString.ts","line":1150,"name":"_split"},
+{"id":"q2","api":"callers","file":"src/MagicString.ts","line":1173,"name":"_splitChunk"},
+{"id":"q3","api":"callers","file":"src/Chunk.ts","line":116,"name":"split"},
+{"id":"q4","api":"callers","file":"src/MagicString.ts","line":1118,"name":"_resolveIndex"},
+{"id":"q5","api":"callers","file":"src/MagicString.ts","line":1263,"name":"trimEndAborted"},
+{"id":"q6","api":"callers","file":"src/MagicString.ts","line":1431,"name":"_replaceRegexp"},
+{"id":"q7","api":"callers","file":"src/utils/getLocator.ts","line":6,"name":"getLocator"},
+{"id":"q8","api":"callers","file":"src/utils/guessIndent.ts","line":1,"name":"guessIndent"},
+{"id":"q9","api":"def","file":"src/MagicString.ts","line":924,"name":"edit"},
+{"id":"q10","api":"callees","file":"src/MagicString.ts","line":899,"name":"remove"}
+]}

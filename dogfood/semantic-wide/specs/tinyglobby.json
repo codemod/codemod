@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/utils.ts","line":96,"name":"buildFormat"},
+{"id":"q2","api":"callers","file":"src/utils.ts","line":134,"name":"ensureNonDriveRelativePath"},
+{"id":"q3","api":"callers","file":"src/utils.ts","line":145,"name":"splitPattern"},
+{"id":"q4","api":"callers","file":"src/utils.ts","line":218,"name":"log"},
+{"id":"q5","api":"callers","file":"src/index.ts","line":28,"name":"getOptions"},
+{"id":"q6","api":"callers","file":"src/crawler.ts","line":7,"name":"buildCrawler"},
+{"id":"q7","api":"callers","file":"src/index.ts","line":94,"name":"globSync"},
+{"id":"q8","api":"def","file":"src/crawler.ts","line":30,"name":"getPartialMatcher"},
+{"id":"q9","api":"callees","file":"src/index.ts","line":58,"name":"getCrawler"},
+{"id":"q10","api":"callers","file":"src/utils.ts","line":207,"name":"isDynamicPattern"}
+]}
