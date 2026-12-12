@@ -8,7 +8,7 @@
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
-> Wave 52 (6 more, on 06c07e503) is **60 right of 60**, the first clean wave, with no new finding. It had only two `sources` queries, so T7 was not exercised. See `wave52.md`.
+> Wave 52 (6 more, on 06c07e503) is **60 right of 60** (the third clean wave, after 40 and 42), with no new finding. It had only two `sources` queries, so T7 was not exercised. See `wave52.md`.
 
 > Wave 51 (6 more, on 06c07e503) is **55 right of 60**, with one new Python finding: P58 (after a bare annotation `result: T`, the next `result = f()` is dropped from `sources`, `fixtures/py-try-sources`). The rest are T7 in three JS/TS repos and R13 in rustc-hash. See `wave51.md`.
 
@@ -4562,7 +4562,7 @@ binds nothing, is given instead. The other misses are known: T7 in all three JS/
 Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w52/` (http-errors q8 rerun with the
 right line in `logs-w52b/`). Specs in `specs/{http-errors,ipx,giget,databases,svcs,unicode-bidi}.json`.
 
-**Result: 60 right of 60**, the first clean wave. No new finding. One caveat on the mix: only two of the 60 are
+**Result: 60 right of 60**, the third clean wave after 40 and 42. No new finding. One caveat on the mix: only two of the 60 are
 `sources` queries (http-errors `name`, svcs `rs`), and the JS/TS one is a `var` with no reassignment, so T7 was not
 exercised this time. The other 58 are `callers`, `callees` and `def`.
 

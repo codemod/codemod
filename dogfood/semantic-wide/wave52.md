@@ -3,7 +3,7 @@
 Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w52/` (http-errors q8 rerun with the
 right line in `logs-w52b/`). Specs in `specs/{http-errors,ipx,giget,databases,svcs,unicode-bidi}.json`.
 
-**Result: 60 right of 60**, the first clean wave. No new finding. One caveat on the mix: only two of the 60 are
+**Result: 60 right of 60**, the third clean wave after 40 and 42. No new finding. One caveat on the mix: only two of the 60 are
 `sources` queries (http-errors `name`, svcs `rs`), and the JS/TS one is a `var` with no reassignment, so T7 was not
 exercised this time. The other 58 are `callers`, `callees` and `def`.
 
