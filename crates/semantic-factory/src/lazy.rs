@@ -149,6 +149,14 @@ impl LazySemanticProvider {
             .as_ref()
     }
 
+    /// The workspace root, for paths written to a trace.
+    fn root(&self) -> Option<&Path> {
+        match &self.config.scope {
+            crate::config::SemanticScope::WorkspaceScope { root } => Some(root),
+            crate::config::SemanticScope::FileScope => None,
+        }
+    }
+
     /// The providers created so far.
     fn created(&self) -> impl Iterator<Item = &Arc<dyn SemanticProvider>> {
         self.inner.iter().filter_map(|slot| slot.get()?.as_ref())
@@ -231,7 +239,7 @@ impl SemanticProvider for LazySemanticProvider {
             Some(provider) => traced_at(
                 "semantic.definition",
                 lang,
-                Some((file_path, range)),
+                Some((self.root(), file_path, range)),
                 || provider.get_definition(file_path, range, options),
                 |found| u64::from(found.is_some()),
             ),
@@ -249,7 +257,7 @@ impl SemanticProvider for LazySemanticProvider {
             Some(provider) => traced_at(
                 "semantic.references",
                 lang,
-                Some((file_path, range)),
+                Some((self.root(), file_path, range)),
                 || provider.find_references(file_path, range),
                 |found| found.total_count() as u64,
             ),
@@ -267,7 +275,7 @@ impl SemanticProvider for LazySemanticProvider {
         match self.get_or_init(lang) {
             Some(provider) => {
                 let mut timer = codemod_trace::timer("semantic.type", || lang);
-                timer.detail(|| detail(file_path, range));
+                timer.detail(|| detail(self.root(), file_path, range));
                 let found = provider.get_type(file_path, range);
                 if timer.on() {
                     match &found {
@@ -279,7 +287,7 @@ impl SemanticProvider for LazySemanticProvider {
                                 codemod_trace::event_once(
                                     "checker_unavailable",
                                     lang,
-                                    || codemod_trace::json!({ "language": lang, "why": why }),
+                                    || codemod_trace::json!({ "language": lang, "why": codemod_trace::redact_paths(&why) }),
                                 );
                             }
                             None => timer.add("empty", 1),
@@ -304,7 +312,7 @@ impl SemanticProvider for LazySemanticProvider {
             Some(provider) => traced_at(
                 "semantic.data_flow",
                 lang,
-                Some((file_path, range)),
+                Some((self.root(), file_path, range)),
                 || provider.get_data_flow(file_path, range, options),
                 |found| found.files.len() as u64,
             ),
@@ -332,7 +340,7 @@ impl SemanticProvider for LazySemanticProvider {
                         lang.to_string()
                     }
                 });
-                timer.detail(|| detail(file_path, range));
+                timer.detail(|| detail(self.root(), file_path, range));
                 let found = provider.get_call_graph(file_path, range, options);
                 if timer.on() {
                     match &found {
@@ -352,7 +360,7 @@ impl SemanticProvider for LazySemanticProvider {
                         codemod_trace::event_once(
                             "checker_unavailable",
                             lang,
-                            || codemod_trace::json!({ "language": lang, "why": why }),
+                            || codemod_trace::json!({ "language": lang, "why": codemod_trace::redact_paths(&why) }),
                         );
                     }
                 }
@@ -373,7 +381,7 @@ impl SemanticProvider for LazySemanticProvider {
             Some(provider) => traced_at(
                 "semantic.mutations",
                 lang,
-                Some((file_path, range)),
+                Some((self.root(), file_path, range)),
                 || provider.get_mutations(file_path, range, options),
                 |found| found.mutations.len() as u64,
             ),
@@ -402,10 +410,11 @@ impl SemanticProvider for LazySemanticProvider {
         file_path: &Path,
         range: ByteRange,
     ) -> SemanticResult<Vec<language_core::EntryPoint>> {
-        match self.get_or_init(Self::detect_language(file_path)) {
+        let lang = Self::detect_language(file_path);
+        match self.get_or_init(lang) {
             Some(provider) => traced(
                 "semantic.entry_points",
-                Self::detect_language(file_path),
+                lang,
                 || provider.get_entry_points(file_path, range),
                 |found| found.len() as u64,
             ),
@@ -436,10 +445,11 @@ impl SemanticProvider for LazySemanticProvider {
         from_file: &Path,
         specifier: &str,
     ) -> SemanticResult<Option<std::path::PathBuf>> {
-        match self.get_or_init(Self::detect_language(from_file)) {
+        let lang = Self::detect_language(from_file);
+        match self.get_or_init(lang) {
             Some(provider) => traced(
                 "semantic.resolve_module",
-                Self::detect_language(from_file),
+                lang,
                 || provider.resolve_module(from_file, specifier),
                 |found| u64::from(found.is_some()),
             ),
@@ -452,10 +462,11 @@ impl SemanticProvider for LazySemanticProvider {
         module_path: &Path,
         export_name: &str,
     ) -> SemanticResult<Option<language_core::DefinitionResult>> {
-        match self.get_or_init(Self::detect_language(module_path)) {
+        let lang = Self::detect_language(module_path);
+        match self.get_or_init(lang) {
             Some(provider) => traced(
                 "semantic.resolve_export",
-                Self::detect_language(module_path),
+                lang,
                 || provider.resolve_export(module_path, export_name),
                 |found| u64::from(found.is_some()),
             ),
@@ -478,13 +489,14 @@ impl SemanticProvider for LazySemanticProvider {
     fn importers(&self, target: &Path) -> SemanticResult<language_core::ImportersResult> {
         // CSS modules and JSON have no provider of their own, but JavaScript
         // imports them. Use that provider even if Python or Rust ran first.
+        let lang = Self::detect_language(target);
         match self
-            .get_or_init(Self::detect_language(target))
+            .get_or_init(lang)
             .or_else(|| self.get_or_init("typescript"))
         {
             Some(provider) => traced(
                 "semantic.importers",
-                Self::detect_language(target),
+                lang,
                 || provider.importers(target),
                 |found| found.files.len() as u64,
             ),
@@ -493,10 +505,11 @@ impl SemanticProvider for LazySemanticProvider {
     }
 
     fn imports(&self, file: &Path) -> SemanticResult<Vec<language_core::Import>> {
-        match self.get_or_init(Self::detect_language(file)) {
+        let lang = Self::detect_language(file);
+        match self.get_or_init(lang) {
             Some(provider) => traced(
                 "semantic.imports",
-                Self::detect_language(file),
+                lang,
                 || provider.imports(file),
                 |found| found.len() as u64,
             ),
@@ -575,13 +588,13 @@ fn traced<T>(
 fn traced_at<T>(
     phase: &'static str,
     language: &str,
-    at: Option<(&Path, ByteRange)>,
+    at: Option<(Option<&Path>, &Path, ByteRange)>,
     call: impl FnOnce() -> SemanticResult<T>,
     size: impl FnOnce(&T) -> u64,
 ) -> SemanticResult<T> {
     let mut timer = codemod_trace::timer(phase, || language.to_string());
-    if let Some((path, range)) = at {
-        timer.detail(|| detail(path, range));
+    if let Some((root, path, range)) = at {
+        timer.detail(|| detail(root, path, range));
     }
     let found = call();
     if timer.on() {
@@ -593,8 +606,19 @@ fn traced_at<T>(
     found
 }
 
-fn detail(path: &Path, range: ByteRange) -> String {
-    format!("{}:{}-{}", path.display(), range.start, range.end)
+/// The file and range of a slow call: the path relative to the workspace
+/// root, or only the file name outside it (a trace holds no absolute paths).
+fn detail(root: Option<&Path>, path: &Path, range: ByteRange) -> String {
+    let shown = root
+        .and_then(|root| path.strip_prefix(root).ok())
+        .filter(|relative| !relative.as_os_str().is_empty())
+        .map(|relative| relative.to_string_lossy().into_owned())
+        .unwrap_or_else(|| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
+    format!("{shown}:{}-{}", range.start, range.end)
 }
 
 fn unsupported_language(operation: &str, path: &Path) -> language_core::SemanticError {
@@ -612,6 +636,21 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    #[test]
+    fn slow_call_detail_has_no_absolute_path() {
+        let root = Path::new("/work/repo");
+        let range = ByteRange::new(3, 9);
+        assert_eq!(
+            detail(Some(root), Path::new("/work/repo/src/a.ts"), range),
+            "src/a.ts:3-9"
+        );
+        assert_eq!(
+            detail(Some(root), Path::new("/elsewhere/b.ts"), range),
+            "b.ts:3-9"
+        );
+        assert_eq!(detail(None, Path::new("/x/y/c.py"), range), "c.py:3-9");
+    }
 
     #[test]
     fn test_lazy_provider_not_initialized_until_use() {

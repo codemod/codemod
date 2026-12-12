@@ -33,33 +33,114 @@ struct StepInfo {
     wall_us: Option<u64>,
     peak_kb: Option<u64>,
     result_bytes: Option<u64>,
+    overlapped: bool,
+}
+
+/// One process's run in the file: its clock and its steps' intervals.
+#[derive(Default)]
+struct RunTimes {
+    last_ms: f64,
+    /// Steps that ended: (begin ms, end ms).
+    spans: Vec<(f64, f64)>,
+    /// Steps that began and did not end: begin ms by step id.
+    open: HashMap<u64, f64>,
+}
+
+impl RunTimes {
+    /// How long at least one step ran, in microseconds.
+    fn in_steps_us(&self) -> u64 {
+        let mut spans = self.spans.clone();
+        spans.extend(self.open.values().map(|&begin| (begin, self.last_ms)));
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut total = 0.0;
+        let mut current: Option<(f64, f64)> = None;
+        for (begin, end) in spans {
+            match &mut current {
+                Some((_, until)) if begin <= *until => *until = until.max(end),
+                _ => {
+                    if let Some((from, until)) = current {
+                        total += until - from;
+                    }
+                    current = Some((begin, end));
+                }
+            }
+        }
+        if let Some((from, until)) = current {
+            total += until - from;
+        }
+        (total.max(0.0) * 1000.0) as u64
+    }
 }
 
 /// A text summary of the trace at `path`: steps, the `top` phases by wall
-/// time and by memory growth, the slowest single calls, and events.
-pub fn summarize(path: &Path, top: usize) -> std::io::Result<String> {
+/// time and by memory growth, the slowest single calls, and events. Only
+/// the last run in the file unless `all` (a file several runs appended to).
+pub fn summarize(path: &Path, top: usize, all: bool) -> std::io::Result<String> {
     let text = std::fs::read_to_string(path)?;
-    let mut aggs: HashMap<(String, String, String), Agg> = HashMap::new();
-    let mut steps: BTreeMap<String, StepInfo> = BTreeMap::new();
+    let parsed: Vec<Value> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect();
+    let run_of = |v: &Value| v.get("run").and_then(Value::as_str).map(str::to_string);
+    // Runs in the order they started; lines from before run ids were written
+    // belong to no run.
+    let mut runs: Vec<Option<String>> = Vec::new();
+    for v in &parsed {
+        let run = run_of(v);
+        if !runs.contains(&run) {
+            runs.push(run);
+        }
+    }
+    let last_run = parsed
+        .iter()
+        .rev()
+        .find(|v| v.get("t").and_then(Value::as_str) == Some("start"))
+        .or(parsed.last())
+        .map(run_of)
+        .unwrap_or_default();
+    let mut aggs: HashMap<(Option<String>, String, String, String, String), Agg> = HashMap::new();
+    let mut steps: BTreeMap<(Option<String>, String), StepInfo> = BTreeMap::new();
+    let mut times: HashMap<Option<String>, RunTimes> = HashMap::new();
     let mut slow: Vec<(u64, String, String, String, String)> = Vec::new();
     let mut events: BTreeMap<String, u64> = BTreeMap::new();
     let mut event_examples: BTreeMap<String, String> = BTreeMap::new();
-    let mut last_ms = 0f64;
     let mut peak: (u64, String, f64, u64) = (0, String::new(), 0.0, 0);
     let mut lines = 0usize;
     let str_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let u64_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64);
-    for line in text.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        lines += 1;
-        if let Some(ms) = v.get("ms").and_then(Value::as_f64) {
-            last_ms = last_ms.max(ms);
+    // `step`, with the steps that ran alongside it.
+    let step_of = |v: &Value| {
+        let step = str_of(v, "step");
+        match v.get("shared").and_then(Value::as_array) {
+            Some(shared) if !shared.is_empty() => format!(
+                "{step} (with {})",
+                shared
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            _ => step,
         }
+    };
+    for v in &parsed {
+        let run = run_of(v);
+        if !all && run != last_run {
+            continue;
+        }
+        lines += 1;
+        let ms = v.get("ms").and_then(Value::as_f64).unwrap_or(0.0);
+        let clock = times.entry(run.clone()).or_default();
+        clock.last_ms = clock.last_ms.max(ms);
         match v.get("t").and_then(Value::as_str).unwrap_or("") {
             "agg" => {
-                let key = (str_of(&v, "step"), str_of(&v, "phase"), str_of(&v, "label"));
+                let key = (
+                    run,
+                    str_of(v, "step"),
+                    v.get("shared").map(Value::to_string).unwrap_or_default(),
+                    str_of(v, "phase"),
+                    str_of(v, "label"),
+                );
                 let counters = v
                     .get("n")
                     .and_then(Value::as_object)
@@ -73,58 +154,69 @@ pub fn summarize(path: &Path, top: usize) -> std::io::Result<String> {
                 aggs.insert(
                     key,
                     Agg {
-                        calls: u64_of(&v, "calls").unwrap_or(0),
-                        wall_us: u64_of(&v, "wall_us").unwrap_or(0),
-                        max_us: u64_of(&v, "max_us").unwrap_or(0),
-                        rss_grow_kb: u64_of(&v, "rss_grow_kb").unwrap_or(0),
+                        calls: u64_of(v, "calls").unwrap_or(0),
+                        wall_us: u64_of(v, "wall_us").unwrap_or(0),
+                        max_us: u64_of(v, "max_us").unwrap_or(0),
+                        rss_grow_kb: u64_of(v, "rss_grow_kb").unwrap_or(0),
                         counters,
                     },
                 );
             }
             "step" => {
-                let name = str_of(&v, "step");
+                let name = str_of(v, "step");
+                let id = u64_of(v, "id");
                 let order = steps.len();
-                let info = steps.entry(name).or_insert_with(|| StepInfo {
+                let ended = str_of(v, "event") == "end";
+                match (id, ended) {
+                    (Some(id), false) => {
+                        clock.open.insert(id, ms);
+                    }
+                    (id, true) => {
+                        if let Some(id) = id {
+                            clock.open.remove(&id);
+                        }
+                        let wall_ms = u64_of(v, "wall_us").unwrap_or(0) as f64 / 1000.0;
+                        clock.spans.push(((ms - wall_ms).max(0.0), ms));
+                    }
+                    _ => {}
+                }
+                let info = steps.entry((run, name)).or_insert_with(|| StepInfo {
                     order,
                     ..Default::default()
                 });
-                if str_of(&v, "event") == "end" {
-                    info.wall_us = u64_of(&v, "wall_us");
-                    info.peak_kb = u64_of(&v, "peak_rss_kb");
-                    info.result_bytes = u64_of(&v, "result_bytes");
+                if ended {
+                    info.wall_us = u64_of(v, "wall_us");
+                    info.peak_kb = u64_of(v, "peak_rss_kb");
+                    info.result_bytes = u64_of(v, "result_bytes");
+                    info.overlapped = v.get("overlapped").and_then(Value::as_bool) == Some(true);
                 }
             }
             "rss" => {
-                let kb = u64_of(&v, "kb").unwrap_or(0);
+                let kb = u64_of(v, "kb").unwrap_or(0);
                 if kb > peak.0 {
-                    peak = (
-                        kb,
-                        str_of(&v, "step"),
-                        v.get("ms").and_then(Value::as_f64).unwrap_or(0.0),
-                        u64_of(&v, "procs").unwrap_or(0),
-                    );
+                    peak = (kb, step_of(v), ms, u64_of(v, "procs").unwrap_or(0));
                 }
             }
             "end" => {
-                let kb = u64_of(&v, "peak_rss_kb").unwrap_or(0);
+                let kb = u64_of(v, "peak_rss_kb").unwrap_or(0);
                 if kb > peak.0 {
                     peak.0 = kb;
                 }
             }
             "slow" => slow.push((
-                u64_of(&v, "us").unwrap_or(0),
-                str_of(&v, "step"),
-                str_of(&v, "phase"),
-                str_of(&v, "label"),
-                str_of(&v, "detail"),
+                u64_of(v, "us").unwrap_or(0),
+                step_of(v),
+                str_of(v, "phase"),
+                str_of(v, "label"),
+                str_of(v, "detail"),
             )),
             "event" => {
-                let name = str_of(&v, "name");
+                let name = str_of(v, "name");
                 *events.entry(name.clone()).or_default() += 1;
                 event_examples.entry(name).or_insert_with(|| {
                     let mut v = v.clone();
                     if let Some(o) = v.as_object_mut() {
-                        for k in ["t", "name", "ms"] {
+                        for k in ["t", "name", "ms", "run"] {
                             o.remove(k);
                         }
                     }
@@ -136,7 +228,8 @@ pub fn summarize(path: &Path, top: usize) -> std::io::Result<String> {
     }
 
     let mut out = String::new();
-    let run_s = last_ms / 1000.0;
+    // Runs have clocks of their own: their lengths add up.
+    let run_s = times.values().map(|t| t.last_ms).sum::<f64>() / 1000.0;
     let _ = writeln!(
         out,
         "trace: {} lines, {:.1} s, peak process-tree RSS {}{}",
@@ -154,9 +247,22 @@ pub fn summarize(path: &Path, top: usize) -> std::io::Result<String> {
             )
         }
     );
+    if runs.len() > 1 {
+        let _ = writeln!(
+            out,
+            "{} runs in this file: {}",
+            runs.len(),
+            if all {
+                "all of them, added up"
+            } else {
+                "the last only (--all for every run)"
+            }
+        );
+    }
 
     if !steps.is_empty() {
-        let in_steps: u64 = steps.values().filter_map(|info| info.wall_us).sum();
+        // Steps may overlap: the time at least one ran, not their sum.
+        let in_steps: u64 = times.values().map(RunTimes::in_steps_us).sum();
         let outside = (run_s * 1e6) as u64;
         let _ = writeln!(
             out,
@@ -172,21 +278,26 @@ pub fn summarize(path: &Path, top: usize) -> std::io::Result<String> {
         let _ = writeln!(out, "\nsteps:");
         let mut ordered: Vec<_> = steps.iter().collect();
         ordered.sort_by_key(|(_, info)| info.order);
-        for (name, info) in ordered {
+        for ((_, name), info) in ordered {
             let _ = writeln!(
                 out,
-                "  {:>9}  peak {:>10}  result {:>10}  {}",
+                "  {:>9}  peak {:>10}  result {:>10}  {}{}",
                 info.wall_us.map_or("running".into(), secs),
                 info.peak_kb.map_or("-".into(), mib),
                 info.result_bytes
                     .map_or("-".into(), |b| format!("{:.1} KiB", b as f64 / 1024.0)),
-                name
+                name,
+                if info.overlapped {
+                    "  (overlapped another step: peak and records shared)"
+                } else {
+                    ""
+                }
             );
         }
     }
 
     let mut by_phase: HashMap<(String, String), Agg> = HashMap::new();
-    for ((_, phase, label), agg) in &aggs {
+    for ((_, _, _, phase, label), agg) in &aggs {
         by_phase
             .entry((phase.clone(), label.clone()))
             .or_default()

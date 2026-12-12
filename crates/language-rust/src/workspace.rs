@@ -234,7 +234,7 @@ impl RaWorkspace {
         let mut workspace = Self::new(db, vfs, root, loaded_as);
         codemod_trace::event(
             "checker_rust_analyzer_projects",
-            || codemod_trace::json!({ "root": root.display().to_string(), "files": workspace.paths.read().len() }),
+            || codemod_trace::json!({ "files": workspace.paths.read().len() }),
         );
         workspace.project = Some((project, loaded_as));
         Ok(workspace)

@@ -188,7 +188,8 @@ impl TsTypes {
                     codemod_trace::event_once(
                         "checker_unavailable",
                         "ts start",
-                        || codemod_trace::json!({ "checker": "ts", "why": error }),
+                        // A reason code: the error can name paths.
+                        || codemod_trace::json!({ "checker": "ts", "why": "start_failed" }),
                     );
                     log::warn!("TypeScript checker did not start: {error}");
                     self.dead.store(true, Ordering::Relaxed);
@@ -205,7 +206,7 @@ impl TsTypes {
                     codemod_trace::event_once(
                         "checker_unavailable",
                         "ts broken",
-                        || codemod_trace::json!({ "checker": "ts", "why": error }),
+                        || codemod_trace::json!({ "checker": "ts", "why": "stopped_answering" }),
                     );
                     log::warn!("TypeScript checker stopped answering: {error}");
                     *guard = None;

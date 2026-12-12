@@ -844,6 +844,13 @@ where
 /// or hung up on (a supervisor, a closed terminal). The run then ends as
 /// canceled and can be resumed, instead of being left marked as running.
 pub(crate) async fn stop_requested() {
+    wait_for_stop_signal().await;
+    // CODEMOD_TRACE: write what the trace holds now, in case winding down
+    // is cut short by a second signal.
+    codemod_trace::flush();
+}
+
+async fn wait_for_stop_signal() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};

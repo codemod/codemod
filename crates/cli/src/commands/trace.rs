@@ -20,13 +20,16 @@ enum TraceAction {
         /// How many phases to list
         #[arg(long, default_value = "15")]
         top: usize,
+        /// Every run appended to the file, not only the last
+        #[arg(long)]
+        all: bool,
     },
 }
 
 pub fn handler(args: &Command) -> Result<()> {
     match &args.action {
-        TraceAction::Summarize { file, top } => {
-            let summary = codemod_trace::summarize(file, *top)
+        TraceAction::Summarize { file, top, all } => {
+            let summary = codemod_trace::summarize(file, *top, *all)
                 .with_context(|| format!("could not read {}", file.display()))?;
             print!("{summary}");
             Ok(())
