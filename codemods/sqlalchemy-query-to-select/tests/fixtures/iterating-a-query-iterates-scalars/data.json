@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 22,
+        "rule": "query iteration"
+      },
+      {
+        "line": 24,
+        "rule": "query iteration"
+      }
+    ],
+    "file": "queries.py"
+  }
+]

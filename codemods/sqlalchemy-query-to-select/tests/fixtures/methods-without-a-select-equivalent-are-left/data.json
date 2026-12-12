@@ -1,0 +1,37 @@
+[
+  {
+    "data": [
+      {
+        "line": 22,
+        "rule": "session.query",
+        "skipped": ".with_entities()"
+      },
+      {
+        "line": 23,
+        "rule": "session.query",
+        "skipped": ".yield_per()"
+      },
+      {
+        "line": 24,
+        "rule": "session.query",
+        "skipped": "string-sql"
+      },
+      {
+        "line": 25,
+        "rule": "session.query",
+        "skipped": "join-path"
+      },
+      {
+        "line": 26,
+        "rule": "session.query",
+        "skipped": ".subquery()"
+      },
+      {
+        "line": 27,
+        "rule": "session.query",
+        "skipped": ".statement"
+      }
+    ],
+    "file": "queries.py"
+  }
+]

@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 22,
+        "rule": "query.scalar"
+      },
+      {
+        "line": 26,
+        "rule": "query.scalar"
+      }
+    ],
+    "file": "queries.py"
+  }
+]

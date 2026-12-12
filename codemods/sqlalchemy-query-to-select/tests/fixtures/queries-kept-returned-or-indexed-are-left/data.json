@@ -1,0 +1,22 @@
+[
+  {
+    "data": [
+      {
+        "line": 22,
+        "rule": "session.query",
+        "skipped": "query-kept"
+      },
+      {
+        "line": 26,
+        "rule": "session.query",
+        "skipped": "query-kept"
+      },
+      {
+        "line": 33,
+        "rule": "session.query",
+        "skipped": "query-indexed"
+      }
+    ],
+    "file": "queries.py"
+  }
+]

@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 22,
+        "rule": "query.get"
+      }
+    ],
+    "file": "queries.py"
+  }
+]

@@ -1,0 +1,27 @@
+schema_version: "1.0"
+# The engine API the package is written for: 2.2 runs it without 2.1
+# compatibility mode.
+engine: "2.2"
+
+name: "sqlalchemy-query-to-select"
+version: "0.1.0"
+description: "Move SQLAlchemy 1.x session.query() calls to 2.0 select() style"
+author: "Codemod"
+license: "MIT"
+
+targets:
+  # Keep this aligned with the files matched in src/workflow.ts.
+  languages: ["python"]
+
+keywords: ["transformation", "migration"]
+
+registry:
+  access: "public"
+  visibility: "public"
+
+capabilities: []
+
+workflows:
+  - name: main
+    default: true
+    path: src/workflow.ts

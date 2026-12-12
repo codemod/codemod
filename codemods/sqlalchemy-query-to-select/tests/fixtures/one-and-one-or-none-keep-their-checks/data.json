@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 22,
+        "rule": "query.one"
+      },
+      {
+        "line": 26,
+        "rule": "query.one_or_none"
+      }
+    ],
+    "file": "queries.py"
+  }
+]

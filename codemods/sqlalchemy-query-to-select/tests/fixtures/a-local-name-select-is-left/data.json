@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 22,
+        "rule": "session.query",
+        "skipped": "name-select-taken"
+      }
+    ],
+    "file": "queries.py"
+  }
+]

@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 13,
+        "rule": "query.count"
+      }
+    ],
+    "file": "queries.py"
+  }
+]

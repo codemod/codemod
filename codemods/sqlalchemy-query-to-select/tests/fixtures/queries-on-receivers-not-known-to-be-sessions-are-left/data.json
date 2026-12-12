@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 22,
+        "rule": "session.query",
+        "skipped": "receiver-not-known-session"
+      }
+    ],
+    "file": "queries.py"
+  }
+]

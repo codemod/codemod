@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 11,
+        "rule": "Model.query",
+        "skipped": "query-property"
+      }
+    ],
+    "file": "queries.py"
+  }
+]
