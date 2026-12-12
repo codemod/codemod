@@ -2274,9 +2274,15 @@ fn member_origins(
     }
     // `const JWT = {}; JWT.sign = fn` and `class JWT {}; JWT.sign = fn`:
     // the function is not a member of the literal or the class. It is stored
-    // on a binding that holds this value.
+    // on a binding that holds this value. Walk to those bindings only when
+    // some binding in the file stores this property.
     if let Origin::Node(path, flow, node) = origin {
-        if !flow.binding_stores.is_empty() {
+        let stored = flow
+            .binding_stores
+            .values()
+            .flatten()
+            .any(|(name, _)| &**name == property);
+        if stored {
             for binding in bindings_holding(flow, *node) {
                 append_stored(host, path, flow, binding, property, seen, out);
             }
