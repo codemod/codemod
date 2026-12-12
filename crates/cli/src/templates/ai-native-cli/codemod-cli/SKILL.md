@@ -23,8 +23,8 @@ Everything below runs through the Codemod CLI. For work on the user's Codemod pl
 
 - Search the registry: `npx codemod search <words>` (several words are one query)
 - Dry-run a package: `npx codemod run <package-id> --dry-run`
-- Scaffold a package: `npx codemod init <path> --no-interactive --project-type ast-grep-js --package-manager npm --language <language>`
-- Test a transform against its fixtures: `npx codemod jssg test -l <language> <transform-file>`
+- Scaffold a package: `npx codemod init <path> --no-interactive --project-type ast-grep-js --package-manager npm --language <language> --description "<one-line summary of the change>" --author "<author>" --license <license>` (this CLI requires all of these with `--no-interactive`)
+- Test a package from `codemod init`: `npm test` in it (fixtures under `tests/`); a standalone transform file: `npx codemod jssg test -l <language> <transform-file>`
 - Run a workflow on this repo: `npx codemod workflow run -w <workflow.ts> -t . --no-interactive` (add `--dry-run` first)
 - List docs: `npx codemod ai docs`
 - Read a doc: `npx codemod ai docs <name>`, for example `npx codemod ai docs codemod-creation-workflow`
@@ -62,7 +62,7 @@ That workflow's outputs are: a public-by-default migration plan (with author nam
 
 1. **Registry.** Search with a few words from the request: `npx codemod search pydantic v2`. If a package fits, read its README (prerequisites, config, limits), dry-run it, then apply. Use `--no-interactive --install-skill` when the package ships an installable skill.
 2. **Framework models.** `@codemod-models/*` packages model one major version of a framework (finders and edit helpers that return edits for `commitChanges()`), and `@codemod-models/<a>-to-<b>` packages are complete migrations. If the repo has them (a `.codemod/models/` folder, `node_modules/@codemod-models`, or a `framework-models` skill), run the migration's `workflow.ts` or import the model in your own workflow before writing matchers by hand. Read the package's README and GAPS.md first.
-3. **Write one.** An empty search is not a reason to edit every file by hand. Scaffold with the `codemod init` command above, read `npx codemod ai docs codemod-creation-workflow`, write the JSSG transform, add before/after fixtures, and run `npx codemod jssg test` until it passes. Dry-run on the repo, check the diff, then apply.
+3. **Write one.** An empty search is not a reason to edit every file by hand. Scaffold with the `codemod init` command above, read `npx codemod ai docs codemod-creation-workflow`, write the JSSG transform in `src/workflow.ts`, add before/after fixtures under `tests/fixtures`, and run `npm test` in the package until it passes. Dry-run on the repo, check the diff, then apply.
 4. **Semantic lookups.** When a match depends on what a name refers to, not just its text, use `codemod/semantic` in the transform: `symbols(lang)` for definitions and references through imports and aliases, `types(lang)` for which method `x.m()` is, `dataflow(lang)` with `crawl()` for where a value goes (for example user input into a SQL string), and `callGraph(lang)` for callers and callees. JavaScript/TypeScript and Python are supported. Read `npx codemod ai docs jssg` for the API.
 5. Verify with the repo's tests and the dry-run summary before you apply.
 
@@ -78,7 +78,7 @@ That workflow's outputs are: a public-by-default migration plan (with author nam
 - Registry package `name` (in `codemod.yaml` / `package.json`): optional `@scope/`, then only `[A-Za-z0-9\-_]`. **No dots** — hyphenate version segments (`pkg-1-2-to-1-3`, not `1.2-to-1.3`).
 - Keep each transform focused on one exact change. For SDK/library version bumps, follow `sdk-migration` (one multi-step package per bump by default). For other authoring, prefer one focused package unless the request is clearly open-ended.
 - Inspect only 1-3 representative repo files before you settle the transform shape.
-- In non-interactive `codemod init`, pass only flags the user or task gave you. Do not invent `--author`, `--license`, `--description`, or `--git-repository-url`; leave missing metadata to CLI defaults and the publish-time auth fallback.
+- In non-interactive `codemod init`, `--description`, `--author` and `--license` are required. Use metadata the user or task gave you; otherwise describe the change in one line, use the user's name from `npx codemod whoami` (or the repository's owner), and the repository's license. Do not invent `--git-repository-url`; leave it out.
 - Define positive, negative, edge, and no-op fixtures before deep implementation, then replace the starter transform, README, and fixtures.
 - Before stopping, make the transform, fixtures, README, `codemod.yaml`, workflow entry point, and `package.json` scripts describe the same migration and target files. Keep the workflow's file selectors explicit and aligned with `codemod.yaml` `targets.languages`. Do not leave stale metadata after a rename or other package-surface change.
 - After any material change to an existing package (transforms, fixtures, workflow, README, name, keywords, or other publishable metadata), bump `version` in both `codemod.yaml` and `package.json` (semver: patch for fixes, minor for new steps/features, major for breaking package behavior). Bump before republishing; do not republish the same version with different contents.

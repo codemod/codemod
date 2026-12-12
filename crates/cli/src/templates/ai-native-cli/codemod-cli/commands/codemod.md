@@ -8,7 +8,7 @@ First classify intent:
 
 Non-negotiable:
 - Search the registry before proposing a custom codemod plan, unless the user asked to create a codemod.
-- If no package fits, write one rather than editing every file by hand: `npx codemod init <path> --no-interactive --project-type ast-grep-js --package-manager npm --language <language>`, a JSSG transform with fixtures, and `npx codemod jssg test` until green. Do not invent author, license, description, or repository metadata.
+- If no package fits, write one rather than editing every file by hand: `npx codemod init <path> --no-interactive --project-type ast-grep-js --package-manager npm --language <language> --description "<one-line summary of the change>" --author "<author>" --license <license>`, a JSSG transform in its `src/workflow.ts` with fixtures, and `npm test` in the package until green. Take description, author and license from the user or task when given; otherwise a one-line summary, the name from `npx codemod whoami`, and the repository's license. Do not invent repository metadata.
 - When a match depends on what a name refers to (imports, aliases, which method, where a value flows), use `codemod/semantic` (`symbols`, `types`, `dataflow`, `callGraph`); see `npx codemod ai docs jssg`.
 - Stay AST-first with JSSG for parser-backed formats; use `npx codemod ai dump-ast` and `npx codemod ai node-types` when shape is unclear.
 - When authoring, do not stop until `npx codemod workflow validate -w <package-dir>`, `npx codemod ai call validate_codemod_package --input '{"package_path":"."}'`, and the package's default tests all pass, and make the transform, fixtures, README, `codemod.yaml`, and workflow entry point describe the same migration.
