@@ -1,0 +1,39 @@
+# 2026-12-12T12:34:21Z codemod 2.2.2 target=/home/user/wide/targets/rustc-hash commit=0aa2672f62d869ec6f38ef11a955d21977e28332
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rustc-hash --param spec=@specs/rustc-hash-def.json --no-interactive --allow-dirty --disable-analytics
+Run e556eb7c-c32b-41dd-8f18-82c2c2348e76
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (4.2s)
+Q {"id":"q1","api":"def","at":"src/seeded_state.rs:37 with_seed","node":"src/seeded_state.rs:37:19 <identifier>","ans":["src/lib.rs:85:18 kind=external name=src/lib.rs:85:18 with_seed export=null | with_seed"],"ms":3627}
+Q {"id":"q2","api":"def","at":"src/lib.rs:480 with_seed","node":"src/lib.rs:480:34 <identifier>","ans":["src/lib.rs:85:18 kind=local name=src/lib.rs:85:18 with_seed export=null | with_seed"],"ms":3626}
+Q {"id":"q3","api":"def","at":"src/seeded_state.rs:50 with_seed","node":"src/seeded_state.rs:50:32 <identifier>","ans":["src/seeded_state.rs:28:18 kind=local name=src/seeded_state.rs:28:18 with_seed export=null | with_seed"],"ms":3}
+Q {"id":"q4","api":"def","at":"src/lib.rs:106 hash_bytes","node":"src/lib.rs:106:24 <identifier>","ans":["src/lib.rs:266:4 kind=local name=src/lib.rs:266:4 hash_bytes export=null | hash_bytes"],"ms":2}
+Q {"id":"q5","api":"def","at":"src/lib.rs:106 write_u64","node":"src/lib.rs:106:14 <field_identifier>","ans":["src/lib.rs:125:8 kind=local name=src/lib.rs:125:8 write_u64 export=null | write_u64"],"ms":1}
+Q {"id":"q6","api":"def","at":"src/random_state.rs:50 FxHasher","node":"src/random_state.rs:50:9 <identifier>","ans":[],"ms":3124}
+▸ entry points
+✓ entry points (6.6s)
+ENTRY {"size":21,"byKind":{"export":3,"trait-impl":11,"test":7},"ms":6603}
+E src/lib.rs:85 with_seed export:rustc_hash::FxHasher::with_seed
+E src/lib.rs:90 default export:rustc_hash::FxHasher::default
+E src/lib.rs:104 write trait-impl:Hasher::write for FxHasher
+E src/lib.rs:110 write_u8 trait-impl:Hasher::write_u8 for FxHasher
+E src/lib.rs:115 write_u16 trait-impl:Hasher::write_u16 for FxHasher
+E src/lib.rs:120 write_u32 trait-impl:Hasher::write_u32 for FxHasher
+E src/lib.rs:125 write_u64 trait-impl:Hasher::write_u64 for FxHasher
+E src/lib.rs:132 write_u128 trait-impl:Hasher::write_u128 for FxHasher
+E src/lib.rs:142 write_usize trait-impl:Hasher::write_usize for FxHasher
+E src/lib.rs:166 finish trait-impl:Hasher::finish for FxHasher
+E src/lib.rs:327 build_hasher trait-impl:BuildHasher::build_hasher for FxBuildHasher
+E src/lib.rs:355 unsigned test:rustc_hash::tests::unsigned
+E src/lib.rs:390 signed test:rustc_hash::tests::signed
+E src/lib.rs:433 hash trait-impl:Hash::hash for HashBytes
+E src/lib.rs:439 bytes test:rustc_hash::tests::bytes
+E src/lib.rs:471 with_seed_actually_different test:rustc_hash::tests::with_seed_actually_different
+E src/seeded_state.rs:28 with_seed export:rustc_hash::FxSeededState::with_seed
+E src/seeded_state.rs:36 build_hasher trait-impl:BuildHasher::build_hasher for FxSeededState
+E src/seeded_state.rs:48 cloned_seeded_states_are_equal test:rustc_hash::seeded_state::tests::cloned_seeded_states_are_equal
+E src/seeded_state.rs:60 same_seed_produces_same_hasher test:rustc_hash::seeded_state::tests::same_seed_produces_same_hasher
+E src/seeded_state.rs:70 different_states_are_different test:rustc_hash::seeded_state::tests::different_states_are_different
+TIMING {"queriesMs":4240,"entryMs":6634,"totalMs":10874}
+Done
+# WALL 10.911658874 s  EXIT 0

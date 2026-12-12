@@ -1,0 +1,22 @@
+# 2026-12-12T12:32:44Z codemod 2.2.2 target=/home/user/wide/targets/session commit=30e5f8ad74e16dd7edb512cad03d1d92ce394ee0
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/session --param spec=@specs/session.json --no-interactive --allow-dirty --disable-analytics
+Run cd4fc2c9-5b25-4f8c-b788-bdbaeb08011b
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"index.js:584 getcookie","node":"index.js:584:10 <identifier>","fn":"index.js:584:1 getcookie","count":1,"ans":["direct session @index.js:186:10 site=index.js:232:36 getcookie(req, name, secrets)"],"ms":32}
+Q {"id":"q10","api":"def","at":"session/session.js:47 defineMethod","node":"session/session.js:47:1 <identifier>","ans":["session/session.js:136:10 kind=local name=session/session.js:136:10 defineMethod export=null | defineMethod"],"ms":3}
+Q {"id":"q2","api":"callers","at":"index.js:651 hash","node":"index.js:651:10 <identifier>","fn":"index.js:651:1 hash","count":5,"ans":["direct generate @index.js:382:5 site=index.js:385:22 hash(req.session)","direct inflate @index.js:390:5 site=index.js:393:22 hash(sess)","direct save @index.js:422:7 site=index.js:424:21 hash(this)","direct isModified @index.js:444:5 site=index.js:445:57 hash(sess)","direct isSaved @index.js:449:5 site=index.js:450:54 hash(sess)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"index.js:678 issecure","node":"index.js:678:10 <identifier>","fn":"index.js:678:1 issecure","count":2,"ans":["direct function(req){ req.sessionID = generateId(req); req.session = new Sess @index.js:158:20 site=index.js:164:20 issecure(req, trustProxy)","direct function(){ if (!req.session) { debug('no session'); return; } if (!sh @index.js:235:20 site=index.js:246:41 issecure(req, trustProxy)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"index.js:731 unsigncookie","node":"index.js:731:10 <identifier>","fn":"index.js:731:1 unsigncookie","count":2,"ans":["direct getcookie @index.js:584:1 site=index.js:597:15 unsigncookie(raw.slice(2), secrets)","direct getcookie @index.js:584:1 site=index.js:624:15 unsigncookie(raw.slice(2), secrets)"],"ms":1}
+Q {"id":"q5","api":"callees","at":"index.js:584 getcookie","node":"index.js:584:10 <identifier>","fn":"index.js:584:1 getcookie","count":2,"ans":["direct unsigncookie @index.js:731:1 site=index.js:597:15 unsigncookie(raw.slice(2), secrets)","direct unsigncookie @index.js:731:1 site=index.js:624:15 unsigncookie(raw.slice(2), secrets)"],"ms":1}
+Q {"id":"q6","api":"sources","at":"index.js:640 val","node":"index.js:640:10 <identifier>","ans":["variable/read name=val index.js:587:7 val"],"ms":1}
+Q {"id":"q7","api":"callers","at":"index.js:483 shouldSetCookie","node":"index.js:483:14 <identifier>","fn":"index.js:483:5 shouldSetCookie","count":1,"ans":["direct function(){ if (!req.session) { debug('no session'); return; } if (!sh @index.js:235:20 site=index.js:241:12 shouldSetCookie(req)"],"ms":0}
+Q {"id":"q8","api":"callers","at":"session/memory.js:164 getSession","node":"session/memory.js:164:10 <identifier>","fn":"session/memory.js:164:1 getSession","count":3,"ans":["method all @session/memory.js:58:29 site=session/memory.js:64:19 getSession.call(this, sessionId)","method get @session/memory.js:106:29 site=session/memory.js:107:25 getSession.call(this, sessionId)","method touch @session/memory.js:147:31 site=session/memory.js:148:24 getSession.call(this, sessionId)"],"ms":37}
+Q {"id":"q9","api":"callers","at":"index.js:540 rfcPathMatch","node":"index.js:540:10 <identifier>","fn":"index.js:540:1 rfcPathMatch","count":1,"ans":["direct session @index.js:186:10 site=index.js:206:10 rfcPathMatch(originalPath, cfgPath)"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":11}
+TIMING {"queriesMs":105,"entryMs":18,"totalMs":123}
+Done
+# WALL .154231525 s  EXIT 0

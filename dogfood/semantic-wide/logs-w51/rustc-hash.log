@@ -1,0 +1,43 @@
+# 2026-12-12T12:32:45Z codemod 2.2.2 target=/home/user/wide/targets/rustc-hash commit=0aa2672f62d869ec6f38ef11a955d21977e28332
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rustc-hash --param spec=@specs/rustc-hash.json --no-interactive --allow-dirty --disable-analytics
+Run 248010f7-9f1b-4bbb-bfbf-78c16ba625f8
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (15.9s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:97 add_to_hash","node":"src/lib.rs:97:8 <identifier>","fn":"src/lib.rs:97:5 add_to_hash","count":7,"ans":["method write_u8 @src/lib.rs:110:5 site=src/lib.rs:111:9 self.add_to_hash(i as usize)","method write_u16 @src/lib.rs:115:5 site=src/lib.rs:116:9 self.add_to_hash(i as usize)","method write_u32 @src/lib.rs:120:5 site=src/lib.rs:121:9 self.add_to_hash(i as usize)","method write_u64 @src/lib.rs:125:5 site=src/lib.rs:126:9 self.add_to_hash(i as usize)","method write_u128 @src/lib.rs:132:5 site=src/lib.rs:133:9 self.add_to_hash(i as usize)","method write_u128 @src/lib.rs:132:5 site=src/lib.rs:136:9 self.add_to_hash((i >> 64) as usize)","method write_usize @src/lib.rs:142:5 site=src/lib.rs:143:9 self.add_to_hash(i)"],"ms":15264}
+Q {"id":"q10","api":"callers","at":"src/lib.rs:166 finish","node":"src/lib.rs:166:8 <identifier>","fn":"src/lib.rs:166:5 finish","count":2,"ans":["method with_seed_actually_different @src/lib.rs:471:5 site=src/lib.rs:490:30 finish","method with_seed_actually_different @src/lib.rs:471:5 site=src/lib.rs:490:42 finish"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:217 multiply_mix","node":"src/lib.rs:217:4 <identifier>","fn":"src/lib.rs:217:1 multiply_mix","count":2,"ans":["direct hash_bytes @src/lib.rs:266:1 site=src/lib.rs:299:21 multiply_mix(s0 ^ x, PREVENT_TRIVIAL_ZERO_COLLAPSE ^ y)","direct hash_bytes @src/lib.rs:266:1 site=src/lib.rs:310:5 multiply_mix(s0, s1)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:266 hash_bytes","node":"src/lib.rs:266:4 <identifier>","fn":"src/lib.rs:266:1 hash_bytes","count":2,"ans":["direct write @src/lib.rs:104:5 site=src/lib.rs:106:24 hash_bytes(bytes)","direct bytes @src/lib.rs:439:5 site=src/lib.rs:462:31 hash_bytes"],"ms":1}
+Q {"id":"q4","api":"callees","at":"src/lib.rs:104 write","node":"src/lib.rs:104:8 <identifier>","fn":"src/lib.rs:104:5 write","count":2,"ans":["direct hash_bytes @src/lib.rs:266:1 site=src/lib.rs:106:24 hash_bytes(bytes)","method write_u64 @src/lib.rs:125:5 site=src/lib.rs:106:9 self.write_u64(hash_bytes(bytes))"],"ms":1}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:125 write_u64","node":"src/lib.rs:125:8 <identifier>","fn":"src/lib.rs:125:5 write_u64","count":1,"ans":["method write @src/lib.rs:104:5 site=src/lib.rs:106:9 self.write_u64(hash_bytes(bytes))"],"ms":1}
+Q {"id":"q6","api":"callers","at":"src/lib.rs:85 with_seed","node":"src/lib.rs:85:18 <identifier>","fn":"src/lib.rs:85:5 with_seed","count":4,"ans":["direct || FxHasher::with_seed(a_seed) @src/lib.rs:480:21 site=src/lib.rs:480:24 FxHasher::with_seed(a_seed)","direct || FxHasher::with_seed(b_seed) @src/lib.rs:481:21 site=src/lib.rs:481:24 FxHasher::with_seed(b_seed)","direct build_hasher @src/random_state.rs:49:5 site=src/random_state.rs:50:9 FxHasher::with_seed(self.seed)","direct build_hasher @src/seeded_state.rs:36:5 site=src/seeded_state.rs:37:9 FxHasher::with_seed(self.seed)"],"ms":2}
+Q {"id":"q7","api":"callers","at":"src/seeded_state.rs:28 with_seed","node":"src/seeded_state.rs:28:18 <identifier>","fn":"src/seeded_state.rs:28:5 with_seed","count":5,"ans":["direct cloned_seeded_states_are_equal @src/seeded_state.rs:48:5 site=src/seeded_state.rs:50:17 FxSeededState::with_seed(seed)","direct same_seed_produces_same_hasher @src/seeded_state.rs:60:5 site=src/seeded_state.rs:62:17 FxSeededState::with_seed(seed)","direct same_seed_produces_same_hasher @src/seeded_state.rs:60:5 site=src/seeded_state.rs:63:17 FxSeededState::with_seed(seed)","direct different_states_are_different @src/seeded_state.rs:70:5 site=src/seeded_state.rs:71:17 FxSeededState::with_seed(1)","direct different_states_are_different @src/seeded_state.rs:70:5 site=src/seeded_state.rs:72:17 FxSeededState::with_seed(2)"],"ms":15265}
+Q {"id":"q8","api":"callers","at":"src/seeded_state.rs:36 build_hasher","node":"src/seeded_state.rs:36:8 <identifier>","fn":"src/seeded_state.rs:36:5 build_hasher","count":6,"ans":["method cloned_seeded_states_are_equal @src/seeded_state.rs:48:5 site=src/seeded_state.rs:56:22 build_hasher","method cloned_seeded_states_are_equal @src/seeded_state.rs:48:5 site=src/seeded_state.rs:56:45 build_hasher","method same_seed_produces_same_hasher @src/seeded_state.rs:60:5 site=src/seeded_state.rs:66:22 build_hasher","method same_seed_produces_same_hasher @src/seeded_state.rs:60:5 site=src/seeded_state.rs:66:45 build_hasher","method different_states_are_different @src/seeded_state.rs:70:5 site=src/seeded_state.rs:74:22 build_hasher","method different_states_are_different @src/seeded_state.rs:70:5 site=src/seeded_state.rs:74:45 build_hasher"],"ms":1}
+Q {"id":"q9","api":"def","at":"src/random_state.rs:50 with_seed","node":"src/random_state.rs:50:19 <identifier>","ans":[],"ms":2276}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":21,"byKind":{"export":3,"trait-impl":11,"test":7},"ms":12}
+E src/lib.rs:85 with_seed export:rustc_hash::FxHasher::with_seed
+E src/lib.rs:90 default export:rustc_hash::FxHasher::default
+E src/lib.rs:104 write trait-impl:Hasher::write for FxHasher
+E src/lib.rs:110 write_u8 trait-impl:Hasher::write_u8 for FxHasher
+E src/lib.rs:115 write_u16 trait-impl:Hasher::write_u16 for FxHasher
+E src/lib.rs:120 write_u32 trait-impl:Hasher::write_u32 for FxHasher
+E src/lib.rs:125 write_u64 trait-impl:Hasher::write_u64 for FxHasher
+E src/lib.rs:132 write_u128 trait-impl:Hasher::write_u128 for FxHasher
+E src/lib.rs:142 write_usize trait-impl:Hasher::write_usize for FxHasher
+E src/lib.rs:166 finish trait-impl:Hasher::finish for FxHasher
+E src/lib.rs:327 build_hasher trait-impl:BuildHasher::build_hasher for FxBuildHasher
+E src/lib.rs:355 unsigned test:rustc_hash::tests::unsigned
+E src/lib.rs:390 signed test:rustc_hash::tests::signed
+E src/lib.rs:433 hash trait-impl:Hash::hash for HashBytes
+E src/lib.rs:439 bytes test:rustc_hash::tests::bytes
+E src/lib.rs:471 with_seed_actually_different test:rustc_hash::tests::with_seed_actually_different
+E src/seeded_state.rs:28 with_seed export:rustc_hash::FxSeededState::with_seed
+E src/seeded_state.rs:36 build_hasher trait-impl:BuildHasher::build_hasher for FxSeededState
+E src/seeded_state.rs:48 cloned_seeded_states_are_equal test:rustc_hash::seeded_state::tests::cloned_seeded_states_are_equal
+E src/seeded_state.rs:60 same_seed_produces_same_hasher test:rustc_hash::seeded_state::tests::same_seed_produces_same_hasher
+E src/seeded_state.rs:70 different_states_are_different test:rustc_hash::seeded_state::tests::different_states_are_different
+TIMING {"queriesMs":15947,"entryMs":44,"totalMs":15991}
+Done
+# WALL 16.028934436 s  EXIT 0
