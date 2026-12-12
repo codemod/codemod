@@ -182,6 +182,10 @@ pub struct AccurateAnalyzer {
     /// Set once a query needs facts for every workspace file (the callers
     /// table): from then on, indexing a file builds its facts in the same parse.
     flow_everywhere: AtomicBool,
+    /// Set after the first full workspace walk. Files are never dropped from
+    /// the cache, and new content arrives through `process_file`, so a
+    /// second walk would find nothing new.
+    workspace_walked: AtomicBool,
     /// `canonicalize()` results, so a path is resolved once per run rather
     /// than on every lookup. Only successes are kept: a path that does not
     /// exist yet is tried again.
@@ -314,6 +318,7 @@ impl AccurateAnalyzer {
             importers_index: Default::default(),
             parse_errors: RwLock::new(HashMap::new()),
             flow_everywhere: AtomicBool::new(false),
+            workspace_walked: AtomicBool::new(false),
             canonical_paths: RwLock::new(HashMap::new()),
             unreadable_files: RwLock::new(HashSet::new()),
             workspace_packages: RwLock::new(None),
@@ -1390,10 +1395,15 @@ impl AccurateAnalyzer {
     /// to the real-disk `ignore` walker or a VFS-backed recursion based
     /// on [`Self::walker`].
     fn index_workspace_files(&self) -> SemanticResult<()> {
-        match self.walker {
-            WorkspaceWalker::Ignore => self.index_workspace_files_ignore(),
-            WorkspaceWalker::Vfs => self.index_workspace_files_vfs(),
+        if self.workspace_walked.load(Ordering::Acquire) {
+            return Ok(());
         }
+        match self.walker {
+            WorkspaceWalker::Ignore => self.index_workspace_files_ignore()?,
+            WorkspaceWalker::Vfs => self.index_workspace_files_vfs()?,
+        }
+        self.workspace_walked.store(true, Ordering::Release);
+        Ok(())
     }
 
     /// Real-disk walk using `ignore::WalkBuilder`. Honors `.gitignore` and
@@ -2335,6 +2345,7 @@ impl AccurateAnalyzer {
         self.importers_index.clear();
         self.parse_errors.write().clear();
         self.flow_everywhere.store(false, Ordering::Relaxed);
+        self.workspace_walked.store(false, Ordering::Release);
         self.canonical_paths.write().clear();
         self.unreadable_files.write().clear();
         self.import_targets.write().clear();
