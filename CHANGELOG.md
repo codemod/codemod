@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
-- *(report)* Sharing a report can include code changes again: the Share dialog's **Include code changes** (on by default) uploads each file's diff, shown on app.codemod.com/reports like the local report. `--share` on `codemod run`, `workflow run` and `jssg run` shares without opening the browser and prints the link; `--no-share-code` shares paths and line counts only, as before. Diffs of `.env`, key and credential files are withheld, credential-like environment variables are redacted, and diff text is capped at 256 KiB per file and 4 MiB in all, with a note where cut.
+- *(report)* Sharing a report can include code changes again: the Share dialog's **Include code changes** (on by default) uploads each file's diff, shown on app.codemod.com/reports like the local report. `--share` on `codemod run`, `workflow run` and `jssg run` shares without opening the browser and prints the link; `--no-share-code` shares paths and line counts only, as before. Shared diffs withhold `.env`, key, credential and Terraform state files, replace `@secret` param values, credential-like environment variables and well-known key formats (AWS, Stripe, GitHub, GitLab, Slack, JWTs, private key blocks) with `[redacted:…]` markers, name files relative to the target, and are capped at 256 KiB per file and 4 MiB in all, with a note where cut or redacted. `@secret` param values are also redacted in the local report's diffs. `jssg run --report`/`--share` now report a real run's changes (they had none outside `--dry-run`).
 
 ## [2.2.0] - Unreleased
 

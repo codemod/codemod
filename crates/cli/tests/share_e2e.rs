@@ -177,6 +177,73 @@ export default async function main() {
         let diff = workflow["diffs"][0]["diffText"].as_str().unwrap_or_else(|| panic!("{workflow:#}"));
         assert!(diff.contains("+const c = 'NEW';"), "{diff}");
 
+        // A `@secret` param a step writes into a file is shared by its marker.
+        let secret = format!("secret_param_{}", "value_987654");
+        write(root, "secret-target/d.ts", "var token = \"TOKEN_HERE\";\n");
+        write(
+            root,
+            "secret-wf/workflow.ts",
+            r#"
+import { step, forEachFile } from "codemod/workflow";
+interface Params {
+  /** @secret */
+  token: string;
+}
+export default async function main({ params }: { params: Params }) {
+  await step("Write token", forEachFile("*.ts", (file) => file.write(file.text.replaceAll("TOKEN_HERE", params.token))));
+}
+"#,
+        );
+        let param = format!("token={secret}");
+        cli(
+            &[
+                "workflow", "run", "-w", "secret-wf", "--target", "secret-target", "--allow-dirty",
+                "--share", "--param", &param,
+            ],
+            0,
+        );
+        assert!(fs::read_to_string(root.join("secret-target/d.ts")).unwrap().contains(&secret));
+        let upload = take_upload().to_string();
+        assert!(!upload.contains(&secret), "{upload}");
+        assert!(upload.contains("[redacted:param.token]"), "{upload}");
+
+        // Keys written in the code are replaced by markers, with a note.
+        let stripe = format!("sk_{}_{}", "live", "51HxAbCdEfGhIjKlMnOpQrSt");
+        let aws = format!("{}{}", "AKIA", "IOSFODNN7EXAMPLE");
+        let github = format!("{}{}", "ghp_", "a1B2c3D4e5".repeat(4));
+        write(
+            root,
+            "target/keys.ts",
+            &format!(
+                "export const STRIPE = \"{stripe}\";\nexport const AWS = \"{aws}\";\nconst k = 'OLD';\nexport const GH = \"{github}\";\n"
+            ),
+        );
+        let with_keys = jssg(&["--share-code"]);
+        let keys = with_keys["diffs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["path"] == "keys.ts")
+            .unwrap()["diffText"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        for key in [&stripe, &aws, &github] {
+            assert!(!with_keys.to_string().contains(key.as_str()), "{key} uploaded");
+        }
+        for marker in ["[redacted:stripe-key]", "[redacted:aws-access-key-id]", "[redacted:github-token]"] {
+            assert!(keys.contains(marker), "{marker} missing:\n{keys}");
+        }
+        assert!(keys.ends_with("\\ 3 secrets redacted for sharing"), "{keys}");
+        fs::remove_file(root.join("target/keys.ts")).unwrap();
+
+        // No local folder anywhere in what jssg uploads.
+        let root_text = root.display().to_string();
+        let canonical_root = root.canonicalize().unwrap().display().to_string();
+        let uploaded = with_keys.to_string();
+        assert!(!uploaded.contains(&root_text) && !uploaded.contains(&canonical_root), "{uploaded}");
+        assert_eq!(with_keys["codemodName"], "transform.ts");
+
         // codemod 1.x can't share: refused before anything runs.
         write(
             root,
@@ -189,14 +256,19 @@ export default async function main() {
             "v1pkg/scripts/codemod.ts",
             "import type { Transform } from \"codemod:ast-grep\";\n",
         );
-        for flag in ["--share", "--no-share-code"] {
-            let output = cli(&["run", "./v1pkg", "--v1", "--target", "wf-target", flag], 1);
+        for flags in [&["--share"][..], &["--share", "--no-share-code"]] {
+            let mut args = vec!["run", "./v1pkg", "--v1", "--target", "wf-target"];
+            args.extend_from_slice(flags);
+            let output = cli(&args, 1);
             assert!(
-                text(&output).contains(&format!("{flag} doesn't work with codemod 1.")),
+                text(&output).contains("--share doesn't work with codemod 1."),
                 "{}",
                 text(&output)
             );
         }
+        // --share-code means nothing without --share.
+        let output = cli(&["run", "./v1pkg", "--target", "wf-target", "--no-share-code"], 2);
+        assert!(text(&output).contains("--share"), "{}", text(&output));
         assert!(uploads_seen.lock().unwrap().is_empty());
     })
     .await

@@ -1104,7 +1104,7 @@ export default async function main({ params }: { params: { team?: string } }) {
 
 ### Secret parameters
 
-Mark a parameter that holds a credential with `@secret` in its doc comment (in workflow.yaml, `secret: true` on a string parameter). The workflow gets the value as usual, but the run doesn't store it: the run's record, step records, events (`--format jsonl`, the journal `workflow attach` reads) and the questions it asks show `[redacted:param.token]` in its place.
+Mark a parameter that holds a credential with `@secret` in its doc comment (in workflow.yaml, `secret: true` on a string parameter). The workflow gets the value as usual, but the run doesn't store it: the run's record, step records, events (`--format jsonl`, the journal `workflow attach` reads), the questions it asks and the diffs in its report (local or shared) show `[redacted:param.token]` in its place.
 
 ```ts
 interface Params {

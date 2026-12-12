@@ -222,8 +222,9 @@ export function ShareButton({ report: _report }: ShareButtonProps) {
                         Include code changes
                       </span>
                       <span className="block text-xs text-muted-foreground">
-                        Show each file's diff on the shared page. Environment and key files are
-                        never included.
+                        Show each file's diff on the shared page. Env, key and credential files are
+                        left out; known secrets and key formats are replaced by redaction markers.
+                        Other code is shared as written.
                       </span>
                     </span>
                   </label>
