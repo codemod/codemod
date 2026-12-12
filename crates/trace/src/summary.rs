@@ -41,7 +41,7 @@ pub fn summarize(path: &Path, top: usize) -> std::io::Result<String> {
     let text = std::fs::read_to_string(path)?;
     let mut aggs: HashMap<(String, String, String), Agg> = HashMap::new();
     let mut steps: BTreeMap<String, StepInfo> = BTreeMap::new();
-    let mut slow: Vec<(u64, String, String, String)> = Vec::new();
+    let mut slow: Vec<(u64, String, String, String, String)> = Vec::new();
     let mut events: BTreeMap<String, u64> = BTreeMap::new();
     let mut event_examples: BTreeMap<String, String> = BTreeMap::new();
     let mut last_ms = 0f64;
@@ -116,6 +116,7 @@ pub fn summarize(path: &Path, top: usize) -> std::io::Result<String> {
                 str_of(&v, "step"),
                 str_of(&v, "phase"),
                 str_of(&v, "label"),
+                str_of(&v, "detail"),
             )),
             "event" => {
                 let name = str_of(&v, "name");
@@ -155,6 +156,19 @@ pub fn summarize(path: &Path, top: usize) -> std::io::Result<String> {
     );
 
     if !steps.is_empty() {
+        let in_steps: u64 = steps.values().filter_map(|info| info.wall_us).sum();
+        let outside = (run_s * 1e6) as u64;
+        let _ = writeln!(
+            out,
+            "time in steps {} ({:.1}%); outside steps (setup, registry, compile, teardown) {}",
+            secs(in_steps),
+            if outside > 0 {
+                in_steps as f64 / outside as f64 * 100.0
+            } else {
+                0.0
+            },
+            secs(outside.saturating_sub(in_steps))
+        );
         let _ = writeln!(out, "\nsteps:");
         let mut ordered: Vec<_> = steps.iter().collect();
         ordered.sort_by_key(|(_, info)| info.order);
@@ -228,13 +242,18 @@ pub fn summarize(path: &Path, top: usize) -> std::io::Result<String> {
     if !slow.is_empty() {
         slow.sort_by_key(|call| std::cmp::Reverse(call.0));
         let _ = writeln!(out, "\nslowest single calls:");
-        for (us, step, phase, label) in slow.iter().take(top) {
+        for (us, step, phase, label, detail) in slow.iter().take(top) {
             let _ = writeln!(
                 out,
-                "  {:>9}  {}{}  (step '{}')",
+                "  {:>9}  {}{}{}  (step '{}')",
                 secs(*us),
                 phase,
                 bracket(label),
+                if detail.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {detail}")
+                },
                 step
             );
         }

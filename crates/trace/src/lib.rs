@@ -151,6 +151,7 @@ impl Tracer {
         elapsed: Option<Duration>,
         rss_grow_kb: u64,
         counters: &[(&'static str, u64)],
+        detail: Option<&str>,
     ) {
         let step = self.current_step();
         let slow = elapsed.filter(|elapsed| *elapsed >= SLOW);
@@ -163,6 +164,7 @@ impl Tracer {
                 "us": elapsed.as_micros() as u64,
                 "rss_grow_kb": rss_grow_kb,
                 "n": counters_json(counters),
+                "detail": detail,
             }));
         }
         let mut aggs = self.aggs.lock().unwrap_or_else(|e| e.into_inner());
@@ -300,6 +302,7 @@ struct TimerInner {
     started: Instant,
     rss_kb: u64,
     counters: Vec<(&'static str, u64)>,
+    detail: Option<String>,
 }
 
 /// Time a call of `phase` (`"semantic.references"`), labelled `label`
@@ -314,6 +317,7 @@ pub fn timer<L: Into<Cow<'static, str>>>(phase: &'static str, label: impl FnOnce
             started: Instant::now(),
             rss_kb: tracer.rss_kb.load(Ordering::Relaxed),
             counters: Vec::new(),
+            detail: None,
         }),
     }
 }
@@ -343,6 +347,14 @@ impl Timer {
         }
     }
 
+    /// What this one call was about (a file and range), shown only on its
+    /// `"slow"` line; built only when metering is on.
+    pub fn detail(&mut self, detail: impl FnOnce() -> String) {
+        if let Some(inner) = &mut self.inner {
+            inner.detail = Some(detail());
+        }
+    }
+
     /// Record now.
     pub fn done(self) {}
 }
@@ -357,6 +369,7 @@ impl Drop for Timer {
                 Some(inner.started.elapsed()),
                 now_kb.saturating_sub(inner.rss_kb),
                 &inner.counters,
+                inner.detail.as_deref(),
             );
         }
     }
@@ -370,7 +383,7 @@ pub fn count<L: Into<Cow<'static, str>>>(
     counters: &[(&'static str, u64)],
 ) {
     if let Some(tracer) = tracer() {
-        tracer.record(phase, label().into(), None, 0, counters);
+        tracer.record(phase, label().into(), None, 0, counters, None);
     }
 }
 
@@ -452,6 +465,7 @@ impl Drop for Step {
                 None,
                 0,
                 &[("bytes", bytes)],
+                None,
             );
         }
         tracer.snapshot(Some(&name), true);
@@ -531,6 +545,7 @@ mod tests {
             Some(Duration::from_millis(3)),
             0,
             &[],
+            None,
         );
         tracer.record(
             "parse",
@@ -538,6 +553,7 @@ mod tests {
             Some(Duration::from_millis(5)),
             0,
             &[("bytes", 10)],
+            None,
         );
         tracer.record(
             "semantic.references",
@@ -545,6 +561,7 @@ mod tests {
             Some(Duration::from_millis(900)),
             2048,
             &[("hit", 1)],
+            Some("src/a.ts:1-2"),
         );
         tracer.snapshot(None, false);
         tracer.record(
@@ -553,6 +570,7 @@ mod tests {
             Some(Duration::from_millis(1)),
             0,
             &[],
+            None,
         );
         tracer.snapshot(Some("1 scan"), true);
         tracer.line(json!({ "t": "rss", "kb": 4096, "procs": 2, "step": "1 scan" }));
@@ -569,5 +587,6 @@ mod tests {
             .unwrap();
         assert!(parse.contains(" 3 "), "{parse}");
         assert!(summary.contains("4.0 MiB"), "{summary}");
+        assert!(summary.contains("src/a.ts:1-2"), "{summary}");
     }
 }

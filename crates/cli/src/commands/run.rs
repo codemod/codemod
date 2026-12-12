@@ -219,15 +219,17 @@ pub async fn handler(
             registry_url
         ));
     }
-    let resolved_package = match registry_client
+    let resolving = codemod_trace::timer("registry.resolve", || "");
+    let resolved = registry_client
         .resolve_package(
             &args.package,
             Some(&registry_url),
             args.force,
             download_progress_bar,
         )
-        .await
-    {
+        .await;
+    drop(resolving);
+    let resolved_package = match resolved {
         Ok(package) => package,
         Err(RegistryError::LegacyPackage { package }) => {
             // `package` is the name the registry found: a bare name may have
