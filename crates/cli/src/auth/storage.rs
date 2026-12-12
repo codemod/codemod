@@ -13,7 +13,7 @@ use crate::auth::types::{AuthTokens, UserInfo};
 /// keep their own keys in the same file (`agent` and `decisionModel`, read by
 /// `user_settings` and by `ask` of `codemod/ai`), so keys this struct does not name
 /// are kept as they are when it is saved.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     // Defaulted to empty, not to `Config::default()`: the file may hold only
@@ -27,6 +27,27 @@ pub struct Config {
     /// Every other key (run preferences, see `user_settings`).
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Registry URLs may carry credentials (`https://user:token@host`): Debug
+/// output shows them without.
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let redact = butterflow_core::registry::redact_url;
+        f.debug_struct("Config")
+            .field("default_registry", &redact(&self.default_registry))
+            .field(
+                "registries",
+                &self
+                    .registries
+                    .iter()
+                    .map(|(url, config)| (redact(url), config))
+                    .collect::<std::collections::BTreeMap<_, _>>(),
+            )
+            .field("anonymous_feedback", &self.anonymous_feedback)
+            .field("other", &self.other)
+            .finish()
+    }
 }
 
 impl Default for Config {
@@ -105,7 +126,7 @@ pub struct AnonymousFeedbackConfig {
     pub consented_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct RegistryAuthConfig {
     pub auth_url: String,
     pub token_url: String,
@@ -113,11 +134,36 @@ pub struct RegistryAuthConfig {
     pub scopes: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+impl std::fmt::Debug for RegistryAuthConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let redact = butterflow_core::registry::redact_url;
+        f.debug_struct("RegistryAuthConfig")
+            .field("auth_url", &redact(&self.auth_url))
+            .field("token_url", &redact(&self.token_url))
+            .field("client_id", &self.client_id)
+            .field("scopes", &self.scopes)
+            .finish()
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct StoredAuth {
     pub tokens: AuthTokens,
     pub user: UserInfo,
     pub registry: String,
+}
+
+impl std::fmt::Debug for StoredAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredAuth")
+            .field("tokens", &self.tokens)
+            .field("user", &self.user)
+            .field(
+                "registry",
+                &butterflow_core::registry::redact_url(&self.registry),
+            )
+            .finish()
+    }
 }
 
 pub struct TokenStorage {

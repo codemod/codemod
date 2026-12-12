@@ -216,7 +216,7 @@ pub async fn handler(
         progress(format!(
             "{} 🔍 Resolving package from registry: {} ...",
             style("[1/2]").bold().dim(),
-            registry_url
+            butterflow_core::registry::redact_url(&registry_url)
         ));
     }
     let resolved_package = match registry_client

@@ -98,7 +98,7 @@ pub enum RegistryError {
     InvalidPackageWorkflow(String),
 
     #[error("HTTP request failed")]
-    HttpError(#[from] reqwest::Error),
+    HttpError(#[source] reqwest::Error),
 
     #[error("JSON parsing failed")]
     JsonError(#[from] serde_json::Error),
@@ -113,12 +113,43 @@ pub enum RegistryError {
     AuthProviderError(#[from] Box<dyn std::error::Error + Send + Sync>),
 }
 
+impl From<reqwest::Error> for RegistryError {
+    /// The error's URL loses its user info and query, so the cause chain an
+    /// error report prints never shows a registry's credentials.
+    fn from(error: reqwest::Error) -> Self {
+        Self::HttpError(sanitize_reqwest_error(error))
+    }
+}
+
+/// `error` with the user info, query and fragment of its URL removed.
+pub fn sanitize_reqwest_error(mut error: reqwest::Error) -> reqwest::Error {
+    if let Some(url) = error.url_mut() {
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
+        url.set_query(None);
+        url.set_fragment(None);
+    }
+    error
+}
+
 pub type Result<T> = std::result::Result<T, RegistryError>;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AuthTokens {
     pub access_token: String,
     pub refresh_token: Option<String>,
+}
+
+impl std::fmt::Debug for AuthTokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthTokens")
+            .field("access_token", &"<redacted>")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -126,10 +157,19 @@ pub struct RegistryAuth {
     pub tokens: AuthTokens,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RegistryConfig {
     pub default_registry: String,
     pub cache_dir: PathBuf,
+}
+
+impl std::fmt::Debug for RegistryConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RegistryConfig")
+            .field("default_registry", &redact_url(&self.default_registry))
+            .field("cache_dir", &self.cache_dir)
+            .finish()
+    }
 }
 
 impl Default for RegistryConfig {
@@ -245,6 +285,53 @@ fn attempts_word(attempts: u32) -> String {
 /// A URL safe to log or show: without its query and fragment (a CDN
 /// download URL is signed there; a custom registry may carry a token) and
 /// without user info (`https://user:secret@host/`).
+/// `text` with the user info of every URL in it removed
+/// (`https://user:secret@host/` becomes `https://host/`): a catch-all for
+/// log lines and error reports that may quote a registry URL. Queries are
+/// left alone; use [`redact_url`] where the text is one URL.
+pub fn redact_urls_in_text(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("://") || !text.contains('@') {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(index) = rest.find("://") {
+        let (before, after) = rest.split_at(index + 3);
+        out.push_str(before);
+        // The authority ends at the path, query, fragment, or anything that
+        // can't be in it (whitespace, quotes, brackets around the URL).
+        let end = after
+            .find(|c: char| {
+                matches!(
+                    c,
+                    '/' | '?'
+                        | '#'
+                        | '"'
+                        | '\''
+                        | '<'
+                        | '>'
+                        | '('
+                        | ')'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | '`'
+                        | ','
+                ) || c.is_whitespace()
+            })
+            .unwrap_or(after.len());
+        let authority = &after[..end];
+        match authority.rfind('@') {
+            Some(at) => out.push_str(&authority[at + 1..]),
+            None => out.push_str(authority),
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
+}
+
 pub fn redact_url(url: &str) -> String {
     let without_query = url.split(['?', '#']).next().unwrap_or(url);
     let (scheme, rest) = match without_query.find("://") {
@@ -431,7 +518,7 @@ impl RegistryClient {
         info!(
             "Resolving package: {} from registry: {}",
             format_package_spec(&requested_spec),
-            registry
+            redact_url(registry)
         );
 
         // Get package information. A bare name may resolve to the official
@@ -512,7 +599,8 @@ impl RegistryClient {
             package_dir,
             dry_run_only,
             registry_metadata: Some(RegistryPackageMetadata {
-                registry_base_url: registry.to_string(),
+                // Shown to users as a link: never with credentials.
+                registry_base_url: redact_url(registry),
                 package_web_path,
                 access: package_info.access.clone(),
             }),
@@ -679,7 +767,7 @@ impl RegistryClient {
         };
 
         let url = format!("{registry_url}/api/v1/registry/packages/{package_path}");
-        debug!("Fetching package info from: {url}");
+        debug!("Fetching package info from: {}", redact_url(&url));
 
         // Add authentication header if available
         let token = self.auth_provider.as_ref().and_then(|auth_provider| {
@@ -784,7 +872,7 @@ impl RegistryClient {
         let download_url =
             format!("{registry_url}/api/v1/registry/packages/{package_path}/download/{version}");
 
-        debug!("Downloading package from: {download_url}");
+        debug!("Downloading package from: {}", redact_url(&download_url));
 
         // Get auth token if available
         let auth_token = if let Some(auth_provider) = &self.auth_provider {
@@ -1233,6 +1321,60 @@ mod tests {
             "https://cdn.example.com/pkg/@scope/name.tgz"
         );
         assert_eq!(redact_url("http://127.0.0.1:9/a"), "http://127.0.0.1:9/a");
+    }
+
+    #[test]
+    fn redact_urls_in_text_drops_user_info_everywhere() {
+        let text = "GET http://bob:hunter2@127.0.0.1:9/api?q=1 failed (\"https://tok@h.example/x\"), see https://docs.example/a@b";
+        assert_eq!(
+            redact_urls_in_text(text),
+            "GET http://127.0.0.1:9/api?q=1 failed (\"https://h.example/x\"), see https://docs.example/a@b"
+        );
+        assert!(matches!(
+            redact_urls_in_text("nothing to see: user@example.com"),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn registry_config_and_tokens_debug_hide_credentials() {
+        let config = RegistryConfig {
+            default_registry: "https://alice:hunter2@registry.example".to_string(),
+            cache_dir: PathBuf::from("/cache"),
+        };
+        let debug = format!("{config:?}");
+        assert!(debug.contains("https://registry.example"), "{debug}");
+        assert!(
+            !debug.contains("hunter2") && !debug.contains("alice"),
+            "{debug}"
+        );
+        let tokens = AuthTokens {
+            access_token: "acc-secret".to_string(),
+            refresh_token: Some("ref-secret".to_string()),
+        };
+        let debug = format!("{tokens:?}");
+        assert!(!debug.contains("secret"), "{debug}");
+    }
+
+    #[tokio::test]
+    async fn reqwest_errors_lose_url_credentials() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = closed.local_addr().unwrap();
+        drop(closed);
+        let error = reqwest::get(format!("http://bob:hunter2@{address}/x?token=letmein"))
+            .await
+            .expect_err("nothing listens");
+        let error: RegistryError = error.into();
+        let mut chain = format!("{error}");
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            chain.push_str(&format!(" | {cause} | {cause:?}"));
+            source = cause.source();
+        }
+        assert!(chain.contains(&address.to_string()), "{chain}");
+        for secret in ["bob", "hunter2", "letmein"] {
+            assert!(!chain.contains(secret), "{secret} leaked: {chain}");
+        }
     }
 
     #[tokio::test]

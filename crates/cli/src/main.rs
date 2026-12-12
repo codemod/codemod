@@ -518,7 +518,22 @@ async fn run_cli() -> Result<()> {
     // Keep diagnostic logs quiet by default so workflow/TUI rendering owns the terminal.
     // Users can still opt into diagnostics with --verbose or RUST_LOG.
     let default_log_filter = if cli.verbose { "debug" } else { "error" };
-    env_logger::init_from_env(env_logger::Env::default().default_filter_or(default_log_filter));
+    // Every log line loses URL user info: a custom registry URL
+    // (`https://user:token@host`) may be quoted by any crate's logs.
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(default_log_filter))
+        .format(|buf, record| {
+            use std::io::Write;
+            let message = record.args().to_string();
+            writeln!(
+                buf,
+                "[{} {} {}] {}",
+                buf.timestamp(),
+                record.level(),
+                record.target(),
+                butterflow_core::registry::redact_urls_in_text(&message)
+            )
+        })
+        .init();
 
     let invocation_opt_out = effective_disable_analytics(&cli)
         || matches!(
