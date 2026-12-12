@@ -196,7 +196,7 @@ async fn persistent_legacy_lookup_error_fails_without_starting_the_runner() {
 #[tokio::test]
 async fn legacy_archive_4xx_is_not_retried_and_does_not_show_the_signed_query() {
     let (output, url, requests, started) = run(Faults {
-        archive: &[429],
+        archive: &[403],
         ..Faults::default()
     })
     .await;
@@ -204,7 +204,7 @@ async fn legacy_archive_4xx_is_not_retried_and_does_not_show_the_signed_query() 
     assert_failure(&output, started);
     let stderr = error_text(&output);
     assert!(stderr.contains(&format!("{url}{ARCHIVE}")), "{stderr}");
-    assert!(stderr.contains("HTTP 429, 1 attempt"), "{stderr}");
+    assert!(stderr.contains("HTTP 403, 1 attempt"), "{stderr}");
     assert!(!stderr.contains("not-for-stderr"), "{stderr}");
 }
 

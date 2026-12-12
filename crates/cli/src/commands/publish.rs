@@ -1179,7 +1179,9 @@ nodes:
     #[tokio::test]
     async fn a_workflow_ts_package_bundles_its_workflow_and_imported_callbacks() {
         let temp_dir = tempdir().unwrap();
-        let manifest = manifest_with("workflow.ts", "example");
+        // Its own name: bundles go to one path per name in the temp directory,
+        // and tests run in parallel.
+        let manifest = manifest_with("workflow.ts", "example-callbacks");
         fs::write(
             temp_dir.path().join("workflow.ts"),
             r#"// Generated from workflow.yaml by `codemod workflow upgrade`.
