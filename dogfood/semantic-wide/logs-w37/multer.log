@@ -1,0 +1,26 @@
+# 2026-12-12T11:20:07Z codemod 2.2.2 target=/home/user/wide/targets/multer commit=2c380d06cdaacc68bbef8b36244493a3d33d6b88
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/multer --param spec=@specs/multer.json --no-interactive --allow-dirty --disable-analytics
+Run 2c7fea43-56e4-4737-9dad-5e04474d370e
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"lib/file-appender.js:1 arrayRemove","node":"lib/file-appender.js:1:10 <identifier>","fn":"lib/file-appender.js:1:1 arrayRemove","count":2,"ans":["direct function (placeholder) { switch (this.strategy) { case 'NONE': break c @lib/file-appender.js:40:44 site=lib/file-appender.js:44:19 arrayRemove(this.req.files, placeholder)","direct function (placeholder) { switch (this.strategy) { case 'NONE': break c @lib/file-appender.js:40:44 site=lib/file-appender.js:48:7 arrayRemove(files, placeholder)"],"ms":24}
+Q {"id":"q10","api":"callers","at":"index.js:108 function","error":"no node \"function\" on line 108 (0 candidates)","ms":0}
+Q {"id":"q10","api":"callers","at":"index.js:108 function","error":"no node \"function\" on line 108 (0 candidates)","ms":0}
+Q {"id":"q10","api":"callers","at":"index.js:108 function","node":"index.js:108:36 <function>","fn":"index.js:108:36 function (fields, fileStrategy) { function setup () { var fileFilter =","count":0,"ans":[],"ms":22}
+Q {"id":"q2","api":"callers","at":"lib/file-appender.js:19 function","node":"lib/file-appender.js:19:44 <function>","fn":"lib/file-appender.js:19:44 function (file) { var placeholder = { fieldname: file.fieldname } swit","count":0,"ans":[],"ms":0}
+Q {"id":"q3","api":"callers","at":"lib/file-appender.js:40 function","node":"lib/file-appender.js:40:44 <function>","fn":"lib/file-appender.js:40:44 function (placeholder) { switch (this.strategy) { case 'NONE': break c","count":0,"ans":[],"ms":0}
+Q {"id":"q4","api":"callers","at":"lib/counter.js:10 function","node":"lib/counter.js:10:31 <function>","fn":"lib/counter.js:10:31 increment","count":0,"ans":[],"ms":24}
+Q {"id":"q5","api":"callers","at":"lib/counter.js:18 function","node":"lib/counter.js:18:28 <function>","fn":"lib/counter.js:18:28 isZero","count":0,"ans":[],"ms":1}
+Q {"id":"q6","api":"callers","at":"lib/validate-limits.js:3 validateLimits","node":"lib/validate-limits.js:3:10 <identifier>","fn":"lib/validate-limits.js:3:1 validateLimits","count":2,"ans":["direct Multer @index.js:82:1 site=index.js:91:63 validateLimits(options.limits)","direct multerMiddleware @lib/make-middleware.js:70:10 site=lib/make-middleware.js:91:21 validateLimits(limits)"],"ms":2}
+Q {"id":"q7","api":"callers","at":"lib/make-middleware.js:52 decodeFormDataName","node":"lib/make-middleware.js:52:10 <identifier>","fn":"lib/make-middleware.js:52:1 decodeFormDataName","count":3,"ans":["direct function (fieldname, value, { nameTruncated, valueTruncated }) { if (f @lib/make-middleware.js:267:24 site=lib/make-middleware.js:273:19 decodeFormDataName(fieldname)","direct function (fieldname, fileStream, { filename, encoding, mimeType }) { v @lib/make-middleware.js:301:23 site=lib/make-middleware.js:311:38 decodeFormDataName(filename)","direct function (fieldname, fileStream, { filename, encoding, mimeType }) { v @lib/make-middleware.js:301:23 site=lib/make-middleware.js:339:19 decodeFormDataName(fieldname)"],"ms":24}
+Q {"id":"q8","api":"callees","at":"index.js:236 multer","error":"no node \"multer\" on line 236 (0 candidates)","ms":0}
+Q {"id":"q8","api":"callees","at":"index.js:236 multer","error":"no node \"multer\" on line 236 (0 candidates)","ms":0}
+Q {"id":"q8","api":"callees","at":"index.js:236 multer","node":"index.js:236:10 <identifier>","fn":"index.js:236:1 multer","count":2,"ans":["constructor Multer @index.js:82:1 site=index.js:238:12 new Multer({})","constructor Multer @index.js:82:1 site=index.js:242:12 new Multer(options)"],"ms":1}
+Q {"id":"q9","api":"def","at":"test/error-handling.js:611 removeUploadedFiles","node":"test/error-handling.js:611:5 <identifier>","ans":["test/error-handling.js:8:5 kind=local name=test/error-handling.js:8:5 removeUploadedFiles export=null | removeUploadedFiles"],"ms":2}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":7}
+TIMING {"queriesMs":82,"entryMs":14,"totalMs":96}
+Done
+# WALL .111149121 s  EXIT 0

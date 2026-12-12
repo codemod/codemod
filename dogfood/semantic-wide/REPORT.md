@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 37 (6 more, on 06c07e503) is **53 right of 60**, with no new finding: six misses are T32 in multer (prototype-style methods called on `new` instances and through `this`), one is T31 in pino. See `wave37.md`.
+
 > Wave 36 (6 more, on 06c07e503) is **53 right of 60** with one new finding, **P49**: when a Python package's `__init__.py` imports its own submodule (`from pkg import helpers`), calls through `helpers.x()` elsewhere drop out of `callers` and `callees`; sqlparse loses five answers. The other two misses are T34 in ws and node-jsonwebtoken.
 
 > Wave 35 (6 more, on 06c07e503) is **58 right of 60** with one new finding, **P48**: in Python, `callers` misses a call through a parameter annotated with a subscripted generic class (`tree: Tree[_Leaf_T]`), though `def` at that call is right; lark loses one caller. The other miss is T36 in morgan.
@@ -3571,3 +3573,54 @@ calls through `helpers.x()` drop out of `callers` and `callees`. sqlparse does t
   verify.js; `JsonWebTokenError.call(this, ...)` in the subclasses is found.
 - hexyl: calls inside a test-only `macro_rules!` are found and reported at each macro use (`success!`,
   `error!`, 39 sites); `self.` methods on `Printer` resolve across a 600-line impl.
+
+# Thirty-seventh wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w37/`. Specs in
+`specs/{pino,piscina,yarl,isort,multer,rust-csv}.json`. No fixtures this wave.
+
+**Result: 53 right of 60**, with no new finding. Six of the seven misses are in multer, which is written in
+the older prototype style that T32 covers (`Counter.prototype.isZero = function ...`, called on
+`new Counter()` instances and through `this.`). The seventh is T31 in pino.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| pino | js (CommonJS) | 8faeddc | 9/10 | T31 | 0.2s |
+| piscina | ts | 8d961ea | 10/10 | | 0.1s |
+| yarl | py | ec7381c | 10/10 | | 0.5s |
+| isort | py | 09dcdcb | 10/10 | | 0.3s |
+| multer | js (CommonJS) | 2c380d0 | 4/10 | T32 x5, T31 | 0.1s |
+| rust-csv | rust | 05612e8 | 10/10 | | 13s |
+
+## New findings
+
+None.
+
+## Known findings seen again
+
+- **T32 (x5, multer).** `lib/counter.js` and `lib/file-appender.js` define methods as
+  `X.prototype.m = function ...`; `lib/make-middleware.js` calls them on `var pendingWrites = new Counter()`
+  and `appender = new FileAppender(...)`.
+  - q2, q3: `callers` of `FileAppender.prototype.insertPlaceholder` / `removePlaceholder` are 0 (expected
+    make-middleware.js:356 and eight `appender.removePlaceholder(...)` sites).
+  - q4: `callers` of `Counter.prototype.increment` is 0 (expected make-middleware.js:382).
+  - q5: `callers` of `Counter.prototype.isZero` is 0 (expected counter.js:23 `this.isZero()` and
+    make-middleware.js:186).
+  - q10: `callers` of `Multer.prototype._makeMiddleware` is 0 (expected index.js:168, 180, 191, 200, all
+    `this._makeMiddleware(...)`).
+- **T31 (pino q9, multer q9).** `def` stops at the destructured or plain `require` binding:
+  pino `assertLevelComparison` answers pino.js:11; multer `removeUploadedFiles` answers
+  test/error-handling.js:8.
+
+Spec note: multer q8 (`index.js:236 multer`) and q10 (`index.js:108 function`) named a token the runner could
+not pick on its first two tries; its third try resolved to the enclosing function (`multer` at 236:1 and the
+function expression at 108:36), and those answers are judged.
+
+## Cases that worked (no fixture)
+
+- rust-csv q2: `callers` of `ByteRecord::clone_truncated` finds reader.rs:2121 and :2158 (the byte-record
+  iterators) and string_record.rs:618, and correctly leaves out reader.rs:2045 and :2082, where `self.rec` is a
+  `StringRecord` and the call goes to `StringRecord::clone_truncated`.
+- multer q8: `callees` of `multer` finds both `new Multer(...)` constructor calls.
+- piscina: tests import `../dist/...`, which isn't built, so test call sites were not required.
+- yarl and isort: Python callers across modules, including `self.` and module-qualified calls, all right.

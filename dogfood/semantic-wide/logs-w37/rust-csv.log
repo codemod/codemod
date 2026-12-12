@@ -1,0 +1,654 @@
+# 2026-12-12T11:20:07Z codemod 2.2.2 target=/home/user/wide/targets/rust-csv commit=05612e87e6e92910d40d7214b70952b8434fef9b
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rust-csv --param spec=@specs/rust-csv.json --no-interactive --allow-dirty --disable-analytics
+Run 80cb2207-333f-44c0-b775-4f35160d197b
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (12.7s)
+Q {"id":"q1","api":"callers","at":"src/byte_record.rs:530 expand_fields","node":"src/byte_record.rs:530:19 <identifier>","fn":"src/byte_record.rs:530:5 expand_fields","count":2,"ans":["method push_field @src/byte_record.rs:394:5 site=src/byte_record.rs:397:13 self.expand_fields()","method read_byte_record_impl @src/reader.rs:1619:5 site=src/reader.rs:1656:21 record.expand_fields()"],"ms":11593}
+Q {"id":"q10","api":"callers","at":"src/byte_record.rs:639 set_record","node":"src/byte_record.rs:639:12 <identifier>","fn":"src/byte_record.rs:639:5 set_record","count":3,"ans":["method get @csv-index/src/simple.rs:212:5 site=csv-index/src/simple.rs:224:9 pos.set_byte(offset).set_record(i)","method add_record @src/reader.rs:1882:5 site=src/reader.rs:1884:9 self.cur_pos.set_record(i.checked_add(1).unwrap())","method newpos @src/reader.rs:2181:5 site=src/reader.rs:2183:9 p.set_byte(byte).set_line(line).set_record(record)"],"ms":3}
+Q {"id":"q2","api":"callers","at":"src/byte_record.rs:507 clone_truncated","node":"src/byte_record.rs:507:19 <identifier>","fn":"src/byte_record.rs:507:5 clone_truncated","count":3,"ans":["method next @src/reader.rs:2118:5 site=src/reader.rs:2121:33 self.rec.clone_truncated()","method next @src/reader.rs:2155:5 site=src/reader.rs:2158:33 self.rec.clone_truncated()","method clone_truncated @src/string_record.rs:617:5 site=src/string_record.rs:618:22 self.0.clone_truncated()"],"ms":4}
+Q {"id":"q3","api":"callers","at":"src/byte_record.rs:517 as_parts","node":"src/byte_record.rs:517:19 <identifier>","fn":"src/byte_record.rs:517:5 as_parts","count":1,"ans":["method read_byte_record_impl @src/reader.rs:1619:5 site=src/reader.rs:1638:38 record.as_parts()"],"ms":2}
+Q {"id":"q4","api":"callers","at":"src/byte_record.rs:524 set_len","node":"src/byte_record.rs:524:19 <identifier>","fn":"src/byte_record.rs:524:5 set_len","count":1,"ans":["method read_byte_record_impl @src/reader.rs:1619:5 site=src/reader.rs:1664:21 record.set_len(endlen)"],"ms":1}
+Q {"id":"q5","api":"callers","at":"src/byte_record.rs:561 iter_eq","node":"src/byte_record.rs:561:19 <identifier>","fn":"src/byte_record.rs:561:5 iter_eq","count":9,"ans":["method eq @src/byte_record.rs:48:5 site=src/byte_record.rs:49:9 self.iter_eq(other)","method eq @src/byte_record.rs:54:5 site=src/byte_record.rs:55:9 self.iter_eq(other)","method eq @src/byte_record.rs:60:5 site=src/byte_record.rs:61:9 self.iter_eq(other)","method eq @src/byte_record.rs:66:5 site=src/byte_record.rs:67:9 self.iter_eq(other)","method eq @src/string_record.rs:41:5 site=src/string_record.rs:42:9 self.0.iter_eq(&other.0)","method eq @src/string_record.rs:47:5 site=src/string_record.rs:48:9 self.0.iter_eq(other)","method eq @src/string_record.rs:53:5 site=src/string_record.rs:54:9 self.0.iter_eq(other)","method eq @src/string_record.rs:59:5 site=src/string_record.rs:60:9 self.0.iter_eq(other)","method eq @src/string_record.rs:65:5 site=src/string_record.rs:66:9 self.0.iter_eq(other)"],"ms":2}
+Q {"id":"q6","api":"callers","at":"src/byte_record.rs:719 add","node":"src/byte_record.rs:719:8 <identifier>","fn":"src/byte_record.rs:719:5 add","count":1,"ans":["method push_field @src/byte_record.rs:394:5 site=src/byte_record.rs:400:9 self.0.bounds.add(e)"],"ms":1}
+Q {"id":"q7","api":"callers","at":"src/byte_record.rs:545 validate","node":"src/byte_record.rs:545:19 <identifier>","fn":"src/byte_record.rs:545:5 validate","count":3,"ans":["method from_byte_record @src/string_record.rs:156:5 site=src/string_record.rs:159:15 record.validate()","method from_byte_record_lossy @src/string_record.rs:195:5 site=src/string_record.rs:197:25 record.validate()","method read @src/string_record.rs:625:5 site=src/string_record.rs:638:30 self.0.validate()"],"ms":1}
+Q {"id":"q8","api":"callees","at":"src/byte_record.rs:367 trim","node":"src/byte_record.rs:367:12 <identifier>","fn":"src/byte_record.rs:367:5 trim","count":9,"ans":["method len @src/byte_record.rs:301:5 site=src/byte_record.rs:368:22 self.len()","method as_slice @src/byte_record.rs:499:5 site=src/byte_record.rs:374:39 self.as_slice()","method len @src/byte_record.rs:301:5 site=src/byte_record.rs:374:62 self.len()","direct with_capacity @src/byte_record.rs:139:5 site=src/byte_record.rs:374:13 ByteRecord::with_capacity(self.as_slice().len(), self.len())","method position @src/byte_record.rs:441:5 site=src/byte_record.rs:375:30 self.position()","method set_position @src/byte_record.rs:462:5 site=src/byte_record.rs:375:9 trimmed.set_position(self.position().cloned())","method iter @src/byte_record.rs:254:5 site=src/byte_record.rs:376:22 self.iter()","direct trim_ascii @src/byte_record.rs:858:1 site=src/byte_record.rs:377:32 trim_ascii(field)","method push_field @src/byte_record.rs:394:5 site=src/byte_record.rs:377:13 trimmed.push_field(trim_ascii(field))"],"ms":2}
+Q {"id":"q9","api":"def","at":"src/reader.rs:1638 as_parts","node":"src/reader.rs:1638:45 <field_identifier>","ans":["src/byte_record.rs:517:19 kind=external name=src/byte_record.rs:517:19 as_parts export=null | as_parts"],"ms":3022}
+▸ entry points
+✓ entry points (0.2s)
+ENTRY {"size":632,"byKind":{"trait-impl":193,"export":177,"test":226,"main":36},"ms":233}
+E benches/bench.rs:116 write trait-impl:Write::write for ByteCounter
+E benches/bench.rs:120 flush trait-impl:Write::flush for ByteCounter
+E csv-core/src/reader.rs:132 default trait-impl:Default::default for Reader
+E csv-core/src/reader.rs:164 new export:csv_core::ReaderBuilder::new
+E csv-core/src/reader.rs:169 build export:csv_core::ReaderBuilder::build
+E csv-core/src/reader.rs:178 delimiter export:csv_core::ReaderBuilder::delimiter
+E csv-core/src/reader.rs:188 terminator export:csv_core::ReaderBuilder::terminator
+E csv-core/src/reader.rs:196 quote export:csv_core::ReaderBuilder::quote
+E csv-core/src/reader.rs:207 escape export:csv_core::ReaderBuilder::escape
+E csv-core/src/reader.rs:216 double_quote export:csv_core::ReaderBuilder::double_quote
+E csv-core/src/reader.rs:225 quoting export:csv_core::ReaderBuilder::quoting
+E csv-core/src/reader.rs:236 comment export:csv_core::ReaderBuilder::comment
+E csv-core/src/reader.rs:246 ascii export:csv_core::ReaderBuilder::ascii
+E csv-core/src/reader.rs:255 nfa export:csv_core::ReaderBuilder::nfa
+E csv-core/src/reader.rs:475 new export:csv_core::Reader::new
+E csv-core/src/reader.rs:482 reset export:csv_core::Reader::reset
+E csv-core/src/reader.rs:494 line export:csv_core::Reader::line
+E csv-core/src/reader.rs:502 set_line export:csv_core::Reader::set_line
+E csv-core/src/reader.rs:535 read_field export:csv_core::Reader::read_field
+E csv-core/src/reader.rs:591 read_record export:csv_core::Reader::read_record
+E csv-core/src/reader.rs:1292 fmt trait-impl:Debug::fmt for Dfa
+E csv-core/src/reader.rs:1298 fmt trait-impl:Debug::fmt for DfaClasses
+E csv-core/src/reader.rs:1308 clone trait-impl:Clone::clone for Dfa
+E csv-core/src/reader.rs:1316 clone trait-impl:Clone::clone for DfaClasses
+E csv-core/src/reader.rs:1739 stream_empty test:csv_core::reader::tests::stream_empty
+E csv-core/src/reader.rs:1748 stream_space test:csv_core::reader::tests::stream_space
+E csv-core/src/reader.rs:1759 stream_comma test:csv_core::reader::tests::stream_comma
+E csv-core/src/reader.rs:1771 stream_output_chunks test:csv_core::reader::tests::stream_output_chunks
+E csv-core/src/reader.rs:1802 stream_input_chunks test:csv_core::reader::tests::stream_input_chunks
+E csv-core/src/reader.rs:1826 stream_doubled_quotes test:csv_core::reader::tests::stream_doubled_quotes
+E csv-core/src/reader.rs:1844 stream_escaped_quotes test:csv_core::reader::tests::stream_escaped_quotes
+E csv-core/src/reader.rs:1863 stream_empty_output test:csv_core::reader::tests::stream_empty_output
+E csv-core/src/reader.rs:1891 reset_works test:csv_core::reader::tests::reset_works
+E csv-core/src/reader.rs:1915 line_numbers test:csv_core::reader::tests::line_numbers
+E csv-core/src/reader.rs:1953 stream_record test:csv_core::reader::tests::stream_record
+E csv-core/src/reader.rs:1978 stream_record_last_end_output_full test:csv_core::reader::tests::stream_record_last_end_output_full
+E csv-core/src/reader.rs:2002 reset_input_partial test:csv_core::reader::tests::reset_input_partial
+E csv-core/src/writer.rs:19 new export:csv_core::WriterBuilder::new
+E csv-core/src/writer.rs:35 build export:csv_core::WriterBuilder::build
+E csv-core/src/writer.rs:72 delimiter export:csv_core::WriterBuilder::delimiter
+E csv-core/src/writer.rs:83 terminator export:csv_core::WriterBuilder::terminator
+E csv-core/src/writer.rs:95 quote_style export:csv_core::WriterBuilder::quote_style
+E csv-core/src/writer.rs:103 quote export:csv_core::WriterBuilder::quote
+E csv-core/src/writer.rs:113 escape export:csv_core::WriterBuilder::escape
+E csv-core/src/writer.rs:125 double_quote export:csv_core::WriterBuilder::double_quote
+E csv-core/src/writer.rs:136 comment export:csv_core::WriterBuilder::comment
+E csv-core/src/writer.rs:143 default trait-impl:Default::default for WriterBuilder
+E csv-core/src/writer.rs:191 clone trait-impl:Clone::clone for Writer
+E csv-core/src/writer.rs:207 fmt trait-impl:Debug::fmt for Writer
+E csv-core/src/writer.rs:239 new export:csv_core::Writer::new
+E csv-core/src/writer.rs:247 finish export:csv_core::Writer::finish
+E csv-core/src/writer.rs:295 field export:csv_core::Writer::field
+E csv-core/src/writer.rs:334 delimiter export:csv_core::Writer::delimiter
+E csv-core/src/writer.rs:366 terminator export:csv_core::Writer::terminator
+E csv-core/src/writer.rs:430 is_special_byte export:csv_core::Writer::is_special_byte
+E csv-core/src/writer.rs:437 should_quote export:csv_core::Writer::should_quote
+E csv-core/src/writer.rs:448 get_delimiter export:csv_core::Writer::get_delimiter
+E csv-core/src/writer.rs:454 get_terminator export:csv_core::Writer::get_terminator
+E csv-core/src/writer.rs:460 get_quote_style export:csv_core::Writer::get_quote_style
+E csv-core/src/writer.rs:466 get_quote export:csv_core::Writer::get_quote
+E csv-core/src/writer.rs:472 get_escape export:csv_core::Writer::get_escape
+E csv-core/src/writer.rs:479 get_double_quote export:csv_core::Writer::get_double_quote
+E csv-core/src/writer.rs:494 default trait-impl:Default::default for Writer
+E csv-core/src/writer.rs:500 default trait-impl:Default::default for WriterState
+E csv-core/src/writer.rs:506 is_non_numeric export:csv_core::is_non_numeric
+E csv-core/src/writer.rs:541 quote export:csv_core::quote
+E csv-core/src/writer.rs:674 writer_one_field test:csv_core::writer::tests::writer_one_field
+E csv-core/src/writer.rs:686 writer_one_empty_field_terminator test:csv_core::writer::tests::writer_one_empty_field_terminator
+E csv-core/src/writer.rs:696 writer_one_empty_field_finish test:csv_core::writer::tests::writer_one_empty_field_finish
+E csv-core/src/writer.rs:705 writer_many_one_empty_field_finish test:csv_core::writer::tests::writer_many_one_empty_field_finish
+E csv-core/src/writer.rs:716 writer_many_one_empty_field_terminator test:csv_core::writer::tests::writer_many_one_empty_field_terminator
+E csv-core/src/writer.rs:728 writer_one_field_quote test:csv_core::writer::tests::writer_one_field_quote
+E csv-core/src/writer.rs:748 writer_one_field_stream test:csv_core::writer::tests::writer_one_field_stream
+E csv-core/src/writer.rs:762 writer_one_field_stream_quote test:csv_core::writer::tests::writer_one_field_stream_quote
+E csv-core/src/writer.rs:784 writer_one_field_stream_quote_partial test:csv_core::writer::tests::writer_one_field_stream_quote_partial
+E csv-core/src/writer.rs:795 writer_two_fields test:csv_core::writer::tests::writer_two_fields
+E csv-core/src/writer.rs:813 writer_two_fields_non_numeric test:csv_core::writer::tests::writer_two_fields_non_numeric
+E csv-core/src/writer.rs:836 writer_two_fields_quote test:csv_core::writer::tests::writer_two_fields_quote
+E csv-core/src/writer.rs:863 writer_two_fields_two_records test:csv_core::writer::tests::writer_two_fields_two_records
+E csv-core/src/writer.rs:889 writer_two_fields_two_records_quote test:csv_core::writer::tests::writer_two_fields_two_records_quote
+E csv-core/src/writer.rs:970 quote_empty test:csv_core::writer::tests::quote_empty
+E csv-core/src/writer.rs:978 quote_no_quotes test:csv_core::writer::tests::quote_no_quotes
+E csv-core/src/writer.rs:986 quote_one_quote test:csv_core::writer::tests::quote_one_quote
+E csv-core/src/writer.rs:994 quote_two_quotes test:csv_core::writer::tests::quote_two_quotes
+E csv-core/src/writer.rs:1002 quote_escaped_one test:csv_core::writer::tests::quote_escaped_one
+E csv-core/src/writer.rs:1010 quote_escaped_two test:csv_core::writer::tests::quote_escaped_two
+E csv-core/src/writer.rs:1018 quote_misc test:csv_core::writer::tests::quote_misc
+E csv-core/src/writer.rs:1033 quote_stream_no_quotes test:csv_core::writer::tests::quote_stream_no_quotes
+E csv-core/src/writer.rs:1045 quote_stream_quotes test:csv_core::writer::tests::quote_stream_quotes
+E csv-core/src/writer.rs:1063 comment_char_is_automatically_quoted test:csv_core::writer::tests::comment_char_is_automatically_quoted
+E csv-index/src/simple.rs:95 create export:csv_index::RandomAccessSimple::create
+E csv-index/src/simple.rs:153 open export:csv_index::RandomAccessSimple::open
+E csv-index/src/simple.rs:212 get export:csv_index::RandomAccessSimple::get
+E csv-index/src/simple.rs:230 len export:csv_index::RandomAccessSimple::len
+E csv-index/src/simple.rs:235 is_empty export:csv_index::RandomAccessSimple::is_empty
+E csv-index/src/simple.rs:274 headers_empty test:csv_index::simple::tests::headers_empty
+E csv-index/src/simple.rs:280 headers_one_field test:csv_index::simple::tests::headers_one_field
+E csv-index/src/simple.rs:290 headers_many_fields test:csv_index::simple::tests::headers_many_fields
+E csv-index/src/simple.rs:308 no_headers_one_field test:csv_index::simple::tests::no_headers_one_field
+E csv-index/src/simple.rs:318 no_headers_many_fields test:csv_index::simple::tests::no_headers_many_fields
+E csv-index/src/simple.rs:336 headers_one_field_newlines test:csv_index::simple::tests::headers_one_field_newlines
+E examples/cookbook-read-basic.rs:15 main main:cookbook_read_basic main
+E examples/cookbook-read-colon.rs:13 main main:cookbook_read_colon main
+E examples/cookbook-read-no-headers.rs:13 main main:cookbook_read_no_headers main
+E examples/cookbook-read-serde.rs:27 main main:cookbook_read_serde main
+E examples/cookbook-write-basic.rs:15 main main:cookbook_write_basic main
+E examples/cookbook-write-serde.rs:34 main main:cookbook_write_serde main
+E examples/tutorial-error-01.rs:3 main main:tutorial_error_01 main
+E examples/tutorial-error-02.rs:3 main main:tutorial_error_02 main
+E examples/tutorial-error-03.rs:3 main main:tutorial_error_03 main
+E examples/tutorial-error-04.rs:3 main main:tutorial_error_04 main
+E examples/tutorial-perf-alloc-01.rs:16 main main:tutorial_perf_alloc_01 main
+E examples/tutorial-perf-alloc-02.rs:16 main main:tutorial_perf_alloc_02 main
+E examples/tutorial-perf-alloc-03.rs:16 main main:tutorial_perf_alloc_03 main
+E examples/tutorial-perf-core-01.rs:62 main main:tutorial_perf_core_01 main
+E examples/tutorial-perf-serde-01.rs:31 main main:tutorial_perf_serde_01 main
+E examples/tutorial-perf-serde-02.rs:32 main main:tutorial_perf_serde_02 main
+E examples/tutorial-perf-serde-03.rs:33 main main:tutorial_perf_serde_03 main
+E examples/tutorial-pipeline-pop-01.rs:52 main main:tutorial_pipeline_pop_01 main
+E examples/tutorial-pipeline-search-01.rs:32 main main:tutorial_pipeline_search_01 main
+E examples/tutorial-pipeline-search-02.rs:27 main main:tutorial_pipeline_search_02 main
+E examples/tutorial-read-01.rs:23 main main:tutorial_read_01 main
+E examples/tutorial-read-delimiter-01.rs:19 main main:tutorial_read_delimiter_01 main
+E examples/tutorial-read-headers-01.rs:13 main main:tutorial_read_headers_01 main
+E examples/tutorial-read-headers-02.rs:17 main main:tutorial_read_headers_02 main
+E examples/tutorial-read-serde-01.rs:28 main main:tutorial_read_serde_01 main
+E examples/tutorial-read-serde-02.rs:19 main main:tutorial_read_serde_02 main
+E examples/tutorial-read-serde-03.rs:17 main main:tutorial_read_serde_03 main
+E examples/tutorial-read-serde-04.rs:33 main main:tutorial_read_serde_04 main
+E examples/tutorial-read-serde-invalid-01.rs:25 main main:tutorial_read_serde_invalid_01 main
+E examples/tutorial-read-serde-invalid-02.rs:25 main main:tutorial_read_serde_invalid_02 main
+E examples/tutorial-setup-01.rs:5 main main:tutorial_setup_01 main
+E examples/tutorial-write-01.rs:31 main main:tutorial_write_01 main
+E examples/tutorial-write-02.rs:37 main main:tutorial_write_02 main
+E examples/tutorial-write-delimiter-01.rs:30 main main:tutorial_write_delimiter_01 main
+E examples/tutorial-write-serde-01.rs:35 main main:tutorial_write_serde_01 main
+E examples/tutorial-write-serde-02.rs:45 main main:tutorial_write_serde_02 main
+E src/byte_record.rs:39 eq trait-impl:PartialEq::eq for ByteRecord
+E src/byte_record.rs:48 eq trait-impl:PartialEq::eq for ByteRecord
+E src/byte_record.rs:54 eq trait-impl:PartialEq::eq
+E src/byte_record.rs:60 eq trait-impl:PartialEq::eq for ByteRecord
+E src/byte_record.rs:66 eq trait-impl:PartialEq::eq
+E src/byte_record.rs:72 fmt trait-impl:Debug::fmt for ByteRecord
+E src/byte_record.rs:100 default trait-impl:Default::default for ByteRecord
+E src/byte_record.rs:129 new export:csv::ByteRecord::new
+E src/byte_record.rs:139 with_capacity export:csv::ByteRecord::with_capacity
+E src/byte_record.rs:232 deserialize export:csv::ByteRecord::deserialize
+E src/byte_record.rs:254 iter export:csv::ByteRecord::iter
+E src/byte_record.rs:272 get export:csv::ByteRecord::get
+E src/byte_record.rs:286 is_empty export:csv::ByteRecord::is_empty
+E src/byte_record.rs:301 len export:csv::ByteRecord::len
+E src/byte_record.rs:322 truncate export:csv::ByteRecord::truncate
+E src/byte_record.rs:346 clear export:csv::ByteRecord::clear
+E src/byte_record.rs:367 trim export:csv::ByteRecord::trim
+E src/byte_record.rs:394 push_field export:csv::ByteRecord::push_field
+E src/byte_record.rs:441 position export:csv::ByteRecord::position
+E src/byte_record.rs:462 set_position export:csv::ByteRecord::set_position
+E src/byte_record.rs:482 range export:csv::ByteRecord::range
+E src/byte_record.rs:499 as_slice export:csv::ByteRecord::as_slice
+E src/byte_record.rs:600 new export:csv::Position::new
+E src/byte_record.rs:606 byte export:csv::Position::byte
+E src/byte_record.rs:611 line export:csv::Position::line
+E src/byte_record.rs:616 record export:csv::Position::record
+E src/byte_record.rs:622 set_byte export:csv::Position::set_byte
+E src/byte_record.rs:631 set_line export:csv::Position::set_line
+E src/byte_record.rs:639 set_record export:csv::Position::set_record
+E src/byte_record.rs:660 default trait-impl:Default::default for Bounds
+E src/byte_record.rs:731 index trait-impl:Index::index for ByteRecord
+E src/byte_record.rs:738 from trait-impl:From::from for ByteRecord
+E src/byte_record.rs:745 from trait-impl:From::from for ByteRecord
+E src/byte_record.rs:752 from trait-impl:From::from for ByteRecord
+E src/byte_record.rs:759 from_iter trait-impl:FromIterator::from_iter for ByteRecord
+E src/byte_record.rs:768 extend trait-impl:Extend::extend for ByteRecord
+E src/byte_record.rs:798 into_iter trait-impl:IntoIterator::into_iter
+E src/byte_record.rs:815 next trait-impl:Iterator::next for ByteRecordIter
+E src/byte_record.rs:828 size_hint trait-impl:Iterator::size_hint for ByteRecordIter
+E src/byte_record.rs:834 count trait-impl:Iterator::count for ByteRecordIter
+E src/byte_record.rs:841 next_back trait-impl:DoubleEndedIterator::next_back for ByteRecordIter
+E src/byte_record.rs:895 record_1 test:csv::byte_record::tests::record_1
+E src/byte_record.rs:906 record_2 test:csv::byte_record::tests::record_2
+E src/byte_record.rs:919 empty_record test:csv::byte_record::tests::empty_record
+E src/byte_record.rs:928 trim_whitespace_only test:csv::byte_record::tests::trim_whitespace_only
+E src/byte_record.rs:935 trim_front test:csv::byte_record::tests::trim_front
+E src/byte_record.rs:947 trim_back test:csv::byte_record::tests::trim_back
+E src/byte_record.rs:959 trim_both test:csv::byte_record::tests::trim_both
+E src/byte_record.rs:971 trim_does_not_panic_on_empty_records_1 test:csv::byte_record::tests::trim_does_not_panic_on_empty_records_1
+E src/byte_record.rs:978 trim_does_not_panic_on_empty_records_2 test:csv::byte_record::tests::trim_does_not_panic_on_empty_records_2
+E src/byte_record.rs:986 trim_does_not_panic_on_empty_records_3 test:csv::byte_record::tests::trim_does_not_panic_on_empty_records_3
+E src/byte_record.rs:993 empty_field_1 test:csv::byte_record::tests::empty_field_1
+E src/byte_record.rs:1004 empty_field_2 test:csv::byte_record::tests::empty_field_2
+E src/byte_record.rs:1017 empty_surround_1 test:csv::byte_record::tests::empty_surround_1
+E src/byte_record.rs:1032 empty_surround_2 test:csv::byte_record::tests::empty_surround_2
+E src/byte_record.rs:1049 utf8_error_1 test:csv::byte_record::tests::utf8_error_1
+E src/byte_record.rs:1060 utf8_error_2 test:csv::byte_record::tests::utf8_error_2
+E src/byte_record.rs:1070 utf8_error_3 test:csv::byte_record::tests::utf8_error_3
+E src/byte_record.rs:1080 utf8_error_4 test:csv::byte_record::tests::utf8_error_4
+E src/byte_record.rs:1094 utf8_error_5 test:csv::byte_record::tests::utf8_error_5
+E src/byte_record.rs:1110 utf8_error_6 test:csv::byte_record::tests::utf8_error_6
+E src/byte_record.rs:1123 utf8_clear_ok test:csv::byte_record::tests::utf8_clear_ok
+E src/byte_record.rs:1135 iter test:csv::byte_record::tests::iter
+E src/byte_record.rs:1144 iter_reverse test:csv::byte_record::tests::iter_reverse
+E src/byte_record.rs:1157 iter_forward_and_reverse test:csv::byte_record::tests::iter_forward_and_reverse
+E src/byte_record.rs:1175 eq_field_boundaries test:csv::byte_record::tests::eq_field_boundaries
+E src/byte_record.rs:1186 eq_record_len test:csv::byte_record::tests::eq_record_len
+E src/debug.rs:10 fmt trait-impl:Debug::fmt for Bytes
+E src/deserializer.rs:338 deserialize_any trait-impl:Deserializer::deserialize_any
+E src/deserializer.rs:345 deserialize_bool trait-impl:Deserializer::deserialize_bool
+E src/deserializer.rs:367 deserialize_f32 trait-impl:Deserializer::deserialize_f32
+E src/deserializer.rs:378 deserialize_f64 trait-impl:Deserializer::deserialize_f64
+E src/deserializer.rs:389 deserialize_char trait-impl:Deserializer::deserialize_char
+E src/deserializer.rs:404 deserialize_str trait-impl:Deserializer::deserialize_str
+E src/deserializer.rs:411 deserialize_string trait-impl:Deserializer::deserialize_string
+E src/deserializer.rs:418 deserialize_bytes trait-impl:Deserializer::deserialize_bytes
+E src/deserializer.rs:425 deserialize_byte_buf trait-impl:Deserializer::deserialize_byte_buf
+E src/deserializer.rs:433 deserialize_option trait-impl:Deserializer::deserialize_option
+E src/deserializer.rs:447 deserialize_unit trait-impl:Deserializer::deserialize_unit
+E src/deserializer.rs:454 deserialize_unit_struct trait-impl:Deserializer::deserialize_unit_struct
+E src/deserializer.rs:462 deserialize_newtype_struct trait-impl:Deserializer::deserialize_newtype_struct
+E src/deserializer.rs:470 deserialize_seq trait-impl:Deserializer::deserialize_seq
+E src/deserializer.rs:477 deserialize_tuple trait-impl:Deserializer::deserialize_tuple
+E src/deserializer.rs:485 deserialize_tuple_struct trait-impl:Deserializer::deserialize_tuple_struct
+E src/deserializer.rs:494 deserialize_map trait-impl:Deserializer::deserialize_map
+E src/deserializer.rs:505 deserialize_struct trait-impl:Deserializer::deserialize_struct
+E src/deserializer.rs:518 deserialize_identifier trait-impl:Deserializer::deserialize_identifier
+E src/deserializer.rs:525 deserialize_enum trait-impl:Deserializer::deserialize_enum
+E src/deserializer.rs:534 deserialize_ignored_any trait-impl:Deserializer::deserialize_ignored_any
+E src/deserializer.rs:552 variant_seed trait-impl:EnumAccess::variant_seed
+E src/deserializer.rs:566 unit_variant trait-impl:VariantAccess::unit_variant
+E src/deserializer.rs:570 newtype_variant_seed trait-impl:VariantAccess::newtype_variant_seed
+E src/deserializer.rs:578 tuple_variant trait-impl:VariantAccess::tuple_variant
+E src/deserializer.rs:587 struct_variant trait-impl:VariantAccess::struct_variant
+E src/deserializer.rs:602 next_element_seed trait-impl:SeqAccess::next_element_seed
+E src/deserializer.rs:619 next_key_seed trait-impl:MapAccess::next_key_seed
+E src/deserializer.rs:631 next_value_seed trait-impl:MapAccess::next_value_seed
+E src/deserializer.rs:669 custom trait-impl:Error::custom for DeserializeError
+E src/deserializer.rs:675 description trait-impl:Error::description for DeserializeError
+E src/deserializer.rs:681 fmt trait-impl:Display::fmt for DeserializeError
+E src/deserializer.rs:691 fmt trait-impl:Display::fmt for DeserializeErrorKind
+E src/deserializer.rs:710 field export:csv::DeserializeError::field
+E src/deserializer.rs:715 kind export:csv::DeserializeError::kind
+E src/deserializer.rs:811 with_header test:csv::deserializer::tests::with_header
+E src/deserializer.rs:825 with_header_unknown test:csv::deserializer::tests::with_header_unknown
+E src/deserializer.rs:841 with_header_missing test:csv::deserializer::tests::with_header_missing
+E src/deserializer.rs:852 with_header_missing_ok test:csv::deserializer::tests::with_header_missing_ok
+E src/deserializer.rs:865 with_header_no_fields test:csv::deserializer::tests::with_header_no_fields
+E src/deserializer.rs:878 with_header_empty test:csv::deserializer::tests::with_header_empty
+E src/deserializer.rs:891 with_header_empty_ok test:csv::deserializer::tests::with_header_empty_ok
+E src/deserializer.rs:909 without_header test:csv::deserializer::tests::without_header
+E src/deserializer.rs:922 no_fields test:csv::deserializer::tests::no_fields
+E src/deserializer.rs:927 one_field test:csv::deserializer::tests::one_field
+E src/deserializer.rs:933 one_field_128 test:csv::deserializer::tests::one_field_128
+E src/deserializer.rs:939 two_fields test:csv::deserializer::tests::two_fields
+E src/deserializer.rs:951 two_fields_too_many test:csv::deserializer::tests::two_fields_too_many
+E src/deserializer.rs:957 two_fields_too_few test:csv::deserializer::tests::two_fields_too_few
+E src/deserializer.rs:962 one_char test:csv::deserializer::tests::one_char
+E src/deserializer.rs:968 no_chars test:csv::deserializer::tests::no_chars
+E src/deserializer.rs:973 too_many_chars test:csv::deserializer::tests::too_many_chars
+E src/deserializer.rs:978 simple_seq test:csv::deserializer::tests::simple_seq
+E src/deserializer.rs:984 simple_hex_seq test:csv::deserializer::tests::simple_hex_seq
+E src/deserializer.rs:990 mixed_hex_seq test:csv::deserializer::tests::mixed_hex_seq
+E src/deserializer.rs:996 bad_hex_seq test:csv::deserializer::tests::bad_hex_seq
+E src/deserializer.rs:1001 seq_in_struct test:csv::deserializer::tests::seq_in_struct
+E src/deserializer.rs:1011 seq_in_struct_tail test:csv::deserializer::tests::seq_in_struct_tail
+E src/deserializer.rs:1022 map_headers test:csv::deserializer::tests::map_headers
+E src/deserializer.rs:1032 map_no_headers test:csv::deserializer::tests::map_no_headers
+E src/deserializer.rs:1038 bytes test:csv::deserializer::tests::bytes
+E src/deserializer.rs:1044 adjacent_fixed_arrays test:csv::deserializer::tests::adjacent_fixed_arrays
+E src/deserializer.rs:1050 enum_label_simple_tagged test:csv::deserializer::tests::enum_label_simple_tagged
+E src/deserializer.rs:1070 enum_untagged test:csv::deserializer::tests::enum_untagged
+E src/deserializer.rs:1100 option_empty_field test:csv::deserializer::tests::option_empty_field
+E src/deserializer.rs:1114 option_invalid_field test:csv::deserializer::tests::option_invalid_field
+E src/deserializer.rs:1131 borrowed test:csv::deserializer::tests::borrowed
+E src/deserializer.rs:1147 borrowed_map test:csv::deserializer::tests::borrowed_map
+E src/deserializer.rs:1161 borrowed_map_bytes test:csv::deserializer::tests::borrowed_map_bytes
+E src/deserializer.rs:1175 flatten test:csv::deserializer::tests::flatten
+E src/deserializer.rs:1209 partially_invalid_utf8 test:csv::deserializer::tests::partially_invalid_utf8
+E src/error.rs:29 kind export:csv::Error::kind
+E src/error.rs:34 into_kind export:csv::Error::into_kind
+E src/error.rs:42 is_io_error export:csv::Error::is_io_error
+E src/error.rs:50 position export:csv::Error::position
+E src/error.rs:105 position export:csv::ErrorKind::position
+E src/error.rs:116 from trait-impl:From::from for Error
+E src/error.rs:122 from trait-impl:From::from for Error
+E src/error.rs:130 fmt trait-impl:Display::fmt for Error
+E src/error.rs:212 into_byte_record export:csv::FromUtf8Error::into_byte_record
+E src/error.rs:217 utf8_error export:csv::FromUtf8Error::utf8_error
+E src/error.rs:223 fmt trait-impl:Display::fmt for FromUtf8Error
+E src/error.rs:229 source trait-impl:Error::source for FromUtf8Error
+E src/error.rs:256 field export:csv::Utf8Error::field
+E src/error.rs:260 valid_up_to export:csv::Utf8Error::valid_up_to
+E src/error.rs:268 fmt trait-impl:Display::fmt for Utf8Error
+E src/error.rs:301 error export:csv::IntoInnerError::error
+E src/error.rs:310 into_error export:csv::IntoInnerError::into_error
+E src/error.rs:318 into_inner export:csv::IntoInnerError::into_inner
+E src/error.rs:326 fmt trait-impl:Display::fmt for IntoInnerError
+E src/error.rs:332 fmt trait-impl:Debug::fmt for IntoInnerError
+E src/lib.rs:304 invalid_option export:csv::invalid_option
+E src/reader.rs:41 default trait-impl:Default::default for ReaderBuilder
+E src/reader.rs:83 new export:csv::ReaderBuilder::new
+E src/reader.rs:109 from_path export:csv::ReaderBuilder::from_path
+E src/reader.rs:139 from_reader export:csv::ReaderBuilder::from_reader
+E src/reader.rs:172 delimiter export:csv::ReaderBuilder::delimiter
+E src/reader.rs:227 has_headers export:csv::ReaderBuilder::has_headers
+E src/reader.rs:309 flexible export:csv::ReaderBuilder::flexible
+E src/reader.rs:360 trim export:csv::ReaderBuilder::trim
+E src/reader.rs:393 terminator export:csv::ReaderBuilder::terminator
+E src/reader.rs:427 quote export:csv::ReaderBuilder::quote
+E src/reader.rs:466 escape export:csv::ReaderBuilder::escape
+E src/reader.rs:503 double_quote export:csv::ReaderBuilder::double_quote
+E src/reader.rs:540 quoting export:csv::ReaderBuilder::quoting
+E src/reader.rs:578 comment export:csv::ReaderBuilder::comment
+E src/reader.rs:612 ascii export:csv::ReaderBuilder::ascii
+E src/reader.rs:619 buffer_capacity export:csv::ReaderBuilder::buffer_capacity
+E src/reader.rs:629 nfa export:csv::ReaderBuilder::nfa
+E src/reader.rs:817 from_path export:csv::Reader::from_path
+E src/reader.rs:869 from_reader export:csv::Reader::from_reader
+E src/reader.rs:1048 deserialize export:csv::Reader::deserialize
+E src/reader.rs:1108 into_deserialize export:csv::Reader::into_deserialize
+E src/reader.rs:1148 records export:csv::Reader::records
+E src/reader.rs:1188 into_records export:csv::Reader::into_records
+E src/reader.rs:1225 byte_records export:csv::Reader::byte_records
+E src/reader.rs:1265 into_byte_records export:csv::Reader::into_byte_records
+E src/reader.rs:1323 headers export:csv::Reader::headers
+E src/reader.rs:1392 byte_headers export:csv::Reader::byte_headers
+E src/reader.rs:1428 set_headers export:csv::Reader::set_headers
+E src/reader.rs:1459 set_byte_headers export:csv::Reader::set_byte_headers
+E src/reader.rs:1530 read_record export:csv::Reader::read_record
+E src/reader.rs:1578 read_byte_record export:csv::Reader::read_byte_record
+E src/reader.rs:1715 position export:csv::Reader::position
+E src/reader.rs:1746 is_done export:csv::Reader::is_done
+E src/reader.rs:1752 has_headers export:csv::Reader::has_headers
+E src/reader.rs:1757 get_ref export:csv::Reader::get_ref
+E src/reader.rs:1762 get_mut export:csv::Reader::get_mut
+E src/reader.rs:1770 into_inner export:csv::Reader::into_inner
+E src/reader.rs:1837 seek export:csv::Reader::seek
+E src/reader.rs:1864 seek_raw export:csv::Reader::seek_raw
+E src/reader.rs:1930 reader export:csv::DeserializeRecordsIntoIter::reader
+E src/reader.rs:1935 reader_mut export:csv::DeserializeRecordsIntoIter::reader_mut
+E src/reader.rs:1940 into_reader export:csv::DeserializeRecordsIntoIter::into_reader
+E src/reader.rs:1950 next trait-impl:Iterator::next for DeserializeRecordsIntoIter
+E src/reader.rs:1988 reader export:csv::DeserializeRecordsIter::reader
+E src/reader.rs:1993 reader_mut export:csv::DeserializeRecordsIter::reader_mut
+E src/reader.rs:2003 next trait-impl:Iterator::next for DeserializeRecordsIter
+E src/reader.rs:2024 reader export:csv::StringRecordsIntoIter::reader
+E src/reader.rs:2029 reader_mut export:csv::StringRecordsIntoIter::reader_mut
+E src/reader.rs:2034 into_reader export:csv::StringRecordsIntoIter::into_reader
+E src/reader.rs:2042 next trait-impl:Iterator::next for StringRecordsIntoIter
+E src/reader.rs:2066 reader export:csv::StringRecordsIter::reader
+E src/reader.rs:2071 reader_mut export:csv::StringRecordsIter::reader_mut
+E src/reader.rs:2079 next trait-impl:Iterator::next for StringRecordsIter
+E src/reader.rs:2100 reader export:csv::ByteRecordsIntoIter::reader
+E src/reader.rs:2105 reader_mut export:csv::ByteRecordsIntoIter::reader_mut
+E src/reader.rs:2110 into_reader export:csv::ByteRecordsIntoIter::into_reader
+E src/reader.rs:2118 next trait-impl:Iterator::next for ByteRecordsIntoIter
+E src/reader.rs:2142 reader export:csv::ByteRecordsIter::reader
+E src/reader.rs:2147 reader_mut export:csv::ByteRecordsIter::reader_mut
+E src/reader.rs:2155 next trait-impl:Iterator::next for ByteRecordsIter
+E src/reader.rs:2188 read_byte_record test:csv::reader::tests::read_byte_record
+E src/reader.rs:2210 read_trimmed_records_and_headers test:csv::reader::tests::read_trimmed_records_and_headers
+E src/reader.rs:2236 read_trimmed_header test:csv::reader::tests::read_trimmed_header
+E src/reader.rs:2257 read_trimed_header_invalid_utf8 test:csv::reader::tests::read_trimed_header_invalid_utf8
+E src/reader.rs:2286 read_trimmed_records test:csv::reader::tests::read_trimmed_records
+E src/reader.rs:2307 read_trimmed_records_without_headers test:csv::reader::tests::read_trimmed_records_without_headers
+E src/reader.rs:2321 read_record_unequal_fails test:csv::reader::tests::read_record_unequal_fails
+E src/reader.rs:2347 read_record_unequal_ok test:csv::reader::tests::read_record_unequal_ok
+E src/reader.rs:2370 read_record_unequal_continue test:csv::reader::tests::read_record_unequal_continue
+E src/reader.rs:2402 read_record_headers test:csv::reader::tests::read_record_headers
+E src/reader.rs:2434 read_record_headers_invalid_utf8 test:csv::reader::tests::read_record_headers_invalid_utf8
+E src/reader.rs:2469 read_record_no_headers_before test:csv::reader::tests::read_record_no_headers_before
+E src/reader.rs:2499 read_record_no_headers_after test:csv::reader::tests::read_record_no_headers_after
+E src/reader.rs:2527 seek test:csv::reader::tests::seek
+E src/reader.rs:2552 seek_headers_after test:csv::reader::tests::seek_headers_after
+E src/reader.rs:2562 seek_headers_before_after test:csv::reader::tests::seek_headers_before_after
+E src/reader.rs:2574 seek_headers_no_actual_seek test:csv::reader::tests::seek_headers_no_actual_seek
+E src/reader.rs:2583 positions_no_headers test:csv::reader::tests::positions_no_headers
+E src/reader.rs:2602 positions_headers test:csv::reader::tests::positions_headers
+E src/reader.rs:2616 headers_on_empty_data test:csv::reader::tests::headers_on_empty_data
+E src/reader.rs:2624 no_headers_on_empty_data test:csv::reader::tests::no_headers_on_empty_data
+E src/reader.rs:2633 no_headers_on_empty_data_after_headers test:csv::reader::tests::no_headers_on_empty_data_after_headers
+E src/serializer.rs:38 serialize_bool trait-impl:Serializer::serialize_bool
+E src/serializer.rs:46 serialize_i8 trait-impl:Serializer::serialize_i8
+E src/serializer.rs:51 serialize_i16 trait-impl:Serializer::serialize_i16
+E src/serializer.rs:56 serialize_i32 trait-impl:Serializer::serialize_i32
+E src/serializer.rs:61 serialize_i64 trait-impl:Serializer::serialize_i64
+E src/serializer.rs:66 serialize_i128 trait-impl:Serializer::serialize_i128
+E src/serializer.rs:71 serialize_u8 trait-impl:Serializer::serialize_u8
+E src/serializer.rs:76 serialize_u16 trait-impl:Serializer::serialize_u16
+E src/serializer.rs:81 serialize_u32 trait-impl:Serializer::serialize_u32
+E src/serializer.rs:86 serialize_u64 trait-impl:Serializer::serialize_u64
+E src/serializer.rs:91 serialize_u128 trait-impl:Serializer::serialize_u128
+E src/serializer.rs:96 serialize_f32 trait-impl:Serializer::serialize_f32
+E src/serializer.rs:101 serialize_f64 trait-impl:Serializer::serialize_f64
+E src/serializer.rs:106 serialize_char trait-impl:Serializer::serialize_char
+E src/serializer.rs:110 serialize_str trait-impl:Serializer::serialize_str
+E src/serializer.rs:114 serialize_bytes trait-impl:Serializer::serialize_bytes
+E src/serializer.rs:118 serialize_none trait-impl:Serializer::serialize_none
+E src/serializer.rs:122 serialize_some trait-impl:Serializer::serialize_some
+E src/serializer.rs:129 serialize_unit trait-impl:Serializer::serialize_unit
+E src/serializer.rs:133 serialize_unit_struct trait-impl:Serializer::serialize_unit_struct
+E src/serializer.rs:140 serialize_unit_variant trait-impl:Serializer::serialize_unit_variant
+E src/serializer.rs:149 serialize_newtype_struct trait-impl:Serializer::serialize_newtype_struct
+E src/serializer.rs:157 serialize_newtype_variant trait-impl:Serializer::serialize_newtype_variant
+E src/serializer.rs:167 serialize_seq trait-impl:Serializer::serialize_seq
+E src/serializer.rs:174 serialize_tuple trait-impl:Serializer::serialize_tuple
+E src/serializer.rs:181 serialize_tuple_struct trait-impl:Serializer::serialize_tuple_struct
+E src/serializer.rs:189 serialize_tuple_variant trait-impl:Serializer::serialize_tuple_variant
+E src/serializer.rs:199 serialize_map trait-impl:Serializer::serialize_map
+E src/serializer.rs:211 serialize_struct trait-impl:Serializer::serialize_struct
+E src/serializer.rs:219 serialize_struct_variant trait-impl:Serializer::serialize_struct_variant
+E src/serializer.rs:234 serialize_element trait-impl:SerializeSeq::serialize_element
+E src/serializer.rs:241 end trait-impl:SerializeSeq::end
+E src/serializer.rs:250 serialize_element trait-impl:SerializeTuple::serialize_element
+E src/serializer.rs:257 end trait-impl:SerializeTuple::end
+E src/serializer.rs:266 serialize_field trait-impl:SerializeTupleStruct::serialize_field
+E src/serializer.rs:273 end trait-impl:SerializeTupleStruct::end
+E src/serializer.rs:282 serialize_field trait-impl:SerializeTupleVariant::serialize_field
+E src/serializer.rs:289 end trait-impl:SerializeTupleVariant::end
+E src/serializer.rs:298 serialize_key trait-impl:SerializeMap::serialize_key
+E src/serializer.rs:305 serialize_value trait-impl:SerializeMap::serialize_value
+E src/serializer.rs:312 end trait-impl:SerializeMap::end
+E src/serializer.rs:321 serialize_field trait-impl:SerializeStruct::serialize_field
+E src/serializer.rs:329 end trait-impl:SerializeStruct::end
+E src/serializer.rs:338 serialize_field trait-impl:SerializeStructVariant::serialize_field
+E src/serializer.rs:346 end trait-impl:SerializeStructVariant::end
+E src/serializer.rs:352 custom trait-impl:Error::custom for Error
+E src/serializer.rs:500 serialize_bool trait-impl:Serializer::serialize_bool
+E src/serializer.rs:504 serialize_i8 trait-impl:Serializer::serialize_i8
+E src/serializer.rs:508 serialize_i16 trait-impl:Serializer::serialize_i16
+E src/serializer.rs:512 serialize_i32 trait-impl:Serializer::serialize_i32
+E src/serializer.rs:516 serialize_i64 trait-impl:Serializer::serialize_i64
+E src/serializer.rs:520 serialize_i128 trait-impl:Serializer::serialize_i128
+E src/serializer.rs:524 serialize_u8 trait-impl:Serializer::serialize_u8
+E src/serializer.rs:528 serialize_u16 trait-impl:Serializer::serialize_u16
+E src/serializer.rs:532 serialize_u32 trait-impl:Serializer::serialize_u32
+E src/serializer.rs:536 serialize_u64 trait-impl:Serializer::serialize_u64
+E src/serializer.rs:540 serialize_u128 trait-impl:Serializer::serialize_u128
+E src/serializer.rs:544 serialize_f32 trait-impl:Serializer::serialize_f32
+E src/serializer.rs:548 serialize_f64 trait-impl:Serializer::serialize_f64
+E src/serializer.rs:552 serialize_char trait-impl:Serializer::serialize_char
+E src/serializer.rs:556 serialize_str trait-impl:Serializer::serialize_str
+E src/serializer.rs:560 serialize_bytes trait-impl:Serializer::serialize_bytes
+E src/serializer.rs:564 serialize_none trait-impl:Serializer::serialize_none
+E src/serializer.rs:568 serialize_some trait-impl:Serializer::serialize_some
+E src/serializer.rs:575 serialize_unit trait-impl:Serializer::serialize_unit
+E src/serializer.rs:579 serialize_unit_struct trait-impl:Serializer::serialize_unit_struct
+E src/serializer.rs:586 serialize_unit_variant trait-impl:Serializer::serialize_unit_variant
+E src/serializer.rs:595 serialize_newtype_struct trait-impl:Serializer::serialize_newtype_struct
+E src/serializer.rs:603 serialize_newtype_variant trait-impl:Serializer::serialize_newtype_variant
+E src/serializer.rs:613 serialize_seq trait-impl:Serializer::serialize_seq
+E src/serializer.rs:620 serialize_tuple trait-impl:Serializer::serialize_tuple
+E src/serializer.rs:627 serialize_tuple_struct trait-impl:Serializer::serialize_tuple_struct
+E src/serializer.rs:635 serialize_tuple_variant trait-impl:Serializer::serialize_tuple_variant
+E src/serializer.rs:645 serialize_map trait-impl:Serializer::serialize_map
+E src/serializer.rs:657 serialize_struct trait-impl:Serializer::serialize_struct
+E src/serializer.rs:665 serialize_struct_variant trait-impl:Serializer::serialize_struct_variant
+E src/serializer.rs:680 serialize_element trait-impl:SerializeSeq::serialize_element
+E src/serializer.rs:687 end trait-impl:SerializeSeq::end
+E src/serializer.rs:696 serialize_element trait-impl:SerializeTuple::serialize_element
+E src/serializer.rs:703 end trait-impl:SerializeTuple::end
+E src/serializer.rs:712 serialize_field trait-impl:SerializeTupleStruct::serialize_field
+E src/serializer.rs:719 end trait-impl:SerializeTupleStruct::end
+E src/serializer.rs:728 serialize_field trait-impl:SerializeTupleVariant::serialize_field
+E src/serializer.rs:735 end trait-impl:SerializeTupleVariant::end
+E src/serializer.rs:744 serialize_key trait-impl:SerializeMap::serialize_key
+E src/serializer.rs:751 serialize_value trait-impl:SerializeMap::serialize_value
+E src/serializer.rs:758 end trait-impl:SerializeMap::end
+E src/serializer.rs:767 serialize_field trait-impl:SerializeStruct::serialize_field
+E src/serializer.rs:788 end trait-impl:SerializeStruct::end
+E src/serializer.rs:797 serialize_field trait-impl:SerializeStructVariant::serialize_field
+E src/serializer.rs:805 end trait-impl:SerializeStructVariant::end
+E src/serializer.rs:851 bool test:csv::serializer::tests::bool
+E src/serializer.rs:860 integer test:csv::serializer::tests::integer
+E src/serializer.rs:869 integer_u128 test:csv::serializer::tests::integer_u128
+E src/serializer.rs:878 integer_i128 test:csv::serializer::tests::integer_i128
+E src/serializer.rs:887 float test:csv::serializer::tests::float
+E src/serializer.rs:896 float_nan test:csv::serializer::tests::float_nan
+E src/serializer.rs:905 char test:csv::serializer::tests::char
+E src/serializer.rs:914 str test:csv::serializer::tests::str
+E src/serializer.rs:923 bytes test:csv::serializer::tests::bytes
+E src/serializer.rs:932 option test:csv::serializer::tests::option
+E src/serializer.rs:947 unit test:csv::serializer::tests::unit
+E src/serializer.rs:962 struct_unit test:csv::serializer::tests::struct_unit
+E src/serializer.rs:974 struct_newtype test:csv::serializer::tests::struct_newtype
+E src/serializer.rs:986 enum_units test:csv::serializer::tests::enum_units
+E src/serializer.rs:1014 enum_newtypes test:csv::serializer::tests::enum_newtypes
+E src/serializer.rs:1042 seq test:csv::serializer::tests::seq
+E src/serializer.rs:1051 tuple test:csv::serializer::tests::tuple
+E src/serializer.rs:1068 tuple_struct test:csv::serializer::tests::tuple_struct
+E src/serializer.rs:1081 tuple_variant test:csv::serializer::tests::tuple_variant
+E src/serializer.rs:1101 enum_struct_variant test:csv::serializer::tests::enum_struct_variant
+E src/serializer.rs:1121 struct_no_headers test:csv::serializer::tests::struct_no_headers
+E src/serializer.rs:1134 struct_no_headers_128 test:csv::serializer::tests::struct_no_headers_128
+E src/serializer.rs:1150 struct_headers test:csv::serializer::tests::struct_headers
+E src/serializer.rs:1167 struct_headers_nested test:csv::serializer::tests::struct_headers_nested
+E src/serializer.rs:1195 struct_headers_nested_seq test:csv::serializer::tests::struct_headers_nested_seq
+E src/serializer.rs:1214 struct_headers_inside_tuple test:csv::serializer::tests::struct_headers_inside_tuple
+E src/serializer.rs:1241 struct_headers_inside_tuple_scalar_before test:csv::serializer::tests::struct_headers_inside_tuple_scalar_before
+E src/serializer.rs:1260 struct_headers_inside_tuple_scalar_after test:csv::serializer::tests::struct_headers_inside_tuple_scalar_after
+E src/serializer.rs:1279 struct_headers_inside_seq test:csv::serializer::tests::struct_headers_inside_seq
+E src/serializer.rs:1299 struct_headers_inside_nested_tuple_seq test:csv::serializer::tests::struct_headers_inside_nested_tuple_seq
+E src/string_record.rs:41 eq trait-impl:PartialEq::eq for StringRecord
+E src/string_record.rs:47 eq trait-impl:PartialEq::eq for StringRecord
+E src/string_record.rs:53 eq trait-impl:PartialEq::eq
+E src/string_record.rs:59 eq trait-impl:PartialEq::eq for StringRecord
+E src/string_record.rs:65 eq trait-impl:PartialEq::eq
+E src/string_record.rs:71 fmt trait-impl:Debug::fmt for StringRecord
+E src/string_record.rs:79 default trait-impl:Default::default for StringRecord
+E src/string_record.rs:108 new export:csv::StringRecord::new
+E src/string_record.rs:118 with_capacity export:csv::StringRecord::with_capacity
+E src/string_record.rs:156 from_byte_record export:csv::StringRecord::from_byte_record
+E src/string_record.rs:195 from_byte_record_lossy export:csv::StringRecord::from_byte_record_lossy
+E src/string_record.rs:292 deserialize export:csv::StringRecord::deserialize
+E src/string_record.rs:314 iter export:csv::StringRecord::iter
+E src/string_record.rs:332 get export:csv::StringRecord::get
+E src/string_record.rs:352 is_empty export:csv::StringRecord::is_empty
+E src/string_record.rs:367 len export:csv::StringRecord::len
+E src/string_record.rs:388 truncate export:csv::StringRecord::truncate
+E src/string_record.rs:408 clear export:csv::StringRecord::clear
+E src/string_record.rs:428 trim export:csv::StringRecord::trim
+E src/string_record.rs:455 push_field export:csv::StringRecord::push_field
+E src/string_record.rs:496 position export:csv::StringRecord::position
+E src/string_record.rs:517 set_position export:csv::StringRecord::set_position
+E src/string_record.rs:539 range export:csv::StringRecord::range
+E src/string_record.rs:556 as_slice export:csv::StringRecord::as_slice
+E src/string_record.rs:577 as_byte_record export:csv::StringRecord::as_byte_record
+E src/string_record.rs:609 into_byte_record export:csv::StringRecord::into_byte_record
+E src/string_record.rs:659 index trait-impl:Index::index for StringRecord
+E src/string_record.rs:666 from trait-impl:From::from for StringRecord
+E src/string_record.rs:673 from trait-impl:From::from for StringRecord
+E src/string_record.rs:680 from_iter trait-impl:FromIterator::from_iter for StringRecord
+E src/string_record.rs:689 extend trait-impl:Extend::extend for StringRecord
+E src/string_record.rs:701 into_iter trait-impl:IntoIterator::into_iter
+E src/string_record.rs:717 next trait-impl:Iterator::next for StringRecordIter
+E src/string_record.rs:726 size_hint trait-impl:Iterator::size_hint for StringRecordIter
+E src/string_record.rs:731 count trait-impl:Iterator::count for StringRecordIter
+E src/string_record.rs:738 next_back trait-impl:DoubleEndedIterator::next_back for StringRecordIter
+E src/string_record.rs:752 trim_front test:csv::string_record::tests::trim_front
+E src/string_record.rs:764 trim_back test:csv::string_record::tests::trim_back
+E src/string_record.rs:776 trim_both test:csv::string_record::tests::trim_both
+E src/string_record.rs:788 trim_does_not_panic_on_empty_records_1 test:csv::string_record::tests::trim_does_not_panic_on_empty_records_1
+E src/string_record.rs:795 trim_does_not_panic_on_empty_records_2 test:csv::string_record::tests::trim_does_not_panic_on_empty_records_2
+E src/string_record.rs:803 trim_does_not_panic_on_empty_records_3 test:csv::string_record::tests::trim_does_not_panic_on_empty_records_3
+E src/string_record.rs:810 trim_whitespace_only test:csv::string_record::tests::trim_whitespace_only
+E src/string_record.rs:822 eq_field_boundaries test:csv::string_record::tests::eq_field_boundaries
+E src/string_record.rs:833 eq_record_len test:csv::string_record::tests::eq_record_len
+E src/writer.rs:32 default trait-impl:Default::default for WriterBuilder
+E src/writer.rs:65 new export:csv::WriterBuilder::new
+E src/writer.rs:90 from_path export:csv::WriterBuilder::from_path
+E src/writer.rs:116 from_writer export:csv::WriterBuilder::from_writer
+E src/writer.rs:143 delimiter export:csv::WriterBuilder::delimiter
+E src/writer.rs:230 has_headers export:csv::WriterBuilder::has_headers
+E src/writer.rs:288 flexible export:csv::WriterBuilder::flexible
+E src/writer.rs:321 terminator export:csv::WriterBuilder::terminator
+E src/writer.rs:378 quote_style export:csv::WriterBuilder::quote_style
+E src/writer.rs:406 quote export:csv::WriterBuilder::quote
+E src/writer.rs:435 double_quote export:csv::WriterBuilder::double_quote
+E src/writer.rs:468 escape export:csv::WriterBuilder::escape
+E src/writer.rs:496 comment export:csv::WriterBuilder::comment
+E src/writer.rs:503 buffer_capacity export:csv::WriterBuilder::buffer_capacity
+E src/writer.rs:590 drop trait-impl:Drop::drop for Writer
+E src/writer.rs:619 from_path export:csv::Writer::from_path
+E src/writer.rs:668 from_writer export:csv::Writer::from_writer
+E src/writer.rs:877 serialize export:csv::Writer::serialize
+E src/writer.rs:918 write_record export:csv::Writer::write_record
+E src/writer.rs:960 write_byte_record export:csv::Writer::write_byte_record
+E src/writer.rs:1048 write_field export:csv::Writer::write_field
+E src/writer.rs:1082 flush export:csv::Writer::flush
+E src/writer.rs:1100 get_ref export:csv::Writer::get_ref
+E src/writer.rs:1106 into_inner export:csv::Writer::into_inner
+E src/writer.rs:1232 one_record test:csv::writer::tests::one_record
+E src/writer.rs:1240 one_string_record test:csv::writer::tests::one_string_record
+E src/writer.rs:1248 one_byte_record test:csv::writer::tests::one_byte_record
+E src/writer.rs:1256 raw_one_byte_record test:csv::writer::tests::raw_one_byte_record
+E src/writer.rs:1264 one_empty_record test:csv::writer::tests::one_empty_record
+E src/writer.rs:1272 raw_one_empty_record test:csv::writer::tests::raw_one_empty_record
+E src/writer.rs:1280 two_empty_records test:csv::writer::tests::two_empty_records
+E src/writer.rs:1289 raw_two_empty_records test:csv::writer::tests::raw_two_empty_records
+E src/writer.rs:1298 unequal_records_bad test:csv::writer::tests::unequal_records_bad
+E src/writer.rs:1315 raw_unequal_records_bad test:csv::writer::tests::raw_unequal_records_bad
+E src/writer.rs:1333 unequal_records_ok test:csv::writer::tests::unequal_records_ok
+E src/writer.rs:1341 raw_unequal_records_ok test:csv::writer::tests::raw_unequal_records_ok
+E src/writer.rs:1349 full_buffer_should_not_flush_underlying test:csv::writer::tests::full_buffer_should_not_flush_underlying
+E src/writer.rs:1359 write trait-impl:Write::write for MarkWriteAndFlush
+E src/writer.rs:1367 flush trait-impl:Write::flush for MarkWriteAndFlush
+E src/writer.rs:1390 serialize_with_headers test:csv::writer::tests::serialize_with_headers
+E src/writer.rs:1404 serialize_no_headers test:csv::writer::tests::serialize_no_headers
+E src/writer.rs:1419 serialize_no_headers_128 test:csv::writer::tests::serialize_no_headers_128
+E src/writer.rs:1439 serialize_tuple test:csv::writer::tests::serialize_tuple
+E src/writer.rs:1446 comment_char_is_automatically_quoted test:csv::writer::tests::comment_char_is_automatically_quoted
+E tests/tests.rs:24 cookbook_read_basic test:tests::cookbook_read_basic
+E tests/tests.rs:31 cookbook_read_serde test:tests::cookbook_read_serde
+E tests/tests.rs:38 cookbook_read_colon test:tests::cookbook_read_colon
+E tests/tests.rs:45 cookbook_read_no_headers test:tests::cookbook_read_no_headers
+E tests/tests.rs:52 cookbook_write_basic test:tests::cookbook_write_basic
+E tests/tests.rs:59 cookbook_write_serde test:tests::cookbook_write_serde
+E tests/tests.rs:66 tutorial_setup_01 test:tests::tutorial_setup_01
+E tests/tests.rs:73 tutorial_error_01 test:tests::tutorial_error_01
+E tests/tests.rs:80 tutorial_error_01_errored test:tests::tutorial_error_01_errored
+E tests/tests.rs:93 tutorial_error_02 test:tests::tutorial_error_02
+E tests/tests.rs:100 tutorial_error_02_errored test:tests::tutorial_error_02_errored
+E tests/tests.rs:112 tutorial_error_03 test:tests::tutorial_error_03
+E tests/tests.rs:119 tutorial_error_03_errored test:tests::tutorial_error_03_errored
+E tests/tests.rs:131 tutorial_error_04 test:tests::tutorial_error_04
+E tests/tests.rs:138 tutorial_error_04_errored test:tests::tutorial_error_04_errored
+E tests/tests.rs:150 tutorial_read_01 test:tests::tutorial_read_01
+E tests/tests.rs:158 tutorial_read_headers_01 test:tests::tutorial_read_headers_01
+E tests/tests.rs:165 tutorial_read_headers_02 test:tests::tutorial_read_headers_02
+E tests/tests.rs:172 tutorial_read_delimiter_01 test:tests::tutorial_read_delimiter_01
+E tests/tests.rs:179 tutorial_read_serde_01 test:tests::tutorial_read_serde_01
+E tests/tests.rs:187 tutorial_read_serde_02 test:tests::tutorial_read_serde_02
+E tests/tests.rs:195 tutorial_read_serde_03 test:tests::tutorial_read_serde_03
+E tests/tests.rs:203 tutorial_read_serde_04 test:tests::tutorial_read_serde_04
+E tests/tests.rs:211 tutorial_read_serde_05_invalid test:tests::tutorial_read_serde_05_invalid
+E tests/tests.rs:219 tutorial_read_serde_05_invalid_errored test:tests::tutorial_read_serde_05_invalid_errored
+E tests/tests.rs:226 tutorial_read_serde_invalid_06 test:tests::tutorial_read_serde_invalid_06
+E tests/tests.rs:234 tutorial_write_01 test:tests::tutorial_write_01
+E tests/tests.rs:241 tutorial_write_delimiter_01 test:tests::tutorial_write_delimiter_01
+E tests/tests.rs:249 tutorial_write_serde_01 test:tests::tutorial_write_serde_01
+E tests/tests.rs:256 tutorial_write_serde_02 test:tests::tutorial_write_serde_02
+E tests/tests.rs:263 tutorial_pipeline_search_01 test:tests::tutorial_pipeline_search_01
+E tests/tests.rs:271 tutorial_pipeline_search_01_errored test:tests::tutorial_pipeline_search_01_errored
+E tests/tests.rs:279 tutorial_pipeline_search_02 test:tests::tutorial_pipeline_search_02
+E tests/tests.rs:287 tutorial_pipeline_pop_01 test:tests::tutorial_pipeline_pop_01
+E tests/tests.rs:295 tutorial_perf_alloc_01 test:tests::tutorial_perf_alloc_01
+E tests/tests.rs:302 tutorial_perf_alloc_02 test:tests::tutorial_perf_alloc_02
+E tests/tests.rs:309 tutorial_perf_alloc_03 test:tests::tutorial_perf_alloc_03
+E tests/tests.rs:316 tutorial_perf_serde_01 test:tests::tutorial_perf_serde_01
+E tests/tests.rs:323 tutorial_perf_serde_02 test:tests::tutorial_perf_serde_02
+E tests/tests.rs:330 tutorial_perf_serde_03 test:tests::tutorial_perf_serde_03
+E tests/tests.rs:337 tutorial_perf_core_01 test:tests::tutorial_perf_core_01
+E tests/tests.rs:344 no_infinite_loop_on_io_errors test:tests::no_infinite_loop_on_io_errors
+E tests/tests.rs:347 read trait-impl:Read::read for FailingRead
+TIMING {"queriesMs":12738,"entryMs":250,"totalMs":12988}
+Done
+# WALL 13.034217979 s  EXIT 0
