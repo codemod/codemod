@@ -1,0 +1,17 @@
+# 2026-12-12T12:24:24Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-loop-try commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-loop-try --param spec=@specs/fx-py-loop-try.json --no-interactive --allow-dirty --disable-analytics
+Run d15b7848-adf5-4e90-a450-634c3bbfcb9e
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"a.py:2 a","node":"a.py:2:9 <identifier>","fn":"a.py:2:5 a","count":0,"ans":[],"ms":1}
+Q {"id":"q2","api":"callers","at":"a.py:5 b","node":"a.py:5:9 <identifier>","fn":"a.py:5:5 b","count":0,"ans":[],"ms":0}
+Q {"id":"q3","api":"callers","at":"a.py:29 n","node":"a.py:29:9 <identifier>","fn":"a.py:29:5 n","count":1,"ans":["method m @a.py:26:5 site=a.py:27:9 this.n()"],"ms":0}
+Q {"id":"q4","api":"callers","at":"a.py:33 k","node":"a.py:33:9 <identifier>","fn":"a.py:33:5 k","count":1,"ans":["decorator @classmethod @a.py:32:5 site=a.py:32:5 @classmethod"],"ms":0}
+Q {"id":"q5","api":"sources","at":"a.py:54 x","node":"a.py:54:12 <identifier>","ans":["variable/read name=x a.py:45:9 x","variable/read name=x a.py:53:9 x"],"ms":0}
+Q {"id":"q6","api":"sources","at":"a.py:62 x","node":"a.py:62:12 <identifier>","ans":["variable/read name=x a.py:59:5 x","variable/read name=x a.py:61:9 x"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":0}
+TIMING {"queriesMs":32,"entryMs":5,"totalMs":37}
+Done
+# WALL .051471156 s  EXIT 0

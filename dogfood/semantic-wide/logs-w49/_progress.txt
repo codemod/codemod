@@ -1,0 +1,7 @@
+untyped # WALL .142790956 s  EXIT 0
+antfu-utils # WALL .078353776 s  EXIT 0
+compression # WALL .078352916 s  EXIT 0
+pypa-build # WALL .207949028 s  EXIT 0
+pydantic-settings # WALL .616381950 s  EXIT 0
+unicode-width # WALL 11.236572790 s  EXIT 0
+ALLDONE

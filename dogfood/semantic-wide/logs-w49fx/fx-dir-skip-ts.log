@@ -1,0 +1,15 @@
+# 2026-12-12T12:23:58Z codemod 2.2.2 target=/home/user/wide/targets/fx/dir-skip-ts commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/dir-skip-ts --param spec=@specs/fx-dir-skip-ts.json --no-interactive --allow-dirty --disable-analytics
+Run fc6557c6-fe52-4dfc-843b-9731ab973381
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"build/m.ts:1 f_build","node":"build/m.ts:1:17 <identifier>","fn":"build/m.ts:1:8 f_build","count":2,"ans":["direct g_build @build/m.ts:5:8 site=build/m.ts:6:10 f_build()","direct use @s.ts:4:8 site=s.ts:5:3 f_build()"],"ms":4}
+Q {"id":"q2","api":"callers","at":"dist/m.ts:1 f_dist","node":"dist/m.ts:1:17 <identifier>","fn":"dist/m.ts:1:8 f_dist","count":2,"ans":["direct g_dist @dist/m.ts:5:8 site=dist/m.ts:6:10 f_dist()","direct use @s.ts:4:8 site=s.ts:6:3 f_dist()"],"ms":4}
+Q {"id":"q3","api":"callees","at":"build/m.ts:5 g_build","node":"build/m.ts:5:17 <identifier>","fn":"build/m.ts:5:8 g_build","count":1,"ans":["direct f_build @build/m.ts:1:8 site=build/m.ts:6:10 f_build()"],"ms":0}
+Q {"id":"q4","api":"callers","at":"s.ts:4 use","node":"s.ts:4:17 <identifier>","fn":"s.ts:4:8 use","count":0,"ans":[],"ms":4}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":1}
+TIMING {"queriesMs":44,"entryMs":6,"totalMs":50}
+Done
+# WALL .063250346 s  EXIT 0

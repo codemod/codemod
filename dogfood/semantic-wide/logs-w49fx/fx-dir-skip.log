@@ -1,0 +1,18 @@
+# 2026-12-12T12:23:58Z codemod 2.2.2 target=/home/user/wide/targets/fx/dir-skip commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/dir-skip --param spec=@specs/fx-dir-skip.json --no-interactive --allow-dirty --disable-analytics
+Run 12bf716c-279c-4d6e-ad8e-a9d9e762b38a
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"build/m.py:1 f_build","node":"build/m.py:1:5 <identifier>","fn":"build/m.py:1:1 f_build","count":1,"ans":["direct use @s.py:9:1 site=s.py:10:5 f_build()"],"ms":2}
+Q {"id":"q2","api":"callers","at":"dist/m.py:1 f_dist","node":"dist/m.py:1:5 <identifier>","fn":"dist/m.py:1:1 f_dist","count":1,"ans":["direct use @s.py:9:1 site=s.py:11:5 f_dist()"],"ms":2}
+Q {"id":"q3","api":"callers","at":"target/m.py:1 f_target","node":"target/m.py:1:5 <identifier>","fn":"target/m.py:1:1 f_target","count":2,"ans":["direct use @s.py:9:1 site=s.py:12:5 f_target()","direct g_target @target/m.py:5:1 site=target/m.py:6:12 f_target()"],"ms":0}
+Q {"id":"q4","api":"callers","at":"out/m.py:1 f_out","node":"out/m.py:1:5 <identifier>","fn":"out/m.py:1:1 f_out","count":2,"ans":["direct g_out @out/m.py:5:1 site=out/m.py:6:12 f_out()","direct use @s.py:9:1 site=s.py:13:5 f_out()"],"ms":1}
+Q {"id":"q5","api":"callers","at":"vendor/m.py:1 f_vendor","node":"vendor/m.py:1:5 <identifier>","fn":"vendor/m.py:1:1 f_vendor","count":2,"ans":["direct use @s.py:9:1 site=s.py:14:5 f_vendor()","direct g_vendor @vendor/m.py:5:1 site=vendor/m.py:6:12 f_vendor()"],"ms":0}
+Q {"id":"q6","api":"callers","at":"lib/m.py:1 f_lib","node":"lib/m.py:1:5 <identifier>","fn":"lib/m.py:1:1 f_lib","count":2,"ans":["direct g_lib @lib/m.py:5:1 site=lib/m.py:6:12 f_lib()","direct use @s.py:9:1 site=s.py:15:5 f_lib()"],"ms":1}
+Q {"id":"q7","api":"callees","at":"s.py:9 use","node":"s.py:9:5 <identifier>","fn":"s.py:9:1 use","count":6,"ans":["direct f_build @build/m.py:1:1 site=s.py:10:5 f_build()","direct f_dist @dist/m.py:1:1 site=s.py:11:5 f_dist()","direct f_target @target/m.py:1:1 site=s.py:12:5 f_target()","direct f_out @out/m.py:1:1 site=s.py:13:5 f_out()","direct f_vendor @vendor/m.py:1:1 site=s.py:14:5 f_vendor()","direct f_lib @lib/m.py:1:1 site=s.py:15:5 f_lib()"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":1}
+TIMING {"queriesMs":34,"entryMs":5,"totalMs":39}
+Done
+# WALL .053342645 s  EXIT 0

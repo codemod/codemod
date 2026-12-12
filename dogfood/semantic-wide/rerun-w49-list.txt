@@ -1,0 +1,6 @@
+untyped untyped untyped
+antfu-utils antfu-utils antfu-utils
+compression compression compression
+pypa-build pypa-build pypa-build
+pydantic-settings pydantic-settings pydantic-settings
+unicode-width unicode-width unicode-width

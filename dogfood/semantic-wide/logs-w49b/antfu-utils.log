@@ -1,0 +1,90 @@
+# 2026-12-12T12:24:53Z codemod 2.2.2 target=/home/user/wide/targets/antfu-utils commit=91f8cf73bebddae8f7ebcac82e47c9bcba9805e2
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/antfu-utils --param spec=@specs/antfu-utils.json --no-interactive --allow-dirty --disable-analytics
+Run 66669e46-1de6-4c2f-b631-ab1ac5654282
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callees","at":"src/p.ts:43 map","node":"src/p.ts:43:3 <property_identifier>","fn":"src/p.ts:43:3 map","count":2,"ans":["constructor constructor @src/p.ts:33:3 site=src/p.ts:44:12 new PInstance( Array.from(this.items) .map(async (i, idx) => { const v","callback async (i, idx) => { const v = await i if ((v as any) === VOID) return  @src/p.ts:46:14 site=src/p.ts:45:7 Array.from(this.items) .map(async (i, idx) => { const v = await i if ("],"ms":2}
+Q {"id":"q10","api":"callers","at":"src/object.ts:174 isMergableObject","node":"src/object.ts:174:10 <identifier>","fn":"src/object.ts:174:1 isMergableObject","count":7,"ans":["direct deepMerge @src/object.ts:79:8 site=src/object.ts:87:7 isMergableObject(target)","direct deepMerge @src/object.ts:79:8 site=src/object.ts:87:35 isMergableObject(source)","direct (key) => { if (key === '__proto__' || key === 'constructor' || key === @src/object.ts:88:32 site=src/object.ts:93:11 isMergableObject(source[key])","direct (key) => { if (key === '__proto__' || key === 'constructor' || key === @src/object.ts:88:32 site=src/object.ts:100:13 isMergableObject(target[key])","direct deepMergeWithArray @src/object.ts:128:8 site=src/object.ts:139:7 isMergableObject(target)","direct deepMergeWithArray @src/object.ts:128:8 site=src/object.ts:139:35 isMergableObject(source)","direct (key) => { if (key === '__proto__' || key === 'constructor' || key === @src/object.ts:140:32 site=src/object.ts:155:16 isMergableObject(source[key])"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/p.ts:43 map","node":"src/p.ts:43:3 <property_identifier>","fn":"src/p.ts:43:3 map","count":4,"ans":["method async () => { expect( await P([1, 2, 3, 4, 5]) .map(async (i) => { awa @src/p.test.ts:20:25 site=src/p.test.ts:22:13 P([1, 2, 3, 4, 5]) .map(async (i) => { await timeout(10) return i * i ","method async () => { const p = P([1, 2, 3]) expectTypeOf(await p).toEqualType @src/p.test.ts:75:40 site=src/p.test.ts:79:24 p.map(async i => i).map(async i => i)","method async () => { const p = P([1, 2, 3]) expectTypeOf(await p).toEqualType @src/p.test.ts:75:40 site=src/p.test.ts:79:24 p.map(async i => i)","method forEach @src/p.ts:70:3 site=src/p.ts:71:12 this.map(fn)"],"ms":7}
+Q {"id":"q3","api":"callees","at":"src/p.ts:70 forEach","node":"src/p.ts:70:3 <property_identifier>","fn":"src/p.ts:70:3 forEach","count":2,"ans":["method then @src/p.ts:82:3 site=src/p.ts:71:12 this.map(fn).then()","method map @src/p.ts:43:3 site=src/p.ts:71:12 this.map(fn)"],"ms":0}
+Q {"id":"q4","api":"callers","at":"src/p.ts:115 p","node":"src/p.ts:115:17 <identifier>","fn":"src/p.ts:115:8 p","count":7,"ans":["direct async () => { const p = P() let dummy = 0 p.add((async () => { await t @src/p.test.ts:7:11 site=src/p.test.ts:8:15 P()","direct async () => { expect( await P([1, 2, 3, 4, 5]) .map(async (i) => { awa @src/p.test.ts:20:25 site=src/p.test.ts:22:13 P([1, 2, 3, 4, 5])","direct async () => { let running = 0 const promises = Array.from({ length: 10 @src/p.test.ts:33:24 site=src/p.test.ts:43:27 P(promises, { concurrency: 1 })","direct async () => { let running = 0 const promises = Array.from({ length: 10 @src/p.test.ts:47:24 site=src/p.test.ts:56:11 P(promises, { concurrency: 4 })","direct async () => { try { await P([], { concurrency: 1.5 }) } catch (e) { ex @src/p.test.ts:59:33 site=src/p.test.ts:61:13 P([], { concurrency: 1.5 })","direct async () => { try { await P([], { concurrency: 1.5 }) } catch (e) { ex @src/p.test.ts:59:33 site=src/p.test.ts:68:13 P([], { concurrency: 0 })","direct async () => { const p = P([1, 2, 3]) expectTypeOf(await p).toEqualType @src/p.test.ts:75:40 site=src/p.test.ts:76:15 P([1, 2, 3])"],"ms":1}
+Q {"id":"q5","api":"callers","at":"src/p.ts:82 then","node":"src/p.ts:82:3 <property_identifier>","fn":"src/p.ts:82:3 then","count":1,"ans":["method forEach @src/p.ts:70:3 site=src/p.ts:71:12 this.map(fn).then()"],"ms":0}
+Q {"id":"q6","api":"sources","at":"src/p.ts:30 batch","node":"src/p.ts:30:12 <identifier>","ans":["variable/read name=batch src/p.ts:19:9 batch"],"ms":0}
+Q {"id":"q7","api":"callers","at":"src/object.ts:79 deepMerge","node":"src/object.ts:79:17 <identifier>","fn":"src/object.ts:79:8 deepMerge","count":7,"ans":["direct () => { const obj1 = { a: { a1: 'A1' }, c: 'C', d: {} } const obj2 = { @src/object.test.ts:37:50 site=src/object.test.ts:41:12 deepMerge({}, obj1, obj2)","direct () => { const obj1 = { a: { a1: 'A1' }, c: 'C' } const obj2 = { a: und @src/object.test.ts:43:59 site=src/object.test.ts:46:20 deepMerge(obj1, obj2)","direct () => { const obj1 = { a: ['A', 'B'] } const obj2 = { a: ['C'], b: ['D @src/object.test.ts:49:54 site=src/object.test.ts:52:12 deepMerge({}, obj1, obj2)","direct () => { const obj1 = { a: { x: 1 } } const obj2 = { a: { x: { f: 2 } } @src/object.test.ts:54:36 site=src/object.test.ts:57:12 deepMerge({}, obj1, obj2)","direct () => { const obj = {} as any const obj2 = {} as any const payload = J @src/object.test.ts:60:31 site=src/object.test.ts:67:5 deepMerge(obj, payload)","direct (key) => { if (key === '__proto__' || key === 'constructor' || key === @src/object.ts:88:32 site=src/object.ts:101:11 deepMerge(target[key], source[key])","direct deepMerge @src/object.ts:79:8 site=src/object.ts:115:10 deepMerge(target, ...sources)"],"ms":9}
+Q {"id":"q8","api":"callees","at":"src/object.ts:79 deepMerge","node":"src/object.ts:79:17 <identifier>","fn":"src/object.ts:79:8 deepMerge","count":5,"ans":["direct isMergableObject @src/object.ts:174:1 site=src/object.ts:87:7 isMergableObject(target)","direct isMergableObject @src/object.ts:174:1 site=src/object.ts:87:35 isMergableObject(source)","callback (key) => { if (key === '__proto__' || key === 'constructor' || key === @src/object.ts:88:32 site=src/object.ts:88:5 objectKeys(source).forEach((key) => { if (key === '__proto__' || key =","direct objectKeys @src/object.ts:58:8 site=src/object.ts:88:5 objectKeys(source)","direct deepMerge @src/object.ts:79:8 site=src/object.ts:115:10 deepMerge(target, ...sources)"],"ms":1}
+Q {"id":"q9","api":"callers","at":"src/array.ts:46 partition","node":"src/array.ts:46:17 <identifier>","fn":"src/array.ts:46:8 partition","count":4,"ans":["direct () => { const data = range(10) expect( partition(data, i => i % 2), ). @src/array.test.ts:35:17 site=src/array.test.ts:39:5 partition(data, i => i % 2)","direct () => { const data = range(10) expect( partition(data, i => i % 2), ). @src/array.test.ts:35:17 site=src/array.test.ts:46:5 partition( data, i => i % 3 === 0, i => i % 2 === 0, )","direct () => { const data = range(10) expect( partition(data, i => i % 2), ). @src/array.test.ts:35:17 site=src/array.test.ts:58:5 partition( data, i => i, )","direct () => { const data = range(10) expect( partition(data, i => i % 2), ). @src/array.test.ts:35:17 site=src/array.test.ts:65:5 partition( data, i => i, i => i, i => i, i => i, i => i, )"],"ms":9}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":69,"byKind":{"export":69},"ms":12}
+E src/array.ts:9 toArray export:@antfu/utils#toArray
+E src/array.ts:19 flattenArrayable export:@antfu/utils#flattenArrayable
+E src/array.ts:28 mergeArrayable export:@antfu/utils#mergeArrayable
+E src/array.ts:46 partition export:@antfu/utils#partition
+E src/array.ts:68 uniq export:@antfu/utils#uniq
+E src/array.ts:77 uniqueBy export:@antfu/utils#uniqueBy
+E src/array.ts:93 last export:@antfu/utils#last
+E src/array.ts:102 remove export:@antfu/utils#remove
+E src/array.ts:120 at export:@antfu/utils#at
+E src/array.ts:138 range export:@antfu/utils#range
+E src/array.ts:168 move export:@antfu/utils#move
+E src/array.ts:178 clampArrayRange export:@antfu/utils#clampArrayRange
+E src/array.ts:188 sample export:@antfu/utils#sample
+E src/array.ts:197 shuffle export:@antfu/utils#shuffle
+E src/array.ts:215 filterInPlace export:@antfu/utils#filterInPlace
+E src/base.ts:1 assert export:@antfu/utils#assert
+E src/base.ts:5 arrow_function export:@antfu/utils#toString
+E src/base.ts:6 getTypeName export:@antfu/utils#getTypeName
+E src/base.ts:12 noop export:@antfu/utils#noop
+E src/equal.ts:3 isDeepEqual export:@antfu/utils#isDeepEqual
+E src/function.ts:6 batchInvoke export:@antfu/utils#batchInvoke
+E src/function.ts:13 invoke export:@antfu/utils#invoke
+E src/function.ts:29 tap export:@antfu/utils#tap
+E src/guards.ts:7 notNullish export:@antfu/utils#notNullish
+E src/guards.ts:17 noNull export:@antfu/utils#noNull
+E src/guards.ts:27 notUndefined export:@antfu/utils#notUndefined
+E src/guards.ts:37 isTruthy export:@antfu/utils#isTruthy
+E src/is.ts:3 arrow_function export:@antfu/utils#isDef
+E src/is.ts:4 arrow_function export:@antfu/utils#isBoolean
+E src/is.ts:6 arrow_function export:@antfu/utils#isFunction
+E src/is.ts:7 arrow_function export:@antfu/utils#isNumber
+E src/is.ts:8 arrow_function export:@antfu/utils#isString
+E src/is.ts:9 arrow_function export:@antfu/utils#isObject
+E src/is.ts:10 arrow_function export:@antfu/utils#isUndefined
+E src/is.ts:11 arrow_function export:@antfu/utils#isNull
+E src/is.ts:12 arrow_function export:@antfu/utils#isRegExp
+E src/is.ts:13 arrow_function export:@antfu/utils#isDate
+E src/is.ts:18 isPrimitive export:@antfu/utils#isPrimitive
+E src/is.ts:23 arrow_function export:@antfu/utils#isWindow
+E src/math.ts:3 clamp export:@antfu/utils#clamp
+E src/math.ts:7 sum export:@antfu/utils#sum
+E src/math.ts:23 lerp export:@antfu/utils#lerp
+E src/math.ts:37 remap export:@antfu/utils#remap
+E src/object.ts:33 objectMap export:@antfu/utils#objectMap
+E src/object.ts:49 isKeyOf export:@antfu/utils#isKeyOf
+E src/object.ts:58 objectKeys export:@antfu/utils#objectKeys
+E src/object.ts:67 objectEntries export:@antfu/utils#objectEntries
+E src/object.ts:79 deepMerge export:@antfu/utils#deepMerge
+E src/object.ts:128 deepMergeWithArray export:@antfu/utils#deepMergeWithArray
+E src/object.ts:183 objectPick export:@antfu/utils#objectPick
+E src/object.ts:198 objectOmit export:@antfu/utils#objectOmit
+E src/object.ts:209 clearUndefined export:@antfu/utils#clearUndefined
+E src/object.ts:221 hasOwnProperty export:@antfu/utils#hasOwnProperty
+E src/object.ts:237 objectId export:@antfu/utils#objectId
+E src/p.ts:115 p export:@antfu/utils#p
+E src/promise.ts:18 createSingletonPromise export:@antfu/utils#createSingletonPromise
+E src/promise.ts:41 sleep export:@antfu/utils#sleep
+E src/promise.ts:67 createPromiseLock export:@antfu/utils#createPromiseLock
+E src/promise.ts:115 createControlledPromise export:@antfu/utils#createControlledPromise
+E src/string.ts:8 slash export:@antfu/utils#slash
+E src/string.ts:17 ensurePrefix export:@antfu/utils#ensurePrefix
+E src/string.ts:28 ensureSuffix export:@antfu/utils#ensureSuffix
+E src/string.ts:65 template export:@antfu/utils#template
+E src/string.ts:89 randomStr export:@antfu/utils#randomStr
+E src/string.ts:106 capitalize export:@antfu/utils#capitalize
+E src/string.ts:124 unindent export:@antfu/utils#unindent
+E src/time.ts:1 arrow_function export:@antfu/utils#timestamp
+E src/vendor.ts:12 throttle export:@antfu/utils#throttle
+E src/vendor.ts:17 debounce export:@antfu/utils#debounce
+TIMING {"queriesMs":63,"entryMs":17,"totalMs":80}
+Done
+# WALL .095931271 s  EXIT 0

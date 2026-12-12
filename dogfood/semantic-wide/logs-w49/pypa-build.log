@@ -1,0 +1,24 @@
+# 2026-12-12T12:21:56Z codemod 2.2.2 target=/home/user/wide/targets/pypa-build commit=acd4701f6321b91023ed912f3719124413e0c376
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/pypa-build --param spec=@specs/pypa-build.json --no-interactive --allow-dirty --disable-analytics
+Run fb8d2e54-6c5d-4952-a87a-738a26240b7a
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callees","at":"src/build/_builder.py:180 __init__","node":"src/build/_builder.py:180:9 <identifier>","fn":"src/build/_builder.py:180:5 __init__","count":4,"ans":["direct _validate_source_directory @src/build/_builder.py:76:1 site=src/build/_builder.py:204:9 _validate_source_directory(source_dir)","direct _read_pyproject_toml @src/build/_builder.py:87:1 site=src/build/_builder.py:210:56 _read_pyproject_toml(pyproject_toml_path)","direct _parse_build_system_table @src/build/_builder.py:101:1 site=src/build/_builder.py:210:30 _parse_build_system_table(_read_pyproject_toml(pyproject_toml_path))","direct _validate_backend_path @src/build/_builder.py:158:1 site=src/build/_builder.py:215:13 _validate_backend_path(self._source_dir, backend_paths)"],"ms":8}
+Q {"id":"q10","api":"callers","at":"src/build/env.py:498 _find_executable_and_scripts","node":"src/build/env.py:498:5 <identifier>","fn":"src/build/env.py:498:1 _find_executable_and_scripts","count":2,"ans":["method test_find_executable_posix_local_scheme @tests/test_env.py:577:1 site=tests/test_env.py:590:31 build.env._find_executable_and_scripts('/fake/venv')","method test_find_executable_fallback_scheme @tests/test_env.py:596:1 site=tests/test_env.py:609:31 build.env._find_executable_and_scripts('/fake/venv')"],"ms":7}
+Q {"id":"q2","api":"callers","at":"src/build/_builder.py:390 _call_backend","node":"src/build/_builder.py:390:9 <identifier>","fn":"src/build/_builder.py:390:5 _call_backend","count":0,"ans":[],"ms":44}
+Q {"id":"q3","api":"callers","at":"src/build/_builder.py:301 prepare","node":"src/build/_builder.py:301:9 <identifier>","fn":"src/build/_builder.py:301:5 prepare","count":0,"ans":[],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/build/_builder.py:416 _handle_backend","node":"src/build/_builder.py:416:9 <identifier>","fn":"src/build/_builder.py:416:5 _handle_backend","count":0,"ans":[],"ms":0}
+Q {"id":"q5","api":"callees","at":"src/build/_builder.py:284 check_dependencies","node":"src/build/_builder.py:284:9 <identifier>","fn":"src/build/_builder.py:284:5 check_dependencies","count":3,"ans":["method get_requires_for_build @src/build/_builder.py:259:5 site=src/build/_builder.py:298:24 self.get_requires_for_build(distribution, config_settings)","getter build_system_requires @src/build/_builder.py:251:5 site=src/build/_builder.py:298:89 self.build_system_requires","direct check_dependency @src/build/_util.py:19:1 site=src/build/_builder.py:299:50 check_dependency(d)"],"ms":1}
+Q {"id":"q6","api":"callers","at":"src/build/_builder.py:226 from_isolated_env","node":"src/build/_builder.py:226:9 <identifier>","fn":"src/build/_builder.py:226:5 from_isolated_env","count":0,"ans":[],"ms":1}
+Q {"id":"q7","api":"sources","at":"src/build/_builder.py:407 outdir","node":"src/build/_builder.py:407:38 <identifier>","ans":["variable/read name=outdir src/build/_builder.py:393:9 outdir"],"ms":0}
+Q {"id":"q8","api":"callers","at":"src/build/env.py:208 install","node":"src/build/env.py:208:9 <identifier>","fn":"src/build/env.py:208:5 install","count":0,"ans":[],"ms":51}
+Q {"id":"q9","api":"def","at":"src/build/_builder.py:299 check_dependency","node":"src/build/_builder.py:299:50 <identifier>","ans":["src/build/_util.py:19:5 kind=external name=src/build/_util.py:19:5 check_dependency export=null | check_dependency"],"ms":63}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":2,"byKind":{"main":2},"ms":26}
+E tasks/release.py:21 main main:python tasks/release.py
+E tests/integration_sources.py:61 main main:python tests/integration_sources.py
+TIMING {"queriesMs":159,"entryMs":33,"totalMs":192}
+Done
+# WALL .207949028 s  EXIT 0
