@@ -1,0 +1,8 @@
+{"lang":"javascript","entry":true,"queries":[
+{"id":"q1","api":"def","file":"common.js","line":8,"name":"coerce"},
+{"id":"q2","api":"callers","file":"common.js","line":11,"name":"coerce"},
+{"id":"q3","api":"def","file":"top.js","line":4,"name":"helper"},
+{"id":"q4","api":"callers","file":"top.js","line":7,"name":"helper"},
+{"id":"q5","api":"def","file":"top.js","line":18,"name":"twice"},
+{"id":"q6","api":"callers","file":"top.js","line":11,"name":"twice"}
+]}

@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/ahocorasick.rs","line":2778,"name":"enforce_anchored_consistency"},
+{"id":"q2","api":"callers","file":"src/ahocorasick.rs","line":2213,"name":"build_auto"},
+{"id":"q3","api":"callees","file":"src/ahocorasick.rs","line":1021,"name":"try_find"},
+{"id":"q4","api":"def","file":"src/ahocorasick.rs","line":1027,"name":"try_find"},
+{"id":"q5","api":"callers","file":"src/dfa.rs","line":431,"name":"build_from_noncontiguous"},
+{"id":"q6","api":"callers","file":"src/nfa/contiguous.rs","line":937,"name":"build_from_noncontiguous"},
+{"id":"q7","api":"callees","file":"src/ahocorasick.rs","line":2213,"name":"build_auto"},
+{"id":"q8","api":"def","file":"src/ahocorasick.rs","line":2222,"name":"patterns_len"},
+{"id":"q9","api":"sources","file":"src/ahocorasick.rs","line":1027,"name":"input"},
+{"id":"q10","api":"callers","file":"src/ahocorasick.rs","line":1021,"name":"try_find"}
+]}

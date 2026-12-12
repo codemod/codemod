@@ -1,0 +1,306 @@
+# 2026-12-12T10:20:15Z codemod 2.2.2 target=/home/user/wide/targets/aho-corasick commit=6c0abf5681bfc30bb9d8f7f52b68a350b436fffa
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/aho-corasick --param spec=@specs/aho-corasick.json --no-interactive --allow-dirty --disable-analytics
+Run 518c2bff-1715-458d-abf7-d27bbf962975
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (30.8s)
+Q {"id":"q1","api":"callers","at":"src/ahocorasick.rs:2778 enforce_anchored_consistency","node":"src/ahocorasick.rs:2778:4 <identifier>","fn":"src/ahocorasick.rs:2778:1 enforce_anchored_consistency","count":11,"ans":["direct try_find @src/ahocorasick.rs:1021:5 site=src/ahocorasick.rs:1026:9 enforce_anchored_consistency(self.start_kind, input.get_anchored())","direct try_find_overlapping @src/ahocorasick.rs:1184:5 site=src/ahocorasick.rs:1190:9 enforce_anchored_consistency(self.start_kind, input.get_anchored())","direct try_find_iter @src/ahocorasick.rs:1275:5 site=src/ahocorasick.rs:1280:9 enforce_anchored_consistency(self.start_kind, input.get_anchored())","direct try_find_overlapping_iter @src/ahocorasick.rs:1350:5 site=src/ahocorasick.rs:1355:9 enforce_anchored_consistency(self.start_kind, input.get_anchored())","direct try_replace_all @src/ahocorasick.rs:1396:5 site=src/ahocorasick.rs:1404:9 enforce_anchored_consistency(self.start_kind, Anchored::No)","direct try_replace_all_bytes @src/ahocorasick.rs:1447:5 site=src/ahocorasick.rs:1455:9 enforce_anchored_consistency(self.start_kind, Anchored::No)","direct try_replace_all_with @src/ahocorasick.rs:1524:5 site=src/ahocorasick.rs:1533:9 enforce_anchored_consistency(self.start_kind, Anchored::No)","direct try_replace_all_with_bytes @src/ahocorasick.rs:1600:5 site=src/ahocorasick.rs:1609:9 enforce_anchored_consistency(self.start_kind, Anchored::No)","direct try_stream_find_iter @src/ahocorasick.rs:1677:5 site=src/ahocorasick.rs:1681:9 enforce_anchored_consistency(self.start_kind, Anchored::No)","direct try_stream_replace_all @src/ahocorasick.rs:1751:5 site=src/ahocorasick.rs:1762:9 enforce_anchored_consistency(self.start_kind, Anchored::No)","direct try_stream_replace_all_with @src/ahocorasick.rs:1829:5 site=src/ahocorasick.rs:1840:9 enforce_anchored_consistency(self.start_kind, Anchored::No)"],"ms":29537}
+Q {"id":"q10","api":"callers","at":"src/ahocorasick.rs:1021 try_find","node":"src/ahocorasick.rs:1021:12 <identifier>","fn":"src/ahocorasick.rs:1021:5 try_find","count":7,"ans":["method find @src/ahocorasick.rs:404:5 site=src/ahocorasick.rs:405:9 self.try_find(input)","method anchored_not_allowed_even_if_technically_available @src/tests.rs:1460:1 site=src/tests.rs:1466:16 try_find","method anchored_not_allowed_even_if_technically_available @src/tests.rs:1460:1 site=src/tests.rs:1473:16 try_find","method anchored_not_allowed_even_if_technically_available @src/tests.rs:1460:1 site=src/tests.rs:1481:16 try_find","method unanchored_not_allowed_even_if_technically_available @src/tests.rs:1489:1 site=src/tests.rs:1495:16 try_find","method unanchored_not_allowed_even_if_technically_available @src/tests.rs:1489:1 site=src/tests.rs:1502:16 try_find","method unanchored_not_allowed_even_if_technically_available @src/tests.rs:1489:1 site=src/tests.rs:1510:16 try_find"],"ms":13}
+Q {"id":"q2","api":"callers","at":"src/ahocorasick.rs:2213 build_auto","node":"src/ahocorasick.rs:2213:8 <identifier>","fn":"src/ahocorasick.rs:2213:5 build_auto","count":1,"ans":["method build @src/ahocorasick.rs:2171:5 site=src/ahocorasick.rs:2188:21 self.build_auto(nfa)"],"ms":3}
+Q {"id":"q3","api":"callees","at":"src/ahocorasick.rs:1021 try_find","node":"src/ahocorasick.rs:1021:12 <identifier>","fn":"src/ahocorasick.rs:1021:5 try_find","count":3,"ans":["direct enforce_anchored_consistency @src/ahocorasick.rs:2778:1 site=src/ahocorasick.rs:1026:9 enforce_anchored_consistency(self.start_kind, input.get_anchored())","method try_find @src/ahocorasick.rs:2758:5 site=src/ahocorasick.rs:1027:9 self.aut.try_find(&input)","method get_anchored @src/util/search.rs:589:5 site=src/ahocorasick.rs:1026:55 input.get_anchored()"],"ms":10}
+Q {"id":"q4","api":"def","at":"src/ahocorasick.rs:1027 try_find","node":"src/ahocorasick.rs:1027:18 <field_identifier>","ans":["src/ahocorasick.rs:2758:8 kind=local name=src/ahocorasick.rs:2758:8 try_find export=null | try_find"],"ms":4}
+Q {"id":"q5","api":"callers","at":"src/dfa.rs:431 build_from_noncontiguous","node":"src/dfa.rs:431:12 <identifier>","fn":"src/dfa.rs:431:5 build_from_noncontiguous","count":3,"ans":["method build @src/ahocorasick.rs:2171:5 site=src/ahocorasick.rs:2202:31 self.dfa.build_from_noncontiguous(&nfa)","method build_auto @src/ahocorasick.rs:2213:5 site=src/ahocorasick.rs:2224:19 self.dfa.build_from_noncontiguous(&nfa)","method build @src/dfa.rs:414:5 site=src/dfa.rs:420:9 self.build_from_noncontiguous(&nnfa)"],"ms":29544}
+Q {"id":"q6","api":"callers","at":"src/nfa/contiguous.rs:937 build_from_noncontiguous","node":"src/nfa/contiguous.rs:937:12 <identifier>","fn":"src/nfa/contiguous.rs:937:5 build_from_noncontiguous","count":3,"ans":["method build @src/ahocorasick.rs:2171:5 site=src/ahocorasick.rs:2197:25 self.nfa_contiguous.build_from_noncontiguous(&nfa)","method build_auto @src/ahocorasick.rs:2213:5 site=src/ahocorasick.rs:2245:15 self.nfa_contiguous.build_from_noncontiguous(&nfa)","method build @src/nfa/contiguous.rs:920:5 site=src/nfa/contiguous.rs:926:9 self.build_from_noncontiguous(&nnfa)"],"ms":29547}
+Q {"id":"q7","api":"callees","at":"src/ahocorasick.rs:2213 build_auto","node":"src/ahocorasick.rs:2213:8 <identifier>","fn":"src/ahocorasick.rs:2213:5 build_auto","count":3,"ans":["method patterns_len @src/nfa/noncontiguous.rs:659:5 site=src/ahocorasick.rs:2222:16 nfa.patterns_len()","method build_from_noncontiguous @src/dfa.rs:431:5 site=src/ahocorasick.rs:2224:19 self.dfa.build_from_noncontiguous(&nfa)","method build_from_noncontiguous @src/nfa/contiguous.rs:937:5 site=src/ahocorasick.rs:2245:15 self.nfa_contiguous.build_from_noncontiguous(&nfa)"],"ms":14}
+Q {"id":"q8","api":"def","at":"src/ahocorasick.rs:2222 patterns_len","node":"src/ahocorasick.rs:2222:20 <field_identifier>","ans":["src/nfa/noncontiguous.rs:659:8 kind=external name=src/nfa/noncontiguous.rs:659:8 patterns_len export=null | patterns_len"],"ms":2}
+Q {"id":"q9","api":"sources","at":"src/ahocorasick.rs:1027 input","node":"src/ahocorasick.rs:1027:28 <identifier>","ans":["variable/read name=input src/ahocorasick.rs:1025:13 input"],"ms":2}
+▸ entry points
+✓ entry points (19.4s)
+ENTRY {"size":284,"byKind":{"main":1,"export":166,"trait-impl":62,"test":55},"ms":18474}
+E benchmarks/engines/rust-jetscii/main.rs:5 main main:main main
+E benchmarks/shared/lib.rs:29 from_stdin export:shared::Benchmark::from_stdin
+E benchmarks/shared/lib.rs:37 needle_bytes export:shared::Benchmark::needle_bytes
+E benchmarks/shared/lib.rs:177 run export:shared::run
+E benchmarks/shared/lib.rs:194 run_and_count export:shared::run_and_count
+E src/ahocorasick.rs:243 new export:aho_corasick::AhoCorasick::new
+E src/ahocorasick.rs:268 builder export:aho_corasick::AhoCorasick::builder
+E src/ahocorasick.rs:311 is_match export:aho_corasick::AhoCorasick::is_match
+E src/ahocorasick.rs:404 find export:aho_corasick::AhoCorasick::find
+E src/ahocorasick.rs:470 find_overlapping export:aho_corasick::AhoCorasick::find_overlapping
+E src/ahocorasick.rs:562 find_iter export:aho_corasick::AhoCorasick::find_iter
+E src/ahocorasick.rs:609 find_overlapping_iter export:aho_corasick::AhoCorasick::find_overlapping_iter
+E src/ahocorasick.rs:651 replace_all export:aho_corasick::AhoCorasick::replace_all
+E src/ahocorasick.rs:693 replace_all_bytes export:aho_corasick::AhoCorasick::replace_all_bytes
+E src/ahocorasick.rs:765 replace_all_with export:aho_corasick::AhoCorasick::replace_all_with
+E src/ahocorasick.rs:834 replace_all_with_bytes export:aho_corasick::AhoCorasick::replace_all_with_bytes
+E src/ahocorasick.rs:906 stream_find_iter export:aho_corasick::AhoCorasick::stream_find_iter
+E src/ahocorasick.rs:1021 try_find export:aho_corasick::AhoCorasick::try_find
+E src/ahocorasick.rs:1184 try_find_overlapping export:aho_corasick::AhoCorasick::try_find_overlapping
+E src/ahocorasick.rs:1275 try_find_iter export:aho_corasick::AhoCorasick::try_find_iter
+E src/ahocorasick.rs:1350 try_find_overlapping_iter export:aho_corasick::AhoCorasick::try_find_overlapping_iter
+E src/ahocorasick.rs:1396 try_replace_all export:aho_corasick::AhoCorasick::try_replace_all
+E src/ahocorasick.rs:1447 try_replace_all_bytes export:aho_corasick::AhoCorasick::try_replace_all_bytes
+E src/ahocorasick.rs:1524 try_replace_all_with export:aho_corasick::AhoCorasick::try_replace_all_with
+E src/ahocorasick.rs:1600 try_replace_all_with_bytes export:aho_corasick::AhoCorasick::try_replace_all_with_bytes
+E src/ahocorasick.rs:1677 try_stream_find_iter export:aho_corasick::AhoCorasick::try_stream_find_iter
+E src/ahocorasick.rs:1751 try_stream_replace_all export:aho_corasick::AhoCorasick::try_stream_replace_all
+E src/ahocorasick.rs:1829 try_stream_replace_all_with export:aho_corasick::AhoCorasick::try_stream_replace_all_with
+E src/ahocorasick.rs:1867 kind export:aho_corasick::AhoCorasick::kind
+E src/ahocorasick.rs:1882 start_kind export:aho_corasick::AhoCorasick::start_kind
+E src/ahocorasick.rs:1901 match_kind export:aho_corasick::AhoCorasick::match_kind
+E src/ahocorasick.rs:1927 min_pattern_len export:aho_corasick::AhoCorasick::min_pattern_len
+E src/ahocorasick.rs:1943 max_pattern_len export:aho_corasick::AhoCorasick::max_pattern_len
+E src/ahocorasick.rs:1965 patterns_len export:aho_corasick::AhoCorasick::patterns_len
+E src/ahocorasick.rs:2021 memory_usage export:aho_corasick::AhoCorasick::memory_usage
+E src/ahocorasick.rs:2030 fmt trait-impl:Debug::fmt for AhoCorasick
+E src/ahocorasick.rs:2053 next trait-impl:Iterator::next for FindIter
+E src/ahocorasick.rs:2078 next trait-impl:Iterator::next for FindOverlappingIter
+E src/ahocorasick.rs:2108 next trait-impl:Iterator::next for StreamFindIter
+E src/ahocorasick.rs:2148 new export:aho_corasick::AhoCorasickBuilder::new
+E src/ahocorasick.rs:2171 build export:aho_corasick::AhoCorasickBuilder::build
+E src/ahocorasick.rs:2342 match_kind export:aho_corasick::AhoCorasickBuilder::match_kind
+E src/ahocorasick.rs:2437 start_kind export:aho_corasick::AhoCorasickBuilder::start_kind
+E src/ahocorasick.rs:2474 ascii_case_insensitive export:aho_corasick::AhoCorasickBuilder::ascii_case_insensitive
+E src/ahocorasick.rs:2527 kind export:aho_corasick::AhoCorasickBuilder::kind
+E src/ahocorasick.rs:2547 prefilter export:aho_corasick::AhoCorasickBuilder::prefilter
+E src/ahocorasick.rs:2581 dense_depth export:aho_corasick::AhoCorasickBuilder::dense_depth
+E src/ahocorasick.rs:2612 byte_classes export:aho_corasick::AhoCorasickBuilder::byte_classes
+E src/automaton.rs:210 start_state export:aho_corasick::automaton::Automaton::start_state
+E src/automaton.rs:237 next_state export:aho_corasick::automaton::Automaton::next_state
+E src/automaton.rs:253 is_special export:aho_corasick::automaton::Automaton::is_special
+E src/automaton.rs:263 is_dead export:aho_corasick::automaton::Automaton::is_dead
+E src/automaton.rs:276 is_match export:aho_corasick::automaton::Automaton::is_match
+E src/automaton.rs:293 is_start export:aho_corasick::automaton::Automaton::is_start
+E src/automaton.rs:296 match_kind export:aho_corasick::automaton::Automaton::match_kind
+E src/automaton.rs:302 match_len export:aho_corasick::automaton::Automaton::match_len
+E src/automaton.rs:314 match_pattern export:aho_corasick::automaton::Automaton::match_pattern
+E src/automaton.rs:317 patterns_len export:aho_corasick::automaton::Automaton::patterns_len
+E src/automaton.rs:324 pattern_len export:aho_corasick::automaton::Automaton::pattern_len
+E src/automaton.rs:328 min_pattern_len export:aho_corasick::automaton::Automaton::min_pattern_len
+E src/automaton.rs:331 max_pattern_len export:aho_corasick::automaton::Automaton::max_pattern_len
+E src/automaton.rs:334 memory_usage export:aho_corasick::automaton::Automaton::memory_usage
+E src/automaton.rs:346 prefilter export:aho_corasick::automaton::Automaton::prefilter
+E src/automaton.rs:354 try_find export:aho_corasick::automaton::Automaton::try_find
+E src/automaton.rs:367 try_find_overlapping export:aho_corasick::automaton::Automaton::try_find_overlapping
+E src/automaton.rs:381 try_find_iter export:aho_corasick::automaton::Automaton::try_find_iter
+E src/automaton.rs:397 try_find_overlapping_iter export:aho_corasick::automaton::Automaton::try_find_overlapping_iter
+E src/automaton.rs:433 try_replace_all export:aho_corasick::automaton::Automaton::try_replace_all
+E src/automaton.rs:464 try_replace_all_bytes export:aho_corasick::automaton::Automaton::try_replace_all_bytes
+E src/automaton.rs:493 try_replace_all_with export:aho_corasick::automaton::Automaton::try_replace_all_with
+E src/automaton.rs:530 try_replace_all_with_bytes export:aho_corasick::automaton::Automaton::try_replace_all_with_bytes
+E src/automaton.rs:559 try_stream_find_iter export:aho_corasick::automaton::Automaton::try_stream_find_iter
+E src/automaton.rs:578 try_stream_replace_all export:aho_corasick::automaton::Automaton::try_stream_replace_all
+E src/automaton.rs:608 try_stream_replace_all_with export:aho_corasick::automaton::Automaton::try_stream_replace_all_with
+E src/automaton.rs:815 start export:aho_corasick::automaton::OverlappingState::start
+E src/automaton.rs:824 get_match export:aho_corasick::automaton::OverlappingState::get_match
+E src/automaton.rs:927 next trait-impl:Iterator::next for FindIter
+E src/automaton.rs:964 next trait-impl:Iterator::next for FindOverlappingIter
+E src/automaton.rs:1001 next trait-impl:Iterator::next for StreamFindIter
+E src/dfa.rs:138 new export:aho_corasick::dfa::DFA::new
+E src/dfa.rs:149 builder export:aho_corasick::dfa::DFA::builder
+E src/dfa.rs:306 fmt trait-impl:Debug::fmt for DFA
+E src/dfa.rs:396 default trait-impl:Default::default for Builder
+E src/dfa.rs:407 new export:aho_corasick::dfa::Builder::new
+E src/dfa.rs:414 build export:aho_corasick::dfa::Builder::build
+E src/dfa.rs:431 build_from_noncontiguous export:aho_corasick::dfa::Builder::build_from_noncontiguous
+E src/dfa.rs:734 match_kind export:aho_corasick::dfa::Builder::match_kind
+E src/dfa.rs:747 ascii_case_insensitive export:aho_corasick::dfa::Builder::ascii_case_insensitive
+E src/dfa.rs:760 prefilter export:aho_corasick::dfa::Builder::prefilter
+E src/dfa.rs:770 start_kind export:aho_corasick::dfa::Builder::start_kind
+E src/dfa.rs:786 byte_classes export:aho_corasick::dfa::Builder::byte_classes
+E src/lib.rs:283 oibits_main test:aho_corasick::testoibits::oibits_main
+E src/lib.rs:303 oibits_automaton test:aho_corasick::testoibits::oibits_automaton
+E src/lib.rs:317 oibits_packed test:aho_corasick::testoibits::oibits_packed
+E src/nfa/contiguous.rs:127 new export:aho_corasick::nfa::contiguous::NFA::new
+E src/nfa/contiguous.rs:139 builder export:aho_corasick::nfa::contiguous::NFA::builder
+E src/nfa/contiguous.rs:325 fmt trait-impl:Debug::fmt for NFA
+E src/nfa/contiguous.rs:859 fmt trait-impl:Debug::fmt for State
+E src/nfa/contiguous.rs:901 default trait-impl:Default::default for Builder
+E src/nfa/contiguous.rs:912 new export:aho_corasick::nfa::contiguous::Builder::new
+E src/nfa/contiguous.rs:920 build export:aho_corasick::nfa::contiguous::Builder::build
+E src/nfa/contiguous.rs:937 build_from_noncontiguous export:aho_corasick::nfa::contiguous::Builder::build_from_noncontiguous
+E src/nfa/contiguous.rs:1019 match_kind export:aho_corasick::nfa::contiguous::Builder::match_kind
+E src/nfa/contiguous.rs:1032 ascii_case_insensitive export:aho_corasick::nfa::contiguous::Builder::ascii_case_insensitive
+E src/nfa/contiguous.rs:1045 prefilter export:aho_corasick::nfa::contiguous::Builder::prefilter
+E src/nfa/contiguous.rs:1056 dense_depth export:aho_corasick::nfa::contiguous::Builder::dense_depth
+E src/nfa/contiguous.rs:1072 byte_classes export:aho_corasick::nfa::contiguous::Builder::byte_classes
+E src/nfa/contiguous.rs:1109 swar test:aho_corasick::nfa::contiguous::tests::swar
+E src/nfa/noncontiguous.rs:182 new export:aho_corasick::nfa::noncontiguous::NFA::new
+E src/nfa/noncontiguous.rs:194 builder export:aho_corasick::nfa::noncontiguous::NFA::builder
+E src/nfa/noncontiguous.rs:795 fmt trait-impl:Debug::fmt for Transition
+E src/nfa/noncontiguous.rs:826 fmt trait-impl:Debug::fmt for Match
+E src/nfa/noncontiguous.rs:850 default trait-impl:Default::default for Builder
+E src/nfa/noncontiguous.rs:862 new export:aho_corasick::nfa::noncontiguous::Builder::new
+E src/nfa/noncontiguous.rs:870 build export:aho_corasick::nfa::noncontiguous::Builder::build
+E src/nfa/noncontiguous.rs:890 match_kind export:aho_corasick::nfa::noncontiguous::Builder::match_kind
+E src/nfa/noncontiguous.rs:900 ascii_case_insensitive export:aho_corasick::nfa::noncontiguous::Builder::ascii_case_insensitive
+E src/nfa/noncontiguous.rs:911 dense_depth export:aho_corasick::nfa::noncontiguous::Builder::dense_depth
+E src/nfa/noncontiguous.rs:921 prefilter export:aho_corasick::nfa::noncontiguous::Builder::prefilter
+E src/nfa/noncontiguous.rs:1692 fmt trait-impl:Debug::fmt for NFA
+E src/packed/api.rs:43 default trait-impl:Default::default for MatchKind
+E src/packed/api.rs:107 default trait-impl:Default::default for Config
+E src/packed/api.rs:115 new export:aho_corasick::packed::Config::new
+E src/packed/api.rs:127 builder export:aho_corasick::packed::Config::builder
+E src/packed/api.rs:132 match_kind export:aho_corasick::packed::Config::match_kind
+E src/packed/api.rs:143 only_teddy export:aho_corasick::packed::Config::only_teddy
+E src/packed/api.rs:158 only_teddy_fat export:aho_corasick::packed::Config::only_teddy_fat
+E src/packed/api.rs:170 only_teddy_256bit export:aho_corasick::packed::Config::only_teddy_256bit
+E src/packed/api.rs:181 only_rabin_karp export:aho_corasick::packed::Config::only_rabin_karp
+E src/packed/api.rs:196 heuristic_pattern_limits export:aho_corasick::packed::Config::heuristic_pattern_limits
+E src/packed/api.rs:244 new export:aho_corasick::packed::Builder::new
+E src/packed/api.rs:253 build export:aho_corasick::packed::Builder::build
+E src/packed/api.rs:303 add export:aho_corasick::packed::Builder::add
+E src/packed/api.rs:337 extend export:aho_corasick::packed::Builder::extend
+E src/packed/api.rs:349 len export:aho_corasick::packed::Builder::len
+E src/packed/api.rs:354 minimum_len export:aho_corasick::packed::Builder::minimum_len
+E src/packed/api.rs:360 default trait-impl:Default::default for Builder
+E src/packed/api.rs:440 new export:aho_corasick::packed::Searcher::new
+E src/packed/api.rs:451 config export:aho_corasick::packed::Searcher::config
+E src/packed/api.rs:458 builder export:aho_corasick::packed::Searcher::builder
+E src/packed/api.rs:491 find export:aho_corasick::packed::Searcher::find
+E src/packed/api.rs:533 find_in export:aho_corasick::packed::Searcher::find_in
+E src/packed/api.rs:584 find_iter export:aho_corasick::packed::Searcher::find_iter
+E src/packed/api.rs:616 match_kind export:aho_corasick::packed::Searcher::match_kind
+E src/packed/api.rs:631 minimum_len export:aho_corasick::packed::Searcher::minimum_len
+E src/packed/api.rs:638 memory_usage export:aho_corasick::packed::Searcher::memory_usage
+E src/packed/api.rs:679 next trait-impl:Iterator::next for FindIter
+E src/packed/pattern.rs:196 next trait-impl:Iterator::next for PatternIter
+E src/packed/pattern.rs:212 fmt trait-impl:Debug::fmt for Pattern
+E src/packed/pattern.rs:423 equals_different_lengths test:aho_corasick::packed::pattern::tests::equals_different_lengths
+E src/packed/pattern.rs:431 equals_mismatch test:aho_corasick::packed::pattern::tests::equals_mismatch
+E src/packed/pattern.rs:456 equals_yes test:aho_corasick::packed::pattern::tests::equals_yes
+E src/packed/pattern.rs:470 prefix test:aho_corasick::packed::pattern::tests::prefix
+E src/packed/teddy/builder.rs:37 default trait-impl:Default::default for Builder
+E src/packed/teddy/generic.rs:1259 fmt trait-impl:Debug::fmt for SlimMaskBuilder
+E src/packed/teddy/generic.rs:1371 fmt trait-impl:Debug::fmt for FatMaskBuilder
+E src/packed/tests.rs:528 search_tests_have_unique_names test:aho_corasick::packed::tests::search_tests_have_unique_names
+E src/packed/vector.rs:727 vector_splat test:aho_corasick::packed::vector::tests_x86_64_ssse3::vector_splat
+E src/packed/vector.rs:746 vector_is_zero test:aho_corasick::packed::vector::tests_x86_64_ssse3::vector_is_zero
+E src/packed/vector.rs:761 vector_cmpeq test:aho_corasick::packed::vector::tests_x86_64_ssse3::vector_cmpeq
+E src/packed/vector.rs:780 vector_and test:aho_corasick::packed::vector::tests_x86_64_ssse3::vector_and
+E src/packed/vector.rs:799 vector_or test:aho_corasick::packed::vector::tests_x86_64_ssse3::vector_or
+E src/packed/vector.rs:818 vector_shift_8bit_lane_right test:aho_corasick::packed::vector::tests_x86_64_ssse3::vector_shift_8bit_lane_right
+E src/packed/vector.rs:836 vector_shift_in_one_byte test:aho_corasick::packed::vector::tests_x86_64_ssse3::vector_shift_in_one_byte
+E src/packed/vector.rs:856 vector_shift_in_two_bytes test:aho_corasick::packed::vector::tests_x86_64_ssse3::vector_shift_in_two_bytes
+E src/packed/vector.rs:876 vector_shift_in_three_bytes test:aho_corasick::packed::vector::tests_x86_64_ssse3::vector_shift_in_three_bytes
+E src/packed/vector.rs:896 vector_shuffle_bytes test:aho_corasick::packed::vector::tests_x86_64_ssse3::vector_shuffle_bytes
+E src/packed/vector.rs:915 vector_for_each_64bit_lane test:aho_corasick::packed::vector::tests_x86_64_ssse3::vector_for_each_64bit_lane
+E src/packed/vector.rs:997 vector_splat test:aho_corasick::packed::vector::tests_x86_64_avx2::vector_splat
+E src/packed/vector.rs:1018 vector_is_zero test:aho_corasick::packed::vector::tests_x86_64_avx2::vector_is_zero
+E src/packed/vector.rs:1039 vector_cmpeq test:aho_corasick::packed::vector::tests_x86_64_avx2::vector_cmpeq
+E src/packed/vector.rs:1065 vector_and test:aho_corasick::packed::vector::tests_x86_64_avx2::vector_and
+E src/packed/vector.rs:1091 vector_or test:aho_corasick::packed::vector::tests_x86_64_avx2::vector_or
+E src/packed/vector.rs:1117 vector_shift_8bit_lane_right test:aho_corasick::packed::vector::tests_x86_64_avx2::vector_shift_8bit_lane_right
+E src/packed/vector.rs:1139 vector_shift_in_one_byte test:aho_corasick::packed::vector::tests_x86_64_avx2::vector_shift_in_one_byte
+E src/packed/vector.rs:1167 vector_shift_in_two_bytes test:aho_corasick::packed::vector::tests_x86_64_avx2::vector_shift_in_two_bytes
+E src/packed/vector.rs:1195 vector_shift_in_three_bytes test:aho_corasick::packed::vector::tests_x86_64_avx2::vector_shift_in_three_bytes
+E src/packed/vector.rs:1223 vector_shuffle_bytes test:aho_corasick::packed::vector::tests_x86_64_avx2::vector_shuffle_bytes
+E src/packed/vector.rs:1250 vector_for_each_64bit_lane test:aho_corasick::packed::vector::tests_x86_64_avx2::vector_for_each_64bit_lane
+E src/packed/vector.rs:1281 fat_vector_half_shift_in_one_byte test:aho_corasick::packed::vector::tests_x86_64_avx2::fat_vector_half_shift_in_one_byte
+E src/packed/vector.rs:1305 fat_vector_half_shift_in_two_bytes test:aho_corasick::packed::vector::tests_x86_64_avx2::fat_vector_half_shift_in_two_bytes
+E src/packed/vector.rs:1329 fat_vector_half_shift_in_three_bytes test:aho_corasick::packed::vector::tests_x86_64_avx2::fat_vector_half_shift_in_three_bytes
+E src/packed/vector.rs:1353 fat_vector_swap_halves test:aho_corasick::packed::vector::tests_x86_64_avx2::fat_vector_swap_halves
+E src/packed/vector.rs:1376 fat_vector_interleave_low_8bit_lanes test:aho_corasick::packed::vector::tests_x86_64_avx2::fat_vector_interleave_low_8bit_lanes
+E src/packed/vector.rs:1404 fat_vector_interleave_high_8bit_lanes test:aho_corasick::packed::vector::tests_x86_64_avx2::fat_vector_interleave_high_8bit_lanes
+E src/packed/vector.rs:1432 fat_vector_for_each_low_64bit_lane test:aho_corasick::packed::vector::tests_x86_64_avx2::fat_vector_for_each_low_64bit_lane
+E src/tests.rs:1382 search_tests_have_unique_names test:aho_corasick::tests::search_tests_have_unique_names
+E src/tests.rs:1410 stream_not_allowed_leftmost_first test:aho_corasick::tests::stream_not_allowed_leftmost_first
+E src/tests.rs:1421 stream_not_allowed_leftmost_longest test:aho_corasick::tests::stream_not_allowed_leftmost_longest
+E src/tests.rs:1431 overlapping_not_allowed_leftmost_first test:aho_corasick::tests::overlapping_not_allowed_leftmost_first
+E src/tests.rs:1441 overlapping_not_allowed_leftmost_longest test:aho_corasick::tests::overlapping_not_allowed_leftmost_longest
+E src/tests.rs:1460 anchored_not_allowed_even_if_technically_available test:aho_corasick::tests::anchored_not_allowed_even_if_technically_available
+E src/tests.rs:1489 unanchored_not_allowed_even_if_technically_available test:aho_corasick::tests::unanchored_not_allowed_even_if_technically_available
+E src/tests.rs:1523 prefilter_stays_in_bounds test:aho_corasick::tests::prefilter_stays_in_bounds
+E src/tests.rs:1537 regression_ascii_case_insensitive_no_exponential test:aho_corasick::tests::regression_ascii_case_insensitive_no_exponential
+E src/tests.rs:1551 regression_rare_byte_prefilter test:aho_corasick::tests::regression_rare_byte_prefilter
+E src/tests.rs:1559 regression_case_insensitive_prefilter test:aho_corasick::tests::regression_case_insensitive_prefilter
+E src/tests.rs:1588 regression_stream_rare_byte_prefilter test:aho_corasick::tests::regression_stream_rare_byte_prefilter
+E src/tests.rs:1608 read trait-impl:Read::read for R
+E src/util/alphabet.rs:99 fmt trait-impl:Debug::fmt for ByteClasses
+E src/util/alphabet.rs:132 next trait-impl:Iterator::next for ByteClassIter
+E src/util/alphabet.rs:148 next trait-impl:Iterator::next for ByteClassElements
+E src/util/alphabet.rs:169 next trait-impl:Iterator::next for ByteClassElementRanges
+E src/util/alphabet.rs:210 default trait-impl:Default::default for ByteClassSet
+E src/util/alphabet.rs:288 fmt trait-impl:Debug::fmt for BitSet
+E src/util/alphabet.rs:306 byte_classes test:aho_corasick::util::alphabet::tests::byte_classes
+E src/util/alphabet.rs:338 full_byte_classes test:aho_corasick::util::alphabet::tests::full_byte_classes
+E src/util/alphabet.rs:347 elements_typical test:aho_corasick::util::alphabet::tests::elements_typical
+E src/util/alphabet.rs:391 elements_singletons test:aho_corasick::util::alphabet::tests::elements_singletons
+E src/util/alphabet.rs:400 elements_empty test:aho_corasick::util::alphabet::tests::elements_empty
+E src/util/debug.rs:6 fmt trait-impl:Debug::fmt for DebugByte
+E src/util/error.rs:80 fmt trait-impl:Display::fmt for BuildError
+E src/util/error.rs:137 new export:aho_corasick::MatchError::new
+E src/util/error.rs:142 kind export:aho_corasick::MatchError::kind
+E src/util/error.rs:152 invalid_input_anchored export:aho_corasick::MatchError::invalid_input_anchored
+E src/util/error.rs:162 invalid_input_unanchored export:aho_corasick::MatchError::invalid_input_unanchored
+E src/util/error.rs:172 unsupported_stream export:aho_corasick::MatchError::unsupported_stream
+E src/util/error.rs:182 unsupported_overlapping export:aho_corasick::MatchError::unsupported_overlapping
+E src/util/error.rs:189 unsupported_empty export:aho_corasick::MatchError::unsupported_empty
+E src/util/error.rs:228 fmt trait-impl:Display::fmt for MatchError
+E src/util/prefilter.rs:45 find_in export:aho_corasick::automaton::Prefilter::find_in
+E src/util/prefilter.rs:86 into_option export:aho_corasick::automaton::Candidate::into_option
+E src/util/prefilter.rs:467 fmt trait-impl:Debug::fmt for RareByteOffsets
+E src/util/prefilter.rs:499 default trait-impl:Default::default for RareByteOffset
+E src/util/primitives.rs:242 index trait-impl:Index::index
+E src/util/primitives.rs:249 index_mut trait-impl:IndexMut::index_mut
+E src/util/primitives.rs:258 index trait-impl:Index::index for Vec
+E src/util/primitives.rs:265 index_mut trait-impl:IndexMut::index_mut for Vec
+E src/util/primitives.rs:271 from trait-impl:From::from for SmallIndex
+E src/util/primitives.rs:277 from trait-impl:From::from for SmallIndex
+E src/util/primitives.rs:283 from trait-impl:From::from for SmallIndex
+E src/util/primitives.rs:291 try_from trait-impl:TryFrom::try_from for SmallIndex
+E src/util/primitives.rs:302 try_from trait-impl:TryFrom::try_from for SmallIndex
+E src/util/primitives.rs:313 try_from trait-impl:TryFrom::try_from for SmallIndex
+E src/util/primitives.rs:324 try_from trait-impl:TryFrom::try_from for SmallIndex
+E src/util/primitives.rs:353 fmt trait-impl:Display::fmt for SmallIndexError
+E src/util/primitives.rs:371 next trait-impl:Iterator::next for SmallIndexIter
+E src/util/search.rs:93 new export:aho_corasick::Input::new
+E src/util/search.rs:142 span export:aho_corasick::Input::span
+E src/util/search.rs:175 range export:aho_corasick::Input::range
+E src/util/search.rs:252 anchored export:aho_corasick::Input::anchored
+E src/util/search.rs:302 earliest export:aho_corasick::Input::earliest
+E src/util/search.rs:332 set_span export:aho_corasick::Input::set_span
+E src/util/search.rs:370 set_range export:aho_corasick::Input::set_range
+E src/util/search.rs:412 set_start export:aho_corasick::Input::set_start
+E src/util/search.rs:437 set_end export:aho_corasick::Input::set_end
+E src/util/search.rs:458 set_anchored export:aho_corasick::Input::set_anchored
+E src/util/search.rs:478 set_earliest export:aho_corasick::Input::set_earliest
+E src/util/search.rs:493 haystack export:aho_corasick::Input::haystack
+E src/util/search.rs:513 start export:aho_corasick::Input::start
+E src/util/search.rs:533 end export:aho_corasick::Input::end
+E src/util/search.rs:551 get_span export:aho_corasick::Input::get_span
+E src/util/search.rs:569 get_range export:aho_corasick::Input::get_range
+E src/util/search.rs:589 get_anchored export:aho_corasick::Input::get_anchored
+E src/util/search.rs:604 get_earliest export:aho_corasick::Input::get_earliest
+E src/util/search.rs:627 is_done export:aho_corasick::Input::is_done
+E src/util/search.rs:633 fmt trait-impl:Debug::fmt for Input
+E src/util/search.rs:648 from trait-impl:From::from for Input
+E src/util/search.rs:683 range export:aho_corasick::Span::range
+E src/util/search.rs:689 is_empty export:aho_corasick::Span::is_empty
+E src/util/search.rs:697 len export:aho_corasick::Span::len
+E src/util/search.rs:706 contains export:aho_corasick::Span::contains
+E src/util/search.rs:718 offset export:aho_corasick::Span::offset
+E src/util/search.rs:730 fmt trait-impl:Debug::fmt for Span
+E src/util/search.rs:739 index trait-impl:Index::index
+E src/util/search.rs:746 index_mut trait-impl:IndexMut::index_mut
+E src/util/search.rs:755 index trait-impl:Index::index
+E src/util/search.rs:762 from trait-impl:From::from for Span
+E src/util/search.rs:769 from trait-impl:From::from for Range
+E src/util/search.rs:776 eq trait-impl:PartialEq::eq for Span
+E src/util/search.rs:783 eq trait-impl:PartialEq::eq for Range
+E src/util/search.rs:818 is_anchored export:aho_corasick::Anchored::is_anchored
+E src/util/search.rs:868 new export:aho_corasick::Match::new
+E src/util/search.rs:902 must export:aho_corasick::Match::must
+E src/util/search.rs:912 pattern export:aho_corasick::Match::pattern
+E src/util/search.rs:920 start export:aho_corasick::Match::start
+E src/util/search.rs:928 end export:aho_corasick::Match::end
+E src/util/search.rs:936 range export:aho_corasick::Match::range
+E src/util/search.rs:942 span export:aho_corasick::Match::span
+E src/util/search.rs:951 is_empty export:aho_corasick::Match::is_empty
+E src/util/search.rs:959 len export:aho_corasick::Match::len
+E src/util/search.rs:971 offset export:aho_corasick::Match::offset
+E src/util/search.rs:1088 default trait-impl:Default::default for MatchKind
+E src/util/search.rs:1155 default trait-impl:Default::default for StartKind
+TIMING {"queriesMs":30861,"entryMs":19398,"totalMs":50259}
+Done
+# WALL 50.339232275 s  EXIT 0

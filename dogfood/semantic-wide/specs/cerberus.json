@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"cerberus/validator.py","line":690,"name":"__normalize_mapping"},
+{"id":"q2","api":"callers","file":"cerberus/validator.py","line":745,"name":"__normalize_coerce"},
+{"id":"q3","api":"callers","file":"cerberus/validator.py","line":1292,"name":"__validate_logical"},
+{"id":"q4","api":"callers","file":"cerberus/validator.py","line":395,"name":"_lookup_field"},
+{"id":"q5","api":"callers","file":"cerberus/validator.py","line":362,"name":"__get_rule_handler"},
+{"id":"q6","api":"callees","file":"cerberus/validator.py","line":627,"name":"__init_processing"},
+{"id":"q7","api":"callers","file":"cerberus/validator.py","line":649,"name":"_drop_remaining_rules"},
+{"id":"q8","api":"callers","file":"cerberus/validator.py","line":627,"name":"__init_processing"},
+{"id":"q9","api":"callers","file":"cerberus/validator.py","line":315,"name":"_get_child_validator"},
+{"id":"q10","api":"callers","file":"cerberus/validator.py","line":1080,"name":"__validate_definitions"}
+]}

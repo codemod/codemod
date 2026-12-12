@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/index.ts","line":80,"name":"escape"},
+{"id":"q2","api":"callers","file":"src/index.ts","line":294,"name":"tokensToFunction"},
+{"id":"q3","api":"callers","file":"src/index.ts","line":496,"name":"flatten"},
+{"id":"q4","api":"callers","file":"src/index.ts","line":621,"name":"negate"},
+{"id":"q5","api":"callers","file":"src/index.ts","line":681,"name":"stringifyName"},
+{"id":"q6","api":"callees","file":"src/index.ts","line":411,"name":"match"},
+{"id":"q7","api":"callers","file":"src/index.ts","line":447,"name":"pathToRegexp"},
+{"id":"q8","api":"callers","file":"src/index.ts","line":153,"name":"parse"},
+{"id":"q9","api":"sources","file":"src/index.ts","line":166,"name":"path"},
+{"id":"q10","api":"callers","file":"src/index.ts","line":162,"name":"writePath"}
+]}

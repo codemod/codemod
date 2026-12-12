@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/mistune/block_parser.py","line":525,"name":"_parse_html_to_end"},
+{"id":"q2","api":"callers","file":"src/mistune/block_parser.py","line":553,"name":"_parse_block_quote_line"},
+{"id":"q3","api":"callers","file":"src/mistune/block_parser.py","line":295,"name":"extract_block_quote"},
+{"id":"q4","api":"callers","file":"src/mistune/block_parser.py","line":585,"name":"_is_indent_code_line"},
+{"id":"q5","api":"callees","file":"src/mistune/block_parser.py","line":444,"name":"parse"},
+{"id":"q6","api":"def","file":"src/mistune/block_parser.py","line":388,"name":"parse_list"},
+{"id":"q7","api":"callers","file":"src/mistune/block_parser.py","line":561,"name":"_find_next_blank_line"},
+{"id":"q8","api":"callers","file":"src/mistune/block_parser.py","line":393,"name":"parse_raw_html"},
+{"id":"q9","api":"callers","file":"src/mistune/block_parser.py","line":598,"name":"_find_indent_code_end"},
+{"id":"q10","api":"callers","file":"src/mistune/markdown.py","line":53,"name":"render_state"}
+]}

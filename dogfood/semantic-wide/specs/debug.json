@@ -1,0 +1,12 @@
+{"lang":"javascript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/common.js","line":162,"name":"enable"},
+{"id":"q2","api":"callers","file":"src/common.js","line":192,"name":"matchesTemplate"},
+{"id":"q3","api":"callers","file":"src/common.js","line":41,"name":"selectColor"},
+{"id":"q4","api":"callers","file":"src/common.js","line":272,"name":"coerce"},
+{"id":"q5","api":"callers","file":"src/common.js","line":60,"name":"createDebug"},
+{"id":"q6","api":"callees","file":"src/common.js","line":7,"name":"setup"},
+{"id":"q7","api":"callers","file":"src/common.js","line":249,"name":"enabled"},
+{"id":"q8","api":"callers","file":"src/node.js","line":182,"name":"getDate"},
+{"id":"q9","api":"def","file":"src/common.js","line":82,"name":"coerce"},
+{"id":"q10","api":"sources","file":"src/common.js","line":175,"name":"split"}
+]}

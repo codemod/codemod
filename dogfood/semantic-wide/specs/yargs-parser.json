@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"lib/yargs-parser.ts","line":647,"name":"setArg"},
+{"id":"q2","api":"callers","file":"lib/yargs-parser.ts","line":1116,"name":"checkAllAliases"},
+{"id":"q3","api":"callers","file":"lib/yargs-parser.ts","line":581,"name":"eatArray"},
+{"id":"q4","api":"callers","file":"lib/yargs-parser.ts","line":722,"name":"processValue"},
+{"id":"q5","api":"callers","file":"lib/yargs-parser.ts","line":967,"name":"setKey"},
+{"id":"q6","api":"callees","file":"lib/yargs-parser.ts","line":647,"name":"setArg"},
+{"id":"q7","api":"callers","file":"lib/yargs-parser.ts","line":764,"name":"maybeCoerceNumber"},
+{"id":"q8","api":"callers","file":"lib/yargs-parser.ts","line":1123,"name":"hasAnyFlag"},
+{"id":"q9","api":"callers","file":"lib/yargs-parser.ts","line":1175,"name":"isUnknownOption"},
+{"id":"q10","api":"callers","file":"lib/yargs-parser.ts","line":41,"name":"parse"}
+]}

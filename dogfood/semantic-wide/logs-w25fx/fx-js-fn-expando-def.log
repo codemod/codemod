@@ -1,0 +1,18 @@
+# 2026-12-12T10:21:25Z codemod 2.2.2 target=/home/user/wide/targets/fx/js-fn-expando-def commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/js-fn-expando-def --param spec=@specs/fx-js-fn-expando-def.json --no-interactive --allow-dirty --disable-analytics
+Run c329fa25-3f5d-48e6-9c31-36eb71c94879
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"common.js:8 coerce","node":"common.js:8:22 <property_identifier>","ans":[],"ms":1}
+Q {"id":"q2","api":"callers","at":"common.js:11 coerce","node":"common.js:11:11 <identifier>","fn":"common.js:11:2 coerce","count":1,"ans":["method createDebug @common.js:7:2 site=common.js:8:10 createDebug.coerce(namespace)"],"ms":4}
+Q {"id":"q3","api":"def","at":"top.js:4 helper","node":"top.js:4:14 <property_identifier>","ans":[],"ms":1}
+Q {"id":"q4","api":"callers","at":"top.js:7 helper","node":"top.js:7:6 <property_identifier>","fn":"top.js:7:15 helper","count":1,"ans":["method make @top.js:3:1 site=top.js:4:9 make.helper(x)"],"ms":4}
+Q {"id":"q5","api":"def","at":"top.js:18 twice","node":"top.js:18:14 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q6","api":"callers","at":"top.js:11 twice","node":"top.js:11:10 <identifier>","fn":"top.js:11:1 twice","count":1,"ans":["method run @top.js:17:18 site=top.js:18:9 make.twice(make(v))"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":3}
+TIMING {"queriesMs":40,"entryMs":11,"totalMs":51}
+Done
+# WALL .068071496 s  EXIT 0

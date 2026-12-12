@@ -1,13 +1,14 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 25 (6 more, on 06c07e503) is **57 right of 60**, the best wave so far, with 1 new finding (T35: JavaScript `def` of a property assigned onto a function, `f.prop = g`, is empty though `callers` finds the call). The other misses are T7 and P33.
 > Wave 24 (6 more, on 06c07e503) is **53 right of 60**, with 2 new findings (P45: Python `refs` lose uses in other modules when a `.pyi` stub sits beside the module; T34: JavaScript `def` of a CommonJS export stops at the `module.exports = { name: name }` property). The other misses are P21 (wider), T32 and R9.
 > **On 06c07e503 (Dec 12, integration after the recursive-dataflow fix):** every answer of waves 3 to 10, 19 and 20 and the 24 Rust repos as cloned is the same as on 666ca9d44 (153 runs, nothing regressed); memchr peaks at 6.4 GB and takes 313s, as before. See "Reruns on 06c07e503".
 > **On 666ca9d44 (Dec 12):** waves 3 to 10 give the same answers as on 24b7326 (482 of 550, nothing regressed, no new
@@ -2841,3 +2842,62 @@ Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w2
 - The probe cannot ask `callers` from a `class` line (it needs a function); `fx-py-refs-*` q2 asks from `__init__`.
 - `js-var-forward-ref` (a function calls `var merge` declared below it) is right: both callers found. It was a
   first guess for qs utils.js:179 before that turned out to be a callback parameter.
+
+# Twenty-fifth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w25/`; aho-corasick rerun with q8 on the
+right line in `logs-w25b/`; fixture run in `logs-w25fx/`. Specs in
+`specs/{yargs-parser,path-to-regexp,debug,mistune,cerberus,aho-corasick}.json`.
+
+**Result: 57 right of 60**, the best wave so far, with 1 new finding (T35). The other misses are T7 and P33.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| yargs-parser | ts | 495259f | 10/10 | | 0.2s |
+| path-to-regexp | ts | fa86f57 | 9/10 | T7 | 0.1s |
+| debug | js (CommonJS) | 666dbc5 | 9/10 | **T35** | 0.1s |
+| mistune | py | f7ec702 | 9/10 | P33 | 0.2s |
+| cerberus | py | 83f5dad | 10/10 | | 0.1s |
+| aho-corasick | rust | 6c0abf5 | 10/10 | | 50s |
+
+## New finding
+
+- **T35 medium. JavaScript `def` of a property assigned onto a function (`f.prop = g`) is empty, though `callers`
+  finds the same call.** debug builds its API as `createDebug.coerce = coerce; createDebug.enable = enable; ...`
+  inside `setup`. `def` of `createDebug.coerce` at common.js:82 is empty, while `callers` of `function coerce` lists
+  that exact call, and callers of `enable` find all 13 calls, in src and in the tests through
+  `require('./src')` and two more `module.exports = require(...)` hops. T32 already says `def` of an instance
+  method (`v.lookup`) is empty; this is the case with no `this` and no instance. Repro: fixture
+  `js-fn-expando-def`:
+
+  ```js
+  function make(x) { return make.helper(x); }     // def of make.helper: empty; callers of helper: this call
+  make.helper = function helper(x) { return x + 1; };
+  make.twice = twice;                              // same for a named function assigned later
+  ```
+
+## Known findings seen again
+
+- **T7.** path-to-regexp `sources` of `path` at index.ts:166 (read inside the nested `writePath`) gives only
+  `let path = ""` (:160) and misses `path += chars[index++]` (:184), `path += char` (:242) and `path = ""` (:168).
+- **P33.** mistune `class BlockParser(Parser[BlockState])`: `callees` of `BlockParser.parse` miss
+  `self.compile_sc(rules)` and `self.parse_method(m, state)`, both defined on `Parser(Generic[ST])`.
+
+## Cases that worked
+
+- yargs-parser: 24 to 44 callers each of nested functions inside a 1300-line method, an overloaded nested function
+  (`checkAllAliases`, 5 overload signatures, 44 callers), callers inside `forEach` callbacks.
+- debug: callers of functions reached only as properties of a function (`createDebug.enable(...)`), across three
+  `module.exports = require(...)` hops into the tests. That is the T32 shape working when there is no `this`.
+- cerberus: name-mangled private methods (`self.__normalize_mapping`, `self.__validate_logical`, 4 to 12 callers
+  each), all right; a class built by a metaclass call (`Validator = InspectedValidator('Validator', ...)`) did not
+  get in the way.
+- mistune: a string annotation (`block: "BlockParser"`) in a plugin gives the caller of `extract_block_quote`.
+- aho-corasick: `self.aut.try_find(...)` on an `Arc<dyn AcAutomaton>` resolves to the `impl Automaton for
+  Arc<dyn AcAutomaton>` method (:2758), callers through typed builder fields (`self.dfa`, `self.nfa_contiguous`),
+  and `def` of `nfa.patterns_len()` lands on the trait impl for the noncontiguous NFA.
+
+## Not counted
+
+- aho-corasick q8 first asked one line too low (2223) and got "no node"; rerun on :2222 is right (`logs-w25b/`).
+- qs-style calls through a parameter that holds a function are not required, by our convention.
