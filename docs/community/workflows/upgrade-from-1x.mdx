@@ -109,7 +109,7 @@ If the upgrade itself won't run, `workflow upgrade --legacy` (not listed in `--h
 
 ### Metrics are now return values
 
-1.x YAML runs still support `codemod:metrics` and `useMetricAtom`. In a TypeScript workflow, return what you counted from the callback, then add it up with a reducer:
+1.x YAML runs still support `codemod:metrics` and `useMetricAtom`, and so do `codemod jssg test` and `jssg run` in [compatibility mode](#compatibility-mode), deprecated: `jssg test` checks the counts against each case's `metrics.json` and `jssg run` prints them, as 1.x did. In a TypeScript workflow, return what you counted from the callback, then add it up with a reducer:
 
 ```ts
 // 1.x transform
