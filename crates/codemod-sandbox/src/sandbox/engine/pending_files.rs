@@ -70,6 +70,53 @@ pub struct PendingFiles {
     /// from disk: see [`PendingFiles::with_base`].
     base: Option<Base>,
     base_paths: Option<BasePaths>,
+    /// Told of writes that bypass these files: 2.1's `root.write()`.
+    direct_writes: DirectWrites,
+}
+
+/// Told of a write that bypasses [`PendingFiles`]: the path, its text
+/// before (None for a new file) and after, and whether it was only a dry
+/// run's (nothing written).
+pub type DirectWriteFn = dyn Fn(&Path, Option<String>, &str, bool) + Send + Sync;
+
+#[derive(Clone, Default)]
+struct DirectWrites(Arc<Mutex<Option<Arc<DirectWriteFn>>>>);
+
+impl std::fmt::Debug for DirectWrites {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DirectWrites")
+    }
+}
+
+impl PendingFiles {
+    /// Tell `observer` of every write that bypasses these files (2.1's
+    /// `root.write()`), so a run reports it with its other changes.
+    pub fn observe_direct_writes(&self, observer: Arc<DirectWriteFn>) {
+        *self
+            .direct_writes
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(observer);
+    }
+
+    /// A write that bypassed these files: see [`Self::observe_direct_writes`].
+    pub fn note_direct_write(
+        &self,
+        path: &Path,
+        before: Option<String>,
+        after: &str,
+        dry_run: bool,
+    ) {
+        let observer = self
+            .direct_writes
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(observer) = observer {
+            observer(path, before, after, dry_run);
+        }
+    }
 }
 
 /// A file's text before the step changed it, for the files the caller has
@@ -198,6 +245,7 @@ impl PendingFiles {
             inner: Arc::default(),
             base: Some(Base(Arc::new(base))),
             base_paths: None,
+            direct_writes: DirectWrites::default(),
         }
     }
 

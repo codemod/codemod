@@ -276,6 +276,44 @@ export default async function main({ params }: { params: Params }) {
             .collect();
         assert_eq!(paths, ["creds.ts", "plain.ts"], "{renamed:#}");
 
+        // A run whose only change is a `root.write()` to another file:
+        // reported, and shown by a dry run.
+        write(
+            root,
+            "rootwrite.js",
+            r#"import { symbols } from "codemod:semantic";
+export default function transform(root) {
+  if (!root.root().text().includes("import")) return null;
+  const spec = root.root().find({ rule: { kind: "import_specifier" } });
+  const [def] = symbols("typescript").definition.get(spec.field("name")) ?? [];
+  const lib = def.node.getRoot();
+  lib.write(lib.root().text() + "// written by b_user\n");
+  return null;
+}"#,
+        );
+        let root_write = |extra: &[&str]| {
+            write(root, "wtarget/a_lib.ts", "export const x = 1;\n");
+            write(root, "wtarget/b_user.ts", "import { x } from \"./a_lib\";\nconsole.log(x);\n");
+            let mut args = vec![
+                "jssg", "run", "rootwrite.js", "--language", "typescript", "--target", "wtarget",
+                "--semantic-workspace", "wtarget", "--allow-dirty", "--max-threads", "1",
+            ];
+            args.extend_from_slice(extra);
+            cli(&args, 0)
+        };
+        let dry = root_write(&["--dry-run"]);
+        assert!(text(&dry).contains("+// written by b_user"), "{}", text(&dry));
+        assert_eq!(
+            fs::read_to_string(root.join("wtarget/a_lib.ts")).unwrap(),
+            "export const x = 1;\n"
+        );
+        root_write(&["--share", "--share-code"]);
+        let written = take_upload();
+        assert_eq!(written["stats"]["filesModified"], 1, "{written:#}");
+        assert_eq!(written["diffs"][0]["path"], "a_lib.ts", "{written:#}");
+        let diff = written["diffs"][0]["diffText"].as_str().unwrap();
+        assert!(diff.contains("+// written by b_user"), "{diff}");
+
         // No local folder anywhere in what jssg uploads.
         let root_text = root.display().to_string();
         let canonical_root = root.canonicalize().unwrap().display().to_string();

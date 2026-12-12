@@ -11,7 +11,9 @@ declare module "codemod:files" {
      * unless git tracks them;
      * `includeIgnored: true` lists them too (a gitignored `.env`), still
      * skipping `node_modules`, `.git` and build output folders unless the
-     * glob names them.
+     * glob names them. A file git tracks is listed in either case, unless
+     * a folder on its path is now a symlink. A file created in this step
+     * is listed as it will be once written.
      */
     list(glob: string, options?: { includeIgnored?: boolean }): string[];
     /**

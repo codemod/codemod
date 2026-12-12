@@ -105,10 +105,34 @@ pub struct Services {
 #[derive(Default)]
 pub struct Summary {
     diffs: Mutex<Vec<FileDiff>>,
+    /// Paths that hold what was in a file that may hold secrets: moved
+    /// from `.env` (or from a path moved from one) in an earlier step. A
+    /// diff of one is never shared, whichever step makes it.
+    sensitive_paths: Mutex<std::collections::HashSet<String>>,
     pub stats: ExecutionStats,
 }
 
 impl Summary {
+    /// Records that `to` now holds `from`'s text: when `from` may hold
+    /// secrets (by name, or moved from such a file), so does `to`.
+    pub(crate) fn note_move(&self, from: &str, to: &str) {
+        let mut sensitive = self
+            .sensitive_paths
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if butterflow_core::report::is_sensitive_share_path(from) || sensitive.contains(from) {
+            sensitive.insert(to.to_string());
+        }
+    }
+
+    /// Whether `path` holds text moved from a file that may hold secrets.
+    pub(crate) fn holds_moved_secrets(&self, path: &str) -> bool {
+        self.sensitive_paths
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(path)
+    }
+
     pub fn diffs(&self) -> Vec<FileDiff> {
         self.diffs.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }

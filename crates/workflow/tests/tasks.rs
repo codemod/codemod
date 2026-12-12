@@ -4128,3 +4128,35 @@ export default async function main() {
         assert!(diffs[0].sensitive, "dry: {dry}");
     }
 }
+
+/// A file moved from a sensitive path in one step and edited in a later
+/// one: the later diff shows the old file's lines, and is marked too.
+#[test]
+fn a_file_moved_from_a_sensitive_path_stays_sensitive_in_later_steps() {
+    let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Move", forEachFile("server.pem", (file) => { file.rename("conf/server.txt"); }));
+  await step("Move again", forEachFile("conf/server.txt", (file) => { file.rename("server.cfg"); }));
+  await step("Edit", forEachFile("server.cfg", (file) => {
+    file.write(file.text.replace("hunter2", "hunter3"));
+  }));
+}
+"#;
+    for dry in [false, true] {
+        let h = Harness::new();
+        h.write("server.pem", "password=hunter2\nport=1\n");
+        let report = if dry {
+            h.dry_run(source)
+        } else {
+            h.start(source, Value::Null)
+        };
+        output(&report).unwrap();
+        let diffs = h.summary.diffs();
+        let edit = diffs
+            .iter()
+            .find(|diff| diff.path == "server.cfg")
+            .unwrap_or_else(|| panic!("dry: {dry}: {diffs:?}"));
+        assert!(edit.sensitive, "dry: {dry}");
+    }
+}

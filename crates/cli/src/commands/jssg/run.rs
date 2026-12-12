@@ -275,14 +275,29 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     // A real run writes files as transforms release them, maybe more than
     // once: each file's text before its first write and after its last, for
     // the report.
-    let written = Mutex::new(BTreeMap::<PathBuf, (Option<String>, String)>::new());
+    let written = Arc::new(Mutex::new(
+        BTreeMap::<PathBuf, (Option<String>, String)>::new(),
+    ));
     let note_written = |path: &Path, before: Option<String>, after: &str| {
-        let mut written = written.lock().unwrap();
-        let entry = written
-            .entry(path.to_path_buf())
-            .or_insert_with(|| (before, String::new()));
-        entry.1 = after.to_string();
+        note_write(&written, path, before, after);
     };
+    // 2.1's `root.write()` writes past `pending`: what it wrote (or, in a
+    // dry run, would have) is reported with the rest.
+    let direct_dry = Arc::new(Mutex::new(Vec::<(PathBuf, Option<String>, String)>::new()));
+    {
+        let written = Arc::clone(&written);
+        let direct_dry = Arc::clone(&direct_dry);
+        pending.observe_direct_writes(Arc::new(move |path, before, after, dry_run| {
+            if dry_run {
+                direct_dry
+                    .lock()
+                    .unwrap()
+                    .push((path.to_path_buf(), before, after.to_string()));
+            } else {
+                note_write(&written, path, before, after);
+            }
+        }));
+    }
     let write_released = || {
         if config.dry_run {
             return;
@@ -600,8 +615,32 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         }
     }
     // A real run's changes, each file once: from before its first write.
+    // A dry run's `root.write()` calls, each file from its text on disk to
+    // the last text written.
+    let mut direct: BTreeMap<PathBuf, (Option<String>, String)> = BTreeMap::new();
+    for (path, before, after) in std::mem::take(&mut *direct_dry.lock().unwrap()) {
+        direct
+            .entry(path)
+            .or_insert_with(|| (before, String::new()))
+            .1 = after;
+    }
+    for (path, (before, after)) in direct {
+        let before = before.unwrap_or_default();
+        if before != after {
+            generate_unified_diff(
+                &path,
+                &before,
+                &after,
+                &diff_config,
+                DiffMetadata::default(),
+            )
+            .print();
+            report_diff(&path, &before, &after);
+        }
+    }
     // A rename with the same text and a new empty file are changes too.
-    for (path, (before, after)) in written.into_inner().unwrap() {
+    let written = std::mem::take(&mut *written.lock().unwrap());
+    for (path, (before, after)) in written {
         if before.as_deref() != Some(after.as_str()) || moved.contains_key(&path) {
             report_diff(&path, before.as_deref().unwrap_or_default(), &after);
         }
@@ -709,6 +748,21 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         .await;
 
     Ok(())
+}
+
+/// Records a write of `path` for the report: its text before the first
+/// write and after the last.
+fn note_write(
+    written: &Mutex<BTreeMap<PathBuf, (Option<String>, String)>>,
+    path: &Path,
+    before: Option<String>,
+    after: &str,
+) {
+    let mut written = written.lock().unwrap();
+    let entry = written
+        .entry(path.to_path_buf())
+        .or_insert_with(|| (before, String::new()));
+    entry.1 = after.to_string();
 }
 
 /// What codemod 1.x's `codemod:metrics` counted (2.1 compatibility mode), as

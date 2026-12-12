@@ -322,7 +322,17 @@ impl<'js> SgRootRjs<'js> {
                 .userdata::<crate::sandbox::engine::execution_engine::DryRunExecutionFlag>()
                 .map(|flag| flag.0)
                 .unwrap_or(false);
+            let path = std::path::Path::new(file_path);
+            // The run reports this write with its other changes.
+            let observe = |before: Option<String>, dry_run: bool| {
+                if let Some(files) =
+                    ctx.userdata::<crate::sandbox::engine::target_files::TargetFiles>()
+                {
+                    files.note_direct_write(path, before, &content, dry_run);
+                }
+            };
             if dry_run {
+                observe(std::fs::read_to_string(path).ok(), true);
                 return Ok(());
             }
 
@@ -342,7 +352,6 @@ impl<'js> SgRootRjs<'js> {
                 }
             }
 
-            let path = std::path::Path::new(file_path);
             // 2.1 compatibility mode: as in 2.1, the provider takes the new
             // text, so later `definition()`/`references()` in this step see
             // the write (a codemod that writes one file twice builds on its
@@ -355,12 +364,14 @@ impl<'js> SgRootRjs<'js> {
                     let _ = provider.snapshot_content(path);
                 }
             }
+            let before = std::fs::read_to_string(path).ok();
             std::fs::write(path, &content).map_err(|e| {
                 Exception::throw_message(
                     &ctx,
                     &format!("Failed to write file '{}': {}", file_path, e),
                 )
             })?;
+            observe(before, false);
             if compat {
                 if let Some(ref provider) = self.inner.semantic_provider {
                     let _ = provider.notify_file_processed(path, &content);
