@@ -124,8 +124,7 @@ struct LargeText<'js> {
     /// Held weakly so the address can't be reused by another root while
     /// the entry exists; the tree itself is not kept alive.
     root: std::sync::Weak<SgRootInner>,
-    /// Byte range, and whether it is `root.source()` rather than a node.
-    key: (usize, usize, bool),
+    key: (usize, usize),
     text: rquickjs::String<'js>,
 }
 
@@ -138,7 +137,7 @@ unsafe impl<'js> JsLifetime<'js> for LargeTexts<'js> {
 fn large_text<'js>(
     ctx: &Ctx<'js>,
     root: &Arc<SgRootInner>,
-    key: (usize, usize, bool),
+    key: (usize, usize),
     text: &str,
 ) -> Result<rquickjs::String<'js>> {
     if text.len() < LARGE_TEXT {
@@ -263,7 +262,14 @@ impl<'js> SgRootRjs<'js> {
 
     pub fn source(&self, ctx: Ctx<'js>) -> Result<rquickjs::String<'js>> {
         let source = document_source(&self.inner.grep);
-        large_text(&ctx, &self.inner, (0, source.len(), true), &source)
+        // On native trees a node spanning the document is the same byte
+        // slice. WASM node offsets are not Rust string byte offsets.
+        let start = if cfg!(all(feature = "wasm", target_arch = "wasm32")) {
+            usize::MAX
+        } else {
+            0
+        };
+        large_text(&ctx, &self.inner, (start, source.len()), &source)
     }
 
     /// Node builders for this root's language, printing in its file's style:
@@ -1251,7 +1257,7 @@ impl<'js> SgNodeRjs<'js> {
     pub fn text(&self, ctx: Ctx<'js>) -> Result<rquickjs::String<'js>> {
         let text = self.inner_node.text();
         let range = self.inner_node.range();
-        large_text(&ctx, &self.root, (range.start, range.end, false), &text)
+        large_text(&ctx, &self.root, (range.start, range.end), &text)
     }
 
     pub fn is(&self, kind: String) -> Result<bool> {
@@ -3661,6 +3667,14 @@ mod large_text_tests {
                 )
                 .unwrap();
             assert_eq!(checks, vec![true; 7]);
+            assert_eq!(
+                ctx.userdata::<super::LargeTexts>()
+                    .unwrap()
+                    .0
+                    .borrow()
+                    .len(),
+                2
+            );
         });
     }
 }
