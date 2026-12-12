@@ -47,6 +47,50 @@ export default async function main() {
     assert_eq!(h.read("b.txt"), "B");
 }
 
+/// A worker's isolate is replaced every 128 files, so what a callback's
+/// module keeps between files (a package's caches of parsed roots) can't
+/// grow with the repository. Every file still gets its callback once.
+#[test]
+fn module_state_lives_for_a_bounded_number_of_files() {
+    let h = Harness::new();
+    // More than 128 per worker on up to 15 workers (one per CPU).
+    let count = 2000;
+    for i in 0..count {
+        h.write(&format!("f{i:04}.txt"), "x");
+    }
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+const seen: string[] = [];
+export default async function main() {
+  return step(forEachFile({ include: "*.txt" }, (file) => {
+    seen.push(file.path);
+    return { path: file.path, seen: seen.length };
+  }));
+}
+"#,
+        Value::Null,
+    );
+    let result = output(&report).unwrap();
+    let outputs = result["outputs"].as_array().unwrap();
+    assert_eq!(outputs.len(), count);
+    let most = outputs
+        .iter()
+        .map(|o| o["seen"].as_u64().unwrap())
+        .max()
+        .unwrap();
+    assert!(
+        most <= 128,
+        "one isolate kept module state for {most} files"
+    );
+    let mut paths: Vec<_> = outputs
+        .iter()
+        .map(|o| o["path"].as_str().unwrap())
+        .collect();
+    paths.dedup();
+    assert_eq!(paths.len(), count);
+}
+
 #[test]
 fn parse_from_codemod_ast_grep_takes_a_file_or_text() {
     let h = Harness::new();

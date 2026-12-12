@@ -1023,9 +1023,102 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
         in_order,
         v1,
     } = job;
+    // 1.x transforms (workflow.yaml) keep the isolate for the whole step, as
+    // 1.x did.
+    let recycle_after = if v1.is_some() {
+        usize::MAX
+    } else {
+        RECYCLE_AFTER_FILES
+    };
     block_on(async move {
+        let mut all = Vec::new();
+        loop {
+            let (results, more) = isolate_run(
+                IsolateRun {
+                    options: options.clone(),
+                    registry: registry.clone(),
+                    assess: assess.clone(),
+                    v1: v1.clone(),
+                    recycle_after,
+                },
+                name,
+                module,
+                captures,
+                language,
+                files,
+                containing,
+                next,
+                concurrency,
+                cancel,
+                workflow_path,
+                target,
+                other_files,
+                overlay,
+                in_order,
+                progress,
+            )
+            .await?;
+            all.extend(results);
+            if !more {
+                break Ok(all);
+            }
+        }
+    })
+}
+
+/// Files a worker runs the callback on before its isolate is replaced by a
+/// new one. What a callback's modules keep between files (a package's
+/// module-level caches of nodes, each holding its file's whole syntax tree)
+/// otherwise grows with every file the worker visits: on a 7,000-file
+/// TypeScript repository, 3 GB of trees by step 3-pre of pqc-audit. Files
+/// go to workers in no set order, so a callback can't count on another
+/// file's module state; answers are the same.
+const RECYCLE_AFTER_FILES: usize = 128;
+
+/// What one isolate of a worker starts from.
+struct IsolateRun {
+    options: WorkerOptions<OxcResolver>,
+    registry: Option<Arc<dyn Registry>>,
+    assess: Option<crate::assess::AssessHandle>,
+    v1: Option<Arc<V1Host>>,
+    /// Files it runs the callback on before it stops for a new one.
+    recycle_after: usize,
+}
+
+/// Run the callback in one isolate until the files run out or it has had
+/// `recycle_after` of them. Gives the outcomes and whether files may be
+/// left for a new isolate.
+#[allow(clippy::too_many_arguments)]
+async fn isolate_run(
+    run: IsolateRun,
+    name: &str,
+    module: &str,
+    captures: &str,
+    language: Option<&str>,
+    files: &[Selected],
+    containing: Option<&str>,
+    next: &AtomicUsize,
+    concurrency: usize,
+    cancel: &Arc<AtomicBool>,
+    workflow_path: &Path,
+    target: &Path,
+    other_files: &OtherFiles,
+    overlay: Option<&Overlay>,
+    in_order: Option<&InOrder>,
+    progress: &(dyn Fn() + Sync),
+) -> Result<(Vec<(usize, Result<Done, String>)>, bool), String> {
+    let IsolateRun {
+        options,
+        registry,
+        assess,
+        v1,
+        recycle_after,
+    } = run;
+    {
         let worker = isolate::start(options, registry, assess).await?;
         let sandbox = &worker;
+        let more = std::cell::Cell::new(false);
+        let more = &more;
         let results = async_with!(sandbox.context => |ctx| {
             if let Some(v1) = v1 {
                 v1_host::install(&ctx, v1, Arc::clone(cancel))
@@ -1057,8 +1150,13 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
             installed.map_err(|e| format!("could not start the step's runtime: {e}"))?;
 
             let mut results = Vec::new();
+            let mut ran = 0;
             loop {
                 if cancel.load(Ordering::SeqCst) {
+                    break;
+                }
+                if ran >= recycle_after {
+                    more.set(true);
                     break;
                 }
                 let start = next.fetch_add(concurrency, Ordering::SeqCst);
@@ -1094,6 +1192,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                 if indices.is_empty() {
                     continue;
                 }
+                ran += indices.len();
                 let mut attempts = 0;
                 // With `concurrency`, a batch's commits are kept in the order
                 // its callbacks made them, which is the order they finished
@@ -1283,8 +1382,8 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
             .unwrap_or_else(|e| e.into_inner())
             .extend(worker.take_syntax_errors());
         worker.shutdown(isolate::SHUTDOWN_GRACE).await;
-        results
-    })
+        results.map(|results| (results, more.get()))
+    }
 }
 
 /// Why `jssgTransform` calls on other files fail outside a 1.x transform

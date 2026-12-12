@@ -116,6 +116,29 @@ pub struct WorkerOptions<R> {
     pub compat: Option<crate::ast_grep::compat::ApiCompat>,
 }
 
+// Not derived: that would ask for `R: Clone`, and the resolver is shared.
+impl<R> Clone for WorkerOptions<R> {
+    fn clone(&self) -> Self {
+        Self {
+            capabilities: self.capabilities.clone(),
+            resolver: Arc::clone(&self.resolver),
+            modules: self.modules.clone(),
+            codemod_modules: self.codemod_modules.clone(),
+            llm_request_handler: self.llm_request_handler.clone(),
+            runtime_event_callback: self.runtime_event_callback.clone(),
+            cancel: Arc::clone(&self.cancel),
+            dry_run: self.dry_run,
+            target_directory: self.target_directory.clone(),
+            default_language: self.default_language.clone(),
+            semantic_provider: self.semantic_provider.clone(),
+            pending_files: self.pending_files.clone(),
+            legacy_fs: self.legacy_fs,
+            compat_entry: self.compat_entry.clone(),
+            compat: self.compat.clone(),
+        }
+    }
+}
+
 /// A JSSG runtime kept alive across calls. Run code in it with
 /// `async_with!(worker.context => |ctx| { ... })`.
 pub struct Worker {
