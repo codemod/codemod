@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(semantic)* Faster dataflow on recursive code: summaries resolve each call once per query instead of again for every path through it (`@codemod/pqc-audit` on zod: 55.8 s to 18 s, same findings).
 - *(semantic)* Less memory on Rust workspaces: cfg-gated variants are analyzed one at a time when a workflow asks about most files; on Linux a finished step's freed memory goes back to the system and the allocator keeps one arena per CPU (`@codemod/pqc-audit` on a 660-file Rust repo: 6.3 GB peak to 2.7 GB).
 - *(cli)* Ctrl-C pauses a run and exits `130`. If the run is still stopping, press it again at least 750 ms later to quit immediately; on Unix, this also kills the run's child processes.
 - *(workflow)* `files.list(glob)` leaves out ignored files, as `forEachFile` does; `files.list(glob, { includeIgnored: true })` lists them, and tracked files in ignored folders are listed.
