@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 42 (6 more, on 06c07e503) is **60 right of 60**, with no finding (jose, polka, cors, prettytable, mccabe, hyperfine). See `wave42.md`.
+
 > Wave 41 (6 more, on 06c07e503) is **58 right of 60** with no new findings: superjson, apscheduler, environs, destr and indicatif are 10/10; micromatch loses 2 to the known T35. See `wave41.md`.
 
 > Wave 40 (6 more, on 06c07e503) is **60 right of 60**, the first clean wave: node-server (Hono), marked, pyflakes, anyio, similar and nanoid. No new finding and no known one seen. See `wave40.md`.
@@ -3873,3 +3875,56 @@ None.
 - destr: `JSON.parse(value, jsonParseTransform)` as a callback edge; `sources` of a parameter and of a local.
 - indicatif: `Self::with_draw_target` and `ProgressBar::with_draw_target` kept apart from
   `MultiProgress::with_draw_target`; 20 callers of `new_spinner` across examples and tests.
+
+# Forty-second wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w42/`. Specs in
+`specs/{jose,polka,cors,prettytable,mccabe,hyperfine}.json`.
+
+**Result: 60 right of 60**, with no new finding.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| jose | ts | 58bb92a | 10/10 | | 0.3s |
+| polka | js (CJS) | c36cf8b | 10/10 | | 0.1s |
+| cors | js (CJS, IIFE) | 5317ebe | 10/10 | | 0.1s |
+| prettytable | py | a2aae1c | 10/10 | | 0.3s |
+| mccabe | py | 7f9921b | 10/10 | | 0.1s |
+| hyperfine | rust | c516152 | 10/10 | | 17s |
+
+## New findings
+
+None.
+
+## Known findings seen again
+
+None.
+
+## Notes on judging
+
+- polka q10: `def` of `parser` at packages/polka/index.js:32 stops at `const parser = require('@polka/url')` (:4).
+  The specifier is a lerna workspace package and the repo has no `node_modules` (no `lerna bootstrap`), so
+  it is an unresolved package, not T31. Counted right.
+- jose q10: `def` of `checkModulusLength` at jws_sign.ts:93 lands on key.ts:217 (right place) but is labelled
+  `kind=external`. Counted right; the label is cosmetic.
+- prettytable q1 and q4 list the `@lru_cache` decorator as a callback caller of `_get_size` and
+  `_str_block_width`. Decorator edges are OK by our convention.
+- prettytable q6 (`callees` of `_compute_widths`) lists property getters (`field_names`, `max_width`, ...)
+  as callees. Correct.
+- hyperfine q10: two of the three `time_overhead` call sites sit in closures, so the closure is the caller.
+
+## Cases that worked (no fixture)
+
+- cors q10: `callers` of `middlewareWrapper`, exported with `module.exports = middlewareWrapper` inside an
+  IIFE, finds all 48 test call sites through `cors = require('../lib')`.
+- cors q6: `cors(...)` called inside two nested callbacks is attributed to the inner callback.
+- polka q9: `callers` of `Polka#use` finds 24 sites through the `polka()` factory, including chained
+  `.use(...).use(...)`.
+- prettytable q8: `from_csv` called in tests/conftest.py through the `from prettytable import from_csv`
+  re-export in `__init__.py`.
+- mccabe q7: `self.graph.connect(...)` resolves to `PathGraph.connect` though `self.graph` starts as `None`
+  and is assigned `PathGraph(...)` in other methods.
+- hyperfine q6: `def` of `add_exporter(...)` at export/mod.rs:86 goes to the local closure of the same name
+  (:80), not the `ExportManager::add_exporter` method.
+- hyperfine q10: `callers` of the `Executor::time_overhead` trait declaration finds calls through
+  `self.executor` (a trait object).

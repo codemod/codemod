@@ -1,0 +1,176 @@
+# 2026-12-12T11:44:46Z codemod 2.2.2 target=/home/user/wide/targets/hyperfine commit=c5161524980522320c7d3425e714cc0965a869a5
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/hyperfine --param spec=@specs/hyperfine.json --no-interactive --allow-dirty --disable-analytics
+Run 9c4b4377-ca79-438b-9acb-c9d23c363027
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (16.5s)
+Q {"id":"q1","api":"callers","at":"src/benchmark/executor.rs:71 run_command_and_measure_common","node":"src/benchmark/executor.rs:71:4 <identifier>","fn":"src/benchmark/executor.rs:71:1 run_command_and_measure_common","count":2,"ans":["direct run_command_and_measure @src/benchmark/executor.rs:153:5 site=src/benchmark/executor.rs:160:9 run_command_and_measure_common( command.get_command()?, iteration, com","direct run_command_and_measure @src/benchmark/executor.rs:209:5 site=src/benchmark/executor.rs:229:31 run_command_and_measure_common( command_builder, iteration, command_fa"],"ms":15904}
+Q {"id":"q10","api":"callers","at":"src/benchmark/executor.rs:68 time_overhead","node":"src/benchmark/executor.rs:68:8 <identifier>","fn":"src/benchmark/executor.rs:68:5 time_overhead","count":3,"ans":["type |res| { res.time_wall_clock + self.executor.time_overhead() } @src/benchmark/mod.rs:271:76 site=src/benchmark/mod.rs:272:35 self.executor.time_overhead()","type |res| { res.time_wall_clock + self.executor.time_overhead() } @src/benchmark/mod.rs:296:74 site=src/benchmark/mod.rs:297:35 self.executor.time_overhead()","type run @src/benchmark/mod.rs:160:5 site=src/benchmark/mod.rs:303:19 self.executor.time_overhead()"],"ms":3}
+Q {"id":"q2","api":"callers","at":"src/benchmark/mod.rs:57 run_intermediate_command","node":"src/benchmark/mod.rs:57:8 <identifier>","fn":"src/benchmark/mod.rs:57:5 run_intermediate_command","count":4,"ans":["method |cmd| { self.run_intermediate_command( &cmd, \"setup\", output_policy, B @src/benchmark/mod.rs:90:18 site=src/benchmark/mod.rs:91:17 self.run_intermediate_command( &cmd, \"setup\", output_policy, Benchmark","method |cmd| { self.run_intermediate_command( &cmd, \"cleanup\", output_policy, @src/benchmark/mod.rs:115:18 site=src/benchmark/mod.rs:116:17 self.run_intermediate_command( &cmd, \"cleanup\", output_policy, Benchma","method run_preparation_command @src/benchmark/mod.rs:128:5 site=src/benchmark/mod.rs:134:9 self.run_intermediate_command(command, \"preparation\", output_policy, i","method run_conclusion_command @src/benchmark/mod.rs:138:5 site=src/benchmark/mod.rs:144:9 self.run_intermediate_command(command, \"conclusion\", output_policy, it"],"ms":15905}
+Q {"id":"q3","api":"callers","at":"src/benchmark/mod.rs:147 validate_measurement","node":"src/benchmark/mod.rs:147:8 <identifier>","fn":"src/benchmark/mod.rs:147:5 validate_measurement","count":2,"ans":["method run @src/benchmark/mod.rs:160:5 site=src/benchmark/mod.rs:285:9 self.validate_measurement(&measurement)","method run @src/benchmark/mod.rs:160:5 site=src/benchmark/mod.rs:352:13 self.validate_measurement(&measurement)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/export/mod.rs:149 write_to_file","node":"src/export/mod.rs:149:4 <identifier>","fn":"src/export/mod.rs:149:1 write_to_file","count":1,"ans":["direct write_results @src/export/mod.rs:125:5 site=src/export/mod.rs:132:25 write_to_file(filename, &content()?)"],"ms":15909}
+Q {"id":"q5","api":"callers","at":"src/export/mod.rs:96 add_exporter","node":"src/export/mod.rs:96:12 <identifier>","fn":"src/export/mod.rs:96:5 add_exporter","count":1,"ans":["method |flag, exporttype| -> Result<()> { if let Some(filename) = matches.get @src/export/mod.rs:80:36 site=src/export/mod.rs:82:21 export_manager.add_exporter(exporttype, filename)"],"ms":1}
+Q {"id":"q6","api":"def","at":"src/export/mod.rs:86 add_exporter","node":"src/export/mod.rs:86:13 <identifier>","ans":["src/export/mod.rs:80:21 kind=local name=src/export/mod.rs:80:21 add_exporter export=null | add_exporter"],"ms":0}
+Q {"id":"q7","api":"callers","at":"src/benchmark/measurement.rs:140 modified_zscores","node":"src/benchmark/measurement.rs:140:12 <identifier>","fn":"src/benchmark/measurement.rs:140:5 modified_zscores","count":3,"ans":["method outliers_follow_the_selected_metric @src/benchmark/measurement.rs:167:5 site=src/benchmark/measurement.rs:180:30 modified_zscores","method outliers_follow_the_selected_metric @src/benchmark/measurement.rs:167:5 site=src/benchmark/measurement.rs:181:30 modified_zscores","method run @src/benchmark/mod.rs:160:5 site=src/benchmark/mod.rs:404:22 measurements.modified_zscores(primary.metric)"],"ms":15908}
+Q {"id":"q8","api":"callers","at":"src/benchmark/measurement.rs:135 time_wall_clock_mean","node":"src/benchmark/measurement.rs:135:12 <identifier>","fn":"src/benchmark/measurement.rs:135:5 time_wall_clock_mean","count":1,"ans":["method calibrate @src/benchmark/executor.rs:262:5 site=src/benchmark/executor.rs:313:30 measurements.time_wall_clock_mean()"],"ms":2}
+Q {"id":"q9","api":"def","at":"src/benchmark/mod.rs:404 modified_zscores","node":"src/benchmark/mod.rs:404:35 <field_identifier>","ans":["src/benchmark/measurement.rs:140:12 kind=external name=src/benchmark/measurement.rs:140:12 modified_zscores export=null | modified_zscores"],"ms":2}
+▸ entry points
+✓ entry points (0.2s)
+ENTRY {"size":154,"byKind":{"test":132,"trait-impl":18,"main":1,"export":3},"ms":154}
+E src/benchmark/executor.rs:396 test_mock_executor_extract_time test:hyperfine::benchmark::executor::test_mock_executor_extract_time
+E src/benchmark/measurement.rs:167 outliers_follow_the_selected_metric test:hyperfine::benchmark::measurement::tests::outliers_follow_the_selected_metric
+E src/benchmark/scheduler.rs:83 scheduler_basic test:hyperfine::benchmark::scheduler::scheduler_basic
+E src/cli.rs:457 verify_app test:hyperfine::cli::verify_app
+E src/command.rs:453 test_get_command_line_nonoverlapping test:hyperfine::command::test_get_command_line_nonoverlapping
+E src/command.rs:466 test_get_parameterized_command_name test:hyperfine::command::test_get_parameterized_command_name
+E src/command.rs:479 fmt trait-impl:Display::fmt for Command
+E src/command.rs:485 test_build_commands_cross_product test:hyperfine::command::test_build_commands_cross_product
+E src/command.rs:523 test_build_parameter_list_commands test:hyperfine::command::test_build_parameter_list_commands
+E src/command.rs:544 test_build_parameter_scan_commands test:hyperfine::command::test_build_parameter_scan_commands
+E src/command.rs:567 test_build_parameter_scan_commands_named test:hyperfine::command::test_build_parameter_scan_commands_named
+E src/command.rs:601 test_parameter_scan_commands_int test:hyperfine::command::test_parameter_scan_commands_int
+E src/command.rs:617 test_parameter_scan_commands_decimal test:hyperfine::command::test_parameter_scan_commands_decimal
+E src/command.rs:637 test_parameter_scan_commands_names test:hyperfine::command::test_parameter_scan_commands_names
+E src/command.rs:656 test_get_specified_command_names test:hyperfine::command::test_get_specified_command_names
+E src/command.rs:675 test_different_command_name_count_with_parameters test:hyperfine::command::test_different_command_name_count_with_parameters
+E src/error.rs:31 from trait-impl:From::from for ParameterScanError
+E src/error.rs:37 from trait-impl:From::from for ParameterScanError
+E src/export/asciidoc.rs:50 test_asciidoc_exporter_table_data test:hyperfine::export::asciidoc::test_asciidoc_exporter_table_data
+E src/export/asciidoc.rs:62 test_asciidoc_exporter_table_header test:hyperfine::export::asciidoc::test_asciidoc_exporter_table_header
+E src/export/csv.rs:82 test_csv test:hyperfine::export::csv::test_csv
+E src/export/json/metadata.rs:12 default trait-impl:Default::default for Metadata
+E src/export/markdown.rs:45 test_markdown_formatter_table_data test:hyperfine::export::markdown::test_markdown_formatter_table_data
+E src/export/markdown.rs:53 test_markdown_formatter_table_divider test:hyperfine::export::markdown::test_markdown_formatter_table_divider
+E src/export/markdown.rs:61 test_markdown_formatter_command_with_backticks test:hyperfine::export::markdown::test_markdown_formatter_command_with_backticks
+E src/export/orgmode.rs:27 test_orgmode_formatter_table_data test:hyperfine::export::orgmode::test_orgmode_formatter_table_data
+E src/export/orgmode.rs:38 test_orgmode_formatter_table_line test:hyperfine::export::orgmode::test_orgmode_formatter_table_line
+E src/export/tests.rs:35 test_markup_export_auto_ms test:hyperfine::export::tests::test_markup_export_auto_ms
+E src/export/tests.rs:149 test_markup_export_auto_s test:hyperfine::export::tests::test_markup_export_auto_s
+E src/export/tests.rs:263 test_markup_export_manual_ms test:hyperfine::export::tests::test_markup_export_manual_ms
+E src/export/tests.rs:376 test_markup_export_manual_s test:hyperfine::export::tests::test_markup_export_manual_s
+E src/main.rs:88 main main:hyperfine main
+E src/metric.rs:186 default trait-impl:Default::default for MetricSelection
+E src/metric.rs:384 large_changes_include_factors test:hyperfine::metric::tests::large_changes_include_factors
+E src/metric.rs:418 cpu_time_statistics_use_per_run_totals test:hyperfine::metric::tests::cpu_time_statistics_use_per_run_totals
+E src/metric.rs:445 selection_units_and_validation test:hyperfine::metric::tests::selection_units_and_validation
+E src/metric.rs:475 summaries_require_complete_samples test:hyperfine::metric::tests::summaries_require_complete_samples
+E src/options.rs:34 fmt trait-impl:Display::fmt for Shell
+E src/options.rs:111 default trait-impl:Default::default for RunBounds
+E src/options.rs:232 default trait-impl:Default::default for Options
+E src/options.rs:497 test_platform_default_shell test:hyperfine::options::test_platform_default_shell
+E src/options.rs:508 test_can_parse_shell_command_line_from_str test:hyperfine::options::test_can_parse_shell_command_line_from_str
+E src/outlier_detection.rs:31 test_detect_outliers test:hyperfine::outlier_detection::test_detect_outliers
+E src/outlier_detection.rs:83 test_detect_outliers_if_mad_becomes_0 test:hyperfine::outlier_detection::test_detect_outliers_if_mad_becomes_0
+E src/output/warnings.rs:20 fmt trait-impl:Display::fmt for Warnings
+E src/parameter/mod.rs:14 fmt trait-impl:Display::fmt for ParameterValue
+E src/parameter/range_step.rs:69 next trait-impl:Iterator::next for RangeStep
+E src/parameter/range_step.rs:79 size_hint trait-impl:Iterator::size_hint for RangeStep
+E src/parameter/range_step.rs:104 test_integer_range test:hyperfine::parameter::range_step::tests::test_integer_range
+E src/parameter/range_step.rs:113 test_decimal_range test:hyperfine::parameter::range_step::tests::test_decimal_range
+E src/parameter/range_step.rs:128 test_negative_integer_step test:hyperfine::parameter::range_step::tests::test_negative_integer_step
+E src/parameter/range_step.rs:141 test_negative_decimal_step test:hyperfine::parameter::range_step::tests::test_negative_decimal_step
+E src/parameter/range_step.rs:158 test_range_step_validate test:hyperfine::parameter::range_step::tests::test_range_step_validate
+E src/parameter/tokenize.rs:34 test_tokenize_single_value test:hyperfine::parameter::tokenize::test_tokenize_single_value
+E src/parameter/tokenize.rs:47 test_tokenize_multiple_values test:hyperfine::parameter::tokenize::test_tokenize_multiple_values
+E src/parameter/tokenize.rs:55 test_tokenize_empty_values test:hyperfine::parameter::tokenize::test_tokenize_empty_values
+E src/quantity/mod.rs:46 test_time test:hyperfine::quantity::test_time
+E src/quantity/mod.rs:58 test_information test:hyperfine::quantity::test_information
+E src/quantity/statistics.rs:157 test_min test:hyperfine::quantity::statistics::tests::test_min
+E src/quantity/statistics.rs:173 test_max test:hyperfine::quantity::statistics::tests::test_max
+E src/quantity/statistics.rs:189 test_mean test:hyperfine::quantity::statistics::tests::test_mean
+E src/quantity/statistics.rs:203 test_median test:hyperfine::quantity::statistics::tests::test_median
+E src/quantity/statistics.rs:226 test_standard_deviation test:hyperfine::quantity::statistics::tests::test_standard_deviation
+E src/shell_syntax.rs:71 next trait-impl:Iterator::next for Tokens
+E src/shell_syntax.rs:120 detects_leading_assignments test:hyperfine::shell_syntax::tests::detects_leading_assignments
+E src/shell_syntax.rs:143 tokenizer_preserves_words_quotes_and_escapes test:hyperfine::shell_syntax::tests::tokenizer_preserves_words_quotes_and_escapes
+E src/shell_syntax.rs:177 tokenizer_handles_comments_and_continuations test:hyperfine::shell_syntax::tests::tokenizer_handles_comments_and_continuations
+E src/shell_syntax.rs:201 finds_supported_operators_in_command_order test:hyperfine::shell_syntax::tests::finds_supported_operators_in_command_order
+E src/shell_syntax.rs:217 ignores_quoted_escaped_and_attached_operators test:hyperfine::shell_syntax::tests::ignores_quoted_escaped_and_attached_operators
+E src/shell_syntax.rs:247 handles_empty_and_malformed_commands_without_panicking test:hyperfine::shell_syntax::tests::handles_empty_and_malformed_commands_without_panicking
+E src/util/number.rs:16 fmt trait-impl:Display::fmt for Number
+E src/util/number.rs:25 from trait-impl:From::from for Number
+E src/util/number.rs:31 from trait-impl:From::from for Number
+E src/util/number.rs:39 try_from trait-impl:TryFrom::try_from
+E tests/common.rs:3 hyperfine_raw_command export:common::hyperfine_raw_command
+E tests/common.rs:10 hyperfine export:common::hyperfine
+E tests/execution_order_tests.rs:93 default trait-impl:Default::default for ExecutionOrderTest
+E tests/execution_order_tests.rs:99 benchmarks_are_executed_sequentially_one test:execution_order_tests::benchmarks_are_executed_sequentially_one
+E tests/execution_order_tests.rs:110 benchmarks_are_executed_sequentially test:execution_order_tests::benchmarks_are_executed_sequentially
+E tests/execution_order_tests.rs:123 warmup_runs_are_executed_before_benchmarking_runs test:execution_order_tests::warmup_runs_are_executed_before_benchmarking_runs
+E tests/execution_order_tests.rs:137 setup_commands_are_executed_before_each_series_of_timing_runs test:execution_order_tests::setup_commands_are_executed_before_each_series_of_timing_runs
+E tests/execution_order_tests.rs:153 prepare_commands_are_executed_before_each_timing_run test:execution_order_tests::prepare_commands_are_executed_before_each_timing_run
+E tests/execution_order_tests.rs:171 conclude_commands_are_executed_after_each_timing_run test:execution_order_tests::conclude_commands_are_executed_after_each_timing_run
+E tests/execution_order_tests.rs:189 prepare_commands_are_executed_before_each_warmup test:execution_order_tests::prepare_commands_are_executed_before_each_warmup
+E tests/execution_order_tests.rs:216 conclude_commands_are_executed_after_each_warmup test:execution_order_tests::conclude_commands_are_executed_after_each_warmup
+E tests/execution_order_tests.rs:243 cleanup_commands_are_executed_once_after_each_benchmark test:execution_order_tests::cleanup_commands_are_executed_once_after_each_benchmark
+E tests/execution_order_tests.rs:259 setup_prepare_cleanup_combined test:execution_order_tests::setup_prepare_cleanup_combined
+E tests/execution_order_tests.rs:290 setup_prepare_conclude_cleanup_combined test:execution_order_tests::setup_prepare_conclude_cleanup_combined
+E tests/execution_order_tests.rs:328 single_parameter_value test:execution_order_tests::single_parameter_value
+E tests/execution_order_tests.rs:345 multiple_parameter_values test:execution_order_tests::multiple_parameter_values
+E tests/execution_order_tests.rs:371 commands_execute_in_input_order test:execution_order_tests::commands_execute_in_input_order
+E tests/execution_order_tests.rs:384 repeated_commands_execute_separately test:execution_order_tests::repeated_commands_execute_separately
+E tests/execution_order_tests.rs:397 setup_prepare_reference_conclude_cleanup_combined test:execution_order_tests::setup_prepare_reference_conclude_cleanup_combined
+E tests/execution_order_tests.rs:448 setup_separate_prepare_separate_conclude_cleanup_combined test:execution_order_tests::setup_separate_prepare_separate_conclude_cleanup_combined
+E tests/execution_order_tests.rs:488 setup_separate_prepare_reference_separate_conclude_cleanup_combined test:execution_order_tests::setup_separate_prepare_reference_separate_conclude_cleanup_combined
+E tests/integration_tests.rs:14 hyperfine_debug export:integration_tests::hyperfine_debug
+E tests/integration_tests.rs:39 runs_successfully test:integration_tests::runs_successfully
+E tests/integration_tests.rs:48 rejects_removed_reference_option_with_migration_guidance test:integration_tests::rejects_removed_reference_option_with_migration_guidance
+E tests/integration_tests.rs:67 one_run_is_supported test:integration_tests::one_run_is_supported
+E tests/integration_tests.rs:76 environment_basic_usage test:integration_tests::environment_basic_usage
+E tests/integration_tests.rs:93 environment_parameter_expansion test:integration_tests::environment_parameter_expansion
+E tests/integration_tests.rs:112 rejects_invalid_environment test:integration_tests::rejects_invalid_environment
+E tests/integration_tests.rs:124 requires_explicit_shell_for_environment_assignments test:integration_tests::requires_explicit_shell_for_environment_assignments
+E tests/integration_tests.rs:140 exits_quietly_when_stdout_is_closed test:integration_tests::exits_quietly_when_stdout_is_closed
+E tests/integration_tests.rs:177 fails_with_zero_runs test:integration_tests::fails_with_zero_runs
+E tests/integration_tests.rs:192 min_runs_of_one_still_performs_one_run test:integration_tests::min_runs_of_one_still_performs_one_run
+E tests/integration_tests.rs:213 can_run_commands_without_a_shell test:integration_tests::can_run_commands_without_a_shell
+E tests/integration_tests.rs:225 fails_with_wrong_number_of_command_name_arguments test:integration_tests::fails_with_wrong_number_of_command_name_arguments
+E tests/integration_tests.rs:236 fails_with_wrong_number_of_prepare_options test:integration_tests::fails_with_wrong_number_of_prepare_options
+E tests/integration_tests.rs:285 fails_with_wrong_number_of_conclude_options test:integration_tests::fails_with_wrong_number_of_conclude_options
+E tests/integration_tests.rs:334 fails_with_duplicate_parameter_names test:integration_tests::fails_with_duplicate_parameter_names
+E tests/integration_tests.rs:349 requires_explicit_shell_for_shell_syntax test:integration_tests::requires_explicit_shell_for_shell_syntax
+E tests/integration_tests.rs:385 fails_for_unknown_command test:integration_tests::fails_for_unknown_command
+E tests/integration_tests.rs:398 fails_for_unknown_command_without_shell test:integration_tests::fails_for_unknown_command_without_shell
+E tests/integration_tests.rs:412 fails_for_failing_command_without_shell test:integration_tests::fails_for_failing_command_without_shell
+E tests/integration_tests.rs:428 fails_for_unknown_setup_command test:integration_tests::fails_for_unknown_setup_command
+E tests/integration_tests.rs:440 fails_for_unknown_cleanup_command test:integration_tests::fails_for_unknown_cleanup_command
+E tests/integration_tests.rs:452 fails_for_unknown_prepare_command test:integration_tests::fails_for_unknown_prepare_command
+E tests/integration_tests.rs:463 fails_for_unknown_conclude_command test:integration_tests::fails_for_unknown_conclude_command
+E tests/integration_tests.rs:475 can_run_failing_commands_with_ignore_failure_option test:integration_tests::can_run_failing_commands_with_ignore_failure_option
+E tests/integration_tests.rs:494 can_ignore_specific_exit_codes test:integration_tests::can_ignore_specific_exit_codes
+E tests/integration_tests.rs:519 can_ignore_multiple_exit_codes test:integration_tests::can_ignore_multiple_exit_codes
+E tests/integration_tests.rs:560 ignore_failure_with_all_non_zero test:integration_tests::ignore_failure_with_all_non_zero
+E tests/integration_tests.rs:572 shows_output_of_benchmarked_command test:integration_tests::shows_output_of_benchmarked_command
+E tests/integration_tests.rs:584 runs_commands_using_user_defined_shell test:integration_tests::runs_commands_using_user_defined_shell
+E tests/integration_tests.rs:606 can_pass_input_to_command_from_a_file test:integration_tests::can_pass_input_to_command_from_a_file
+E tests/integration_tests.rs:618 fails_if_invalid_stdin_data_file_provided test:integration_tests::fails_if_invalid_stdin_data_file_provided
+E tests/integration_tests.rs:632 returns_mean_time_in_correct_unit test:integration_tests::returns_mean_time_in_correct_unit
+E tests/integration_tests.rs:661 performs_ten_runs_for_slow_commands test:integration_tests::performs_ten_runs_for_slow_commands
+E tests/integration_tests.rs:670 performs_three_seconds_of_benchmarking_for_fast_commands test:integration_tests::performs_three_seconds_of_benchmarking_for_fast_commands
+E tests/integration_tests.rs:679 takes_shell_spawning_time_into_account_for_computing_number_of_runs test:integration_tests::takes_shell_spawning_time_into_account_for_computing_number_of_runs
+E tests/integration_tests.rs:689 takes_preparation_command_into_account_for_computing_number_of_runs test:integration_tests::takes_preparation_command_into_account_for_computing_number_of_runs
+E tests/integration_tests.rs:709 takes_conclusion_command_into_account_for_computing_number_of_runs test:integration_tests::takes_conclusion_command_into_account_for_computing_number_of_runs
+E tests/integration_tests.rs:729 takes_both_preparation_and_conclusion_command_into_account_for_computing_number_of_runs test:integration_tests::takes_both_preparation_and_conclusion_command_into_account_for_computing_number_of_runs
+E tests/integration_tests.rs:751 secondary_metrics_include_factors_for_large_changes test:integration_tests::secondary_metrics_include_factors_for_large_changes
+E tests/integration_tests.rs:773 shows_multiple_metrics_relative_to_first_command test:integration_tests::shows_multiple_metrics_relative_to_first_command
+E tests/integration_tests.rs:808 shows_benchmark_comparison_with_same_time test:integration_tests::shows_benchmark_comparison_with_same_time
+E tests/integration_tests.rs:848 shows_benchmark_comparison_relative_to_reference test:integration_tests::shows_benchmark_comparison_relative_to_reference
+E tests/integration_tests.rs:880 comparison_and_markup_identify_first_command_as_reference test:integration_tests::comparison_and_markup_identify_first_command_as_reference
+E tests/integration_tests.rs:937 performs_all_benchmarks_in_parameter_scan test:integration_tests::performs_all_benchmarks_in_parameter_scan
+E tests/integration_tests.rs:978 rejects_negative_parameter_steps test:integration_tests::rejects_negative_parameter_steps
+E tests/integration_tests.rs:995 preserves_input_order_with_parameterized_prepare test:integration_tests::preserves_input_order_with_parameterized_prepare
+E tests/integration_tests.rs:1066 rejects_invalid_metric_before_export_or_setup test:integration_tests::rejects_invalid_metric_before_export_or_setup
+E tests/integration_tests.rs:1100 intermediate_markdown_retains_completed_reference test:integration_tests::intermediate_markdown_retains_completed_reference
+E tests/integration_tests.rs:1132 markdown_export_uses_first_parameterized_benchmark_as_reference test:integration_tests::markdown_export_uses_first_parameterized_benchmark_as_reference
+E tests/integration_tests.rs:1163 intermediate_results_are_not_exported_to_stdout test:integration_tests::intermediate_results_are_not_exported_to_stdout
+E tests/integration_tests.rs:1187 exports_intermediate_results_to_file test:integration_tests::exports_intermediate_results_to_file
+E tests/integration_tests.rs:1207 invalid_command_options_preserve_export_files test:integration_tests::invalid_command_options_preserve_export_files
+E tests/integration_tests.rs:1250 markdown_export_preserves_backticks_and_pipes_in_command_names test:integration_tests::markdown_export_preserves_backticks_and_pipes_in_command_names
+E tests/integration_tests.rs:1271 unused_parameters_are_shown_in_benchmark_name test:integration_tests::unused_parameters_are_shown_in_benchmark_name
+E tests/integration_tests.rs:1307 hyperfine_iteration_env_var_in_prepare_and_conclude_commands test:integration_tests::hyperfine_iteration_env_var_in_prepare_and_conclude_commands
+E tests/integration_tests.rs:1350 json_export_basic test:integration_tests::json_export_basic
+E tests/integration_tests.rs:1365 json_export_single_run test:integration_tests::json_export_single_run
+E tests/integration_tests.rs:1377 json_export_parameterized_with_reference test:integration_tests::json_export_parameterized_with_reference
+TIMING {"queriesMs":16483,"entryMs":167,"totalMs":16650}
+Done
+# WALL 16.689618126 s  EXIT 0

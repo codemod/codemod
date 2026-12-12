@@ -1,0 +1,7 @@
+jose # WALL .308147486 s  EXIT 0
+polka # WALL .107977588 s  EXIT 0
+cors # WALL .080501324 s  EXIT 0
+prettytable # WALL .287285564 s  EXIT 0
+mccabe # WALL .113255755 s  EXIT 0
+hyperfine # WALL 16.689618126 s  EXIT 0
+ALLDONE
