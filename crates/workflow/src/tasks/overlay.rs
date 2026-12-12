@@ -31,9 +31,10 @@ pub(crate) struct Overlay {
     /// By path relative to the target, with `/`: the file's text now, or
     /// `None` when it is gone (deleted, or renamed away).
     files: Mutex<BTreeMap<String, Option<String>>>,
-    /// By path, as in `files`: the label of the step that last changed it
-    /// here, to name it when a later commit conflicts with that change.
-    writers: Mutex<BTreeMap<String, String>>,
+    /// By path, as in `files`: the step that last changed it here, as its
+    /// position (unique: labels repeat) and label, to name it when a later
+    /// commit conflicts with that change.
+    writers: Mutex<BTreeMap<String, (u64, String)>>,
 }
 
 impl Overlay {
@@ -127,8 +128,8 @@ impl Overlay {
         Ok(())
     }
 
-    /// The label of the step that last changed `path` here, if one did.
-    pub fn writer(&self, path: &str) -> Option<String> {
+    /// The step (position, label) that last changed `path` here, if one did.
+    pub fn writer(&self, path: &str) -> Option<(u64, String)> {
         self.writers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -136,14 +137,16 @@ impl Overlay {
             .cloned()
     }
 
-    /// Record a step's checked plan as done, by the step labeled `step`.
-    pub fn apply(&self, planned: &[PlannedChange], step: &str) {
+    /// Record a step's checked plan as done, by the step at `position`,
+    /// labeled `label`.
+    pub fn apply(&self, planned: &[PlannedChange], position: u64, label: &str) {
         {
             let mut writers = self.writers.lock().unwrap_or_else(|e| e.into_inner());
+            let step = (position, label.to_string());
             for plan in planned {
-                writers.insert(plan.path.clone(), step.to_string());
+                writers.insert(plan.path.clone(), step.clone());
                 if let Change::Move { to, .. } = &plan.change {
-                    writers.insert(to.clone(), step.to_string());
+                    writers.insert(to.clone(), step.clone());
                 }
             }
         }

@@ -226,7 +226,11 @@ pub(crate) fn commit(
         // In a dry run the disk is never written: what changed is the
         // overlay, by another step (or another callback of this one).
         if let Some(other) = overlay.and_then(|overlay| overlay.writer(&plan.path)) {
-            return Err(overlay_conflict(&plan.path, &task.label, &other));
+            return Err(overlay_conflict(
+                &plan.path,
+                (task.position, &task.label),
+                (other.0, &other.1),
+            ));
         }
         return Err(format!(
             "'{}' changed on disk while this step ran (another step or command edited it); nothing was written",
@@ -235,7 +239,7 @@ pub(crate) fn commit(
     }
 
     match overlay {
-        Some(overlay) => overlay.apply(&planned, &task.label),
+        Some(overlay) => overlay.apply(&planned, task.position, &task.label),
         None if !dry_run => {
             if !planned.is_empty() {
                 let files: Vec<&str> = planned
@@ -316,20 +320,31 @@ pub(crate) fn commit(
 }
 
 /// A dry-run commit whose file another step changed in the run's overlay
-/// after this step read it. The disk was not touched.
-fn overlay_conflict(path: &str, step: &str, other: &str) -> String {
-    let (by, hint) = if other == step {
-        (format!("another callback of step '{step}'"), "")
-    } else {
+/// after this step read it. The disk was not touched. Steps are told apart
+/// by position (labels repeat: one `step("Format", ...)` per package), and
+/// named by label, with the position when the two labels are the same.
+fn overlay_conflict(path: &str, step: (u64, &str), other: (u64, &str)) -> String {
+    let (position, label) = step;
+    let (other_position, other_label) = other;
+    if other_position == position {
+        return format!(
+            "conflicting edits to '{path}' in the dry-run overlay: a callback of step '{label}' \
+             read it, then another callback of that step changed it before the first committed \
+             (the files on disk were not touched); nothing was written"
+        );
+    }
+    let (this, that) = if other_label == label {
         (
-            format!("step '{other}'"),
-            "; the two steps ran at the same time: make one depend on the other",
+            format!("step '{label}' (step {position})"),
+            format!("step '{other_label}' (step {other_position})"),
         )
+    } else {
+        (format!("step '{label}'"), format!("step '{other_label}'"))
     };
     format!(
-        "conflicting edits to '{path}' in the dry-run overlay: step '{step}' read it, then {by} \
-         changed it before '{step}' committed (the files on disk were not touched{hint}); \
-         nothing was written"
+        "conflicting edits to '{path}' in the dry-run overlay: {this} read it, then {that} \
+         changed it before {this} committed (the files on disk were not touched; the two steps \
+         ran at the same time: make one depend on the other); nothing was written"
     )
 }
 

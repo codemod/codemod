@@ -209,7 +209,47 @@ fn a_dry_run_conflict_names_the_other_step_not_the_disk() {
 
     // Two callbacks of one step.
     let error = edit(1, "Warn", "console.error(\"a\")\n").unwrap_err();
-    assert!(error.contains("another callback of step 'Warn'"), "{error}");
+    assert!(
+        error.contains("a callback of step 'Warn' read it, then another callback of that step"),
+        "{error}"
+    );
+}
+
+// Two steps that share a label (one `step("Format", ...)` per package under
+// `Promise.all`) are two steps: told apart by position, named with it.
+#[test]
+fn two_steps_with_the_same_label_are_two_steps() {
+    let h = Harness::new();
+    h.write("a.js", "console.log(\"a\")\n");
+    h.bundle_file("workflow.ts", "export default async function main() {}\n");
+    let run = h
+        .engine
+        .open(OpenRequest {
+            workflow: h.bundle.path().join("workflow.ts"),
+            target: h.target.path().to_path_buf(),
+            params: json!({}),
+            name: None,
+            dry_run: true,
+            test: None,
+            callbacks: Default::default(),
+        })
+        .unwrap();
+    let edit = |position: u64, text: &str| {
+        run.commit_files(
+            position,
+            "Format".into(),
+            json!([{ "path": "a.js", "original": "console.log(\"a\")\n", "effects": [{ "op": "write", "text": text }] }]),
+            vec![],
+        )
+    };
+    edit(1, "console.warn(\"a\")\n").unwrap();
+    let error = edit(0, "console.info(\"a\")\n").unwrap_err();
+    assert!(!error.contains("another callback"), "{error}");
+    assert!(error.contains("make one depend on the other"), "{error}");
+    assert!(
+        error.contains("step 'Format' (step 0) read it, then step 'Format' (step 1)"),
+        "{error}"
+    );
 }
 
 #[test]
