@@ -135,14 +135,18 @@ pub fn semantic_provider(
     files: &[PathBuf],
     target: &Path,
 ) -> Option<Arc<dyn SemanticProvider>> {
-    semantic_provider_for(mode, files, target, false)
+    semantic_provider_for(mode, files, true, target, false)
 }
 
 /// [`semantic_provider`], resolving modules as codemod 2.1 did when
 /// `resolution_2_1` (a run in 2.1 compatibility mode).
+///
+/// `files` are checked against the target once; in workspace mode they are
+/// also indexed up front when `index`.
 pub fn semantic_provider_for(
     mode: &SemanticMode,
     files: &[PathBuf],
+    index: bool,
     target: &Path,
     resolution_2_1: bool,
 ) -> Option<Arc<dyn SemanticProvider>> {
@@ -155,9 +159,9 @@ pub fn semantic_provider_for(
                 .with_2_1_resolution(resolution_2_1),
         )),
     };
-    let provider = Arc::new(ConfinedProvider::new(inner, target));
-    if matches!(mode, SemanticMode::Workspace(..)) {
-        for file in files.iter().filter(|file| provider.contains(file)) {
+    let provider = Arc::new(ConfinedProvider::new(inner, target, files));
+    if index && matches!(mode, SemanticMode::Workspace(..)) {
+        for file in provider.files() {
             if let Ok(content) = std::fs::read_to_string(file) {
                 let _ = provider.notify_file_processed(file, &content);
             }

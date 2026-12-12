@@ -471,14 +471,10 @@ pub(crate) fn step_provider(
     up_front: bool,
     resolution_2_1: bool,
 ) -> Option<Arc<dyn codemod_sandbox::SemanticProvider>> {
-    let canonical = |file: &PathBuf| file.canonicalize().unwrap_or_else(|_| file.clone());
-    let paths: Vec<_> = match mode {
-        SemanticMode::Workspace(..) if up_front => files.iter().map(canonical).collect(),
-        _ => Vec::new(),
-    };
     let provider = butterflow_core::jssg_runner::semantic_provider_for(
         mode,
-        &paths,
+        files,
+        up_front,
         &task.run.target,
         resolution_2_1,
     );
@@ -487,6 +483,7 @@ pub(crate) fn step_provider(
     // every changed file; a file-scope provider only reads the files this
     // call visits.
     if let (Some(provider), Some(overlay)) = (&provider, &task.run.overlay) {
+        let canonical = |file: &PathBuf| file.canonicalize().unwrap_or_else(|_| file.clone());
         let visited: std::collections::HashSet<_> = match mode {
             SemanticMode::File => files.iter().map(canonical).collect(),
             _ => Default::default(),
