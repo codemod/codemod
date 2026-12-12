@@ -366,7 +366,9 @@ declare module "codemod:files" {
     export interface Files {
         read(path: string): string;
         exists(path: string): boolean;
-        list(glob: string): string[];
+        list(glob: string, options?: {
+            includeIgnored?: boolean;
+        }): string[];
         create(path: string, text: string): void;
     }
     export const files: Readonly<Files>;

@@ -9,7 +9,8 @@ function target() {
 export const files = Object.freeze({
   read: (path: string) => target().read(path),
   exists: (path: string) => target().exists(path),
-  list: (glob: string) => target().list(glob),
+  list: (glob: string, options?: { includeIgnored?: boolean }) =>
+    target().list(glob, options?.includeIgnored === true),
   /** @deprecated `commitChanges([createFile(path, text)])`. */
   create: (path: string, text: string) => {
     deprecated("files.create");

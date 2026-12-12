@@ -49,6 +49,56 @@ impl Resolver for WorkflowFsResolver {
     }
 }
 
+/// Directories `files.list(glob, { includeIgnored: true })` still skips:
+/// dependencies, git's own files and build output, which can hold millions
+/// of files. A glob that names one (`node_modules/pkg/**`) walks it.
+pub const SKIPPED_DIRS: &[&str] = &[
+    "node_modules",
+    ".git",
+    "dist",
+    "build",
+    "out",
+    "target",
+    ".next",
+    ".nuxt",
+    ".output",
+    ".svelte-kit",
+    ".turbo",
+    ".cache",
+    "coverage",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".tox",
+    ".terraform",
+    ".pnpm-store",
+    ".yarn",
+];
+
+/// The files in git's index under `root`, or none outside a repository.
+fn tracked_files(root: &Path) -> Vec<PathBuf> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["ls-files", "-z", "--cached"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .filter_map(|path| std::str::from_utf8(path).ok())
+        .map(|path| root.join(path))
+        .collect()
+}
+
 #[derive(Clone)]
 pub struct TargetFiles {
     target: PathBuf,
@@ -205,6 +255,17 @@ impl TargetFiles {
     }
 
     pub fn list(&self, pattern: &str) -> std::result::Result<Vec<String>, String> {
+        self.list_with(pattern, false)
+    }
+
+    /// [`Self::list`], or with `include_ignored` (`files.list(glob, {
+    /// includeIgnored: true })`) also the files `.gitignore` ignores, such
+    /// as `.env`, except in [`SKIPPED_DIRS`] unless the glob names one.
+    pub fn list_with(
+        &self,
+        pattern: &str,
+        include_ignored: bool,
+    ) -> std::result::Result<Vec<String>, String> {
         let pattern = pattern.replace('\\', "/");
         if pattern.starts_with('/')
             || pattern.as_bytes().get(1) == Some(&b':')
@@ -220,9 +281,34 @@ impl TargetFiles {
             .map_err(|e| format!("files.list('{pattern}'): {e}"))?
             .compile_matcher();
         let mut paths = BTreeSet::new();
+        // The files `forEachFile` and `astGrep` would select: ignored
+        // directories (`node_modules`, build output) can hold millions of
+        // files, and walking them took minutes and gigabytes.
         let mut walk = ignore::WalkBuilder::new(&self.root);
-        walk.standard_filters(false)
-            .filter_entry(|entry| entry.file_name() != ".git");
+        walk.standard_filters(false);
+        if include_ignored {
+            // Directories the glob names as written are walked anyway.
+            let named: std::collections::HashSet<String> = pattern
+                .split('/')
+                .filter(|part| !part.contains(['*', '?', '[', ']', '{', '}']))
+                .map(str::to_string)
+                .collect();
+            walk.filter_entry(move |entry| {
+                let name = entry.file_name().to_string_lossy();
+                name != ".git"
+                    && !(entry.file_type().is_some_and(|kind| kind.is_dir())
+                        && SKIPPED_DIRS.contains(&name.as_ref())
+                        && !named.contains(name.as_ref()))
+            });
+        } else {
+            walk.git_ignore(true)
+                .git_global(true)
+                .git_exclude(true)
+                .require_git(false)
+                .parents(true)
+                .ignore(true)
+                .filter_entry(|entry| entry.file_name() != ".git");
+        }
         for entry in walk.build() {
             let entry = entry.map_err(|e| e.to_string())?;
             if entry.file_type().is_some_and(|kind| kind.is_file()) {
@@ -231,6 +317,17 @@ impl TargetFiles {
                     if glob.is_match(relative) && self.pending.presence(full) != Some(false) {
                         paths.insert(slash(relative));
                     }
+                }
+            }
+        }
+        // A committed file is part of the repository even when an ignore
+        // rule matches it (a tracked `.vscode/settings.json`), as for git.
+        for full in tracked_files(&self.root) {
+            let is_file = std::fs::symlink_metadata(&full).is_ok_and(|meta| meta.is_file());
+            if let Ok(relative) = full.strip_prefix(&self.root) {
+                if is_file && glob.is_match(relative) && self.pending.presence(&full) != Some(false)
+                {
+                    paths.insert(slash(relative));
                 }
             }
         }
@@ -343,8 +440,18 @@ fn exists(ctx: Ctx<'_>, path: String) -> Result<bool> {
     with_files(&ctx, |files| files.exists(&path))
 }
 
-fn list(ctx: Ctx<'_>, glob: String) -> Result<Vec<String>> {
-    with_files(&ctx, |files| files.list(&glob))
+fn list<'js>(
+    ctx: Ctx<'js>,
+    glob: String,
+    options: rquickjs::prelude::Opt<Object<'js>>,
+) -> Result<Vec<String>> {
+    let include_ignored = match options.0 {
+        Some(options) => options
+            .get::<_, Option<bool>>("includeIgnored")?
+            .unwrap_or(false),
+        None => false,
+    };
+    with_files(&ctx, |files| files.list_with(&glob, include_ignored))
 }
 
 /// `files.create`, deprecated in 2.1 for `commitChanges([createFile(...)])`.
@@ -570,6 +677,84 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(target.path().join("a.txt")).unwrap(),
             "old"
+        );
+    }
+
+    #[test]
+    fn list_leaves_out_ignored_files_as_for_each_file_does() {
+        let target = tempfile::tempdir().unwrap();
+        for path in [
+            ".gitignore",
+            ".github/CODEOWNERS",
+            "src/a.ts",
+            "node_modules/pkg/index.ts",
+            "dist/a.ts",
+            ".git/HEAD",
+        ] {
+            let file = target.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "x").unwrap();
+        }
+        std::fs::write(target.path().join(".gitignore"), "node_modules/\ndist/\n").unwrap();
+        let files = TargetFiles::new(target.path().to_path_buf(), PendingFiles::default());
+        assert_eq!(
+            files.list("**/*").unwrap(),
+            [".github/CODEOWNERS", ".gitignore", "src/a.ts"]
+        );
+    }
+
+    #[test]
+    fn list_keeps_committed_files_an_ignore_rule_matches() {
+        let target = tempfile::tempdir().unwrap();
+        for path in [".vscode/settings.json", ".vscode/local.json", "a.json"] {
+            let file = target.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "{}").unwrap();
+        }
+        std::fs::write(target.path().join(".gitignore"), ".vscode/\n").unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(target.path())
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["add", "-f", ".vscode/settings.json", "a.json"]);
+        let files = TargetFiles::new(target.path().to_path_buf(), PendingFiles::default());
+        assert_eq!(
+            files.list("**/*.json").unwrap(),
+            [".vscode/settings.json", "a.json"]
+        );
+    }
+
+    #[test]
+    fn include_ignored_finds_ignored_secrets_without_walking_dependencies() {
+        let target = tempfile::tempdir().unwrap();
+        for path in [
+            ".env",
+            "src/a.ts",
+            "node_modules/pkg/.env",
+            "dist/.env",
+            ".git/config",
+        ] {
+            let file = target.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "x").unwrap();
+        }
+        std::fs::write(
+            target.path().join(".gitignore"),
+            ".env\nnode_modules/\ndist/\n",
+        )
+        .unwrap();
+        let files = TargetFiles::new(target.path().to_path_buf(), PendingFiles::default());
+        assert_eq!(files.list("**/.env").unwrap(), Vec::<String>::new());
+        assert_eq!(files.list_with("**/.env", true).unwrap(), [".env"]);
+        assert_eq!(
+            files.list_with("node_modules/**/.env", true).unwrap(),
+            ["node_modules/pkg/.env"]
         );
     }
 

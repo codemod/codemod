@@ -3,7 +3,7 @@
 //! here.
 
 use std::collections::{HashMap, HashSet};
-use std::io::Write as _;
+use std::io::{IsTerminal as _, Write as _};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -831,13 +831,64 @@ where
     });
     let interrupt = tokio::spawn(async move {
         stop_requested().await;
+        INTERRUPTED.store(true, Ordering::SeqCst);
         stop.stop();
+        language_core::stop_analyses();
+        let terminal = std::io::stderr().is_terminal();
+        if terminal {
+            eprintln!(
+                "\n{}",
+                style("Stopping the run... press Ctrl-C again to quit now.").yellow()
+            );
+        }
+        // Code in a long native call (a file walk, semantic indexing) sees
+        // the stop only when it returns. A second Ctrl-C quits at once:
+        // with a signal handler installed, nothing else would.
+        second_stop_request().await;
+        if terminal {
+            eprintln!(
+                "{}",
+                style("Quit without waiting for the run to stop.")
+                    .yellow()
+                    .bold()
+            );
+        }
+        butterflow_runners::direct_runner::kill_descendants();
+        let _ = std::io::stderr().flush();
+        std::process::exit(EXIT_INTERRUPTED);
     });
     let result = receiver
         .await
         .map_err(|_| anyhow!("the workflow engine stopped unexpectedly"));
     interrupt.abort();
     result?.map_err(Into::into)
+}
+
+/// The exit code of a run a signal stopped (128 + SIGINT, as shells report).
+pub(crate) const EXIT_INTERRUPTED: i32 = 130;
+
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether a signal stopped this process's run.
+pub(crate) fn interrupted() -> bool {
+    INTERRUPTED.load(Ordering::SeqCst)
+}
+
+/// How long after the first stop request further ones are taken as the
+/// same: one Ctrl-C under `npx` arrives from the terminal and again from
+/// each wrapper that forwards it.
+const SAME_STOP_REQUEST: std::time::Duration = std::time::Duration::from_millis(750);
+
+/// Resolves on a stop request after the first: one that comes at least
+/// [`SAME_STOP_REQUEST`] after it.
+async fn second_stop_request() {
+    let quiet_until = tokio::time::Instant::now() + SAME_STOP_REQUEST;
+    loop {
+        stop_requested().await;
+        if tokio::time::Instant::now() >= quiet_until {
+            return;
+        }
+    }
 }
 
 /// Resolves when the process is asked to stop: Ctrl-C, or being terminated

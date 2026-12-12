@@ -341,6 +341,19 @@ fn stop_tree(child: &mut Child) {
     }
 }
 
+/// Kill every process this one started, and the ones they started: for a
+/// process quitting without waiting for its commands to stop.
+pub fn kill_descendants() {
+    #[cfg(unix)]
+    {
+        let me = std::process::id();
+        for pid in process_tree(me).into_iter().filter(|&pid| pid != me) {
+            // SAFETY: signalling processes by id; one that is gone is an error we ignore.
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        }
+    }
+}
+
 /// `root` and its descendants, parents before children.
 #[cfg(unix)]
 fn process_tree(root: u32) -> Vec<u32> {
