@@ -21,7 +21,7 @@ use std::path::Path;
 
 /// Parse a JavaScript/TypeScript file and extract semantic information.
 pub fn parse_and_analyze(file_path: &Path, content: &str) -> Result<FileSymbols, JsSemanticError> {
-    analyze(file_path, content, false).map(|(symbols, _)| symbols)
+    analyze(file_path, content, false, false).map(|(symbols, _)| symbols)
 }
 
 /// Parse a file once for its symbols and, when `with_flow` is set, its
@@ -30,6 +30,7 @@ pub fn analyze(
     file_path: &Path,
     content: &str,
     with_flow: bool,
+    legacy_syntax: bool,
 ) -> Result<(FileSymbols, Option<FileFlow>), JsSemanticError> {
     let allocator = Allocator::default();
 
@@ -255,7 +256,7 @@ pub fn analyze(
 
     file_symbols.dynamic_imports = destructured_dynamic_imports(&semantic);
 
-    let flow = with_flow.then(|| facts_from_semantic(&semantic, content));
+    let flow = with_flow.then(|| facts_from_semantic(&semantic, content, legacy_syntax));
     Ok((file_symbols, flow))
 }
 

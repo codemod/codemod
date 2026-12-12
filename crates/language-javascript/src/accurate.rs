@@ -303,6 +303,7 @@ impl AccurateAnalyzer {
             Self::build_resolver(&self.workspace_root, &self.fs_root, self.walker, false);
         self.import_targets.write().clear();
         self.module_paths.write().clear();
+        self.flows.use_2_1_syntax();
     }
 
     /// Build the real-disk resolver pair. Keeps the historical behavior:
@@ -494,7 +495,12 @@ impl AccurateAnalyzer {
         };
 
         let with_flow = with_flow || self.flow_everywhere.load(Ordering::Relaxed);
-        let (file_symbols, flow) = match analyze(&canonical, &content, with_flow) {
+        let (file_symbols, flow) = match analyze(
+            &canonical,
+            &content,
+            with_flow,
+            self.resolver.is_2_1_compatible(),
+        ) {
             Ok(analyzed) => analyzed,
             Err(error) => {
                 if let JsSemanticError::ParseError { message, .. } = &error {
@@ -736,7 +742,12 @@ impl AccurateAnalyzer {
             return Ok(());
         }
 
-        let (file_symbols, flow) = analyze(file_path, content, with_flow)?;
+        let (file_symbols, flow) = analyze(
+            file_path,
+            content,
+            with_flow,
+            self.resolver.is_2_1_compatible(),
+        )?;
         self.parse_errors.write().remove(&canonical);
         if let Some(flow) = flow {
             self.flows
@@ -4942,6 +4953,53 @@ console.log(x);
         let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
         compat.use_2_1_resolution();
         assert!(ask(&compat).contains(&"useThing()"));
+    }
+
+    #[test]
+    fn constructor_value_survives_a_same_named_type_alias() {
+        let dir = TempDir::new().unwrap();
+        let api = r#"
+import type { PublicApp } from "./types.ts";
+export const App = (() => {
+    class App { register(n: number) { return this; } }
+    return App;
+})() as unknown as { new (): PublicApp };
+export type App = PublicApp;
+"#;
+        let path = dir.path().join("api.ts");
+        fs::write(&path, api).unwrap();
+        fs::write(
+            dir.path().join("types.ts"),
+            "export declare class PublicApp { register(n: number): this; }",
+        )
+        .unwrap();
+        let consumer = dir.path().join("consumer.ts");
+        let source = "import { App } from './api.ts';\nconst app = new App();\napp.register(1);";
+        fs::write(&consumer, source).unwrap();
+        let ask = |analyzer: &AccurateAnalyzer| {
+            let def =
+                followed_definition(analyzer, &consumer, source, range_of(source, "register"));
+            let graph = analyzer
+                .call_graph(
+                    &path,
+                    api,
+                    range_of(api, "register"),
+                    CallGraphOptions {
+                        direction: language_core::CallGraphDirection::Callers,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            (
+                landed(&def),
+                graph.files.iter().map(|f| f.entries.len()).sum::<usize>(),
+            )
+        };
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(ask(&analyzer), (Some("api.ts:register".to_string()), 1));
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert_eq!(ask(&compat), (None, 0));
     }
 
     #[test]
