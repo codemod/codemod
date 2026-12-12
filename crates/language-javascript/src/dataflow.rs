@@ -2082,6 +2082,9 @@ impl<'s, 'a> Builder<'s, 'a> {
         } else {
             Box::default()
         };
+        if !spread && !is_new {
+            self.inline_callback_parameters(arguments);
+        }
         for argument in arguments {
             let arg_node = self.node(argument.span());
             args.push(arg_node);
@@ -2149,6 +2152,37 @@ impl<'s, 'a> Builder<'s, 'a> {
             is_jsx: false,
         });
         callee_text
+    }
+
+    fn inline_callback_parameters(&mut self, arguments: &[Argument<'a>]) {
+        let call = self.flow.calls.len() as u32;
+        for (position, arg) in arguments.iter().enumerate() {
+            // Peel only parentheses, not assertions that provide their own
+            // contextual type for the function.
+            let Some(mut expr) = arg.as_expression() else {
+                continue;
+            };
+            while let Expression::ParenthesizedExpression(paren) = expr {
+                expr = &paren.expression;
+            }
+            let params = match expr {
+                Expression::ArrowFunctionExpression(arrow) => &arrow.params,
+                Expression::FunctionExpression(function) => &function.params,
+                _ => continue,
+            };
+            for param in &params.items {
+                let BindingPatternKind::BindingIdentifier(id) = &param.pattern.kind else {
+                    continue;
+                };
+                if param.pattern.type_annotation.is_none() {
+                    if let Some(binding) = self.binding_for_symbol(id.symbol_id()) {
+                        self.flow
+                            .callback_parameters
+                            .insert(binding, (call, position));
+                    }
+                }
+            }
+        }
     }
 
     /// Recognize a key-preserving transformation of a namespace or object.

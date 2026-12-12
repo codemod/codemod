@@ -184,6 +184,15 @@ pub enum TypeName {
 /// global) is not recorded at all.
 pub type DeclaredType = Box<[TypeName]>;
 
+/// Contextual types offered by one overload for inline function arguments.
+#[derive(Debug)]
+pub struct CallbackSignature {
+    pub min_args: usize,
+    pub max_args: usize,
+    /// Argument position -> declared parameter types of the function argument.
+    pub callbacks: Vec<(usize, Vec<Option<DeclaredType>>)>,
+}
+
 /// A member declared on a type: a method or property signature, or a class
 /// member. Overloads of one method are one member.
 #[derive(Debug)]
@@ -337,6 +346,10 @@ pub struct FileFlow {
     pub value_types: FxHashMap<u32, DeclaredType>,
     /// A function's node -> its declared return type.
     pub return_types: FxHashMap<u32, DeclaredType>,
+    /// Function node -> signatures that can contextually type inline callbacks.
+    pub callback_signatures: FxHashMap<u32, Vec<CallbackSignature>>,
+    /// Untyped inline parameter binding -> (outer call index, argument position).
+    pub callback_parameters: FxHashMap<u32, (u32, usize)>,
     /// `require("m")` call node -> "m".
     pub requires: FxHashMap<u32, String>,
     /// CommonJS exports: `module.exports = v` (None) and `exports.f = v`,

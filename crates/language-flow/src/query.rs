@@ -106,6 +106,10 @@ pub trait FlowHost: Sync {
     fn refine_guarded_returns(&self) -> bool {
         false
     }
+    /// Whether declared method signatures contextually type inline callbacks.
+    fn contextual_callbacks(&self) -> bool {
+        false
+    }
     /// Workspace field sites, for providers that resolve field declarations.
     fn field_index(&self) -> Option<&crate::FieldIndexSlot> {
         None
@@ -740,6 +744,20 @@ pub(crate) fn origins(
         // `q: QueryBuilder`, `declare const knex: Knex`.
         if let Some(ty) = flow.value_types.get(&current) {
             declared_origins(host, path, flow, ty, None, out);
+        } else if host.contextual_callbacks() && !flow.rebound_bindings.contains(&current) {
+            if let Some(&(call, argument)) = flow.callback_parameters.get(&current) {
+                if let Some(parameter) = node.index {
+                    contextual_callback_origins(
+                        host,
+                        path,
+                        flow,
+                        &flow.calls[call as usize],
+                        argument,
+                        parameter as usize,
+                        out,
+                    );
+                }
+            }
         }
         // `await import("./m")`, `import("./m").then((ns) => …)`: the
         // module's namespace (the promise of it stands for it too:
@@ -925,6 +943,88 @@ fn declared_origins(
             }
         }
     }
+}
+
+/// Use the written function type of an inline callback's argument slot.
+/// This is a type hint only, not a value-flow edge or a call to the callback.
+fn contextual_callback_origins(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    call: &CallFact,
+    argument: usize,
+    parameter: usize,
+    out: &mut Vec<Origin>,
+) {
+    thread_local! {
+        static DEPTH: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    }
+    struct Restore(u8);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DEPTH.set(self.0);
+        }
+    }
+    let depth = DEPTH.get();
+    if depth >= 3 {
+        return;
+    }
+    // A receiver can itself depend on the callback parameter being resolved.
+    let _restore = Restore(DEPTH.replace(depth + 1));
+    let mut callees = Vec::new();
+    callee_origins(host, path, flow, &call.callee, &mut callees);
+    let Some(Origin::Node(target, target_flow, function)) = callees.first() else {
+        return;
+    };
+    if !callees
+        .iter()
+        .all(|c| matches!(c, Origin::Node(file, _, node) if file == target && node == function))
+    {
+        return;
+    }
+    let Some(signatures) = target_flow.callback_signatures.get(function) else {
+        return;
+    };
+    let mut types = signatures
+        .iter()
+        .filter(|s| (s.min_args..=s.max_args).contains(&call.args.len()))
+        .filter_map(|s| s.callbacks.iter().find(|(i, _)| *i == argument))
+        .map(|(_, types)| types.get(parameter).and_then(Option::as_ref));
+    // Only signatures with a written function type give contextual types.
+    // If those overloads disagree, don't choose between them.
+    let Some(Some(ty)) = types.next() else {
+        return;
+    };
+    if !types.all(|other| other == Some(ty)) {
+        return;
+    }
+    let this = if ty.contains(&TypeName::This) {
+        let CalleeFact::Member { object, .. } = &call.callee else {
+            return;
+        };
+        let owners = member_owners(host, path, flow, *object);
+        let Some(owner) = owners.owners.first().filter(|first| {
+            !owners.partial
+                && owners.owners.iter().all(|owner| {
+                    owner.path == first.path
+                        && owner.node == first.node
+                        && owner.is_static == first.is_static
+                })
+        }) else {
+            return;
+        };
+        Some(
+            if owner.is_static || owner.flow.nodes[owner.node as usize].kind == FlowNodeKind::Object
+            {
+                Origin::Node(owner.path.clone(), Arc::clone(&owner.flow), owner.node)
+            } else {
+                Origin::Instance(owner.path.clone(), Arc::clone(&owner.flow), owner.node)
+            },
+        )
+    } else {
+        None
+    };
+    declared_origins(host, target, target_flow, ty, this.as_ref(), out);
 }
 
 /// Type aliases of aliases are followed this deep at most.

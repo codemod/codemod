@@ -2452,6 +2452,10 @@ impl FlowHost for AccurateAnalyzer {
         !self.resolver.is_2_1_compatible()
     }
 
+    fn contextual_callbacks(&self) -> bool {
+        !self.resolver.is_2_1_compatible()
+    }
+
     fn canonical(&self, path: &Path) -> PathBuf {
         self.canonical_path(path)
     }
@@ -4861,6 +4865,54 @@ console.log(x);
         let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
         compat.use_2_1_resolution();
         assert!(ask(&compat).contains(&"useThing()"));
+    }
+
+    #[test]
+    fn callers_infer_inline_callback_parameter_types_from_methods() {
+        let dir = TempDir::new().unwrap();
+        let api = r#"
+export class App<T = {}> {
+    group<R>(path: string, run: (app: App<T>) => R): this;
+    group<R>(path: string, options: object, run: (app: App<T>) => R): this;
+    group(...args: unknown[]): this { return this; }
+    guard(run: (app: this) => unknown): this { return this; }
+    use(plugin: (app: App) => unknown): this { return this; }
+    decorate(name: string): App<T & { x: 1 }> { return this as any; }
+}
+"#;
+        let path = dir.path().join("api.ts");
+        fs::write(&path, api).unwrap();
+        fs::write(
+            dir.path().join("consumer.ts"),
+            r#"
+import { App } from "./api.ts";
+new App().group("/v1", app => app.decorate("a"));
+new App().guard(app => app.decorate("b"));
+new App().use(function (app) { app.decorate("c"); });
+new App().use(async app => app.decorate("d"));
+new App().group("/v1", app => app.decorate("e"), {}, "wrong arity");
+new App().group("/v1", (app: App) => app.decorate("explicit"));
+"#,
+        )
+        .unwrap();
+        let options = CallGraphOptions {
+            direction: language_core::CallGraphDirection::Callers,
+            ..Default::default()
+        };
+        let count = |analyzer: &AccurateAnalyzer| {
+            analyzer
+                .call_graph(&path, api, range_of(api, "decorate"), options)
+                .unwrap()
+                .files
+                .iter()
+                .map(|file| file.entries.len())
+                .sum::<usize>()
+        };
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(count(&analyzer), 5);
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert_eq!(count(&compat), 1);
     }
 
     /// forEachFile workers share one analyzer and may all ask callers() at
