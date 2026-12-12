@@ -556,7 +556,7 @@ fn project_sites(
                 &arg.path,
                 &flow,
                 arg.node,
-                &mut HashSet::new(),
+                &mut crate::query::Visits::new(&arg.path),
                 &mut bases,
             );
             for base in bases {

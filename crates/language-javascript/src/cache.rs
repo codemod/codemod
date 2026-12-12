@@ -97,6 +97,93 @@ pub struct FileSymbols {
     pub(crate) entry_function_bindings: HashMap<ByteRange, u32>,
     /// Source content hash (for invalidation)
     pub content_hash: u64,
+    /// Lookups by range and id, built on first use (see [`Lookups`]).
+    pub(crate) lookups: LazyLookups,
+}
+
+/// Indexes over a file's symbols and references, so a query on a large file
+/// (a bundle with 100k references) does not scan all of them. Each answers
+/// exactly what the scan it replaces did.
+#[derive(Debug)]
+pub(crate) struct Lookups {
+    references: SpanIndex,
+    symbols: SpanIndex,
+    /// Symbol id to the position of the first symbol with it.
+    symbol_ids: HashMap<u32, usize>,
+}
+
+/// [`Lookups`], built the first time a query needs them. A clone starts
+/// empty, as the clone may be changed.
+#[derive(Debug, Default)]
+pub(crate) struct LazyLookups(std::sync::OnceLock<Lookups>);
+
+impl Clone for LazyLookups {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+/// Ranges sorted by start, to find the ones containing a range without
+/// visiting the others.
+#[derive(Debug)]
+struct SpanIndex {
+    /// (start, end, position in the original list), sorted by start.
+    spans: Vec<(u32, u32, usize)>,
+    /// The largest end among `spans[..=i]`.
+    max_end: Vec<u32>,
+}
+
+impl SpanIndex {
+    fn new(ranges: impl Iterator<Item = ByteRange>) -> Self {
+        let mut spans: Vec<(u32, u32, usize)> = ranges
+            .enumerate()
+            .map(|(at, range)| (range.start, range.end, at))
+            .collect();
+        spans.sort_unstable();
+        let mut max_end = Vec::with_capacity(spans.len());
+        let mut largest = 0;
+        for &(_, end, _) in &spans {
+            largest = largest.max(end);
+            max_end.push(largest);
+        }
+        Self { spans, max_end }
+    }
+
+    /// Positions (in the original list) of the ranges containing `range`,
+    /// in no particular order.
+    fn containing(&self, range: ByteRange) -> impl Iterator<Item = usize> + '_ {
+        let below = self
+            .spans
+            .partition_point(|&(start, _, _)| start <= range.start);
+        (0..below)
+            .rev()
+            .take_while(move |&i| self.max_end[i] >= range.end)
+            .filter(move |&i| self.spans[i].1 >= range.end)
+            .map(move |i| self.spans[i].2)
+    }
+}
+
+impl FileSymbols {
+    fn lookups(&self) -> &Lookups {
+        self.lookups.0.get_or_init(|| {
+            let mut symbol_ids = HashMap::with_capacity(self.symbols.len());
+            for (at, symbol) in self.symbols.iter().enumerate() {
+                symbol_ids.entry(symbol.symbol_id).or_insert(at);
+            }
+            Lookups {
+                references: SpanIndex::new(self.references.iter().map(|r| r.range)),
+                symbols: SpanIndex::new(self.symbols.iter().map(|s| s.range)),
+                symbol_ids,
+            }
+        })
+    }
+
+    /// The first reference (in `references` order) whose range contains
+    /// `range`.
+    pub fn reference_containing(&self, range: ByteRange) -> Option<&SymbolReference> {
+        let first = self.lookups().references.containing(range).min()?;
+        Some(&self.references[first])
+    }
 }
 
 impl FileSymbols {
@@ -124,16 +211,19 @@ impl FileSymbols {
 
     /// Find a symbol by its byte range.
     pub fn find_symbol_at(&self, range: ByteRange) -> Option<&Symbol> {
-        // Find the tightest symbol that contains or matches the range
-        self.symbols
-            .iter()
-            .filter(|s| s.range.start <= range.start && s.range.end >= range.end)
-            .min_by_key(|s| s.range.len())
+        // The tightest symbol that contains or matches the range; the first
+        // one listed among equally tight ones.
+        let at = self
+            .lookups()
+            .symbols
+            .containing(range)
+            .min_by_key(|&at| (self.symbols[at].range.len(), at))?;
+        Some(&self.symbols[at])
     }
 
     /// Find a symbol by its ID.
     pub fn find_symbol_by_id(&self, symbol_id: u32) -> Option<&Symbol> {
-        self.symbols.iter().find(|s| s.symbol_id == symbol_id)
+        Some(&self.symbols[*self.lookups().symbol_ids.get(&symbol_id)?])
     }
 
     /// Find an import at the given byte range.
@@ -371,8 +461,30 @@ impl SymbolCache {
         self.files
             .read()
             .get(path)
-            .map(|e| &*e.content == candidate)
+            .map(|e| same_text(&e.content, candidate) || &*e.content == candidate)
             .unwrap_or(false)
+    }
+
+    /// Keep `content` as the cached copy of `path` when it has the same
+    /// text, so later [`Self::content_matches`] calls with it compare a
+    /// pointer instead of the whole file.
+    pub fn adopt(&self, path: &Path, content: &Arc<str>) {
+        let matches = match self.files.read().get(path) {
+            Some(entry) => {
+                if Arc::ptr_eq(&entry.content, content) {
+                    return;
+                }
+                *entry.content == **content
+            }
+            None => return,
+        };
+        if matches {
+            if let Some(entry) = self.files.write().get_mut(path) {
+                if *entry.content == **content {
+                    entry.content = Arc::clone(content);
+                }
+            }
+        }
     }
 
     /// Check if a file is in the cache.
@@ -496,6 +608,12 @@ impl SymbolCache {
 }
 
 /// Simple hash function for content (for cache invalidation).
+/// Whether `candidate` is the very text `text` holds (same bytes in memory).
+/// `text` keeps them alive, so no other text can be at that address.
+pub(crate) fn same_text(text: &Arc<str>, candidate: &str) -> bool {
+    std::ptr::eq(text.as_ptr(), candidate.as_ptr()) && text.len() == candidate.len()
+}
+
 pub fn hash_content(content: &str) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -578,5 +696,62 @@ mod tests {
 
         assert_ne!(hash1, hash2);
         assert_eq!(hash1, hash1_copy);
+    }
+
+    /// The indexes answer exactly what the scans they replace did, overlaps,
+    /// duplicate ranges, empty ranges and ties included.
+    #[test]
+    fn lookups_match_linear_scans() {
+        let mut symbols = FileSymbols::default();
+        let mut seed = 7u32;
+        let mut next = move |below: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 8) % below
+        };
+        for id in 0..400 {
+            let start = next(2_000);
+            let range = ByteRange::new(start, start + next(40));
+            symbols.symbols.push(Symbol {
+                name: format!("s{id}"),
+                kind: SymbolKind::Variable,
+                range,
+                // Some ids repeat: the first symbol with one wins.
+                symbol_id: next(300),
+            });
+            let start = next(2_000);
+            symbols.references.push(SymbolReference {
+                symbol_id: next(300),
+                range: ByteRange::new(start, start + next(25)),
+            });
+        }
+        for _ in 0..3_000 {
+            let start = next(2_100);
+            let range = ByteRange::new(start, start + next(6));
+            let scan_ref = symbols
+                .references
+                .iter()
+                .find(|r| r.range.start <= range.start && r.range.end >= range.end);
+            assert_eq!(
+                symbols.reference_containing(range).map(|r| r as *const _),
+                scan_ref.map(|r| r as *const _),
+                "{range:?}"
+            );
+            let scan_symbol = symbols
+                .symbols
+                .iter()
+                .filter(|s| s.range.start <= range.start && s.range.end >= range.end)
+                .min_by_key(|s| s.range.len());
+            assert_eq!(
+                symbols.find_symbol_at(range).map(|s| s as *const _),
+                scan_symbol.map(|s| s as *const _),
+                "{range:?}"
+            );
+            let id = next(320);
+            let scan_id = symbols.symbols.iter().find(|s| s.symbol_id == id);
+            assert_eq!(
+                symbols.find_symbol_by_id(id).map(|s| s as *const _),
+                scan_id.map(|s| s as *const _)
+            );
+        }
     }
 }

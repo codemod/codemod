@@ -127,7 +127,7 @@ pub(crate) fn definition(
     };
     Some(DefinitionResult {
         location,
-        content,
+        content: content.into(),
         kind,
         export_name: None,
     })

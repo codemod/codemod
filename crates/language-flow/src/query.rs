@@ -24,7 +24,8 @@ use parking_lot::RwLock;
 use rayon::prelude::*;
 pub use receiver::at_call_site;
 use receiver::{dynamic_this, ReceiverContext};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::{smallvec, SmallVec};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -587,6 +588,148 @@ pub(crate) enum Origin {
     },
 }
 
+/// Nodes visited by one origin search. A file's path is looked up once
+/// on entry to its local walk, not hashed or copied for every syntax node.
+pub(crate) struct Visits<'a> {
+    home: &'a Path,
+    other_files: FxHashMap<PathBuf, u32>,
+    nodes: VisitedNodes,
+    branch_log: SmallVec<[u64; 8]>,
+    in_branch: bool,
+}
+
+// Most walks only visit a few syntax nodes. Keep those keys in the walk
+// itself, and use a hash set once linear search would stop being cheap.
+enum VisitedNodes {
+    Inline(SmallVec<[u64; 8]>),
+    Large(FxHashSet<u64>),
+}
+
+impl Default for VisitedNodes {
+    fn default() -> Self {
+        Self::Inline(SmallVec::new())
+    }
+}
+
+impl VisitedNodes {
+    fn insert(&mut self, key: u64) -> bool {
+        match self {
+            Self::Inline(keys) if keys.contains(&key) => false,
+            Self::Inline(keys) if keys.len() < 8 => {
+                keys.push(key);
+                true
+            }
+            Self::Inline(keys) => {
+                let mut large = FxHashSet::default();
+                large.extend(keys.iter().copied());
+                let inserted = large.insert(key);
+                *self = Self::Large(large);
+                inserted
+            }
+            Self::Large(keys) => keys.insert(key),
+        }
+    }
+
+    fn remove(&mut self, key: u64) {
+        match self {
+            Self::Inline(keys) => {
+                if let Some(i) = keys.iter().position(|&known| known == key) {
+                    keys.swap_remove(i);
+                }
+            }
+            Self::Large(keys) => {
+                keys.remove(&key);
+            }
+        }
+    }
+}
+
+impl<'a> Visits<'a> {
+    pub(crate) fn new(path: &'a Path) -> Self {
+        Self {
+            home: path,
+            other_files: FxHashMap::default(),
+            nodes: VisitedNodes::default(),
+            branch_log: SmallVec::new(),
+            in_branch: false,
+        }
+    }
+
+    fn file(&mut self, path: &Path) -> u32 {
+        if self.home.as_os_str() == path.as_os_str() || self.home == path {
+            return 0;
+        }
+        if let Some(&id) = self.other_files.get(path) {
+            return id;
+        }
+        let id = u32::try_from(self.other_files.len() + 1)
+            .expect("one origin walk cannot reach more than u32::MAX files");
+        self.other_files.insert(path.to_path_buf(), id);
+        id
+    }
+
+    fn insert(&mut self, file: u32, node: u32) -> bool {
+        let key = (u64::from(file) << 32) | u64::from(node);
+        if !self.nodes.insert(key) {
+            return false;
+        }
+        if self.in_branch {
+            self.branch_log.push(key);
+        }
+        true
+    }
+
+    /// The nested search sees everything the parent saw, but its newly
+    /// visited nodes must not prune the parent's later branches. Undo
+    /// just those insertions rather than cloning the whole set.
+    fn branch<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let checkpoint = self.branch_log.len();
+        let was_in_branch = std::mem::replace(&mut self.in_branch, true);
+        let result = f(self);
+        for key in self.branch_log.drain(checkpoint..) {
+            self.nodes.remove(key);
+        }
+        self.in_branch = was_in_branch;
+        result
+    }
+}
+
+#[cfg(test)]
+mod visit_tests {
+    use super::*;
+
+    #[test]
+    fn a_branch_sees_its_parents_but_does_not_prune_its_siblings() {
+        let local = Path::new("src/local.js");
+        let remote = Path::new("src/remote.js");
+        let mut seen = Visits::new(local);
+        let local_id = seen.file(local);
+        assert!(seen.insert(local_id, 0));
+        seen.branch(|seen| {
+            let remote_id = seen.file(remote);
+            assert_ne!(local_id, remote_id);
+            assert!(seen.insert(remote_id, 0));
+            assert!(!seen.insert(local_id, 0));
+            seen.branch(|seen| {
+                assert!(!seen.insert(remote_id, 0));
+                // Cross the inline capacity in the branch, and make sure
+                // even the entries inserted before the switch roll back.
+                for node in 1..50 {
+                    assert!(seen.insert(local_id, node));
+                }
+            });
+            for node in 1..50 {
+                assert!(seen.insert(local_id, node));
+            }
+            assert!(!seen.insert(remote_id, 0));
+        });
+        let remote_id = seen.file(remote);
+        assert!(seen.insert(remote_id, 0));
+        assert!(seen.insert(local_id, 1));
+        assert!(!seen.insert(local_id, 0));
+    }
+}
+
 /// Follow a value back to the functions, classes and objects it may be,
 /// through local aliases and imports.
 pub(crate) fn origins(
@@ -594,12 +737,13 @@ pub(crate) fn origins(
     path: &Path,
     flow: &Arc<FileFlow>,
     start: u32,
-    seen: &mut HashSet<(PathBuf, u32)>,
+    seen: &mut Visits<'_>,
     out: &mut Vec<Origin>,
 ) {
-    let mut stack = vec![start];
+    let file = seen.file(path);
+    let mut stack: SmallVec<[u32; 8]> = smallvec![start];
     while let Some(current) = stack.pop() {
-        if !seen.insert((path.to_path_buf(), current)) {
+        if !seen.insert(file, current) {
             continue;
         }
         if let Some(value) = flow.registry_reads.get(&current) {
@@ -724,15 +868,17 @@ pub(crate) fn origins(
                         let Some(input_flow) = host.flow(&input.path) else {
                             continue;
                         };
-                        projected_origins(
-                            host,
-                            &input.path,
-                            &input_flow,
-                            input.node,
-                            keys,
-                            &mut seen.clone(),
-                            out,
-                        );
+                        seen.branch(|seen| {
+                            projected_origins(
+                                host,
+                                &input.path,
+                                &input_flow,
+                                input.node,
+                                keys,
+                                seen,
+                                out,
+                            );
+                        });
                     }
                 }),
                 Some(None) => {}
@@ -864,7 +1010,7 @@ fn iterated_origins(
     path: &Path,
     flow: &Arc<FileFlow>,
     iterable: u32,
-    seen: &mut HashSet<(PathBuf, u32)>,
+    seen: &mut Visits<'_>,
     out: &mut Vec<Origin>,
 ) {
     let Some(&object) = flow.iterated_object_values.get(&iterable) else {
@@ -872,7 +1018,8 @@ fn iterated_origins(
     };
     // Re-entry through an alias/assignment inside the loop must not start
     // enumerating the same collection again.
-    if !seen.insert((path.to_path_buf(), iterable)) {
+    let file = seen.file(path);
+    if !seen.insert(file, iterable) {
         return;
     }
     let mut origins_of_object = Vec::new();
@@ -907,7 +1054,7 @@ fn instance_origins(
     path: &Path,
     flow: &Arc<FileFlow>,
     annotated: u32,
-    seen: &mut HashSet<(PathBuf, u32)>,
+    seen: &mut Visits<'_>,
     out: &mut Vec<Origin>,
 ) {
     let Some(&binding) = flow.instance_types.get(&annotated) else {
@@ -916,15 +1063,7 @@ fn instance_origins(
     let mut classes = Vec::new();
     // Keep the constructor visit separate: the original value may also
     // flow to the constructor, and instance and static lookups differ.
-    let mut annotation_seen = seen.clone();
-    origins(
-        host,
-        path,
-        flow,
-        binding,
-        &mut annotation_seen,
-        &mut classes,
-    );
+    seen.branch(|seen| origins(host, path, flow, binding, seen, &mut classes));
     for class in classes {
         if let Origin::Node(path, flow, node) = class {
             if flow.nodes[node as usize].kind == FlowNodeKind::Class {
@@ -1383,7 +1522,7 @@ fn returned_origins(
     path: &Path,
     flow: &Arc<FileFlow>,
     call_node: u32,
-    seen: &mut HashSet<(PathBuf, u32)>,
+    seen: &mut Visits<'_>,
     out: &mut Vec<Origin>,
 ) {
     let Some(&call) = flow.call_by_node.get(&call_node) else {
@@ -1397,7 +1536,7 @@ fn returned_origins(
     // bind on an ordinary object still goes through normal call resolution.
     if let Some(object) = bind_receiver(host, flow, call) {
         let mut found = Vec::new();
-        origins(host, path, flow, object, &mut seen.clone(), &mut found);
+        seen.branch(|seen| origins(host, path, flow, object, seen, &mut found));
         let before = out.len();
         out.extend(
             found
@@ -1500,7 +1639,7 @@ fn returned_origins(
                         path,
                         flow,
                         argument,
-                        &mut HashSet::new(),
+                        &mut Visits::new(path),
                         &mut classes,
                     );
                     for class in classes {
@@ -1577,7 +1716,7 @@ fn commonjs_export(
     from: &Path,
     specifier: &str,
     name: Option<&str>,
-    seen: &mut HashSet<(PathBuf, u32)>,
+    seen: &mut Visits<'_>,
     out: &mut Vec<Origin>,
 ) {
     let Some(target) = host.module_path(from, specifier) else {
@@ -1620,7 +1759,7 @@ fn origins_at(
     host: &dyn FlowHost,
     path: &Path,
     range: ByteRange,
-    seen: &mut HashSet<(PathBuf, u32)>,
+    seen: &mut Visits<'_>,
     out: &mut Vec<Origin>,
 ) {
     let Some(flow) = host.flow(path) else {
@@ -1726,7 +1865,7 @@ pub fn functions_from(
     node: u32,
 ) -> Vec<(PathBuf, u32)> {
     let mut found = Vec::new();
-    origins(host, path, flow, node, &mut HashSet::new(), &mut found);
+    origins(host, path, flow, node, &mut Visits::new(path), &mut found);
     let mut functions = Vec::new();
     for origin in &found {
         if is_function(origin) {
@@ -1751,7 +1890,7 @@ fn parent_classes(
         return Vec::new();
     };
     let mut found = Vec::new();
-    origins(host, path, flow, parent, &mut HashSet::new(), &mut found);
+    origins(host, path, flow, parent, &mut Visits::new(path), &mut found);
     found
         .into_iter()
         .filter_map(|origin| match origin {
@@ -1858,14 +1997,15 @@ fn projected_origins(
     path: &Path,
     flow: &Arc<FileFlow>,
     node: u32,
-    keys: &[Name],
-    seen: &mut HashSet<(PathBuf, u32)>,
+    keys: &[impl AsRef<str>],
+    seen: &mut Visits<'_>,
     out: &mut Vec<Origin>,
 ) {
     let mut bases = Vec::new();
     origins(host, path, flow, node, seen, &mut bases);
+    let mut projected = Vec::new();
     for (index, key) in keys.iter().enumerate() {
-        let mut projected = Vec::new();
+        let key = key.as_ref();
         if index == 0 {
             let argument = ArgumentSite {
                 path: path.to_path_buf(),
@@ -1894,7 +2034,8 @@ fn projected_origins(
             }
             member_origins(host, base, key, seen, &mut projected);
         }
-        bases = projected;
+        std::mem::swap(&mut bases, &mut projected);
+        projected.clear();
     }
     out.extend(bases);
 }
@@ -1953,17 +2094,16 @@ fn append_stored(
     flow: &Arc<FileFlow>,
     binding: u32,
     property: &str,
-    seen: &mut HashSet<(PathBuf, u32)>,
+    seen: &mut Visits<'_>,
     out: &mut Vec<Origin>,
 ) {
     let Some(stores) = flow.binding_stores.get(&binding) else {
         return;
     };
-    let values: Vec<u32> = stores
+    let values = stores
         .iter()
         .filter(|(name, _)| &**name == property)
-        .map(|(_, value)| *value)
-        .collect();
+        .map(|(_, value)| *value);
     for value in values {
         origins(host, path, flow, value, seen, out);
     }
@@ -1976,7 +2116,7 @@ fn member_origins(
     host: &dyn FlowHost,
     origin: &Origin,
     property: &str,
-    seen: &mut HashSet<(PathBuf, u32)>,
+    seen: &mut Visits<'_>,
     out: &mut Vec<Origin>,
 ) {
     match origin {
@@ -1996,15 +2136,17 @@ fn member_origins(
         Origin::Parameter(path, flow, node) => with_parameter_projection(|| {
             for input in parameter_inputs(host, path, flow, *node) {
                 if let Some(input_flow) = host.flow(&input.path) {
-                    projected_origins(
-                        host,
-                        &input.path,
-                        &input_flow,
-                        input.node,
-                        &[Arc::from(property)],
-                        &mut seen.clone(),
-                        out,
-                    );
+                    seen.branch(|seen| {
+                        projected_origins(
+                            host,
+                            &input.path,
+                            &input_flow,
+                            input.node,
+                            &[property],
+                            seen,
+                            out,
+                        );
+                    });
                 }
             }
         }),
@@ -2016,19 +2158,18 @@ fn member_origins(
                 return;
             };
             let mut found = Vec::new();
-            let mut seen = seen.clone();
-            match &map.source {
+            seen.branch(|seen| match &map.source {
                 BoundEntriesSource::Namespace(module) => {
                     if let Some((target, range)) = host.resolve_import(path, module, property) {
-                        origins_at(host, &target, range, &mut seen, &mut found);
+                        origins_at(host, &target, range, seen, &mut found);
                     }
                 }
                 BoundEntriesSource::Object(object) => {
                     if let Some(value) = object_entry(flow, *object, property) {
-                        origins(host, path, flow, value, &mut seen, &mut found);
+                        origins(host, path, flow, value, seen, &mut found);
                     }
                 }
-            }
+            });
             out.extend(
                 found
                     .into_iter()
@@ -2222,7 +2363,7 @@ fn collect_member_owners(
         path,
         flow,
         receiver,
-        &mut HashSet::new(),
+        &mut Visits::new(path),
         &mut receivers,
     );
     let mut owners = Vec::new();
@@ -2438,7 +2579,7 @@ fn callee_origins(
     callee: &CalleeFact,
     out: &mut Vec<Origin>,
 ) {
-    let mut seen = HashSet::new();
+    let mut seen = Visits::new(path);
     match callee {
         CalleeFact::Node(node) => origins(host, path, flow, *node, &mut seen, out),
         CalleeFact::Member { object, property } => {
@@ -2508,7 +2649,7 @@ fn accessor_or_value(
     flow: &Arc<FileFlow>,
     value: u32,
     accessor: Option<Accessor>,
-    seen: &mut HashSet<(PathBuf, u32)>,
+    seen: &mut Visits<'_>,
     out: &mut Vec<Origin>,
 ) {
     match accessor {
@@ -2535,7 +2676,7 @@ fn descriptor_member(
     flow: &Arc<FileFlow>,
     owner: u32,
     property: &str,
-    seen: &mut HashSet<(PathBuf, u32)>,
+    seen: &mut Visits<'_>,
     out: &mut Vec<Origin>,
 ) {
     for (name, value) in flow.descriptor_values.get(&owner).into_iter().flatten() {
@@ -2553,7 +2694,7 @@ fn class_member(
     class_node: u32,
     property: &str,
     host: &dyn FlowHost,
-    seen: &mut HashSet<(PathBuf, u32)>,
+    seen: &mut Visits<'_>,
     out: &mut Vec<Origin>,
 ) {
     class_member_at(path, flow, class_node, property, host, seen, out, 0);
@@ -2566,7 +2707,7 @@ fn class_member_at(
     class_node: u32,
     property: &str,
     host: &dyn FlowHost,
-    seen: &mut HashSet<(PathBuf, u32)>,
+    seen: &mut Visits<'_>,
     out: &mut Vec<Origin>,
     depth: u32,
 ) {
@@ -2620,7 +2761,16 @@ fn member_functions(
     out: &mut Vec<(PathBuf, u32, BoundCall)>,
 ) {
     let mut found = Vec::new();
-    member_origins(host, origin, property, &mut HashSet::new(), &mut found);
+    let path = match origin {
+        Origin::Node(path, ..)
+        | Origin::Namespace(path, ..)
+        | Origin::Instance(path, ..)
+        | Origin::Parameter(path, ..)
+        | Origin::BoundEntries(path, ..)
+        | Origin::Type(path, ..) => path,
+        Origin::Signature { .. } | Origin::Bound(..) => return,
+    };
+    member_origins(host, origin, property, &mut Visits::new(path), &mut found);
     for origin in &found {
         invocation_functions(host, origin, out);
     }
@@ -2695,7 +2845,7 @@ pub(crate) fn invocations(
             .collect();
     }
     let mut functions = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen = Visits::new(path);
     let registry_member = flow
         .registry_member_calls
         .get(&call.range)
@@ -2775,7 +2925,7 @@ pub(crate) fn invocations(
                         flow,
                         binding,
                         property,
-                        &mut HashSet::new(),
+                        &mut Visits::new(path),
                         &mut stored,
                     );
                     for origin in &stored {
@@ -2917,7 +3067,7 @@ fn callback_targets_local(
         return Vec::new();
     }
     let mut functions = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen = Visits::new(path);
     let mut positional = None;
     let mut arguments = call.args.to_vec();
     if let Some(elements) = ArgumentMode::Apply.args(flow, call).filter(|_| {
@@ -2996,7 +3146,7 @@ pub(crate) fn bind_invocations(
         return Vec::new();
     };
     let mut found = Vec::new();
-    origins(host, path, flow, object, &mut HashSet::new(), &mut found);
+    origins(host, path, flow, object, &mut Visits::new(path), &mut found);
     let mut targets = Vec::new();
     for origin in found {
         if let Some(bound) = bind_origin(origin, path, call) {
@@ -3022,7 +3172,7 @@ pub(crate) fn receiver_member_invocations(
         &receiver.path,
         &flow,
         receiver.node,
-        &mut HashSet::new(),
+        &mut Visits::new(&receiver.path),
         &mut bases,
     );
     let mut targets = Vec::new();
@@ -3047,7 +3197,7 @@ pub(crate) fn bind_argument_invocations(
         &argument.path,
         &flow,
         argument.node,
-        &mut HashSet::new(),
+        &mut Visits::new(&argument.path),
         &mut values,
     );
     let mut targets = Vec::new();
@@ -3243,7 +3393,7 @@ fn functions_at(
             }
         } else {
             let mut found = Vec::new();
-            origins(host, path, &flow, node, &mut HashSet::new(), &mut found);
+            origins(host, path, &flow, node, &mut Visits::new(path), &mut found);
             for origin in &found {
                 functions_of(host, origin, &mut functions);
             }
@@ -3303,7 +3453,7 @@ pub fn declaration_functions(
         );
     }
     let mut functions = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen = Visits::new(path);
     for value in values {
         let mut found = Vec::new();
         origins(host, path, &flow, value, &mut seen, &mut found);
