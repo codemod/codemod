@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "urlquote → urllib.parse.quote"
+      },
+      {
+        "line": 5,
+        "rule": "urlunquote_plus → urllib.parse.unquote_plus"
+      }
+    ],
+    "file": "utils.py"
+  }
+]

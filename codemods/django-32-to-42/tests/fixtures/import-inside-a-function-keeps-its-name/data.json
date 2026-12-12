@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 2,
+        "rule": "is_safe_url → url_has_allowed_host_and_scheme"
+      },
+      {
+        "line": 10,
+        "rule": "urlquote → urllib.parse.quote"
+      }
+    ],
+    "file": "views.py"
+  }
+]

@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "url() → re_path(), path() with typed-converters"
+      }
+    ],
+    "file": "urls.py"
+  }
+]

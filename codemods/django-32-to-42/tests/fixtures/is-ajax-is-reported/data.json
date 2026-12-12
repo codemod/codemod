@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "is_ajax()",
+        "skipped": "removed-in-4.0"
+      }
+    ],
+    "file": "views.py"
+  }
+]

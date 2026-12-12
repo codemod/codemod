@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "ugettext → gettext"
+      },
+      {
+        "line": 7,
+        "rule": "ungettext → ngettext"
+      }
+    ],
+    "file": "models.py"
+  }
+]

@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "force_text → force_str"
+      },
+      {
+        "line": 5,
+        "rule": "smart_text → smart_str"
+      }
+    ],
+    "file": "utils.py"
+  }
+]

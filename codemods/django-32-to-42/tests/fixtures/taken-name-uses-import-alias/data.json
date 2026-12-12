@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "ugettext → gettext"
+      }
+    ],
+    "file": "views.py"
+  }
+]

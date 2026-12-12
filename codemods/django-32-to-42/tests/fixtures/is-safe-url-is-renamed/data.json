@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "is_safe_url → url_has_allowed_host_and_scheme"
+      }
+    ],
+    "file": "views.py"
+  }
+]

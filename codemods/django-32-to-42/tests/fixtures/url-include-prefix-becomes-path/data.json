@@ -1,0 +1,19 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "include → django.urls.include"
+      },
+      {
+        "line": 5,
+        "rule": "url() → path()"
+      },
+      {
+        "line": 6,
+        "rule": "url() → path()"
+      }
+    ],
+    "file": "urls.py"
+  }
+]

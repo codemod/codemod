@@ -1,0 +1,19 @@
+[
+  {
+    "data": [
+      {
+        "line": 3,
+        "rule": "Signal(providing_args=...)"
+      },
+      {
+        "line": 4,
+        "rule": "Signal(providing_args=...)"
+      },
+      {
+        "line": 7,
+        "rule": "Signal(providing_args=...)"
+      }
+    ],
+    "file": "signals.py"
+  }
+]

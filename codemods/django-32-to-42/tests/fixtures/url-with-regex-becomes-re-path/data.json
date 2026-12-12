@@ -1,0 +1,19 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "url() → re_path()"
+      },
+      {
+        "line": 7,
+        "rule": "url() → re_path()"
+      },
+      {
+        "line": 8,
+        "rule": "url() → re_path()"
+      }
+    ],
+    "file": "urls.py"
+  }
+]

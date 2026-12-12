@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "get_random_string() → get_random_string(12)"
+      },
+      {
+        "line": 7,
+        "rule": "get_random_string() → get_random_string(12)"
+      }
+    ],
+    "file": "tokens.py"
+  }
+]

@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "url()",
+        "skipped": "used-as-a-value"
+      }
+    ],
+    "file": "urls.py"
+  }
+]

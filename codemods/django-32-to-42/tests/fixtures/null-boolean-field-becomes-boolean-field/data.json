@@ -1,0 +1,19 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "NullBooleanField"
+      },
+      {
+        "line": 6,
+        "rule": "NullBooleanField"
+      },
+      {
+        "line": 7,
+        "rule": "NullBooleanField"
+      }
+    ],
+    "file": "models.py"
+  }
+]

@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 2,
+        "rule": "ugettext_lazy → gettext_lazy"
+      }
+    ],
+    "file": "forms.py"
+  }
+]
