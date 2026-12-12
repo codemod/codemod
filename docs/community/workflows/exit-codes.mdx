@@ -12,8 +12,10 @@ description: "What each exit code of codemod workflow run, workflow resume and c
 | `2` | `succeeded` or `failed` | The run finished, but some files failed (`succeeded`), or the workflow called [`fail()`](/community/workflows/reference#failing-a-run-with-a-report) (`failed`). The run keeps its output. | Read the output: `Output: …`, or `output` in `workflow status --format json`. |
 | `3` | `awaiting-approval` | The run stopped at an approval nobody could answer (`--no-interactive`, CI) and is waiting. Nothing after the approval ran. | Approve with `workflow resume --id <id> --approve <question-id>`, or end the run with `workflow cancel --id <id>`. |
 | `3` | Unchanged | Resume needs a decision about a step that may already have taken effect. The workflow body does not run. | Check what the step did, then resume with `--rerun-step <step-id>` or `--skip-step <step-id>`. |
-| `130` | `paused` | Ctrl-C (or SIGTERM or SIGHUP) stopped the run. While the run is stopping, a second Ctrl-C quits at once and ends the commands the run started; the run may then still show as `interrupted`. | Resume with `workflow resume --id <id>`. |
+| `130` | `paused` or `interrupted` | Ctrl-C (or SIGTERM or SIGHUP on Unix) stopped the run. | Resume with `workflow resume --id <id>`. |
 | other | `failed` | The workflow called `fail(message, { exitCode })` with that code (1 to 125). | Depends on the workflow. |
+
+Press Ctrl-C once to pause the run. If it's still stopping, press Ctrl-C again at least 750 ms after the first press to quit immediately. On Unix, the CLI also kills the child processes the run started. The run may show as `interrupted` if the CLI exits before it records the pause.
 
 <Note>
 A run waiting at an approval exits `3`, not `0`, so a CI job doesn't pass with half a migration done. To get past approvals in CI, pass `--approve` on `workflow run`.
@@ -34,6 +36,7 @@ case $code in
   0) echo "done" ;;
   2) echo "finished with failures" ;;
   3) echo "waiting for approval" ;;
+  130) echo "interrupted"; exit "$code" ;;
   *) echo "failed ($code)"; exit $code ;;
 esac
 ```
@@ -56,4 +59,4 @@ npx codemod workflow status --id "$id" --format json | jq '{status, exitCode, qu
 
 `exitCode` is the code `fail()` gave, or `null` when the workflow didn't call it. `question` is the approval a waiting run needs, such as `"approval:1"`. A paused run keeps it too, so you can resume it with `--approve <question>` without remembering it.
 
-With `--format jsonl`, a run that started ends with a `run_finished` event with the same `status`, `output` and `question`. An unattended resume that needs an interrupted-step decision prints the step and flags to stderr instead. See [Running in CI and from agents](/community/workflows/ci-and-agents).
+With `--format jsonl`, a run that started ends with a `run_finished` event with the same `status`, `output` and `question`, unless the CLI quits before recording the result. An unattended resume that needs an interrupted-step decision prints the step and flags to stderr instead. See [Running in CI and from agents](/community/workflows/ci-and-agents).

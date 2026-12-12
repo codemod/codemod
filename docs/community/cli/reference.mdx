@@ -51,7 +51,9 @@ Along with skill files, install adds Codemod's hosted MCP server, `https://app.c
 
 Goose reads extensions only from its user config, so a project install for Goose adds the skill only; run `npx codemod ai --harness goose --user` for the MCP server and `/codemod`.
 
-Install only adds the `codemod` entry. Other MCP servers, other settings, comments, formatting and the order of keys in the file stay as they are, and a file that doesn't parse is left alone with an error. If a `codemod` entry is already there and isn't the hosted one (a local `npx codemod mcp`, a fork, extra settings), it is yours: install leaves it as it is and prints a one-line note on how to switch. `--force` replaces it. Before changing an agent's config file, install copies it next to itself as `<file>.codemod-backup` (for example `~/.claude.json.codemod-backup`); a re-run that changes nothing writes nothing. To run the MCP server locally instead, see [Codemod MCP (CLI)](/community/model-context-protocol).
+Setup merges changes into your MCP and update-hook configs without removing other servers or settings. It preserves comments and formatting when it can edit the file in place. If it has to rewrite the file, comments and formatting can change. Before changing an existing config, setup saves a copy next to the file with the `.codemod-backup` suffix (for example, `~/.claude.json.codemod-backup`). If the config is a symlink, setup backs up and edits its target. Setup leaves an invalid config unchanged and reports an error; if the config already has the requested settings, it doesn't rewrite it.
+
+If you already have a `codemod` entry pointing anywhere other than the hosted server, including a local launcher from an earlier setup, install keeps it and tells you how to switch. Run `npx codemod ai --force` with the same agent and scope to replace it. The periodic update check doesn't replace your entry. To run the MCP server locally instead, see [Codemod MCP (CLI)](/community/model-context-protocol).
 
 If setup finds a broken Codemod skill it did not write during this run, it warns with the `SKILL.md` path and how to fix it, then continues. Broken skills written by this run still fail validation.
 
@@ -95,7 +97,7 @@ The installed skill also points users to CLI fallbacks when MCP is unavailable o
 - `goose`: managed `codemod-periodic-update` block in `./.goosehints` (project) or `~/.config/goose/.goosehints` (user) as fallback guidance
 - `codex`: `notify = ["sh", "<runner>"]` in `./.codex/config.toml` (project) or `~/.codex/config.toml` (user)
 Managed update policy is install-flag driven and shared by install-time reconciliation and periodic checks:
-- `--update-policy <manual|notify|auto-safe>` (default: `auto-safe`). With `manual`, install adds no update check; run `npx codemod ai update` yourself.
+- `--update-policy <manual|notify|auto-safe>` (default: `auto-safe`). With `manual`, setup adds no update check; run `npx codemod ai update` yourself.
 - `--update-source <local|registry|URL>` (default: `registry`)
 - `--require-signed-manifest` or `--allow-unsigned-manifest` (optional override)
   `--update-source` only accepts `local`, `registry`, or an absolute `http(s)` URL (legacy `registry:`/`url:` aliases are rejected).
@@ -548,7 +550,7 @@ The upload leaves out the local target directory. When you include code, it keep
 
 #### Exit codes
 
-`workflow run`, `workflow resume` and `codemod <package>` exit `0` (finished), `1` (failed / paused / canceled / rejected), `2` (finished with failures or `fail()`), or `3` (needs input). See [Exit codes](/community/workflows/exit-codes) for the full table and how to read them in a script.
+`workflow run`, `workflow resume` and `codemod <package>` typically exit `0` (finished), `1` (failed / paused by `stop` / canceled / rejected), `2` (finished with failures or `fail()`), `3` (needs input), or `130` (interrupted by Ctrl-C or another stop signal). See [Exit codes](/community/workflows/exit-codes) for the full table and how to read them in a script.
 
 #### `workflow resume`
 
@@ -1033,7 +1035,13 @@ Initialize a new Codemod package project.
 npx codemod init [PATH] [options]
 ```
 
-In interactive mode, `codemod init` prompts you to choose between a `jssg codemod`, `multi-step workflow`, or `agent skill codemod`. Without a terminal to ask on, or in CI, it behaves as `--no-interactive`: pass a path, and use flags to override the defaults.
+In interactive mode, `codemod init` prompts you to choose between a `jssg codemod`, `multi-step workflow`, or `agent skill codemod`. With `--no-interactive`, without a terminal to ask on, or in CI, pass a path. By default, you get a TypeScript JSSG package using npm. Set flags to override the defaults.
+
+To scaffold without invoking the package manager, add `--skip-install`:
+
+```bash
+npx codemod init my-codemod --no-interactive --skip-install
+```
 
 An `ast-grep-js` or `hybrid` package keeps its workflow in `src/workflow.ts`, with its transform there as a [`forEachFile`](/community/workflows/reference#foreachfileselector-callback) callback that parses each file with `parse(file, { language })` and rewrites it. A `hybrid` package also has shell scripts in `src/scripts/`, which the workflow runs as ``shell`${import.meta.dirname}/scripts/setup.sh` ``, and ast-grep rules in `src/rules/`. Its tests are in `tests/workflow.test.ts`, which runs the workflow on each fixture in `tests/fixtures` with `node:test`; the `test` script runs them.
 
@@ -1114,7 +1122,7 @@ Both workflows use [trusted publishers](/community/publishing#trusted-publishers
 </ResponseField>
 
 <ResponseField name="--skip-install" type="boolean">
-  Scaffold the files without running the package manager. For workflow packages, the generated `package.json` has dependencies but no `packageManager` version pin. Run your package manager's `install` command later to install the dependencies.
+  Scaffold without running the package manager. For workflow packages, the generated `package.json` lists dependencies but doesn't pin a `packageManager` version. Run your package manager's `install` command later to install the dependencies.
 </ResponseField>
 
 <ResponseField name="--github-action" type="boolean">
