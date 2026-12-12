@@ -119,6 +119,13 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
     RUNTIME.with(|runtime| tokio::task::LocalSet::new().block_on(runtime, future))
 }
 
+/// Drop the semantic analyses kept across steps (see
+/// [`semantic_factory::release_kept_analyses`]), when a run ends in a host
+/// that outlives it.
+pub fn release_kept_analyses() {
+    semantic_factory::release_kept_analyses();
+}
+
 /// The semantic analysis `mode` asks for, kept to `target`
 /// ([`ConfinedProvider`]). In workspace mode it is told about `files` up
 /// front, as `run_jssg` does with the files it runs on; others are read

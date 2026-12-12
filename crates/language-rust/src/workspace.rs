@@ -426,6 +426,16 @@ impl RaWorkspace {
         *conditional = None;
     }
 
+    /// Whether `cargo metadata` failed (offline, dependencies or the
+    /// toolchain missing) and the crate graph came from the manifests or
+    /// without dependencies.
+    pub(crate) fn degraded(&self) -> bool {
+        matches!(
+            self.project,
+            Some((_, LoadedAs::Manifests | LoadedAs::CargoNoDeps))
+        )
+    }
+
     /// Make rust-analyzer see the disk again for every file of a local crate
     /// (under the root or not) and every file a step gave a text (a reused database still holds the
     /// texts the previous step saw).

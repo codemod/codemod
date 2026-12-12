@@ -18,8 +18,12 @@ use crate::workspace::{scan, RaWorkspace};
 use parking_lot::Mutex;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::SystemTime;
+
+/// Bumped by [`clear`]: a workspace taken before it is not kept again.
+static EPOCH: AtomicU64 = AtomicU64::new(0);
 
 /// How many workspaces stay loaded between providers. One: a workflow
 /// works on one target, and a database holds the standard library.
@@ -50,29 +54,82 @@ pub(crate) struct Inputs {
     /// above every folder, each with a hash of its bytes (None when it
     /// can't be read).
     manifests: Vec<(PathBuf, Option<u64>)>,
+    /// For a degraded load (dependencies or the toolchain missing, so
+    /// `cargo metadata` failed offline): when the Cargo registry and the
+    /// rustup toolchains last changed, so a `cargo fetch` or a toolchain
+    /// install loads again. None for a full load: a full load doesn't
+    /// depend on them.
+    downloads: Option<Vec<(PathBuf, Option<SystemTime>)>>,
+    /// [`EPOCH`] when these inputs were first read.
+    epoch: u64,
+}
+
+/// The folders `cargo fetch` and `rustup toolchain install` add to, with
+/// their modification times (None when missing).
+fn downloads() -> Vec<(PathBuf, Option<SystemTime>)> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let env_or = |name: &str, default: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|home| home.join(default)))
+    };
+    let mut dirs = Vec::new();
+    if let Some(cargo) = env_or("CARGO_HOME", ".cargo") {
+        for top in ["registry/cache", "registry/index", "registry/src", "git/db"] {
+            let top = cargo.join(top);
+            // A fetch adds a file to one registry's folder: its time changes.
+            if let Ok(entries) = std::fs::read_dir(&top) {
+                dirs.extend(entries.flatten().map(|entry| entry.path()));
+            }
+            dirs.push(top);
+        }
+    }
+    if let Some(rustup) = env_or("RUSTUP_HOME", ".rustup") {
+        dirs.push(rustup.join("toolchains"));
+    }
+    dirs.sort();
+    dirs.into_iter()
+        .map(|dir| {
+            let modified = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
+            (dir, modified)
+        })
+        .collect()
 }
 
 impl Inputs {
     /// The inputs of `root` alone, before the workspace is loaded.
     pub(crate) fn read(root: &Path) -> Self {
-        Self::read_dirs(vec![root.to_path_buf()])
+        let mut inputs = Self::read_dirs(vec![root.to_path_buf()]);
+        inputs.downloads = Some(downloads());
+        inputs.epoch = EPOCH.load(Ordering::SeqCst);
+        inputs
     }
 
-    /// These inputs, with the folders of the local crates `ws` loaded from
-    /// outside the root added.
-    pub(crate) fn with_crates_of(self, ws: &RaWorkspace) -> Self {
+    /// These inputs, completed with what `ws` loaded: the folders of its
+    /// local crates outside the root, and whether the load was degraded.
+    pub(crate) fn with_crates_of(mut self, ws: &RaWorkspace) -> Self {
+        let downloads = self.downloads.take().filter(|_| ws.degraded());
         let outside = ws.package_dirs_outside(&self.dirs[0]);
-        if outside.is_empty() {
-            return self;
-        }
-        let mut dirs = self.dirs;
-        dirs.extend(outside);
-        Self::read_dirs(dirs)
+        let mut inputs = if outside.is_empty() {
+            self
+        } else {
+            let mut dirs = self.dirs.clone();
+            dirs.extend(outside);
+            Inputs {
+                epoch: self.epoch,
+                ..Self::read_dirs(dirs)
+            }
+        };
+        inputs.downloads = downloads;
+        inputs
     }
 
-    /// The same folders, read again.
+    /// The same inputs, read again.
     fn reread(&self) -> Self {
-        Self::read_dirs(self.dirs.clone())
+        let mut inputs = Self::read_dirs(self.dirs.clone());
+        inputs.downloads = self.downloads.as_ref().map(|_| downloads());
+        inputs.epoch = self.epoch;
+        inputs
     }
 
     fn read_dirs(dirs: Vec<PathBuf>) -> Self {
@@ -115,6 +172,8 @@ impl Inputs {
             rs_files,
             outside,
             manifests,
+            downloads: None,
+            epoch: 0,
         }
     }
 }
@@ -140,7 +199,7 @@ pub(crate) fn take(root: &Path) -> Option<(Loaded, Inputs)> {
     };
     if kept.inputs.reread() != kept.inputs {
         log::debug!(
-            "rust-analyzer: {} changed its files or manifests, loading again",
+            "rust-analyzer: {} changed its files or manifests (or a degraded load's downloads), loading again",
             root.display()
         );
         return None;
@@ -153,9 +212,10 @@ pub(crate) fn take(root: &Path) -> Option<(Loaded, Inputs)> {
     Some((kept.workspace, kept.inputs))
 }
 
-/// Keep `workspace`, loaded at `root` from `inputs`, for the next provider.
+/// Keep `workspace`, loaded at `root` from `inputs`, for the next provider,
+/// unless [`clear`] ran since it was loaded.
 pub(crate) fn put(root: PathBuf, inputs: Inputs, workspace: Loaded) {
-    if workspace.is_err() {
+    if workspace.is_err() || inputs.epoch != EPOCH.load(Ordering::SeqCst) {
         return;
     }
     let evicted: Vec<Kept> = {
@@ -178,10 +238,21 @@ pub(crate) fn put(root: PathBuf, inputs: Inputs, workspace: Loaded) {
     drop(evicted);
 }
 
-/// Drop every kept workspace.
+/// Drop every kept workspace, and keep none that a provider alive now
+/// loaded: a host calls this when a run ends.
 pub fn clear() {
-    let kept = std::mem::take(&mut *KEPT.lock());
+    let kept = {
+        let mut kept = KEPT.lock();
+        EPOCH.fetch_add(1, Ordering::SeqCst);
+        std::mem::take(&mut *kept)
+    };
     drop(kept);
+}
+
+/// How many workspaces are kept, for tests.
+#[doc(hidden)]
+pub fn kept_workspaces() -> usize {
+    KEPT.lock().len()
 }
 
 /// How many workspaces this process has loaded (not reused), for tests.

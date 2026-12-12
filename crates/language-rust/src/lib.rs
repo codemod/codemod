@@ -18,6 +18,6 @@ mod provider;
 mod symbols;
 mod workspace;
 
-pub use cache::{clear as clear_workspace_cache, workspace_loads};
+pub use cache::{clear as clear_workspace_cache, kept_workspaces, workspace_loads};
 pub use host::RsFlow;
 pub use provider::RaSemanticProvider;

@@ -134,6 +134,32 @@ fn a_hosted_test_run_that_reached_its_until_step_ends_as_stopped() {
     assert_eq!(report.run.status, RunStatus::Succeeded);
 }
 
+/// A Node.js process outlives its runs: when a run finishes, the Rust
+/// workspace kept across its steps is let go, and a provider still alive
+/// then doesn't keep its workspace when it is dropped.
+#[test]
+fn a_finished_hosted_run_keeps_no_rust_workspace() {
+    use language_core::SemanticProvider;
+    let h = Harness::new();
+    h.write(
+        "Cargo.toml",
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    h.write("src/lib.rs", "pub fn vat(net: u32) -> u32 { net / 5 }\n");
+    let root = h.target.path().canonicalize().unwrap();
+    let provider = language_rust::RaSemanticProvider::workspace_scope(root.clone());
+    provider
+        .find_references(
+            &root.join("src/lib.rs"),
+            language_core::ByteRange::new(7, 10),
+        )
+        .unwrap();
+    let run = open(&h, None);
+    run.finish(Some(Ending::Succeeded(Value::Null))).unwrap();
+    drop(provider);
+    assert_eq!(language_rust::kept_workspaces(), 0);
+}
+
 #[test]
 fn resuming_a_hosted_run_returns_its_history() {
     let h = Harness::new();
