@@ -26,6 +26,7 @@ so the commit's claim that `files.list` now matches it is not true for them.
 | C1 | `files.list` drops ignored files that its glob names, which `forEachFile` keeps; `files.exists` still says they exist | Medium to High | failing test + measured on a real app |
 | C2 | A pause now exits 130 instead of 1 (also on SIGTERM, where 143 is the usual code) | Low | manual run |
 | C3 | Branch is 22 commits behind integration; one changelog conflict | Low | trial merge |
+| C4 | Tracked files inside an ignored folder (`.vscode/settings.json`) drop out of `files.list`, as they already do for `forEachFile` | Low | manual run on `codemod/codemod` |
 
 The failing test is in `review-2.2.2-branches/ctrlc-perf.patch`
 (`review_list_finds_an_ignored_file_its_glob_names_as_for_each_file_does` in
@@ -109,6 +110,73 @@ With overrides, `files.list("**/*")` still leaves out `node_modules`, so the 8,7
 stays. If the opt-in you mentioned lands in the same release, it could cover the rest
 (`files.list(glob, { ignored: true })`). A changelog line saying `files.list` changed in a
 patch release would help authors who rely on it.
+
+## What the `.gitignore` default drops on real repos
+
+I installed and built 9 real repos (the 7 dataflow-handoff demo apps, `codemod/codemod` and
+`codemod/codemod-app`), then had one step call `files.list` with ten common globs on the base
+and on this branch. "Dropped" is base minus branch. Every dropped file is one the repo's
+`.gitignore` names.
+
+| Repo (how it was set up) | `**/*` before | after | What was dropped |
+|---|---|---|---|
+| codemod-app (pnpm install; package builds failed offline) | 216,883 | 5,093 | 211,688 `node_modules`; 85 generated Panda CSS files (`apps/grep-web-public/styled-system/`); 17 husky hook files |
+| acme-saas (pnpm install, turbo build) | 42,790 | 184 | 42,396 `node_modules`; 209 `.next`; 1 `.turbo` |
+| relay-api (pnpm install, nest build) | 32,576 | 182 | 31,943 `node_modules`; 451 `dist` |
+| aiforge (pnpm install, next build, uv sync) | 18,550 | 236 | 11,738 `node_modules`; 6,199 `.venv`; 289 `.next`; 88 `__pycache__` |
+| legacy-express (npm ci) | 15,135 | 156 | 14,979 `node_modules` |
+| codemod (pnpm install) | 11,360 | 1,666 | 9,676 `node_modules`; 17 husky hook files; 1 **tracked** `.vscode/settings.json`; 3 **tracked** test fixtures under `node_modules/` |
+| shopfloor-django (uv sync, pytest) | 9,534 | 225 | 9,129 `.venv`; 176 `__pycache__`; 4 `.pytest_cache` |
+| canvas-ui (pnpm install, build, `.env.local` added) | 8,759 | 189 | 8,565 `node_modules`; 4 `dist`; 1 `.env.local` |
+| dispatch-fastapi (uv sync, pytest) | 5,662 | 201 | 5,272 `.venv`; 185 `__pycache__`; 4 `.pytest_cache` |
+
+By glob, across the 9 repos:
+
+| Glob | before | after |
+|---|---|---|
+| `**/*` | 361,249 | 8,132 |
+| `**/*.js` | 121,286 | 227 |
+| `**/*.ts` | 95,278 | 2,598 |
+| `**/*.d.ts` | 68,560 | 121 |
+| `**/*.py` | 11,102 | 439 |
+| `**/package.json` | 7,254 | 108 |
+| `**/tsconfig*.json` | 435 | 68 |
+| `**/.env*` | 12 | 9 |
+
+`files.list("**/*")` on codemod-app took 2,353 ms before and 137 ms after.
+
+What this shows:
+
+- **Almost everything dropped is what nobody wants a codemod to touch:** installed packages,
+  virtualenvs, build output and caches. That's 85% of `**/*` on `codemod/codemod` and 96 to
+  99% on the others, so the default is right.
+- **Of the 3 `.env*` files dropped,** 2 are inside codemod-app's `node_modules`. The third is
+  canvas-ui's `apps/web/.env.local`, the C1 case. The other demo apps had no local env file,
+  because nobody had set them up to run; a developer's checkout almost always has one.
+- **Generated code that is ignored is dropped; generated code that is committed is kept.**
+  codemod-app's Panda CSS output (`styled-system/`, 85 files) is ignored and now drops out.
+  Its committed generated files (`apps/website/content/generated/*.json`,
+  `generated-*-content.ts`) are still listed. A codemod that renames a Panda import across the
+  app still sees every source file that imports from `styled-system`, but not the generated
+  `.d.ts` files themselves, which is what you'd want.
+- **Vendored code:** none of these repos commits a `vendor/` folder, so I have no example of
+  committed vendored code. Since only ignored paths are dropped, committed vendored code stays
+  listed.
+- **New case: tracked files inside an ignored folder are dropped too.** `codemod/codemod`
+  commits `.vscode/settings.json` while `.gitignore` has `.vscode/`, and commits test fixtures
+  under `node_modules/`. Git still tracks these files, and `files.exists` says they are there,
+  but `files.list(".vscode/*")` now returns `[]`. `forEachFile` skips them as well, even with
+  the exact path as its include, so this matches `forEachFile`, and the fix suggested for C1
+  doesn't cover it (an override can't reach into a pruned folder). Committing
+  `.vscode/settings.json` under an ignored `.vscode/` is common, so a codemod that migrates
+  editor settings (ESLint to oxlint, Prettier to Biome) would skip it with no error. I'd note it
+  in the docs rather than block on it.
+
+**A real package on a real target.** `cjs-to-esm` (from `duet/codemods-batch-2`) calls
+`files.list("**/*.js")` and `files.list("**/*.cjs")` and skips `node_modules/` itself. On
+legacy-express (a CommonJS Express app) it gave the same result on both builds: 116 files
+rewritten, the same 17 left for review, and identical trees afterwards. It took 0.90 s before
+and 0.84 s after, because before it listed 8,402 `.js` files to throw away 8,287 of them.
 
 ## C2. Ctrl-C now exits 130
 
