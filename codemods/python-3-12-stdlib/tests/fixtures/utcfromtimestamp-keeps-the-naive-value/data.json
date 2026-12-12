@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "datetime.utcfromtimestamp()"
+      }
+    ],
+    "file": "example.py"
+  }
+]

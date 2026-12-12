@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 2,
+        "rule": "distutils.dir_util.copy_tree"
+      },
+      {
+        "line": 2,
+        "rule": "distutils.dir_util.mkpath"
+      }
+    ],
+    "file": "example.py"
+  }
+]

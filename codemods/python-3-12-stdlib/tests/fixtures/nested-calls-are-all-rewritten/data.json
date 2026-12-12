@@ -1,0 +1,16 @@
+[
+  {
+    "data": [
+      {
+        "line": 3,
+        "rule": "datetime.utcfromtimestamp()"
+      },
+      {
+        "changes": "now-correct-off-utc",
+        "line": 3,
+        "rule": "datetime.utcnow().timestamp()"
+      }
+    ],
+    "file": "example.py"
+  }
+]

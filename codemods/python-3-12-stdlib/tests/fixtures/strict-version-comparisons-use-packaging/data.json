@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "needs": "packaging",
+        "rule": "distutils.version.StrictVersion"
+      }
+    ],
+    "file": "example.py"
+  }
+]

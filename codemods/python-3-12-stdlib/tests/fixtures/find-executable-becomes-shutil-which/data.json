@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 2,
+        "rule": "distutils.spawn.find_executable"
+      }
+    ],
+    "file": "example.py"
+  }
+]

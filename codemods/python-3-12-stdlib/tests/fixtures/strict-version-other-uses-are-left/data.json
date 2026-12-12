@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "distutils.version.StrictVersion",
+        "skipped": "not-only-compared"
+      }
+    ],
+    "file": "example.py"
+  }
+]

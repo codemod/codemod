@@ -1,0 +1,22 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "asyncore",
+        "skipped": "removed-in-3.12"
+      },
+      {
+        "line": 2,
+        "rule": "imp",
+        "skipped": "removed-in-3.12"
+      },
+      {
+        "line": 8,
+        "rule": "unittest.assertDictContainsSubset",
+        "skipped": "no-direct-replacement"
+      }
+    ],
+    "file": "example.py"
+  }
+]

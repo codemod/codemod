@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "distutils.version.LooseVersion",
+        "skipped": "different-ordering"
+      }
+    ],
+    "file": "example.py"
+  }
+]

@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "configparser.SafeConfigParser"
+      },
+      {
+        "line": 7,
+        "rule": "configparser.readfp"
+      }
+    ],
+    "file": "example.py"
+  }
+]

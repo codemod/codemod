@@ -1,0 +1,23 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "unittest.assertEquals"
+      },
+      {
+        "line": 7,
+        "rule": "unittest.assertRegexpMatches"
+      },
+      {
+        "line": 8,
+        "rule": "unittest.assertRaisesRegexp"
+      },
+      {
+        "line": 10,
+        "rule": "unittest.assert_"
+      }
+    ],
+    "file": "test_example.py"
+  }
+]

@@ -1,0 +1,32 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "needs": "setuptools",
+        "rule": "distutils.cmd.Command"
+      },
+      {
+        "line": 2,
+        "needs": "setuptools",
+        "rule": "distutils.command.build_py.build_py"
+      },
+      {
+        "line": 3,
+        "rule": "distutils.command.install.install",
+        "skipped": "no-direct-replacement"
+      },
+      {
+        "line": 4,
+        "needs": "setuptools",
+        "rule": "distutils.core.Extension"
+      },
+      {
+        "line": 4,
+        "needs": "setuptools",
+        "rule": "distutils.core.setup"
+      }
+    ],
+    "file": "setup.py"
+  }
+]

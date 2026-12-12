@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "distutils.dir_util.copy_tree",
+        "skipped": "return-value-used"
+      }
+    ],
+    "file": "example.py"
+  }
+]

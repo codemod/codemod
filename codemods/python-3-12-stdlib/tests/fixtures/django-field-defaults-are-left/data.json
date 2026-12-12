@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "datetime.utcnow",
+        "skipped": "django-field-default"
+      }
+    ],
+    "file": "example.py"
+  }
+]

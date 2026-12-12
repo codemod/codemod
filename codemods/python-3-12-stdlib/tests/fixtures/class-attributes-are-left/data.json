@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "datetime.utcnow",
+        "skipped": "class-attribute"
+      }
+    ],
+    "file": "example.py"
+  }
+]

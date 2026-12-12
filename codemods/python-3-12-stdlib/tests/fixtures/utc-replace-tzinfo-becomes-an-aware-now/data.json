@@ -1,0 +1,19 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "datetime.utcnow()"
+      },
+      {
+        "line": 8,
+        "rule": "datetime.utcnow()"
+      },
+      {
+        "line": 9,
+        "rule": "datetime.utcfromtimestamp()"
+      }
+    ],
+    "file": "example.py"
+  }
+]

@@ -1,0 +1,23 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "distutils.sysconfig.get_config_var"
+      },
+      {
+        "line": 1,
+        "rule": "distutils.sysconfig.get_python_inc"
+      },
+      {
+        "line": 1,
+        "rule": "distutils.sysconfig.get_python_lib"
+      },
+      {
+        "line": 2,
+        "rule": "distutils.util.get_platform"
+      }
+    ],
+    "file": "example.py"
+  }
+]

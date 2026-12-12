@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 9,
+        "rule": "datetime.utcnow",
+        "skipped": "stubbed-in-tests"
+      }
+    ],
+    "file": "test_example.py"
+  }
+]

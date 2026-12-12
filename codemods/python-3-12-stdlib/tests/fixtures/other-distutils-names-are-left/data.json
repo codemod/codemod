@@ -1,0 +1,22 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "distutils",
+        "skipped": "module-import"
+      },
+      {
+        "line": 2,
+        "rule": "distutils.log",
+        "skipped": "no-direct-replacement"
+      },
+      {
+        "line": 3,
+        "rule": "distutils.util.convert_path",
+        "skipped": "no-direct-replacement"
+      }
+    ],
+    "file": "example.py"
+  }
+]

@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "distutils.util.strtobool"
+      }
+    ],
+    "file": "example.py"
+  }
+]

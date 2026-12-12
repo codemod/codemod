@@ -1,0 +1,27 @@
+[
+  {
+    "data": [
+      {
+        "changes": "follows-patched-clock",
+        "line": 10,
+        "rule": "datetime.utcnow"
+      },
+      {
+        "changes": "follows-patched-clock",
+        "line": 11,
+        "rule": "datetime.utcnow"
+      },
+      {
+        "changes": "follows-patched-clock",
+        "line": 14,
+        "rule": "datetime.utcnow"
+      },
+      {
+        "changes": "follows-patched-clock",
+        "line": 15,
+        "rule": "datetime.utcfromtimestamp"
+      }
+    ],
+    "file": "example.py"
+  }
+]
