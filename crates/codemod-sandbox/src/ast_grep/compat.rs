@@ -139,11 +139,13 @@ fn references<'js>(
     use rquickjs::{Class, Object};
     let node = this.0.borrow();
     let found = node.find_references(ctx.clone(), false)?;
-    if of(&ctx).is_some_and(|compat| compat.workspace) {
+    let compat = of(&ctx).unwrap_or_default();
+    if compat.workspace && compat.root.is_none() {
         return Ok(found);
     }
-    // File scope: the node's own file only. Its entry has the node's own
-    // root.
+    // File scope: the node's own file only. Under `semanticAnalysis.root`:
+    // the files under it, as 2.1 analyzed only those. The node's own file's
+    // entry has the node's own root, and is always kept.
     let Some(files) = found.as_array() else {
         return Ok(found);
     };
@@ -152,7 +154,11 @@ fn references<'js>(
         let file = file?;
         let root: Class<'js, super::sg_node::SgRootRjs<'js>> = file.get("root")?;
         let same = std::sync::Arc::ptr_eq(&root.borrow().inner, &node.root);
-        if same {
+        let under_root = compat.workspace
+            && compat.root.as_ref().is_some_and(|dir| {
+                std::path::Path::new(&root.borrow().inner.canonical_filename()).starts_with(dir)
+            });
+        if same || under_root {
             kept.set(kept.len(), file)?;
         }
     }

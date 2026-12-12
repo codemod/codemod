@@ -2913,3 +2913,91 @@ export default async function main() {
         text(&output)
     );
 }
+
+/// `semanticAnalysis: { mode: "workspace", root: "packages/app" }`: 2.1
+/// analyzed only the files under `root`, so `references()` never listed a
+/// file outside it, and compat mode doesn't either: a codemod that edits
+/// every reference leaves `packages/lib` alone.
+#[test]
+fn compat_semantic_root_limits_references() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\n"),
+    );
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import { forEachFile, step } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+export default async function main() {
+  const { outputs } = await step("probe", forEachFile({ include: "packages/**/*.ts", semanticAnalysis: { mode: "workspace", root: "packages/app" } }, (file) => {
+    if (!file.path.endsWith("near.ts")) return null;
+    const root = parse(file, { language: "typescript" }).root() as any;
+    const name = root.find({ rule: { kind: "identifier", regex: "^near$", inside: { kind: "lexical_declaration", stopBy: "end" } } });
+    return name.references().map((f: any) => f.root.filename().split("/").slice(-3).join("/")).sort();
+  }));
+  return outputs.filter((o: any) => o !== null);
+}
+"#,
+    );
+    fixture.target_file(
+        "packages/app/src/a.ts",
+        "import { near } from \"./near\";\nexport const a = near();\n",
+    );
+    fixture.target_file("packages/app/src/near.ts", "export const near = () => 1;\n");
+    fixture.target_file(
+        "packages/lib/src/uses.ts",
+        "import { near } from \"../../app/src/near\";\nexport const b = near();\n",
+    );
+    let output = fixture.run(&["--format", "jsonl", "--dry-run"]);
+    assert!(output.status.success(), "{}", text(&output));
+    let finished = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|event| event["event"] == "run_finished")
+        .unwrap();
+    let files = finished["output"][0].clone();
+    assert!(
+        !files.to_string().contains("lib/src/uses.ts"),
+        "references() outside semanticAnalysis.root: {files}\n{}",
+        text(&output)
+    );
+}
+
+/// `commitEdits([...edits])` is one array element, but a spread of any
+/// number of edits: `workflow upgrade` keeps 2.1's first-wins for it, so
+/// overlapping edits that 2.1 (and compat mode) resolved don't fail the
+/// file in 2.2 mode.
+#[test]
+fn upgrade_keeps_first_wins_for_a_spread_array() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "lib/rewrite.ts",
+        r#"import { parse } from "codemod/ast-grep";
+export function rewrite(file: { path: string; text: string }) {
+  const root = parse(file).root();
+  const edits = [];
+  for (const call of root.findAll({ rule: { pattern: "f($A)" } })) edits.push(call.replace("g()"));
+  return root.commitEdits([...edits]);
+}
+"#,
+    );
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { step, forEachFile } from "codemod/workflow";
+import { rewrite } from "./lib/rewrite.ts";
+
+export default async function workflow() {
+  await step("Rewrite", forEachFile("src/*.ts", (file) => {
+    file.write(rewrite(file));
+  }));
+}
+"#,
+    );
+
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let rewrite = fs::read_to_string(fixture.package.path().join("lib/rewrite.ts")).unwrap();
+    assert!(rewrite.contains("first-wins"), "{rewrite}");
+}

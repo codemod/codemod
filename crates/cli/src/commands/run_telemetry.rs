@@ -61,7 +61,7 @@ pub(super) fn telemetry_package_name(name: &str) -> String {
         // `C:...` on Windows.
         || name.as_bytes().get(1) == Some(&b':');
     if local {
-        "local package".to_string()
+        crate::run_notices::LOCAL_PACKAGE.to_string()
     } else {
         name.to_string()
     }
@@ -405,6 +405,10 @@ mod tests {
     use codemod_telemetry::send_event::{PartialTelemetrySenderOptions, TelemetrySender};
     use std::sync::{Arc, Mutex};
 
+    /// The notices are process-wide: tests that record and take them run
+    /// one at a time.
+    static NOTICES_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     struct RecordingTelemetrySender {
         events: Arc<Mutex<Vec<String>>>,
     }
@@ -461,15 +465,18 @@ mod tests {
     /// with its package and version; a local package's path is not sent.
     #[test]
     fn compat_mode_and_deprecated_apis_are_sent_with_the_package() {
+        let _guard = NOTICES_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         crate::run_notices::take();
         let events = [
             codemod_workflow::events::Event::Compat {
                 package: "@nodejs/slow-buffer".into(),
                 pinned: false,
+                published: true,
             },
             codemod_workflow::events::Event::Compat {
                 package: "/Users/me/private/pkg".into(),
                 pinned: false,
+                published: false,
             },
             codemod_workflow::events::Event::Deprecated {
                 api: "SgNode#definition".into(),
@@ -517,13 +524,41 @@ mod tests {
         assert_eq!(
             summary,
             [
-                row("codemodCompatMode", "local package"),
                 row("codemodCompatMode", "@nodejs/slow-buffer"),
+                row("codemodCompatMode", "local package"),
                 row("codemodDeprecatedApi", "SgNode#definition"),
             ]
         );
         // Taken once.
         assert_eq!(crate::run_notices::take(), Default::default());
+    }
+
+    /// A local package's codemod.yaml name (`acme-internal-billing-migration`)
+    /// is as private as its path: only a package from the registry is named.
+    #[test]
+    fn local_package_name_not_sent_in_compat_event() {
+        let event = codemod_workflow::events::Event::Compat {
+            package: "acme-internal-billing-migration".into(),
+            pinned: false,
+            published: false,
+        };
+        let _guard = NOTICES_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::run_notices::take();
+        crate::run_notices::record(&event);
+        let run = CodemodRunTelemetry::new(
+            "local package".into(),
+            "local".into(),
+            "exec".into(),
+            None,
+            false,
+        );
+
+        let sent = run.notice_events(&crate::run_notices::take());
+
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].kind, "codemodCompatMode");
+        assert_eq!(sent[0].properties["compatPackage"], "local package");
+        assert!(!format!("{sent:?}").contains("acme-internal"));
     }
 
     #[test]

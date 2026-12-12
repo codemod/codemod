@@ -66,6 +66,9 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
         let package = block_on(registry.resolve_package(&request.source, None, false, None))
             .map_err(|e| TaskError::Failed(format!("cannot resolve '{}': {e}", request.source)))?;
         require_preview_if_restricted(&package, &request.source, run.dry_run)?;
+        if package.shadows_unscoped {
+            task.log(butterflow_core::registry::shadow_notice(&package.spec));
+        }
         nested_run = package
             .registry_metadata
             .as_ref()
@@ -259,6 +262,7 @@ mod tests {
             package_dir: "unused".into(),
             dry_run_only: true,
             registry_metadata: None,
+            shadows_unscoped: false,
         };
         assert!(matches!(
             require_preview_if_restricted(&package, "child", false),

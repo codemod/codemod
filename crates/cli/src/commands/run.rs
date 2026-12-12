@@ -289,6 +289,15 @@ pub async fn handler(
     let canonical_codemod_name =
         telemetry_codemod_name(resolved_package.registry_metadata.as_ref(), &args.package);
 
+    if resolved_package.shadows_unscoped {
+        progress(format!(
+            "{}",
+            style(butterflow_core::registry::shadow_notice(
+                &resolved_package.spec
+            ))
+            .yellow()
+        ));
+    }
     progress(format!(
         "{} 🏁 Running codemod: {}",
         style("[2/2]").bold().dim(),
@@ -798,13 +807,16 @@ fn run_legacy_codemod_with_raw_args(raw_args: &[String]) -> Result<()> {
 }
 
 /// What `Running codemod:` shows: the path for a local package, else the
-/// name the registry resolved, short for an official package.
+/// name the registry resolved, short for an official package unless an
+/// unscoped package of that name exists too.
 fn shown_package_name(
     requested: &str,
     resolved: &butterflow_core::registry::ResolvedPackage,
 ) -> String {
     if resolved.registry_metadata.is_none() {
         requested.to_string()
+    } else if resolved.shadows_unscoped {
+        butterflow_core::registry::format_package_spec(&resolved.spec)
     } else {
         butterflow_core::registry::display_package_spec(&resolved.spec)
     }

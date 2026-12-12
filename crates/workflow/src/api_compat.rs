@@ -159,11 +159,13 @@ pub fn package_name(package_dir: &Path) -> String {
 /// Whether a run's (or a nested codemod's) package runs in compatibility
 /// mode: `forced` (`--compat`), or as the package says. Says so with a
 /// `compat` event, once per package in the run (`seen` is the run's
-/// notices).
+/// notices). `registry_cache` is where registry packages are downloaded:
+/// a package there is published (see [`is_published`]).
 pub(crate) fn decide(
     forced: Option<bool>,
     workflow_path: &Path,
     package_dir: &Path,
+    registry_cache: Option<&Path>,
     events: &Arc<dyn EventSink>,
     seen: &Arc<Mutex<HashSet<String>>>,
 ) -> bool {
@@ -178,10 +180,26 @@ pub(crate) fn decide(
             let pinned = manifest(package_dir)
                 .and_then(|manifest| manifest.engine)
                 .is_some_and(|engine| !is_current(&engine));
-            events.emit(Event::Compat { package, pinned });
+            events.emit(Event::Compat {
+                package,
+                pinned,
+                published: is_published(package_dir, registry_cache),
+            });
         }
     }
     compat
+}
+
+/// Whether the package at `package_dir` came from the registry: it is
+/// inside the registry's package cache. Anything else (a directory on this
+/// machine, or no registry) counts as local, whose name may be private.
+pub(crate) fn is_published(package_dir: &Path, registry_cache: Option<&Path>) -> bool {
+    let Some(cache) = registry_cache else {
+        return false;
+    };
+    let canonical =
+        |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    canonical(package_dir).starts_with(canonical(cache))
 }
 
 #[cfg(test)]
@@ -201,6 +219,18 @@ mod tests {
         let older = "export default function transform(root) { return root.root().text(); }";
         assert!(resolves_modules_as_2_1(true, older));
         assert!(!resolves_modules_as_2_1(false, older));
+    }
+
+    #[test]
+    fn only_a_package_in_the_registry_cache_is_published() {
+        let cache = tempfile::tempdir().unwrap();
+        let downloaded = cache.path().join("@codemod").join("x").join("1.0.0");
+        std::fs::create_dir_all(&downloaded).unwrap();
+        let local = tempfile::tempdir().unwrap();
+
+        assert!(is_published(&downloaded, Some(cache.path())));
+        assert!(!is_published(local.path(), Some(cache.path())));
+        assert!(!is_published(&downloaded, None));
     }
 
     #[test]

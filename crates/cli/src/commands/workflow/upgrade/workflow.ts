@@ -649,7 +649,9 @@ function cannotOverlap(edits: SgNode, root: SgNode): boolean {
     return !!value && !!constant && !mutated && cannotOverlap(value, root);
   }
   if (edits.kind() === "array") {
-    return edits.children().filter((child) => child.isNamed()).length <= 1;
+    // A spread (`[...edits]`) may hold any number of edits.
+    const items = edits.children().filter((child) => child.isNamed());
+    return items.length <= 1 && !items.some((item) => item.kind() === "spread_element");
   }
   if (edits.kind() !== "call_expression") return false;
   const callee = edits.field("function");

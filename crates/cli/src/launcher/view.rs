@@ -237,7 +237,9 @@ impl RunView {
                 self.log(None, notice.clone());
                 self.experimental_notices.push(notice);
             }
-            Event::Compat { package, pinned } if self.own_workflow => {
+            Event::Compat {
+                package, pinned, ..
+            } if self.own_workflow => {
                 let notice = crate::compat_notice(&package, pinned);
                 self.log(None, notice.clone());
                 self.experimental_notices.push(notice);
@@ -701,6 +703,7 @@ mod tests {
         let compat = || Event::Compat {
             package: "@nodejs/x".into(),
             pinned: false,
+            published: true,
         };
         let mut registry = RunView::new("demo", false);
         registry.apply(compat());

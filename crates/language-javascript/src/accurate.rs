@@ -1574,7 +1574,10 @@ impl AccurateAnalyzer {
         // names its source (`src/index.ts`) on a clone with no build: public
         // by declaration too.
         for (subpath, target) in export_targets(&package) {
-            if target.contains('*') {
+            // A declaration file (a `types` condition) is where `tsc` puts
+            // the declarations of some source, not build output named after
+            // one: `dist/types/index.d.ts` is not `src/types/index.ts`.
+            if target.contains('*') || is_declaration_file(target) {
                 continue;
             }
             if matches_source(target) {
@@ -2802,6 +2805,13 @@ fn member_after(content: &str, end: u32) -> Option<(String, ByteRange)> {
 }
 
 /// The name an import binding asks its source module for.
+/// `.d.ts`, `.d.mts` or `.d.cts`: declarations, never a module's source.
+fn is_declaration_file(path: &str) -> bool {
+    [".d.ts", ".d.mts", ".d.cts"]
+        .iter()
+        .any(|ext| path.ends_with(ext))
+}
+
 fn import_export_name(import: &ImportedSymbol) -> &str {
     if import.is_default {
         "default"
@@ -4356,6 +4366,37 @@ console.log(x);
     #[test]
     fn package_entry_points_with_a_workspace_config() {
         package_entry_points(true);
+    }
+
+    /// A `types` target (`dist/types/index.d.ts`) is where the declarations
+    /// of `src/index.ts` go, not build output of `src/types/index.ts`.
+    #[test]
+    fn a_declaration_target_is_not_a_source_twin() {
+        let dir = TempDir::new().unwrap();
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{ "name": "pkg", "exports": { ".": { "types": "./dist/types/index.d.ts", "default": "./dist/esm/index.js" } } }"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("src/types")).unwrap();
+        fs::write(
+            dir.path().join("src/index.ts"),
+            "export * from './types';\n",
+        )
+        .unwrap();
+        let types = dir.path().join("src/types/index.ts");
+        fs::write(&types, "export type Id = string;\n").unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        assert_eq!(
+            analyzer.public_specifiers_of(&dir.path().join("src/index.ts")),
+            ["pkg"]
+        );
+        assert_eq!(
+            analyzer.public_specifiers_of(&types),
+            Vec::<String>::new(),
+            "src/types/index.ts is not the package root"
+        );
     }
 
     fn package_entry_points(workspace_config: bool) {
