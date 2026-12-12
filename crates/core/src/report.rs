@@ -89,38 +89,164 @@ pub fn is_sensitive_share_path(path: &str) -> bool {
     let normalized = path.replace('\\', "/").to_ascii_lowercase();
     let name = normalized.rsplit('/').next().unwrap_or(&normalized);
     const NAMES: &[&str] = &[
+        ".envrc",
+        ".dev.vars",
         ".npmrc",
+        ".yarnrc",
+        ".yarnrc.yml",
         ".pypirc",
         ".netrc",
         ".pgpass",
         ".htpasswd",
         ".git-credentials",
+        ".vault-token",
+        ".s3cfg",
+        ".dockercfg",
+        "kubeconfig",
         "credentials",
         "credentials.json",
-        "secrets.json",
-        "secrets.yaml",
-        "secrets.yml",
         "service-account.json",
     ];
-    const KEY_PREFIXES: &[&str] = &["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
+    const KEY_PREFIXES: &[&str] = &["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "secrets."];
     const EXTENSIONS: &[&str] = &[
         ".pem",
         ".key",
+        ".p8",
         ".p12",
         ".pfx",
+        ".ppk",
         ".jks",
         ".keystore",
         ".asc",
         ".gpg",
         ".tfvars",
-        ".tfstate",
     ];
+    // Anywhere in the name: `terraform.tfstate.backup`, `firebase-adminsdk-x.json`.
+    const PARTS: &[&str] = &[".tfstate", "adminsdk"];
     name == ".env"
         || name.starts_with(".env.")
         || name.ends_with(".env")
         || NAMES.contains(&name)
         || KEY_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
         || EXTENSIONS.iter().any(|ext| name.ends_with(ext))
+        || PARTS.iter().any(|part| name.contains(part))
+        || normalized.ends_with(".docker/config.json")
+}
+
+/// Well-known token formats, each with the marker that replaces it.
+fn secret_patterns() -> &'static [(regex::Regex, &'static str)] {
+    static PATTERNS: std::sync::OnceLock<Vec<(regex::Regex, &'static str)>> =
+        std::sync::OnceLock::new();
+    PATTERNS.get_or_init(|| {
+        [
+            (
+                r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b",
+                "aws-access-key-id",
+            ),
+            (
+                r#"(?i)(aws_?secret_?(?:access_?)?key["']?\s*[:=]\s*["']?)[A-Za-z0-9/+=]{40}"#,
+                "aws-secret-access-key",
+            ),
+            (r"\b(?:sk|rk)_live_[0-9A-Za-z]{10,}", "stripe-key"),
+            (r"\bgh[pousr]_[A-Za-z0-9]{36,}", "github-token"),
+            (r"\bgithub_pat_[A-Za-z0-9_]{22,}", "github-token"),
+            (r"\bglpat-[A-Za-z0-9_-]{20,}", "gitlab-token"),
+            (r"\bxox[abposr]-[A-Za-z0-9-]{10,}", "slack-token"),
+            (
+                r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
+                "jwt",
+            ),
+        ]
+        .into_iter()
+        .map(|(pattern, name)| (regex::Regex::new(pattern).expect("valid pattern"), name))
+        .collect()
+    })
+}
+
+/// `text` (a diff) with well-known token formats and private key blocks
+/// replaced by `[redacted:<kind>]`, and how many were replaced. A key
+/// block's lines keep their diff prefix.
+pub fn scrub_secrets(text: &str) -> (String, usize) {
+    let mut count = 0;
+    let mut out = String::with_capacity(text.len());
+    let mut in_key = false;
+    for line in text.split_inclusive('\n') {
+        let (body, newline) = match line.strip_suffix('\n') {
+            Some(body) => (body, "\n"),
+            None => (line, ""),
+        };
+        let begins = body.contains("-----BEGIN") && body.contains("PRIVATE KEY");
+        if in_key || begins {
+            out.extend(body.chars().next().filter(|c| matches!(c, '+' | '-' | ' ')));
+            out.push_str("[redacted:private-key]");
+            out.push_str(newline);
+            if begins {
+                count += 1;
+            }
+            in_key = !(body.contains("-----END") && body.contains("PRIVATE KEY"));
+            continue;
+        }
+        let mut line = std::borrow::Cow::Borrowed(body);
+        for (pattern, name) in secret_patterns() {
+            if !pattern.is_match(&line) {
+                continue;
+            }
+            let replaced = pattern
+                .replace_all(&line, |caps: &regex::Captures<'_>| {
+                    count += 1;
+                    // A key name kept in group 1 stays readable.
+                    let kept = caps.get(1).map_or("", |m| m.as_str());
+                    format!("{kept}[redacted:{name}]")
+                })
+                .into_owned();
+            line = std::borrow::Cow::Owned(replaced);
+        }
+        out.push_str(&line);
+        out.push_str(newline);
+    }
+    (out, count)
+}
+
+/// `diff_text` with `path` replaced by `relative` in its header lines
+/// (`--- [before] /abs/path`), so no local folder is shared.
+fn relativize_diff_headers(diff_text: &str, path: &str, relative: &str) -> String {
+    if path == relative || !diff_text.contains(path) {
+        return diff_text.to_string();
+    }
+    let mut out = String::with_capacity(diff_text.len());
+    let mut in_header = true;
+    for line in diff_text.split_inclusive('\n') {
+        if line.starts_with("@@") {
+            in_header = false;
+        }
+        if in_header
+            && (line.starts_with("--- ") || line.starts_with("+++ ") || line.starts_with("diff "))
+        {
+            out.push_str(&line.replace(path, relative));
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+/// What a shared report names its codemod: a registry name as is, a local
+/// file or folder by its last part only.
+fn shared_codemod_name(name: &str) -> String {
+    let registry_name = !name.contains('\\')
+        && !name.starts_with('.')
+        && !name.starts_with('/')
+        && match name.strip_prefix('@') {
+            Some(scoped) => scoped.matches('/').count() == 1,
+            None => !name.contains('/'),
+        };
+    if registry_name {
+        return name.to_string();
+    }
+    Path::new(&name.replace('\\', "/"))
+        .file_name()
+        .map(|file| file.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "local codemod".to_string())
 }
 
 const WITHHELD_NOTE: &str = "\\ Diff not shared: env, key or credentials file";
@@ -130,6 +256,9 @@ const WITHHELD_NOTE: &str = "\\ Diff not shared: env, key or credentials file";
 struct ShareBudget<'r> {
     remaining: usize,
     redact: &'r dyn Fn(&str) -> String,
+    /// What a diff became, by its text: a step group's copy of a file's
+    /// diff is charged once.
+    shared: HashMap<String, Option<String>>,
 }
 
 impl ShareBudget<'_> {
@@ -138,7 +267,16 @@ impl ShareBudget<'_> {
         if is_sensitive_share_path(path) {
             return Some(WITHHELD_NOTE.to_string());
         }
-        let text = (self.redact)(&text);
+        if let Some(shared) = self.shared.get(&text) {
+            return shared.clone();
+        }
+        let shared = self.share(&text);
+        self.shared.insert(text, shared.clone());
+        shared
+    }
+
+    fn share(&mut self, text: &str) -> Option<String> {
+        let (text, scrubbed) = scrub_secrets(&(self.redact)(text));
         let (kept, cut) = cut_at_line(&text, SHARE_FILE_DIFF_LIMIT);
         if kept.len() > self.remaining {
             return Some(format!(
@@ -147,14 +285,27 @@ impl ShareBudget<'_> {
             ));
         }
         self.remaining -= kept.len();
-        if !cut {
+        let mut notes = Vec::new();
+        if cut {
+            notes.push(format!(
+                "\\ Diff truncated for sharing: {} of {} KiB shown",
+                kept.len() / 1024,
+                text.len().div_ceil(1024)
+            ));
+        }
+        if scrubbed > 0 {
+            notes.push(format!(
+                "\\ {scrubbed} secret{} redacted for sharing",
+                if scrubbed == 1 { "" } else { "s" }
+            ));
+        }
+        if notes.is_empty() {
             return Some(kept);
         }
         Some(format!(
-            "{}\n\\ Diff truncated for sharing: {} of {} KiB shown",
+            "{}\n{}",
             kept.trim_end_matches('\n'),
-            kept.len() / 1024,
-            text.len().div_ceil(1024)
+            notes.join("\n")
         ))
     }
 }
@@ -289,6 +440,7 @@ impl ExecutionReport {
 
         // Never share local disk paths
         stripped.target_path = String::new();
+        stripped.codemod_name = shared_codemod_name(&stripped.codemod_name);
         stripped.code_included = Some(false);
 
         match options.level {
@@ -300,6 +452,7 @@ impl ExecutionReport {
                 let mut budget = ShareBudget {
                     remaining: SHARE_TOTAL_DIFF_LIMIT,
                     redact,
+                    shared: HashMap::new(),
                 };
                 for diff in &mut stripped.diffs {
                     diff.diff_text = budget.diff_text(&diff.path, diff.diff_text.take());
@@ -347,7 +500,7 @@ pub fn convert_diffs(diffs: &[crate::diff::FileDiff], target_path: &str) -> Repo
         let rel = normalize_report_diff_path(Path::new(&diff.path), base);
         let report_diff = ReportFileDiff {
             path: rel.clone(),
-            diff_text: Some(diff.diff_text.clone()),
+            diff_text: Some(relativize_diff_headers(&diff.diff_text, &diff.path, &rel)),
             additions: diff.additions,
             deletions: diff.deletions,
             step_id: diff.step_id.clone(),
@@ -455,6 +608,17 @@ fn normalize_report_diff_path(diff_path: &Path, target_path: &Path) -> String {
         return relative.display().to_string();
     }
 
+    // The same folder spelled another way: through a symlink (macOS's
+    // `/var` is `/private/var`) or relative to the working directory.
+    if let Ok(canonical_target) = target_path.canonicalize() {
+        let canonical_diff = diff_path
+            .canonicalize()
+            .unwrap_or_else(|_| diff_path.to_path_buf());
+        if let Ok(relative) = canonical_diff.strip_prefix(&canonical_target) {
+            return relative.display().to_string();
+        }
+    }
+
     if let Some(relative) = relativize_managed_worktree_path(diff_path) {
         return relative.display().to_string();
     }
@@ -489,9 +653,9 @@ fn relativize_managed_worktree_path(diff_path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::{
-        convert_diffs, is_sensitive_share_path, normalize_report_diff_path, ExecutionReport,
-        ReportDiffGroup, ReportDiffs, ReportFileDiff, ShareLevel, ShareOptions,
-        SHARE_FILE_DIFF_LIMIT, SHARE_TOTAL_DIFF_LIMIT,
+        convert_diffs, is_sensitive_share_path, normalize_report_diff_path, scrub_secrets,
+        shared_codemod_name, ExecutionReport, ReportDiffGroup, ReportDiffs, ReportFileDiff,
+        ShareLevel, ShareOptions, SHARE_FILE_DIFF_LIMIT, SHARE_TOTAL_DIFF_LIMIT,
     };
     use crate::diff::FileDiff;
     use std::path::Path;
@@ -639,6 +803,24 @@ mod tests {
         );
         assert_eq!(report_diffs.by_step[0].step_name, "Outer Codemod");
         assert_eq!(report_diffs.by_step[0].diffs.len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn normalize_report_diff_path_sees_through_symlinked_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir_all(real.join("src")).unwrap();
+        std::fs::write(real.join("src/app.ts"), "").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let canonical = real.canonicalize().unwrap().join("src/app.ts");
+        assert_eq!(normalize_report_diff_path(&canonical, &link), "src/app.ts");
+        assert_eq!(
+            normalize_report_diff_path(&link.join("src/app.ts"), &real),
+            "src/app.ts"
+        );
     }
 
     #[test]
@@ -790,6 +972,148 @@ mod tests {
         assert_eq!(shared.diffs[1].path, "config/.env.production");
     }
 
+    /// Fake keys in well-known formats, built at run time so the source
+    /// holds none.
+    fn fake(prefix: &str, body: &str) -> String {
+        format!("{prefix}{body}")
+    }
+
+    #[test]
+    fn well_known_secret_formats_are_redacted_and_noted() {
+        let stripe = fake("sk_live_", "51HxAbCdEfGhIjKlMnOpQrStUv");
+        let restricted = fake("rk_live_", "51HxAbCdEfGhIjKlMnOp");
+        let aws_id = fake("AKIA", "IOSFODNN7EXAMPLE");
+        let aws_secret = fake("wJalrXUtnFEMI/K7MDENG/", "bPxRfiCYEXAMPLEKEY");
+        let github = fake("ghp_", &"a1B2c3D4e5".repeat(4));
+        let oauth = fake("gho_", &"Z9y8X7w6V5".repeat(4));
+        let pat = fake(
+            "github_pat_",
+            "11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz",
+        );
+        let slack = fake("xoxb-", "123456789012-1234567890123-AbCdEfGhIjKl");
+        let diff = format!(
+            "--- a/src/keys.ts\n+++ b/src/keys.ts\n@@ -1,12 +1,12 @@\n \
+             export const STRIPE = \"{stripe}\";\n \
+             export const RESTRICTED = \"{restricted}\";\n \
+             export const AWS_ACCESS_KEY_ID = \"{aws_id}\";\n \
+             aws_secret_access_key = \"{aws_secret}\"\n\
+             -var old = 1;\n\
+             +let old = 1;\n \
+             const gh = [\"{github}\", \"{oauth}\", \"{pat}\"];\n \
+             const slack = \"{slack}\";\n \
+             const pem = `\n \
+             -----BEGIN RSA PRIVATE KEY-----\n \
+             MIIEowIBAAKCAQEA7exampleexampleexample\n \
+             -----END RSA PRIVATE KEY-----`;\n"
+        );
+
+        let report = report_with(vec![file("src/keys.ts", &diff)]);
+        let shared = share(&report, ShareLevel::WithFiles, true);
+        let text = shared.diffs[0].diff_text.as_deref().unwrap();
+
+        for secret in [
+            &stripe,
+            &restricted,
+            &aws_id,
+            &aws_secret,
+            &github,
+            &oauth,
+            &pat,
+            &slack,
+        ] {
+            assert!(!text.contains(secret.as_str()), "{secret} in:\n{text}");
+        }
+        assert!(!text.contains("MIIEowIBAAKCAQEA"), "{text}");
+        for marker in [
+            "\"[redacted:stripe-key]\"",
+            "AWS_ACCESS_KEY_ID = \"[redacted:aws-access-key-id]\"",
+            "aws_secret_access_key = \"[redacted:aws-secret-access-key]\"",
+            "[\"[redacted:github-token]\", \"[redacted:github-token]\", \"[redacted:github-token]\"]",
+            "\"[redacted:slack-token]\"",
+            " [redacted:private-key]\n [redacted:private-key]\n [redacted:private-key]\n",
+        ] {
+            assert!(text.contains(marker), "{marker} missing in:\n{text}");
+        }
+        assert!(text.contains("-var old = 1;\n+let old = 1;"), "{text}");
+        assert!(
+            text.ends_with("\\ 9 secrets redacted for sharing"),
+            "{text}"
+        );
+        // The step group's copy is the same.
+        assert_eq!(
+            shared.diff_groups[0].diffs[0].diff_text.as_deref(),
+            Some(text)
+        );
+    }
+
+    #[test]
+    fn scrubbing_leaves_ordinary_code_alone() {
+        let diff = "@@ -1 +1 @@\n-const skip = \"sk_test_value\";\n+const token = props.ghp;\n";
+        assert_eq!(scrub_secrets(diff), (diff.to_string(), 0));
+    }
+
+    #[test]
+    fn shared_diff_text_has_no_local_paths() {
+        let diffs = vec![FileDiff {
+            path: "/home/alice/work/repo/src/config.ts".to_string(),
+            diff_text: "--- [before] /home/alice/work/repo/src/config.ts\n+++ [after]  /home/alice/work/repo/src/config.ts\n@@ -1 +1 @@\n-a /home/alice/work/repo/src/config.ts\n+b\n".to_string(),
+            additions: 1,
+            deletions: 1,
+            step_id: None,
+            step_name: None,
+            parent_step_id: None,
+            parent_step_name: None,
+        }];
+        let report_diffs = convert_diffs(&diffs, "/home/alice/work/repo");
+        let text = report_diffs.consolidated[0].diff_text.as_deref().unwrap();
+        assert_eq!(
+            text,
+            "--- [before] src/config.ts\n+++ [after]  src/config.ts\n@@ -1 +1 @@\n-a /home/alice/work/repo/src/config.ts\n+b\n",
+            "only the header lines are rewritten"
+        );
+    }
+
+    #[test]
+    fn a_shared_report_names_a_local_codemod_by_its_last_part() {
+        for (name, shared) in [
+            ("@codemod/pqc-audit", "@codemod/pqc-audit"),
+            ("react-19", "react-19"),
+            ("/home/alice/work/codemod.js", "codemod.js"),
+            ("./my-codemod", "my-codemod"),
+            ("../pkgs/x/", "x"),
+            ("scripts/transform.ts", "transform.ts"),
+            ("C:\\Users\\alice\\t.ts", "t.ts"),
+        ] {
+            assert_eq!(shared_codemod_name(name), shared, "{name}");
+        }
+        let mut report = report_with(vec![file("src/app.ts", "+a\n")]);
+        report.codemod_name = "/home/alice/work/codemod.js".to_string();
+        assert_eq!(
+            share(&report, ShareLevel::WithFiles, false).codemod_name,
+            "codemod.js"
+        );
+    }
+
+    #[test]
+    fn a_step_group_copy_counts_once_toward_the_total() {
+        let line = format!("+{}\n", "x".repeat(1022));
+        let big = line.repeat(SHARE_FILE_DIFF_LIMIT / 1024 - 1);
+        // Over half the total in unique diffs: counted twice, the step
+        // groups would run out.
+        let files: Vec<_> = (0..SHARE_TOTAL_DIFF_LIMIT / SHARE_FILE_DIFF_LIMIT * 3 / 4)
+            .map(|i| file(&format!("src/{i}.ts"), &format!("@@ {i} @@\n{big}")))
+            .collect();
+        let shared = share(&report_with(files), ShareLevel::WithFiles, true);
+        for diff in shared
+            .diffs
+            .iter()
+            .chain(shared.diff_groups.iter().flat_map(|group| &group.diffs))
+        {
+            let text = diff.diff_text.as_deref().unwrap();
+            assert!(!text.starts_with("\\ Diff not shared"), "{}", diff.path);
+        }
+    }
+
     #[test]
     fn sensitive_share_paths() {
         for path in [
@@ -800,6 +1124,17 @@ mod tests {
             "home/.ssh/id_ed25519",
             "certs/tls.pem",
             "infra/prod.tfvars",
+            ".envrc",
+            "worker/.dev.vars",
+            "config/secrets.toml",
+            "infra/terraform.tfstate.backup",
+            "AuthKey_ABC123.p8",
+            "server.ppk",
+            ".yarnrc.yml",
+            ".vault-token",
+            ".s3cfg",
+            "firebase-adminsdk-abc12.json",
+            "home/.docker/config.json",
         ] {
             assert!(is_sensitive_share_path(path), "{path}");
         }
@@ -818,25 +1153,25 @@ mod tests {
         let line = format!("+{}\n", "x".repeat(1022));
         let big = line.repeat(SHARE_FILE_DIFF_LIMIT / 1024 + 10);
         let files: Vec<_> = (0..SHARE_TOTAL_DIFF_LIMIT / SHARE_FILE_DIFF_LIMIT + 2)
-            .map(|i| file(&format!("src/{i}.ts"), &big))
+            .map(|i| file(&format!("src/{i}.ts"), &format!("@@ {i} @@\n{big}")))
             .collect();
         let shared = share(&report_with(files), ShareLevel::WithFiles, true);
 
         let first = shared.diffs[0].diff_text.as_deref().unwrap();
         let (kept, note) = first.rsplit_once('\n').unwrap();
         assert!(kept.len() <= SHARE_FILE_DIFF_LIMIT);
-        assert!(kept.lines().all(|l| l.len() == 1023));
-        assert_eq!(note, "\\ Diff truncated for sharing: 256 of 266 KiB shown");
+        assert!(kept.lines().skip(1).all(|l| l.len() == 1023));
+        assert_eq!(note, "\\ Diff truncated for sharing: 255 of 267 KiB shown");
 
         let last = shared.diffs.last().unwrap().diff_text.as_deref().unwrap();
         assert_eq!(
             last,
             "\\ Diff not shared: the report reached its 4 MiB code limit"
         );
+        // Step groups repeat these diffs and are charged once.
         let total: usize = shared
             .diffs
             .iter()
-            .chain(shared.diff_groups.iter().flat_map(|group| &group.diffs))
             .map(|diff| diff.diff_text.as_deref().map_or(0, str::len))
             .sum();
         assert!(total <= SHARE_TOTAL_DIFF_LIMIT + 64 * 1024);

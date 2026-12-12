@@ -313,6 +313,12 @@ pub(crate) fn commit(
                 diff_omitted,
             });
         }
+        // The report (local or shared) shows secrets the run knows, such as
+        // a `@secret` param a step wrote into a file, by their markers.
+        let mut diff = diff;
+        if let std::borrow::Cow::Owned(redacted) = run.redactor.text(&diff.diff_text) {
+            diff.diff_text = redacted;
+        }
         summary.add_diff(diff);
     }
     summary.add_modified(written.len() + renamed.len() + deleted.len());

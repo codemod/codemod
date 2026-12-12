@@ -272,6 +272,17 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     // remove, so renaming a symlink removes the link, not its target) and
     // the new path.
     let renames = Mutex::new(BTreeMap::<PathBuf, (PathBuf, PathBuf)>::new());
+    // A real run writes files as transforms release them, maybe more than
+    // once: each file's text before its first write and after its last, for
+    // the report.
+    let written = Mutex::new(BTreeMap::<PathBuf, (Option<String>, String)>::new());
+    let note_written = |path: &Path, before: Option<String>, after: &str| {
+        let mut written = written.lock().unwrap();
+        let entry = written
+            .entry(path.to_path_buf())
+            .or_insert_with(|| (before, String::new()));
+        entry.1 = after.to_string();
+    };
     let write_released = || {
         if config.dry_run {
             return;
@@ -282,7 +293,9 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             if let Some(ref provider) = semantic_provider {
                 let _ = provider.snapshot_content(path);
             }
+            let before = std::fs::read_to_string(path).ok();
             std::fs::write(path, text)?;
+            note_written(path, before, text);
             Ok(())
         }) {
             execution_errors.lock().unwrap().push(format!(
@@ -475,6 +488,30 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     );
     changes.sort();
 
+    let report_diff = |path: &Path, original: &str, content: &str| {
+        let Some(ref collector) = diff_collector else {
+            return;
+        };
+        let plain_config = DiffConfig {
+            color: false,
+            ..DiffConfig::default()
+        };
+        let plain_diff = generate_unified_diff(
+            path,
+            original,
+            content,
+            &plain_config,
+            DiffMetadata {
+                step_id: Some("jssg".to_string()),
+                step_name: Some("JSSG".to_string()),
+                ..DiffMetadata::default()
+            },
+        );
+        if let Ok(mut diffs) = collector.lock() {
+            diffs.push(plain_diff);
+        }
+    };
+
     for (change_path, original, content, rename_to) in &changes {
         let write_path = rename_to.as_deref().unwrap_or(change_path);
         if !config.dry_run {
@@ -513,6 +550,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             if let Some(ref provider) = semantic_provider {
                 let _ = provider.notify_file_processed(write_path, content);
             }
+            note_written(change_path, original.clone(), content);
         } else {
             // Dry-run mode: print diff
             if rename_to.is_some() {
@@ -531,29 +569,20 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             );
             diff.print();
 
-            // Collect plain-text diff for report
-            if let Some(ref collector) = diff_collector {
-                let plain_config = DiffConfig {
-                    color: false,
-                    ..DiffConfig::default()
-                };
-                let plain_diff = generate_unified_diff(
-                    change_path,
-                    original.as_deref().unwrap_or_default(),
-                    content,
-                    &plain_config,
-                    DiffMetadata {
-                        step_id: Some("jssg".to_string()),
-                        step_name: Some("JSSG".to_string()),
-                        ..DiffMetadata::default()
-                    },
-                );
-                if let Ok(mut diffs) = collector.lock() {
-                    diffs.push(plain_diff);
-                }
-            }
+            report_diff(
+                change_path,
+                original.as_deref().unwrap_or_default(),
+                content,
+            );
 
             debug!("Would modify file (dry run): {}", change_path.display());
+        }
+    }
+    // A real run's changes, each file once: from before its first write.
+    for (path, (before, after)) in written.into_inner().unwrap() {
+        let before = before.unwrap_or_default();
+        if before != after {
+            report_diff(&path, &before, &after);
         }
     }
 

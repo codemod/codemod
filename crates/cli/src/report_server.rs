@@ -601,8 +601,9 @@ fn default_share_level() -> ShareLevel {
     ShareLevel::WithFiles
 }
 
+/// A caller that doesn't say gets no code: the bundled UI always says.
 fn default_include_code() -> bool {
-    true
+    false
 }
 
 fn default_feedback_category() -> String {
@@ -653,6 +654,14 @@ async fn handle_share(share_req: ShareRequest, report: &ExecutionReport) -> Resu
 fn shared_report(report: &ExecutionReport, options: &ShareOptions) -> ExecutionReport {
     let redactor =
         codemod_workflow::redact::Redactor::with_env(codemod_workflow::redact::environment());
+    shared_report_with(report, options, &redactor)
+}
+
+fn shared_report_with(
+    report: &ExecutionReport,
+    options: &ShareOptions,
+    redactor: &codemod_workflow::redact::Redactor,
+) -> ExecutionReport {
     report.strip_for_sharing(options, &|text: &str| redactor.text(text).into_owned())
 }
 
@@ -670,12 +679,17 @@ pub async fn share_report(report: &ExecutionReport, include_code: bool) -> Resul
         level: ShareLevel::WithFiles,
         include_code,
     };
-    let body = upload_report(report, &options).await?;
-    let response: ShareResponse = serde_json::from_str(&body)
+    share_url(&upload_report(report, &options).await?)
+}
+
+/// The link in the registry's response to an upload.
+fn share_url(body: &str) -> Result<String> {
+    let response: ShareResponse = serde_json::from_str(body)
         .map_err(|error| anyhow::anyhow!("Unexpected share response: {error}"))?;
     response
         .url
         .or(response.share_url)
+        .filter(|url| !url.is_empty())
         .ok_or_else(|| anyhow::anyhow!("The registry did not return a share URL"))
 }
 
@@ -1833,6 +1847,42 @@ mod tests {
         assert!(!first.token_matches(b""));
     }
 
+    #[test]
+    fn share_url_reads_url_or_share_url() {
+        assert_eq!(
+            share_url(r#"{"url":"https://a/r/1"}"#).unwrap(),
+            "https://a/r/1"
+        );
+        assert_eq!(
+            share_url(r#"{"shareId":"x","shareUrl":"https://a/r/2"}"#).unwrap(),
+            "https://a/r/2"
+        );
+        assert!(share_url(r#"{"url":""}"#).is_err());
+        assert!(share_url(r#"{"shareId":"x"}"#).is_err());
+        assert!(share_url("<html>").is_err());
+    }
+
+    #[test]
+    fn shared_report_redacts_what_the_redactor_knows() {
+        let mut report = sample_report();
+        report.diffs[0].diff_text = Some("+const token = \"tok_value_123456\";\n".to_string());
+        let redactor = codemod_workflow::redact::Redactor::with_env([(
+            "API_TOKEN".to_string(),
+            "tok_value_123456".to_string(),
+        )]);
+        let options = ShareOptions {
+            level: ShareLevel::WithFiles,
+            include_code: true,
+        };
+        let shared = shared_report_with(&report, &options, &redactor);
+        let text = shared.diffs[0].diff_text.as_deref().unwrap();
+        assert!(!text.contains("tok_value_123456"), "{text}");
+        assert!(text.contains("[redacted:env.API_TOKEN]"), "{text}");
+        assert!(serde_json::to_string(&shared)
+            .unwrap()
+            .contains("\"codeIncluded\":true"));
+    }
+
     #[tokio::test]
     async fn share_requests_need_a_json_body() {
         let parse = |body: &'static str| {
@@ -1840,9 +1890,9 @@ mod tests {
         };
         let default = parse("{}").await.unwrap();
         assert!(matches!(default.level, ShareLevel::WithFiles));
-        assert!(default.include_code);
+        assert!(!default.include_code, "code only when asked for");
         assert!(
-            !parse(r#"{"level":"withFiles","includeCode":false}"#)
+            parse(r#"{"level":"withFiles","includeCode":true}"#)
                 .await
                 .unwrap()
                 .include_code

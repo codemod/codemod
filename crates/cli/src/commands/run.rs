@@ -578,6 +578,9 @@ async fn run_on_v1(
         spec.version = Some(resolved.version.clone());
         butterflow_core::registry::format_package_spec(&spec)
     };
+    if let Some(refusal) = v1_delegate::share_refusal(&args.share) {
+        return Err(anyhow!("{refusal}"));
+    }
     let interactive = crate::utils::interactive::is_interactive(args.flags.no_interactive);
     // codemod 1.x asks nothing before a step runs: the trust decision this
     // version makes for a registry package is made here.

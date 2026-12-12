@@ -28,11 +28,11 @@ pub struct ShareFlags {
     pub share: bool,
 
     /// Include code changes (diffs) in the shared report (the default)
-    #[arg(long, overrides_with = "no_share_code")]
+    #[arg(long, overrides_with = "no_share_code", requires = "share")]
     pub share_code: bool,
 
     /// Share only file paths and line counts, without code changes
-    #[arg(long, overrides_with = "share_code")]
+    #[arg(long, overrides_with = "share_code", requires = "share")]
     pub no_share_code: bool,
 }
 
@@ -104,7 +104,18 @@ mod tests {
         assert!(parse(&["--share"]));
         assert!(parse(&["--share", "--share-code"]));
         assert!(!parse(&["--share", "--no-share-code"]));
-        assert!(parse(&["--no-share-code", "--share-code"]));
-        assert!(!parse(&["--share-code", "--no-share-code"]));
+        assert!(parse(&["--share", "--no-share-code", "--share-code"]));
+        assert!(!parse(&["--share", "--share-code", "--no-share-code"]));
+    }
+
+    #[test]
+    fn share_code_flags_need_share() {
+        for flag in ["--share-code", "--no-share-code"] {
+            let error = Cli::try_parse_from(["codemod", flag]).err().unwrap();
+            assert_eq!(
+                error.kind(),
+                clap::error::ErrorKind::MissingRequiredArgument
+            );
+        }
     }
 }
