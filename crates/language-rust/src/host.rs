@@ -89,13 +89,17 @@ impl RsFlow {
         }
         let loaded = match &self.root {
             Some(root) => {
-                let inputs = Inputs::read(root);
-                let loaded = cache::take(root, &inputs).unwrap_or_else(|| {
+                let (loaded, inputs) = cache::take(root).unwrap_or_else(|| {
+                    let inputs = Inputs::read(root);
                     let loaded = RaWorkspace::load(root, &inputs.rs_files);
-                    if let Err(message) = &loaded {
-                        log::warn!("rust-analyzer could not load {}: {message}", key.display());
-                    }
-                    Arc::new(loaded)
+                    let inputs = match &loaded {
+                        Ok(ws) => inputs.with_crates_of(ws),
+                        Err(message) => {
+                            log::warn!("rust-analyzer could not load {}: {message}", key.display());
+                            inputs
+                        }
+                    };
+                    (Arc::new(loaded), inputs)
                 });
                 *self.inputs.lock() = Some(inputs);
                 loaded

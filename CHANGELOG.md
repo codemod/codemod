@@ -10,7 +10,7 @@ All notable changes to this project will be documented in this file.
 - *(semantic)* Rust `references` follow `use a::b as c` and `pub use a::b as c`: the alias and every use of it count, across files and through aliases of aliases.
 - *(semantic)* Rust `entryPoints` counts a `pub fn` (or a `pub` type's methods, or a `pub` trait's) in a private module as an export when `pub use` re-exports it, labelled with the shortest public path (`mod tax; pub use tax::vat as value_added;` → `export shop::value_added`).
 - *(semantic)* Python `definition` and `references` asked on an attribute (`s.run`) or a method call (`s.run()`, `Service.make()`) answer for the attribute, as TypeScript does; they used to answer for the object (`s`, `Service`, or the whole module for `pkg.compute`). 2.1 compatibility mode's `node.definition()` is unchanged.
-- *(semantic)* Rust lookups in later workflow steps reuse the rust-analyzer workspace the previous step loaded, re-reading changed files, instead of loading the Cargo project and the standard library again for every step; it loads again only when a `.rs` file is added or removed or a `Cargo.toml`, `Cargo.lock` or toolchain file changes. Answers are unchanged.
+- *(semantic)* Rust lookups in later workflow steps reuse the rust-analyzer workspace the previous step loaded, re-reading the files of every local crate (path dependencies and workspace members outside the target too), instead of loading the Cargo project and the standard library again for every step; it loads again when a `.rs` file of a local crate is added or removed, or a `Cargo.toml`, `Cargo.lock`, `.cargo/config.toml` or toolchain file in or above one changes.
 
 ## [2.2.0] - Unreleased
 
