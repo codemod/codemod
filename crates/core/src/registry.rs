@@ -230,12 +230,37 @@ pub const REGISTRY_USER_AGENT: &str = concat!("codemod-cli/", env!("CARGO_PKG_VE
 /// login, OIDC, reports, ...): it sends [`REGISTRY_USER_AGENT`], so the
 /// registry knows which CLI is asking. Use it for every such request.
 pub fn registry_http_client() -> reqwest::ClientBuilder {
-    reqwest::Client::builder().user_agent(REGISTRY_USER_AGENT)
+    registry_http_client_with(REGISTRY_TIMEOUTS)
+}
+
+/// How long a registry request waits: to connect, and for each read. The
+/// read timeout resets on every chunk, so a large download on a slow line
+/// still works, while a connection that stalls (a proxy that accepts and
+/// never answers, a half-open TCP connection) fails and is retried.
+#[derive(Debug, Clone, Copy)]
+struct Timeouts {
+    connect: Duration,
+    read: Duration,
+}
+
+const REGISTRY_TIMEOUTS: Timeouts = Timeouts {
+    connect: Duration::from_secs(10),
+    read: Duration::from_secs(30),
+};
+
+fn registry_http_client_with(timeouts: Timeouts) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .user_agent(REGISTRY_USER_AGENT)
+        .connect_timeout(timeouts.connect)
+        .read_timeout(timeouts.read)
 }
 
 /// Waits before each retry of a registry request: connection errors,
-/// timeouts and 5xx answers are retried three times, so a request is tried
-/// four times in all. 4xx answers are never retried.
+/// timeouts, 429 and 5xx answers are retried three times, so a request is
+/// tried four times in all. Other 4xx answers are never retried. Each wait
+/// gets up to a quarter more at random, so clients don't all retry at once
+/// after a registry blip, and a 429's `Retry-After` (up to
+/// [`MAX_RETRY_AFTER`]) is waited out in full.
 const RETRY_DELAYS: [Duration; 3] = if cfg!(test) {
     [
         Duration::from_millis(5),
@@ -249,6 +274,35 @@ const RETRY_DELAYS: [Duration; 3] = if cfg!(test) {
         Duration::from_millis(2000),
     ]
 };
+
+/// The longest `Retry-After` honored; a longer one waits this long.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
+
+/// How long to wait before retry number `retry` (0-based): the base delay
+/// with up to 25% jitter, and at least `retry_after`.
+fn retry_delay(retry: usize, retry_after: Option<Duration>) -> Duration {
+    let base = RETRY_DELAYS[retry];
+    let jitter_ms = rand::random_range(0..=base.as_millis() as u64 / 4);
+    let delay = base + Duration::from_millis(jitter_ms);
+    retry_after.map_or(delay, |after| delay.max(after.min(MAX_RETRY_AFTER)))
+}
+
+/// A `Retry-After` in seconds. The HTTP-date form is ignored.
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let seconds: u64 = headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    Some(Duration::from_secs(seconds))
+}
+
+/// Whether an answer is worth another try: rate limited, or a server error.
+fn retryable_status(status: reqwest::StatusCode) -> bool {
+    status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
+}
 
 fn attempts_word(attempts: u32) -> String {
     match attempts {
@@ -273,6 +327,20 @@ fn retryable(error: &reqwest::Error) -> bool {
         || error.is_decode()
 }
 
+fn body_error_inside(error: &reqwest::Error) -> bool {
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if cause
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(reqwest::Error::is_body)
+        {
+            return true;
+        }
+        source = cause.source();
+    }
+    false
+}
+
 /// What went wrong, without the URL (the caller names it, redacted).
 /// reqwest's own message is only `error sending request`; the cause
 /// (refused, DNS, TLS, reset by a proxy) is in its source chain.
@@ -281,8 +349,16 @@ fn describe(error: reqwest::Error) -> String {
         "timed out"
     } else if error.is_connect() {
         "connection failed"
-    } else {
+    } else if error.is_body() || body_error_inside(&error) {
+        // `Response::bytes()` labels a body cut short a decode error, with
+        // the body error inside.
+        "reading the answer failed"
+    } else if error.is_decode() {
+        "could not decode the answer"
+    } else if error.is_request() {
         "connection error"
+    } else {
+        "request failed"
     };
     let error = error.without_url();
     let mut message = format!("{kind}: {error}");
@@ -305,9 +381,10 @@ struct Fetched {
 
 const ERROR_BODY_LIMIT: usize = 512;
 
-/// GET `url` with `client`, retrying connection errors, timeouts and 5xx
-/// answers after each of [`RETRY_DELAYS`]. Gives the last answer (which may
-/// still be a 5xx), or the last error and the number of attempts.
+/// GET `url` with `client`, retrying connection errors, timeouts, 429 and
+/// 5xx answers after each of [`RETRY_DELAYS`] (see [`retry_delay`]). Gives
+/// the last answer (which may still be a 429 or 5xx), or the last error and
+/// the number of attempts.
 async fn get_with_retry(
     client: &reqwest::Client,
     url: &str,
@@ -321,6 +398,7 @@ async fn get_with_retry(
             let mut response = prepare(client.get(url)).send().await?;
             let status = response.status();
             let content_length = response.content_length();
+            let wait = retry_after(response.headers());
             let body = if status.is_success() {
                 response.bytes().await?
             } else {
@@ -337,11 +415,11 @@ async fn get_with_retry(
                 }
                 body.freeze()
             };
-            Ok::<_, reqwest::Error>((status, content_length, body))
+            Ok::<_, reqwest::Error>((status, content_length, wait, body))
         }
         .await;
-        match outcome {
-            Ok((status, content_length, body)) if !status.is_server_error() || last => {
+        let wait = match outcome {
+            Ok((status, content_length, _, body)) if !retryable_status(status) || last => {
                 return Ok(Fetched {
                     status,
                     content_length,
@@ -350,10 +428,16 @@ async fn get_with_retry(
                 })
             }
             Err(error) if !retryable(&error) || last => return Err((error, attempts)),
-            Ok((status, ..)) => debug!("GET {} answered {status}; retrying", redact(url)),
-            Err(error) => debug!("GET {} failed ({}); retrying", redact(url), describe(error)),
-        }
-        tokio::time::sleep(RETRY_DELAYS[attempts as usize - 1]).await;
+            Ok((status, _, wait, _)) => {
+                debug!("GET {} answered {status}; retrying", redact(url));
+                wait
+            }
+            Err(error) => {
+                debug!("GET {} failed ({}); retrying", redact(url), describe(error));
+                None
+            }
+        };
+        tokio::time::sleep(retry_delay(attempts as usize - 1, wait)).await;
     }
 }
 
@@ -397,11 +481,21 @@ pub trait AuthProvider: Send + Sync {
 
 impl RegistryClient {
     pub fn new(config: RegistryConfig, auth_provider: Option<Arc<dyn AuthProvider>>) -> Self {
+        Self::with_timeouts(config, auth_provider, REGISTRY_TIMEOUTS)
+    }
+
+    fn with_timeouts(
+        config: RegistryConfig,
+        auth_provider: Option<Arc<dyn AuthProvider>>,
+        timeouts: Timeouts,
+    ) -> Self {
         Self {
             config,
             auth_provider,
-            client: registry_http_client().build().expect("registry client"),
-            download_client: registry_http_client()
+            client: registry_http_client_with(timeouts)
+                .build()
+                .expect("registry client"),
+            download_client: registry_http_client_with(timeouts)
                 .no_gzip()
                 .no_brotli()
                 .no_deflate()
@@ -916,7 +1010,14 @@ impl RegistryClient {
             head_request = head_request.header(*key, *value);
         }
         let head_size = match head_request.send().await {
-            Ok(head) => head.content_length().filter(|size| *size > 0),
+            // `content_length()` is the length of the body reqwest reads,
+            // and a HEAD answer has none: read the header.
+            Ok(head) if head.status().is_success() => head
+                .headers()
+                .get(reqwest::header::CONTENT_LENGTH)
+                .and_then(|value| value.to_str().ok()?.parse().ok())
+                .filter(|size: &u64| *size > 0),
+            Ok(_) => None,
             Err(error) => {
                 debug!("HEAD {} failed: {}", redact(url), describe(error));
                 None
@@ -1704,6 +1805,10 @@ mod tests {
         Status(u16),
         /// Close the connection without answering.
         Drop,
+        /// Answer 429 with `Retry-After: <seconds>`.
+        RateLimited(u64),
+        /// Promise a longer body than is sent, then close.
+        ShortBody,
     }
 
     /// [`spawn_routes`], where the first GETs of a path meet its faults,
@@ -1748,6 +1853,21 @@ mod tests {
                         .flatten();
                     match fault {
                         Some(Fault::Drop) => return,
+                        Some(Fault::RateLimited(seconds)) => {
+                            let response = format!(
+                                "HTTP/1.1 429 Too Many Requests\r\nRetry-After: {seconds}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            );
+                            let _ = stream.write_all(response.as_bytes()).await;
+                            let _ = stream.shutdown().await;
+                            return;
+                        }
+                        Some(Fault::ShortBody) => {
+                            let _ = stream
+                                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nabc")
+                                .await;
+                            let _ = stream.shutdown().await;
+                            return;
+                        }
                         Some(Fault::Status(status)) => {
                             let body = format!("fault {status}");
                             let response = format!(
@@ -1998,7 +2118,7 @@ mod tests {
                 routes
             },
             vec![
-                (INFO_PATH, vec![Fault::Status(429)]),
+                (INFO_PATH, vec![Fault::Status(401)]),
                 (DOWNLOAD_PATH, vec![Fault::Status(400)]),
             ],
         )
@@ -2011,7 +2131,7 @@ mod tests {
             matches!(
                 error,
                 RegistryError::FetchPackageInfoFailed {
-                    status: 429,
+                    status: 401,
                     attempts: 1,
                     ..
                 }
@@ -2020,7 +2140,7 @@ mod tests {
         );
         assert!(
             message.contains(&format!("{url}{INFO_PATH}"))
-                && message.contains("HTTP 429, 1 attempt)"),
+                && message.contains("HTTP 401, 1 attempt)"),
             "{message}"
         );
         assert_eq!(requests_to(&heads, INFO_PATH), 1);
@@ -2038,6 +2158,158 @@ mod tests {
             "{error:?}"
         );
         assert_eq!(requests_to(&heads, DOWNLOAD_PATH), 1);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_429_is_retried_after_its_retry_after() {
+        let archive = package_archive();
+        let (url, heads, server) = spawn_flaky(
+            |url| {
+                let mut routes = vec![info_route(&archive, archive.len())];
+                routes.extend(package_routes(url, false, archive.clone()));
+                routes
+            },
+            vec![(INFO_PATH, vec![Fault::RateLimited(1)])],
+        )
+        .await;
+        let cache = tempfile::tempdir().unwrap();
+
+        let started = std::time::Instant::now();
+        resolve_from(&url, cache.path()).await.expect("resolution");
+
+        assert_eq!(requests_to(&heads, INFO_PATH), 2);
+        assert!(
+            started.elapsed() >= Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+        server.abort();
+    }
+
+    #[test]
+    fn retry_delays_have_jitter_and_honor_a_capped_retry_after() {
+        for (retry, &base) in RETRY_DELAYS.iter().enumerate() {
+            let delay = retry_delay(retry, None);
+            assert!(delay >= base && delay <= base + base / 4, "{delay:?}");
+            assert_eq!(
+                retry_delay(retry, Some(Duration::from_secs(5))),
+                Duration::from_secs(5)
+            );
+            assert_eq!(
+                retry_delay(retry, Some(Duration::from_secs(3600))),
+                MAX_RETRY_AFTER
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_body_cut_short_is_not_called_a_connection_error() {
+        let archive = package_archive();
+        let (url, heads, server) = spawn_flaky(
+            |_| vec![info_route(&archive, archive.len())],
+            vec![(INFO_PATH, vec![Fault::ShortBody; 4])],
+        )
+        .await;
+        let cache = tempfile::tempdir().unwrap();
+
+        let message = resolve_from(&url, cache.path())
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            message.contains("(4 attempts): reading the answer failed"),
+            "{message}"
+        );
+        assert!(!message.contains("connection error"), "{message}");
+        assert_eq!(requests_to(&heads, INFO_PATH), 4);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_answers_times_out_and_is_retried() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        let accepted = Arc::new(Mutex::new(0usize));
+        let count = Arc::clone(&accepted);
+        let server = tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                *count.lock().unwrap() += 1;
+                // Hold the connection open and never answer.
+                open.push(stream);
+            }
+        });
+        let cache = tempfile::tempdir().unwrap();
+        let client = RegistryClient::with_timeouts(
+            RegistryConfig {
+                default_registry: url.clone(),
+                cache_dir: cache.path().to_path_buf(),
+            },
+            None,
+            Timeouts {
+                connect: Duration::from_millis(200),
+                read: Duration::from_millis(200),
+            },
+        );
+
+        let error = tokio::time::timeout(
+            Duration::from_secs(20),
+            client.download_from_url(&url, None, None, None),
+        )
+        .await
+        .expect("the request gives up instead of hanging")
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("(4 attempts): timed out"), "{error}");
+        // The HEAD, then four GETs.
+        assert_eq!(*accepted.lock().unwrap(), 5);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn the_size_from_the_head_request_is_used_for_progress() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let Some(head) = read_request_head(&mut stream).await else {
+                        return;
+                    };
+                    // A chunked GET has no Content-Length, as CDNs and
+                    // proxies often answer; only the HEAD knows the size.
+                    let response: &[u8] = if head.starts_with("HEAD ") {
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n"
+                    } else {
+                        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+                    };
+                    let _ = stream.write_all(response).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        let cache = tempfile::tempdir().unwrap();
+        let client = RegistryClient::new(
+            RegistryConfig {
+                default_registry: url.clone(),
+                cache_dir: cache.path().to_path_buf(),
+            },
+            None,
+        );
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&seen);
+        let progress: ProgressBarCallback = Arc::new(Box::new(move |done, total| {
+            record.lock().unwrap().push((done, total));
+        }));
+        let body = client
+            .download_from_url(&url, None, None, Some(progress))
+            .await
+            .expect("download");
+        assert_eq!(&body[..], b"hello");
+        assert_eq!(*seen.lock().unwrap(), vec![(5, 5)]);
         server.abort();
     }
 

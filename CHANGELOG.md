@@ -7,6 +7,8 @@ All notable changes to this project will be documented in this file.
 - *(registry)* A bare package name resolves to `@codemod` first: `codemod pqc-audit` runs `@codemod/pqc-audit`, and the unscoped package only when there is no `@codemod` one. Applies to `codemod run`, `codemod` workflow steps and `codemod cache clear`; run output shows the short name, logs, JSON and telemetry the full one.
 - *(registry)* Package info and downloads retry connection errors, timeouts and 5xx three times (0.5, 1, 2 s); 4xx is never retried. The final error names the URL, the status or cause, and the attempts.
 - *(workflow)* **Stricter:** `commitChanges()` clashes are checked between every pair of callbacks: every callback in a clash fails, naming the file, range and the callbacks it clashed with. 2.1 compatibility mode is unchanged.
+- *(registry)* Registry requests time out when stalled (10 s to connect, 30 s without data), retry 429 honouring `Retry-After`, and read a download's size with HEAD.
+- *(workflow)* `commitChanges()` dedupes identical edits across a file instead of comparing them pair by pair; a whole-file write clashes with an insertion at its edge.
 - *(workflow)* `commitChanges()` with `concurrency` applies edits in file order, not the order callbacks finished in.
 - *(publish)* `registry.scope` publishes `@scope/name` (it sent `scope/name`); a scoped name next to `registry.scope` is refused before uploading.
 - *(cli)* A legacy package that can't be resolved or downloaded fails `codemod run` with a non-zero exit before codemod 1.x starts, naming the URL, status and attempts; it used to look like a successful run.

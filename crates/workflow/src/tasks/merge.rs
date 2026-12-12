@@ -13,7 +13,7 @@
 //! again without them, so the others' changes are kept.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use codemod_sandbox::commit::{apply_resolved, Committed, Resolved};
 
@@ -263,41 +263,77 @@ fn attempt(
                 format!("{}..{} (line {})", edit.start, edit.end, line(edit.start))
             }
         };
+        // The same edit from several callbacks lands once: group identical
+        // edits (not only neighbors: another insertion at the same place can
+        // sort between two copies), in sorted order, so many callbacks
+        // making one edit cost one comparison, not one per pair.
+        let mut groups: Vec<Vec<&Placed<'_>>> = Vec::new();
+        let mut group_of: HashMap<(usize, usize, &str), usize> = HashMap::new();
+        for placed in edits {
+            let key = (
+                placed.edit.start,
+                placed.edit.end,
+                placed.edit.text.as_str(),
+            );
+            match group_of.get(&key) {
+                Some(&group) => groups[group].push(placed),
+                None => {
+                    group_of.insert(key, groups.len());
+                    groups.push(vec![placed]);
+                }
+            }
+        }
+        let whole = |placed: &Placed<'_>| {
+            !placed.check
+                && placed.edit.start == 0
+                && placed.edit.end > 0
+                && text.as_ref().is_some_and(|t| placed.edit.end == t.len())
+        };
+        let whole_group = |group: &[&Placed<'_>]| group.iter().any(|placed| whole(placed));
+        let clash_groups = |a: &[&Placed<'_>], b: &[&Placed<'_>]| {
+            let (x, y) = (a[0].edit, b[0].edit);
+            let what = if whole_group(a) || whole_group(b) {
+                "the whole file is written (file.write) and also edited".to_string()
+            } else {
+                format!("edits overlap at {} and {}", range(x), range(y))
+            };
+            for first in a {
+                for second in b {
+                    clash(first.unit, second.unit, path, &what);
+                }
+            }
+        };
         // Each edit against every later one it reaches into: sorted by
         // start, the first that starts at or after its end ends the search.
-        for (n, a) in edits.iter().enumerate() {
-            for b in &edits[n + 1..] {
-                if b.edit.start >= a.edit.end {
+        for (n, a) in groups.iter().enumerate() {
+            for b in &groups[n + 1..] {
+                if b[0].edit.start >= a[0].edit.end {
                     break;
                 }
-                let (x, y) = (a.edit, b.edit);
-                if (x.start, x.end, &x.text) == (y.start, y.end, &y.text) {
-                    continue;
-                }
-                let whole = |placed: &Placed<'_>| {
-                    !placed.check
-                        && placed.edit.start == 0
-                        && text.as_ref().is_some_and(|t| placed.edit.end == t.len())
-                };
-                let what = if whole(a) || whole(b) {
-                    "the whole file is written (file.write) and also edited".to_string()
-                } else {
-                    format!("edits overlap at {} and {}", range(x), range(y))
-                };
-                clash(a.unit, b.unit, path, &what);
+                clash_groups(a, b);
             }
         }
-        // One splice; the same edit from two callbacks lands once.
-        let mut kept: Vec<&Placed<'_>> = Vec::new();
-        for placed in edits {
-            if let Some(last) = kept.last() {
-                let (a, b) = (last.edit, placed.edit);
-                if (a.start, a.end, &a.text) == (b.start, b.end, &b.text) {
+        // A whole-file write also clashes with an insertion at either end
+        // of the file, which the search above never reaches: one at the
+        // start sorts before the write, one at the end starts at its end.
+        for (n, w) in groups.iter().enumerate() {
+            if !whole_group(w) {
+                continue;
+            }
+            for (m, g) in groups.iter().enumerate() {
+                let edit = g[0].edit;
+                if edit.start != edit.end {
                     continue;
                 }
+                if edit.start == 0 && m < n {
+                    clash_groups(g, w);
+                } else if edit.start == w[0].edit.end && m > n {
+                    clash_groups(w, g);
+                }
             }
-            kept.push(placed);
         }
+        // One splice.
+        let kept: Vec<&Placed<'_>> = groups.iter().map(|group| group[0]).collect();
         if !found.borrow().is_empty() {
             // The step fails these callbacks and merges again without them.
             continue;
@@ -702,5 +738,76 @@ mod tests {
             unit("c2", vec![create("b")]),
         ];
         assert_eq!(merge(&units, &base).failed.len(), 3);
+    }
+
+    #[test]
+    fn the_same_insertion_counts_once_even_with_another_between() {
+        let units = [
+            unit("A", vec![edit("x.ts", 0, 0, "// x\n")]),
+            unit("B", vec![edit("x.ts", 0, 0, "// y\n")]),
+            unit("C", vec![edit("x.ts", 0, 0, "// x\n")]),
+        ];
+        let merged = merge(&units, &base);
+        assert!(merged.failed.is_empty(), "{:?}", merged.failed);
+        assert_eq!(
+            texts(&merged),
+            [("x.ts".into(), Change::Edit(format!("// x\n// y\n{BASE}")))]
+        );
+    }
+
+    fn whole_write(text: &str) -> Committed {
+        Committed::Edits {
+            path: "x.ts".into(),
+            edits: vec![Resolved {
+                start: 0,
+                end: BASE.len(),
+                text: text.into(),
+                origins: Vec::new(),
+            }],
+            check: false,
+        }
+    }
+
+    #[test]
+    fn a_whole_file_write_clashes_with_an_insertion_at_its_start_or_end() {
+        for at in [0, BASE.len()] {
+            let units = [
+                unit("A", vec![whole_write("rewritten;\n")]),
+                unit("B", vec![edit("x.ts", at, at, "import y;\n")]),
+            ];
+            let merged = merge(&units, &base);
+            assert_eq!(merged.failed.len(), 2, "at {at}: {:?}", texts(&merged));
+            assert!(
+                merged.failed[&0].contains("the whole file is written"),
+                "{:?}",
+                merged.failed
+            );
+        }
+        // The same write from two callbacks is still fine.
+        let units = [
+            unit("A", vec![whole_write("rewritten;\n")]),
+            unit("B", vec![whole_write("rewritten;\n")]),
+        ];
+        assert!(merge(&units, &base).failed.is_empty());
+    }
+
+    #[test]
+    fn many_callbacks_making_the_same_edit_merge_quickly() {
+        let units: Vec<Unit> = (0..40_000)
+            .map(|i| unit(&format!("c{i}"), vec![edit("x.ts", 0, 5, "let ")]))
+            .collect();
+        let start = std::time::Instant::now();
+        let merged = merge(&units, &base);
+        assert!(merged.failed.is_empty());
+        assert_eq!(
+            texts(&merged),
+            [("x.ts".into(), Change::Edit(format!("let {}", &BASE[5..])))]
+        );
+        // Pairwise this took seconds in a debug build; grouped, milliseconds.
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(3),
+            "{:?}",
+            start.elapsed()
+        );
     }
 }

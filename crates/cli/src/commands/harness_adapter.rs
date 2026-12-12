@@ -9243,22 +9243,18 @@ codemod-skill-version: 0.1.0
     }
 
     #[test]
-    fn upsert_mcp_server_leaves_existing_hosted_opencode_entry_without_schema() {
+    fn upsert_mcp_server_leaves_an_existing_hosted_opencode_entry_as_is() {
         let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
         let config_path = runtime_paths.cwd.join("opencode.json");
-        fs::write(
-            &config_path,
-            serde_json::to_string_pretty(&json!({
-                "mcp": { "codemod": expected_codemod_mcp_server_entry_opencode() }
-            }))
-            .unwrap(),
-        )
+        let existing = serde_json::to_string_pretty(&json!({
+            "mcp": { "codemod": expected_codemod_mcp_server_entry_opencode() }
+        }))
         .unwrap();
+        fs::write(&config_path, &existing).unwrap();
 
         upsert_codemod_mcp_server(Harness::Opencode, &config_path, false).unwrap();
 
-        // Only a new or empty file gets `$schema`; a user's file is left as is.
-        assert!(read_json(&config_path).get("$schema").is_none());
+        assert_eq!(fs::read_to_string(&config_path).unwrap(), existing);
     }
 
     #[test]
@@ -9290,6 +9286,7 @@ codemod-skill-version: 0.1.0
         assert!(content.contains("/* keep me */"), "{content}");
         let parsed = parse_jsonc_value(&content).unwrap().unwrap();
         assert_eq!(parsed["theme"], json!("dark"));
+        // Only the codemod entry is added to an existing file.
         assert!(parsed.get("$schema").is_none(), "{content}");
         assert_eq!(
             parsed["mcp"]["other"],
