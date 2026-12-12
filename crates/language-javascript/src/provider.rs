@@ -205,8 +205,13 @@ impl OxcSemanticProvider {
     /// The text queries about `file_path` read: pinned on first read, so
     /// a step's answers never see what the step writes.
     fn read_file(&self, file_path: &Path) -> SemanticResult<std::sync::Arc<str>> {
-        self.snapshot
-            .get_or_read(file_path, || self.read_disk(file_path))
+        let text = self
+            .snapshot
+            .get_or_read(file_path, || self.read_disk(file_path))?;
+        if let AnalyzerKind::WorkspaceScope(analyzer) = &self.analyzer {
+            analyzer.adopt_content(file_path, &text);
+        }
+        Ok(text)
     }
 
     /// Read file content using the virtual filesystem.
@@ -593,6 +598,53 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let provider = OxcSemanticProvider::workspace_scope(dir.path().to_path_buf());
         assert_eq!(provider.mode(), ProviderMode::WorkspaceScope);
+    }
+
+    /// A bundle-sized file: many queries on it share its one text instead
+    /// of copying or comparing all of it per query, which made a callback
+    /// over a 1.4 MB `dist/index.js` take half a minute.
+    #[test]
+    fn queries_on_a_large_file_share_its_text() {
+        use language_core::DefinitionOptions;
+
+        let mut content = String::new();
+        for i in 0..20_000 {
+            content.push_str(&format!("function f{i}(a) {{ return a + {i}; }}\n"));
+        }
+        let mut uses = Vec::new();
+        for i in (0..20_000).step_by(10) {
+            let call = format!("f{i}(1);\n");
+            uses.push(content.len() as u32);
+            content.push_str(&call);
+        }
+        assert!(content.len() > 700_000);
+        let dir = TempDir::new().unwrap();
+        let file_path = dir.path().join("bundle.js");
+        fs::write(&file_path, &content).unwrap();
+        let provider = OxcSemanticProvider::workspace_scope(dir.path().to_path_buf());
+
+        // The first query indexes the file, from its own copy of the text.
+        let first = ByteRange::new(uses[0], uses[0] + 2);
+        provider
+            .get_definition(&file_path, first, DefinitionOptions::default())
+            .unwrap();
+        let snapshot = provider.snapshot_content(&file_path).unwrap();
+        for (n, at) in uses.iter().enumerate() {
+            let name_len = format!("f{}", n * 10).len() as u32;
+            let found = provider
+                .get_definition(
+                    &file_path,
+                    ByteRange::new(*at, at + name_len),
+                    DefinitionOptions::default(),
+                )
+                .unwrap()
+                .expect("a local function");
+            assert_eq!(found.location.name, format!("f{}", n * 10));
+            assert!(
+                std::sync::Arc::ptr_eq(&found.content, &snapshot),
+                "answer {n} copied the file instead of sharing the snapshot"
+            );
+        }
     }
 
     #[test]

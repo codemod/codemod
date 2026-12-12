@@ -106,13 +106,46 @@ struct Texts {
 
 impl FileTexts {
     pub(crate) fn set(&self, path: &Path, text: &str) {
-        let text: Arc<str> = text.into();
+        if self.holds(path, |known| crate::cache::same_text(known, text)) {
+            return;
+        }
+        self.set_shared(path, text.into());
+    }
+
+    /// [`Self::set`] keeping `text` itself, so setting it again is a
+    /// pointer comparison rather than a copy of the file.
+    pub(crate) fn set_shared(&self, path: &Path, text: Arc<str>) {
+        if self.holds(path, |known| Arc::ptr_eq(known, &text)) {
+            return;
+        }
         let mut texts = self.0.write();
         texts.by_folded_path.insert(
             path.to_string_lossy().to_ascii_lowercase(),
             Arc::clone(&text),
         );
         texts.by_path.insert(path.to_path_buf(), text);
+    }
+
+    /// Keep `text` for `path` when it is already set to the same text, so
+    /// a later [`Self::set`] with it compares a pointer, not the file.
+    pub(crate) fn adopt(&self, path: &Path, text: &Arc<str>) {
+        if self.holds(path, |known| Arc::ptr_eq(known, text)) {
+            return;
+        }
+        if self.holds(path, |known| **known == **text) {
+            self.set_shared(path, Arc::clone(text));
+        }
+    }
+
+    /// Whether both entries for `path` already hold the text `same` picks:
+    /// setting it again would change nothing.
+    fn holds(&self, path: &Path, same: impl Fn(&Arc<str>) -> bool) -> bool {
+        let texts = self.0.read();
+        texts.by_path.get(path).is_some_and(&same)
+            && texts
+                .by_folded_path
+                .get(&path.to_string_lossy().to_ascii_lowercase())
+                .is_some_and(&same)
     }
 
     /// The text for a path the checker asked about, matching case only on a

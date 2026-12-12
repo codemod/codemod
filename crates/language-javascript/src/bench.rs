@@ -747,7 +747,7 @@ fn workspace() {
             .flatten();
         definitions.push(started.elapsed());
         let shape = result.map(|mut definition| {
-            definition.content.clear();
+            definition.content = "".into();
             format!("{definition:?}")
         });
         shape.hash(&mut symbol_hasher);
