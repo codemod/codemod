@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 40 (6 more, on 06c07e503) is **60 right of 60**, the first clean wave: node-server (Hono), marked, pyflakes, anyio, similar and nanoid. No new finding and no known one seen. See `wave40.md`.
+
 > Wave 39 (6 more, on 06c07e503) is **55 right of 60**, with one new finding, **T41**: JavaScript and TypeScript getter reads (`this.size`, `this.#cols`) are not call edges, so `callers` of a `get x()` is empty, while Python `@property` reads are found. PF7 from wave 38 is withdrawn. See `wave39.md`.
 
 > Wave 38 (6 more, on 06c07e503) is **54 right of 60**, with one new finding, **P50**: Python calls through `type(self)` / `self.__class__` (often `cls = type(self); cls.m()`) have no call edges; python-semver loses four answers to it. (PF7, a decorator line listed as a caller, was withdrawn in wave 39: it is the usual decorator edge.) See `wave38.md`.
@@ -3757,3 +3759,63 @@ wrong line (23, a `}`); the rerun on 22 is right.
 - httpcore: `self._pool._close_connections(...)` in `PoolByteStream`, where `self._pool` comes from an
   `AsyncConnectionPool`-annotated parameter; calls in both `_async` and `_sync` copies.
 - pyparsing: `self_skip_ignorables = self._skipIgnorables` then `self_skip_ignorables(...)` is a caller.
+
+# Fortieth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w40/`. Specs in
+`specs/{node-server,marked,pyflakes,anyio,similar,nanoid}.json`.
+
+**Result: 60 right of 60**, the first clean wave. No new finding, and no known finding showed up either:
+none of the six repos uses CJS `require`, prototype methods, star imports or `type(self)`.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| node-server (Hono) | ts | 3c19634 | 10/10 | | 0.2s |
+| marked | ts | 3917476 | 10/10 | | 1.6s |
+| pyflakes | py | 5324946 | 10/10 | | 0.2s |
+| anyio | py | ab0a88f | 10/10 | | 0.8s |
+| similar | rust | bf4c758 | 10/10 | | 27s |
+| nanoid | js (ESM) | ca08cb0 | 10/10 | | 0.1s |
+
+## New findings
+
+None.
+
+## Known findings seen again
+
+None.
+
+## Notes on judging
+
+- **node-server q3** (`callees listener.ts:225 responseViaCache`): besides the 7 local helpers, it lists
+  `outgoing.writeHead()` and `outgoing.end()` resolved to `MockServerResponse` in test/listener.test.ts:994
+  and :999. That is a real runtime target: the test passes `new MockServerResponse() as unknown as
+  ServerResponse` into the listener. A throwaway fixture confirmed the edge appears only when such a cast
+  object is passed in, not by name alone (deleting the caller made it disappear), so it is not a bug. Node's
+  own `ServerResponse.writeHead` is external and not required.
+- **similar q6** (`callers common.rs:130 diff_ratio`) also lists text/inline.rs:863, which sits behind the
+  non-default `inline` feature. It is a real caller; earlier waves saw feature-gated code left out, so the
+  analyzer's feature set is not the same in every repo. Counted right.
+- **nanoid q9** (`sources non-secure/index.js:26 urlAlphabet`) stops at the import on line 3, which is how
+  `sources` treats module imports everywhere. Counted right.
+- **marked q4** (`callees helpers.ts:349 expandBlockquoteTabs`) gives only `lines.map(...)`; the
+  `splitBlockquoteLine` call is inside the map callback, which by convention belongs to the callback.
+- **anyio q4** (`callers _eventloop.py:122 current_time`) finds all 7 source callers, including
+  to_interpreter.py through the `from . import current_time` re-export, plus 6 test callers, and rightly
+  leaves out _core/_tasks.py, where `current_time` is a local bound to `get_async_backend().current_time`.
+- The "no node ... on line N (0 candidates)" lines in nanoid's log are the runner's later tries after the
+  first answer succeeded; the first answer is the one judged.
+
+## Cases that worked (no fixture)
+
+- node-server: `callers` across arrow callbacks (`.catch((e) => handleResponseError(e, outgoing))`) and
+  47 callers of `createAdaptorServer`, most in tests.
+- marked: free functions in helpers.ts called from class methods in Tokenizer.ts, Lexer.ts and Renderer.ts;
+  `this.blockTokens()` / `this.inlineTokens()` from `lex`.
+- pyflakes: `modReporter._makeDefaultReporter()` through a module alias; recursive `self.getCommonAncestor`.
+- anyio: `context.run(set_current_async_library, ...)` and `_runner_stack.callback(reset_current_async_library, ...)`
+  as argument edges; `def` through the package's `__init__` re-export.
+- similar: `state.sip_round()` on `let mut state = *self`; `crate::algorithms::utils::folded_multiply(...)`
+  by full path; `ContentHasher::new` inside `Default::default`.
+- nanoid: a function passed as a value (`customRandom(alphabet, defaultSize, random)`) shows as a callback edge
+  and as `refs`.

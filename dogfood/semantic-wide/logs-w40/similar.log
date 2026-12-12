@@ -1,0 +1,465 @@
+# 2026-12-12T11:35:15Z codemod 2.2.2 target=/home/user/wide/targets/similar commit=bf4c758b3f17e523eba3194d736a4236ec816301
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/similar --param spec=@specs/similar.json --no-interactive --allow-dirty --disable-analytics
+Run 9fc846ca-b683-43d3-b830-24a49457b6c3
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (26.6s)
+Q {"id":"q1","api":"callers","at":"src/algorithms/utils.rs:64 folded_multiply","node":"src/algorithms/utils.rs:64:15 <identifier>","fn":"src/algorithms/utils.rs:64:1 folded_multiply","count":4,"ans":["direct weak_mix @src/algorithms/utils.rs:966:5 site=src/algorithms/utils.rs:969:9 folded_multiply(x, y)","direct weak_write_u64 @src/algorithms/utils.rs:972:5 site=src/algorithms/utils.rs:973:9 folded_multiply((state ^ i) | HIGH, K1)","direct weak_hash @src/algorithms/utils.rs:984:5 site=src/algorithms/utils.rs:985:9 folded_multiply(weak_mix(weak_two_blocks(a1, a2), 0, 0), K2)","direct finish @src/types.rs:61:5 site=src/types.rs:62:9 crate::algorithms::utils::folded_multiply(self.0, 0x9E37_79B9_7F4A_7C1"],"ms":25783}
+Q {"id":"q10","api":"callees","at":"src/algorithms/utils.rs:166 default","node":"src/algorithms/utils.rs:166:8 <identifier>","fn":"src/algorithms/utils.rs:166:5 default","count":2,"ans":["direct content_hash_keys @src/algorithms/utils.rs:83:1 site=src/algorithms/utils.rs:167:24 content_hash_keys()","direct new @src/algorithms/utils.rs:126:5 site=src/algorithms/utils.rs:168:9 ContentHasher::new(k0, k1)"],"ms":2}
+Q {"id":"q2","api":"callers","at":"src/algorithms/utils.rs:70 read_u64","node":"src/algorithms/utils.rs:70:4 <identifier>","fn":"src/algorithms/utils.rs:70:1 read_u64","count":3,"ans":["direct write @src/algorithms/utils.rs:186:5 site=src/algorithms/utils.rs:197:31 read_u64(&bytes[pos..])","direct write @src/algorithms/utils.rs:186:5 site=src/algorithms/utils.rs:203:21 read_u64(&bytes[len - 8..])","direct test_content_hasher_matches_reference_and_streams_consistently @src/algorithms/utils.rs:692:1 site=src/algorithms/utils.rs:741:32 read_u64(bytes)"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/algorithms/utils.rs:139 sip_round","node":"src/algorithms/utils.rs:139:8 <identifier>","fn":"src/algorithms/utils.rs:139:5 sip_round","count":4,"ans":["method compress @src/algorithms/utils.rs:157:5 site=src/algorithms/utils.rs:159:9 self.sip_round()","method finish @src/algorithms/utils.rs:174:5 site=src/algorithms/utils.rs:179:9 state.sip_round()","method finish @src/algorithms/utils.rs:174:5 site=src/algorithms/utils.rs:180:9 state.sip_round()","method finish @src/algorithms/utils.rs:174:5 site=src/algorithms/utils.rs:181:9 state.sip_round()"],"ms":2}
+Q {"id":"q4","api":"callers","at":"src/algorithms/utils.rs:301 stable_hash","node":"src/algorithms/utils.rs:301:15 <identifier>","fn":"src/algorithms/utils.rs:301:1 stable_hash","count":16,"ans":["direct find_anchors @src/algorithms/anchored.rs:107:1 site=src/algorithms/anchored.rs:135:20 stable_hash(value)","direct find_anchors @src/algorithms/anchored.rs:107:1 site=src/algorithms/anchored.rs:163:44 stable_hash(value)","direct find_anchors @src/algorithms/anchored.rs:107:1 site=src/algorithms/anchored.rs:175:44 stable_hash(value)","direct reduce_for_myers @src/algorithms/preflight.rs:218:1 site=src/algorithms/preflight.rs:277:20 stable_hash(&old[old_index])","direct reduce_for_myers @src/algorithms/preflight.rs:218:1 site=src/algorithms/preflight.rs:309:20 stable_hash(&new[new_index])","direct has_more_than_common_items @src/algorithms/preflight.rs:372:1 site=src/algorithms/preflight.rs:393:20 stable_hash(&old[old_idx])","direct has_more_than_common_items @src/algorithms/preflight.rs:372:1 site=src/algorithms/preflight.rs:408:48 stable_hash(&new[new_idx])","direct unique @src/algorithms/utils.rs:379:1 site=src/algorithms/utils.rs:389:20 stable_hash(&lookup[index])","direct build @src/algorithms/utils.rs:559:5 site=src/algorithms/utils.rs:589:24 stable_hash(&old[idx])","direct build @src/algorithms/utils.rs:559:5 site=src/algorithms/utils.rs:618:24 stable_hash(&new[idx])","direct test_stable_hash_quality @src/algorithms/utils.rs:749:1 site=src/algorithms/utils.rs:758:29 stable_hash","direct test_stable_hash_quality @src/algorithms/utils.rs:749:1 site=src/algorithms/utils.rs:771:24 stable_hash(text.as_str())","direct assert_no_cheap_collisions @src/algorithms/utils.rs:918:1 site=src/algorithms/utils.rs:932:21 stable_hash(blob)","direct build @src/edit_script/mod.rs:461:5 site=src/edit_script/mod.rs:475:24 stable_hash(line.content)","direct new @src/text/utils.rs:31:5 site=src/text/utils.rs:35:39 stable_hash(word)","direct calc @src/text/utils.rs:49:5 site=src/text/utils.rs:58:24 stable_hash(word)"],"ms":18}
+Q {"id":"q5","api":"callers","at":"src/algorithms/utils.rs:446 common_suffix_len","node":"src/algorithms/utils.rs:446:8 <identifier>","fn":"src/algorithms/utils.rs:446:1 common_suffix_len","count":15,"ans":["direct shift_diff_ops_up @src/algorithms/compact.rs:430:1 site=src/algorithms/compact.rs:443:21 common_suffix_len(old, prev_op.old_range(), new, this_op.new_range())","direct shift_diff_ops_up @src/algorithms/compact.rs:430:1 site=src/algorithms/compact.rs:485:21 common_suffix_len(old, this_op.old_range(), new, prev_op.new_range())","direct diff_deadline_impl @src/algorithms/histogram.rs:242:1 site=src/algorithms/histogram.rs:276:18 common_suffix_len(old, old_after_prefix.clone(), new, new_after_prefix","direct diff_impl @src/algorithms/histogram.rs:370:1 site=src/algorithms/histogram.rs:415:22 common_suffix_len(old, old_range.clone(), new, new_range.clone())","direct diff_deadline_impl @src/algorithms/hunt.rs:125:1 site=src/algorithms/hunt.rs:159:18 common_suffix_len(old, old_after_prefix.clone(), new, new_after_prefix","direct diff_deadline_int @src/algorithms/hunt.rs:202:1 site=src/algorithms/hunt.rs:231:29 common_suffix_len( old, old_range.start + common_prefix_len..old_range","direct diff_deadline_impl @src/algorithms/lcs.rs:100:1 site=src/algorithms/lcs.rs:128:29 common_suffix_len( old, old_range.start + common_prefix_len..old_range","direct diff_deadline_impl @src/algorithms/myers.rs:265:1 site=src/algorithms/myers.rs:288:9 common_suffix_len(old, after_prefix_old.clone(), new, after_prefix_new","direct conquer @src/algorithms/myers.rs:1334:1 site=src/algorithms/myers.rs:1359:29 common_suffix_len(old, old_range.clone(), new, new_range.clone())","direct reduce_for_myers @src/algorithms/preflight.rs:218:1 site=src/algorithms/preflight.rs:248:9 common_suffix_len(old, old_after_prefix.clone(), new, new_after_prefix","direct test_common_suffix_len @src/algorithms/utils.rs:870:1 site=src/algorithms/utils.rs:872:9 common_suffix_len","direct test_common_suffix_len @src/algorithms/utils.rs:870:1 site=src/algorithms/utils.rs:876:9 common_suffix_len","direct test_common_suffix_len @src/algorithms/utils.rs:870:1 site=src/algorithms/utils.rs:880:9 common_suffix_len","direct test_common_suffix_len @src/algorithms/utils.rs:870:1 site=src/algorithms/utils.rs:884:9 common_suffix_len","direct capture_ops_pretrimmed @src/text/mod.rs:965:5 site=src/text/mod.rs:980:22 common_suffix_len(old, prefix..old_len, new, prefix..new_len)"],"ms":22}
+Q {"id":"q6","api":"callers","at":"src/common.rs:130 diff_ratio","node":"src/common.rs:130:8 <identifier>","fn":"src/common.rs:130:1 diff_ratio","count":2,"ans":["direct iter_inline_changes @src/text/inline.rs:818:1 site=src/text/inline.rs:863:8 diff_ratio(&ops, old_lookup.len(), new_lookup.len())","direct ratio @src/text/mod.rs:1206:5 site=src/text/mod.rs:1207:9 diff_ratio(self.ops(), self.old_len(), self.new_len())"],"ms":25795}
+Q {"id":"q7","api":"callers","at":"src/common.rs:153 group_diff_ops","node":"src/common.rs:153:8 <identifier>","fn":"src/common.rs:153:1 group_diff_ops","count":2,"ans":["direct into_grouped_ops @src/algorithms/capture.rs:25:5 site=src/algorithms/capture.rs:26:9 group_diff_ops(self.into_ops(), n)","direct grouped_ops @src/text/mod.rs:1233:5 site=src/text/mod.rs:1234:9 group_diff_ops(self.ops().to_vec(), n)"],"ms":1}
+Q {"id":"q8","api":"callees","at":"src/common.rs:87 capture_diff_slices_by_key","node":"src/common.rs:87:8 <identifier>","fn":"src/common.rs:87:1 capture_diff_slices_by_key","count":1,"ans":["direct capture_diff_slices_by_key_deadline @src/common.rs:102:1 site=src/common.rs:96:5 capture_diff_slices_by_key_deadline(alg, old, new, key, None)"],"ms":1}
+Q {"id":"q9","api":"def","at":"src/algorithms/lcs.rs:114 is_empty_range","node":"src/algorithms/lcs.rs:114:8 <identifier>","ans":["src/algorithms/utils.rs:52:8 kind=external name=src/algorithms/utils.rs:52:8 is_empty_range export=null | is_empty_range"],"ms":2710}
+▸ entry points
+✓ entry points (0.4s)
+ENTRY {"size":443,"byKind":{"trait-impl":74,"main":15,"test":164,"export":190},"ms":359}
+E benches/allocations.rs:37 alloc trait-impl:GlobalAlloc::alloc for TrackingAllocator
+E benches/allocations.rs:45 alloc_zeroed trait-impl:GlobalAlloc::alloc_zeroed for TrackingAllocator
+E benches/allocations.rs:53 dealloc trait-impl:GlobalAlloc::dealloc for TrackingAllocator
+E benches/allocations.rs:58 realloc trait-impl:GlobalAlloc::realloc for TrackingAllocator
+E benches/allocations.rs:151 main main:allocations main
+E examples/close-matches.rs:3 main main:close_matches main
+E examples/edit-script.rs:6 main main:edit_script main
+E examples/float-buckets.rs:38 main main:float_buckets main
+E examples/large.rs:3 main main:large main
+E examples/nonstring.rs:3 main main:nonstring main
+E examples/original-slices.rs:4 main main:original_slices main
+E examples/owned-lookup.rs:67 main main:owned_lookup main
+E examples/patience.rs:40 main main:patience main
+E examples/perf-fuzz.rs:37 fmt trait-impl:Display::fmt for CliError
+E examples/perf-fuzz.rs:45 from trait-impl:From::from for CliError
+E examples/perf-fuzz.rs:149 main main:perf_fuzz main
+E examples/perf-fuzz.rs:1501 generators_obey_hard_size_limit test:perf_fuzz::tests::generators_obey_hard_size_limit
+E examples/perf-fuzz.rs:1514 target_sizes_reach_configured_maximum test:perf_fuzz::tests::target_sizes_reach_configured_maximum
+E examples/perf-fuzz.rs:1521 worker_output_is_parsed test:perf_fuzz::tests::worker_output_is_parsed
+E examples/serde.rs:3 main main:serde main
+E examples/terminal-inline.rs:11 fmt trait-impl:Display::fmt for Line
+E examples/terminal-inline.rs:19 main main:terminal_inline main
+E examples/terminal.rs:4 main main:terminal main
+E examples/udiff.rs:7 main main:udiff main
+E examples/whitespace.rs:19 main main:whitespace main
+E src/algorithms/anchored.rs:21 diff_anchored export:similar::algorithms::diff_anchored
+E src/algorithms/anchored.rs:82 diff_anchored_deadline export:similar::algorithms::diff_anchored_deadline
+E src/algorithms/anchored.rs:317 test_anchor_is_kept test:similar::algorithms::anchored::tests::test_anchor_is_kept
+E src/algorithms/anchored.rs:336 test_non_unique_anchor_is_ignored test:similar::algorithms::anchored::tests::test_non_unique_anchor_is_ignored
+E src/algorithms/anchored.rs:346 test_crossing_anchors_keep_longest_run test:similar::algorithms::anchored::tests::test_crossing_anchors_keep_longest_run
+E src/algorithms/anchored.rs:356 test_adjacent_anchors_coalesce test:similar::algorithms::anchored::tests::test_adjacent_anchors_coalesce
+E src/algorithms/anchored.rs:383 test_finish_called_once test:similar::algorithms::anchored::tests::test_finish_called_once
+E src/algorithms/capture.rs:13 new export:similar::algorithms::Capture::new
+E src/algorithms/capture.rs:18 into_ops export:similar::algorithms::Capture::into_ops
+E src/algorithms/capture.rs:25 into_grouped_ops export:similar::algorithms::Capture::into_grouped_ops
+E src/algorithms/capture.rs:30 ops export:similar::algorithms::Capture::ops
+E src/algorithms/capture.rs:97 test_capture_hook_grouping test:similar::algorithms::capture::test_capture_hook_grouping
+E src/algorithms/compact.rs:33 new export:similar::algorithms::Compact::new
+E src/algorithms/compact.rs:43 into_inner export:similar::algorithms::Compact::into_inner
+E src/algorithms/compact.rs:49 as_ref trait-impl:AsRef::as_ref for Compact
+E src/algorithms/compact.rs:55 as_mut trait-impl:AsMut::as_mut for Compact
+E src/algorithms/compact.rs:279 test_gap_buffer_matches_vector_compaction test:similar::algorithms::compact::test_gap_buffer_matches_vector_compaction
+E src/algorithms/histogram.rs:174 diff export:similar::algorithms::histogram::diff
+E src/algorithms/histogram.rs:197 diff_deadline export:similar::algorithms::histogram::diff_deadline
+E src/algorithms/histogram.rs:224 diff_deadline_raw export:similar::algorithms::histogram::diff_deadline_raw
+E src/algorithms/histogram.rs:662 test_scratch_sizing_follows_old_side test:similar::algorithms::histogram::test_scratch_sizing_follows_old_side
+E src/algorithms/histogram.rs:679 test_sparse_and_dense_coverage_agree test:similar::algorithms::histogram::test_sparse_and_dense_coverage_agree
+E src/algorithms/histogram.rs:722 test_one_sided_middle_skips_indexing test:similar::algorithms::histogram::test_one_sided_middle_skips_indexing
+E src/algorithms/histogram.rs:732 hash trait-impl:Hash::hash for Counted
+E src/algorithms/histogram.rs:739 eq trait-impl:PartialEq::eq for Counted
+E src/algorithms/histogram.rs:775 test_diff test:similar::algorithms::histogram::test_diff
+E src/algorithms/histogram.rs:805 test_issue44_swapped_regression test:similar::algorithms::histogram::test_issue44_swapped_regression
+E src/algorithms/histogram.rs:839 test_prefers_low_frequency_anchor_over_noise test:similar::algorithms::histogram::test_prefers_low_frequency_anchor_over_noise
+E src/algorithms/histogram.rs:859 test_finish_called test:similar::algorithms::histogram::test_finish_called
+E src/algorithms/histogram.rs:888 test_subrange_regression test:similar::algorithms::histogram::test_subrange_regression
+E src/algorithms/histogram.rs:925 test_empty_sides test:similar::algorithms::histogram::test_empty_sides
+E src/algorithms/histogram.rs:950 test_identical_input test:similar::algorithms::histogram::test_identical_input
+E src/algorithms/histogram.rs:964 test_no_common_elements test:similar::algorithms::histogram::test_no_common_elements
+E src/algorithms/histogram.rs:980 test_deadline_fallback test:similar::algorithms::histogram::test_deadline_fallback
+E src/algorithms/histogram.rs:996 index trait-impl:Index::index for SlowIndex
+E src/algorithms/histogram.rs:1021 test_cross_type_lookup_compatibility test:similar::algorithms::histogram::test_cross_type_lookup_compatibility
+E src/algorithms/histogram.rs:1029 hash trait-impl:Hash::hash for A
+E src/algorithms/histogram.rs:1038 hash trait-impl:Hash::hash for B
+E src/algorithms/histogram.rs:1044 eq trait-impl:PartialEq::eq for B
+E src/algorithms/histogram.rs:1065 test_anchor_search_scans_equal_runs_once test:similar::algorithms::histogram::test_anchor_search_scans_equal_runs_once
+E src/algorithms/histogram.rs:1076 index trait-impl:Index::index for CountingLookup
+E src/algorithms/histogram.rs:1109 test_deterministic_tie_breaking test:similar::algorithms::histogram::test_deterministic_tie_breaking
+E src/algorithms/histogram.rs:1153 test_scattered_changes_do_not_grow_the_stack test:similar::algorithms::histogram::test_scattered_changes_do_not_grow_the_stack
+E src/algorithms/histogram.rs:1169 test_left_nested_anchors_do_not_grow_the_stack test:similar::algorithms::histogram::test_left_nested_anchors_do_not_grow_the_stack
+E src/algorithms/hook.rs:10 equal export:similar::algorithms::DiffHook::equal
+E src/algorithms/hook.rs:19 delete export:similar::algorithms::DiffHook::delete
+E src/algorithms/hook.rs:33 insert export:similar::algorithms::DiffHook::insert
+E src/algorithms/hook.rs:55 replace export:similar::algorithms::DiffHook::replace
+E src/algorithms/hook.rs:68 finish export:similar::algorithms::DiffHook::finish
+E src/algorithms/hook.rs:126 new export:similar::algorithms::NoFinishHook::new
+E src/algorithms/hook.rs:131 into_inner export:similar::algorithms::NoFinishHook::into_inner
+E src/algorithms/hunt.rs:57 diff export:similar::algorithms::hunt::diff
+E src/algorithms/hunt.rs:80 diff_deadline export:similar::algorithms::hunt::diff_deadline
+E src/algorithms/hunt.rs:107 diff_deadline_raw export:similar::algorithms::hunt::diff_deadline_raw
+E src/algorithms/hunt.rs:545 test_diff test:similar::algorithms::hunt::test_diff
+E src/algorithms/hunt.rs:575 test_issue44_swapped_regression test:similar::algorithms::hunt::test_issue44_swapped_regression
+E src/algorithms/hunt.rs:609 test_subrange_regression test:similar::algorithms::hunt::test_subrange_regression
+E src/algorithms/hunt.rs:646 test_lcs_length_matches_classic_lcs test:similar::algorithms::hunt::test_lcs_length_matches_classic_lcs
+E src/algorithms/hunt.rs:673 test_repetitive_match_list_uses_memory_safety_valve test:similar::algorithms::hunt::test_repetitive_match_list_uses_memory_safety_valve
+E src/algorithms/hunt.rs:683 test_finish_called test:similar::algorithms::hunt::test_finish_called
+E src/algorithms/lcs.rs:29 diff export:similar::algorithms::lcs::diff
+E src/algorithms/lcs.rs:52 diff_deadline export:similar::algorithms::lcs::diff_deadline
+E src/algorithms/lcs.rs:83 diff_deadline_raw export:similar::algorithms::lcs::diff_deadline_raw
+E src/algorithms/lcs.rs:368 test_empty_table_dimension_does_not_allocate test:similar::algorithms::lcs::test_empty_table_dimension_does_not_allocate
+E src/algorithms/lcs.rs:376 test_table_size_overflow_panics test:similar::algorithms::lcs::test_table_size_overflow_panics
+E src/algorithms/lcs.rs:383 test_table test:similar::algorithms::lcs::test_table
+E src/algorithms/lcs.rs:396 test_incremental_table_matches_contiguous_in_both_orientations test:similar::algorithms::lcs::test_incremental_table_matches_contiguous_in_both_orientations
+E src/algorithms/lcs.rs:426 test_deadline_table_allocation_is_incremental test:similar::algorithms::lcs::test_deadline_table_allocation_is_incremental
+E src/algorithms/lcs.rs:443 test_diff test:similar::algorithms::lcs::test_diff
+E src/algorithms/lcs.rs:453 test_raw_accepts_partialeq_only_values test:similar::algorithms::lcs::test_raw_accepts_partialeq_only_values
+E src/algorithms/lcs.rs:465 test_deadline_fallback_issue_97 test:similar::algorithms::lcs::test_deadline_fallback_issue_97
+E src/algorithms/lcs.rs:506 test_contiguous test:similar::algorithms::lcs::test_contiguous
+E src/algorithms/lcs.rs:516 test_pat test:similar::algorithms::lcs::test_pat
+E src/algorithms/lcs.rs:526 test_issue44_swapped_regression test:similar::algorithms::lcs::test_issue44_swapped_regression
+E src/algorithms/lcs.rs:567 test_subrange_regression test:similar::algorithms::lcs::test_subrange_regression
+E src/algorithms/lcs.rs:608 test_identical_subrange_issue_98 test:similar::algorithms::lcs::test_identical_subrange_issue_98
+E src/algorithms/lcs.rs:633 test_same test:similar::algorithms::lcs::test_same
+E src/algorithms/lcs.rs:643 test_finish_called test:similar::algorithms::lcs::test_finish_called
+E src/algorithms/lcs.rs:672 test_bad_range_regression test:similar::algorithms::lcs::test_bad_range_regression
+E src/algorithms/mod.rs:172 diff export:similar::algorithms::diff
+E src/algorithms/mod.rs:199 diff_deadline export:similar::algorithms::diff_deadline
+E src/algorithms/mod.rs:230 diff_slices export:similar::algorithms::diff_slices
+E src/algorithms/mod.rs:239 diff_slices_deadline export:similar::algorithms::diff_slices_deadline
+E src/algorithms/mod.rs:254 test_replace_fast_path_cross_type_guard test:similar::algorithms::test_replace_fast_path_cross_type_guard
+E src/algorithms/mod.rs:262 hash trait-impl:Hash::hash for A
+E src/algorithms/mod.rs:271 hash trait-impl:Hash::hash for B
+E src/algorithms/mod.rs:277 eq trait-impl:PartialEq::eq for B
+E src/algorithms/myers.rs:42 diff export:similar::algorithms::myers::diff
+E src/algorithms/myers.rs:65 diff_deadline export:similar::algorithms::myers::diff_deadline
+E src/algorithms/myers.rs:102 diff_deadline_raw export:similar::algorithms::myers::diff_deadline_raw
+E src/algorithms/myers.rs:399 index trait-impl:Index::index for V
+E src/algorithms/myers.rs:405 index_mut trait-impl:IndexMut::index_mut for V
+E src/algorithms/myers.rs:1443 test_find_middle_snake test:similar::algorithms::myers::test_find_middle_snake
+E src/algorithms/myers.rs:1467 test_heuristic_middle_snake_has_a_work_limit test:similar::algorithms::myers::test_heuristic_middle_snake_has_a_work_limit
+E src/algorithms/myers.rs:1498 test_diff test:similar::algorithms::myers::test_diff
+E src/algorithms/myers.rs:1508 test_raw_accepts_partialeq_only_values test:similar::algorithms::myers::test_raw_accepts_partialeq_only_values
+E src/algorithms/myers.rs:1519 test_myers_preflight_reuses_common_context_scan test:similar::algorithms::myers::test_myers_preflight_reuses_common_context_scan
+E src/algorithms/myers.rs:1529 hash trait-impl:Hash::hash for Counted
+E src/algorithms/myers.rs:1535 eq trait-impl:PartialEq::eq for Counted
+E src/algorithms/myers.rs:1584 test_myers_reduction_and_raw_myers_preserve_sparse_match test:similar::algorithms::myers::test_myers_reduction_and_raw_myers_preserve_sparse_match
+E src/algorithms/myers.rs:1607 test_myers_reduction_preserves_subrange_offsets test:similar::algorithms::myers::test_myers_reduction_preserves_subrange_offsets
+E src/algorithms/myers.rs:1643 test_contiguous test:similar::algorithms::myers::test_contiguous
+E src/algorithms/myers.rs:1653 test_pat test:similar::algorithms::myers::test_pat
+E src/algorithms/myers.rs:1663 test_small_side_exact_variants test:similar::algorithms::myers::test_small_side_exact_variants
+E src/algorithms/myers.rs:1816 test_small_side_exact_commits_after_first_emit test:similar::algorithms::myers::test_small_side_exact_commits_after_first_emit
+E src/algorithms/myers.rs:1864 test_deadline_reached test:similar::algorithms::myers::test_deadline_reached
+E src/algorithms/myers.rs:1879 index trait-impl:Index::index for SlowIndex
+E src/algorithms/myers.rs:1917 test_front_anchor_regressions_stay_exact test:similar::algorithms::myers::test_front_anchor_regressions_stay_exact
+E src/algorithms/myers.rs:1963 test_heuristic_deadline_guards test:similar::algorithms::myers::test_heuristic_deadline_guards
+E src/algorithms/myers.rs:1976 index trait-impl:Index::index for CountingIndex
+E src/algorithms/myers.rs:2067 test_finish_called test:similar::algorithms::myers::test_finish_called
+E src/algorithms/patience.rs:42 diff export:similar::algorithms::patience::diff
+E src/algorithms/patience.rs:65 diff_deadline export:similar::algorithms::patience::diff_deadline
+E src/algorithms/patience.rs:92 diff_deadline_raw export:similar::algorithms::patience::diff_deadline_raw
+E src/algorithms/patience.rs:289 test_patience test:similar::algorithms::patience::test_patience
+E src/algorithms/patience.rs:300 test_uniqueness_includes_common_edges test:similar::algorithms::patience::test_uniqueness_includes_common_edges
+E src/algorithms/patience.rs:334 test_patience_out_of_bounds_bug test:similar::algorithms::patience::test_patience_out_of_bounds_bug
+E src/algorithms/patience.rs:346 test_finish_called test:similar::algorithms::patience::test_finish_called
+E src/algorithms/preflight.rs:423 test_common_item_budget test:similar::algorithms::preflight::test_common_item_budget
+E src/algorithms/preflight.rs:445 test_myers_reduction_preserves_sparse_match test:similar::algorithms::preflight::test_myers_reduction_preserves_sparse_match
+E src/algorithms/preflight.rs:477 test_confusing_record_cleanup_is_context_sensitive test:similar::algorithms::preflight::test_confusing_record_cleanup_is_context_sensitive
+E src/algorithms/preflight.rs:491 test_myers_reduction_suppresses_scattered_popular_records test:similar::algorithms::preflight::test_myers_reduction_suppresses_scattered_popular_records
+E src/algorithms/preflight.rs:510 test_myers_reduction_preserves_sparse_anchor_chain_with_common_edges test:similar::algorithms::preflight::test_myers_reduction_preserves_sparse_anchor_chain_with_common_edges
+E src/algorithms/preflight.rs:539 test_common_item_budget_with_hash_collisions test:similar::algorithms::preflight::test_common_item_budget_with_hash_collisions
+E src/algorithms/preflight.rs:544 hash trait-impl:Hash::hash for Collide
+E src/algorithms/replace.rs:21 new export:similar::algorithms::Replace::new
+E src/algorithms/replace.rs:31 into_inner export:similar::algorithms::Replace::into_inner
+E src/algorithms/replace.rs:58 as_ref trait-impl:AsRef::as_ref for Replace
+E src/algorithms/replace.rs:64 as_mut trait-impl:AsMut::as_mut for Replace
+E src/algorithms/replace.rs:136 test_mayers_replace test:similar::algorithms::replace::test_mayers_replace
+E src/algorithms/replace.rs:198 test_replace test:similar::algorithms::replace::test_replace
+E src/algorithms/utils.rs:166 default trait-impl:Default::default for ContentHasher
+E src/algorithms/utils.rs:174 finish trait-impl:Hasher::finish for ContentHasher
+E src/algorithms/utils.rs:186 write trait-impl:Hasher::write for ContentHasher
+E src/algorithms/utils.rs:246 write_u8 trait-impl:Hasher::write_u8 for ContentHasher
+E src/algorithms/utils.rs:259 write_u16 trait-impl:Hasher::write_u16 for ContentHasher
+E src/algorithms/utils.rs:264 write_u32 trait-impl:Hasher::write_u32 for ContentHasher
+E src/algorithms/utils.rs:275 write_u64 trait-impl:Hasher::write_u64 for ContentHasher
+E src/algorithms/utils.rs:285 write_u128 trait-impl:Hasher::write_u128 for ContentHasher
+E src/algorithms/utils.rs:290 write_usize trait-impl:Hasher::write_usize for ContentHasher
+E src/algorithms/utils.rs:337 fmt trait-impl:Debug::fmt for UniqueItem
+E src/algorithms/utils.rs:352 eq trait-impl:PartialEq::eq for UniqueItem
+E src/algorithms/utils.rs:370 hash trait-impl:Hash::hash for UniqueItem
+E src/algorithms/utils.rs:479 index trait-impl:Index::index for OffsetLookup
+E src/algorithms/utils.rs:522 new export:similar::algorithms::IdentifyDistinct::new
+E src/algorithms/utils.rs:671 old_lookup export:similar::algorithms::IdentifyDistinct::old_lookup
+E src/algorithms/utils.rs:676 new_lookup export:similar::algorithms::IdentifyDistinct::new_lookup
+E src/algorithms/utils.rs:681 old_range export:similar::algorithms::IdentifyDistinct::old_range
+E src/algorithms/utils.rs:686 new_range export:similar::algorithms::IdentifyDistinct::new_range
+E src/algorithms/utils.rs:692 test_content_hasher_matches_reference_and_streams_consistently test:similar::algorithms::utils::test_content_hasher_matches_reference_and_streams_consistently
+E src/algorithms/utils.rs:749 test_stable_hash_quality test:similar::algorithms::utils::test_stable_hash_quality
+E src/algorithms/utils.rs:796 test_unique test:similar::algorithms::utils::test_unique
+E src/algorithms/utils.rs:805 test_int_hasher test:similar::algorithms::utils::test_int_hasher
+E src/algorithms/utils.rs:823 test_identify_distinct_matching_old test:similar::algorithms::utils::test_identify_distinct_matching_old
+E src/algorithms/utils.rs:850 test_common_prefix_len test:similar::algorithms::utils::test_common_prefix_len
+E src/algorithms/utils.rs:870 test_common_suffix_len test:similar::algorithms::utils::test_common_suffix_len
+E src/algorithms/utils.rs:898 hash trait-impl:Hash::hash for CountedBlob
+E src/algorithms/utils.rs:906 eq trait-impl:PartialEq::eq for CountedBlob
+E src/algorithms/utils.rs:957 test_stable_hash_resists_affine_block_family test:similar::algorithms::utils::test_stable_hash_resists_affine_block_family
+E src/algorithms/utils.rs:1055 test_stable_hash_resists_zero_operand_families test:similar::algorithms::utils::test_stable_hash_resists_zero_operand_families
+E src/common.rs:18 capture_diff export:similar::capture_diff
+E src/common.rs:37 capture_diff_deadline export:similar::capture_diff_deadline
+E src/common.rs:60 capture_diff_slices export:similar::capture_diff_slices
+E src/common.rs:70 capture_diff_slices_deadline export:similar::capture_diff_slices_deadline
+E src/common.rs:87 capture_diff_slices_by_key export:similar::capture_diff_slices_by_key
+E src/common.rs:102 capture_diff_slices_by_key_deadline export:similar::capture_diff_slices_by_key_deadline
+E src/common.rs:130 diff_ratio export:similar::diff_ratio
+E src/common.rs:153 group_diff_ops export:similar::group_diff_ops
+E src/common.rs:214 test_non_string_iter_change test:similar::common::test_non_string_iter_change
+E src/common.rs:238 test_compact_keeps_diffop_cursors_contiguous test:similar::common::test_compact_keeps_diffop_cursors_contiguous
+E src/common.rs:260 test_compact_preserves_non_zero_range_cursors test:similar::common::test_compact_preserves_non_zero_range_cursors
+E src/common.rs:278 test_histogram_full_range_delete_insert_cursors test:similar::common::test_histogram_full_range_delete_insert_cursors
+E src/common.rs:303 test_capture_diff_slices_by_key test:similar::common::test_capture_diff_slices_by_key
+E src/common.rs:341 test_capture_diff_slices_by_key_all_algorithms test:similar::common::test_capture_diff_slices_by_key_all_algorithms
+E src/common.rs:375 test_capture_diff_slices_by_key_deadline test:similar::common::test_capture_diff_slices_by_key_deadline
+E src/common.rs:394 test_myers_compacts_adjacent_deletes_issue_80 test:similar::common::test_myers_compacts_adjacent_deletes_issue_80
+E src/common.rs:412 test_myers_unbalanced_regressions test:similar::common::test_myers_unbalanced_regressions
+E src/edit_script/assignment.rs:80 test_solve test:similar::edit_script::assignment::test_solve
+E src/edit_script/assignment.rs:90 test_solve_matches_brute_force test:similar::edit_script::assignment::test_solve_matches_brute_force
+E src/edit_script/mod.rs:227 old_range export:similar::edit_script::EditAction::old_range
+E src/edit_script/mod.rs:246 new_range export:similar::edit_script::EditAction::new_range
+E src/edit_script/mod.rs:282 fmt trait-impl:Display::fmt for EditAction
+E src/edit_script/mod.rs:361 default trait-impl:Default::default for EditScriptConfig
+E src/edit_script/mod.rs:368 new export:similar::edit_script::EditScriptConfig::new
+E src/edit_script/mod.rs:384 moves export:similar::edit_script::EditScriptConfig::moves
+E src/edit_script/mod.rs:390 copies export:similar::edit_script::EditScriptConfig::copies
+E src/edit_script/mod.rs:397 updates export:similar::edit_script::EditScriptConfig::updates
+E src/edit_script/mod.rs:404 splits export:similar::edit_script::EditScriptConfig::splits
+E src/edit_script/mod.rs:413 block_updates export:similar::edit_script::EditScriptConfig::block_updates
+E src/edit_script/mod.rs:423 min_move_lines export:similar::edit_script::EditScriptConfig::min_move_lines
+E src/edit_script/mod.rs:433 min_copy_lines export:similar::edit_script::EditScriptConfig::min_copy_lines
+E src/edit_script/mod.rs:439 max_split_lines export:similar::edit_script::EditScriptConfig::max_split_lines
+E src/edit_script/mod.rs:446 context_lines export:similar::edit_script::EditScriptConfig::context_lines
+E src/edit_script/mod.rs:452 tab_width export:similar::edit_script::EditScriptConfig::tab_width
+E src/edit_script/mod.rs:461 build export:similar::edit_script::EditScriptConfig::build
+E src/edit_script/mod.rs:498 diff_lines export:similar::edit_script::EditScriptConfig::diff_lines
+E src/edit_script/mod.rs:521 configure export:similar::edit_script::EditScript::configure
+E src/edit_script/mod.rs:527 new export:similar::edit_script::EditScript::new
+E src/edit_script/mod.rs:535 from_lines export:similar::edit_script::EditScript::from_lines
+E src/edit_script/mod.rs:545 actions export:similar::edit_script::EditScript::actions
+E src/edit_script/mod.rs:550 iter export:similar::edit_script::EditScript::iter
+E src/edit_script/mod.rs:555 len export:similar::edit_script::EditScript::len
+E src/edit_script/mod.rs:560 is_empty export:similar::edit_script::EditScript::is_empty
+E src/edit_script/mod.rs:565 into_actions export:similar::edit_script::EditScript::into_actions
+E src/edit_script/mod.rs:574 into_iter trait-impl:IntoIterator::into_iter
+E src/edit_script/mod.rs:1627 eq trait-impl:PartialEq::eq for ByCost
+E src/edit_script/mod.rs:1635 partial_cmp trait-impl:PartialOrd::partial_cmp for ByCost
+E src/edit_script/mod.rs:1641 cmp trait-impl:Ord::cmp for ByCost
+E src/edit_script/similarity.rs:113 test_indel_ratio test:similar::edit_script::similarity::test_indel_ratio
+E src/edit_script/similarity.rs:126 test_bit_parallel_matches_dp test:similar::edit_script::similarity::test_bit_parallel_matches_dp
+E src/edit_script/similarity.rs:146 test_sequence_ratio test:similar::edit_script::similarity::test_sequence_ratio
+E src/edit_script/tests.rs:16 test_no_changes test:similar::edit_script::tests::test_no_changes
+E src/edit_script/tests.rs:22 test_plain_insert_and_delete test:similar::edit_script::tests::test_plain_insert_and_delete
+E src/edit_script/tests.rs:32 test_move_function test:similar::edit_script::tests::test_move_function
+E src/edit_script/tests.rs:61 test_move_with_indentation_change test:similar::edit_script::tests::test_move_with_indentation_change
+E src/edit_script/tests.rs:88 test_move_with_update test:similar::edit_script::tests::test_move_with_update
+E src/edit_script/tests.rs:114 test_copy_block test:similar::edit_script::tests::test_copy_block
+E src/edit_script/tests.rs:165 test_split_and_merge test:similar::edit_script::tests::test_split_and_merge
+E src/edit_script/tests.rs:185 test_update test:similar::edit_script::tests::test_update
+E src/edit_script/tests.rs:198 test_dissimilar_lines_are_not_updates test:similar::edit_script::tests::test_dissimilar_lines_are_not_updates
+E src/edit_script/tests.rs:205 test_disabled_detection test:similar::edit_script::tests::test_disabled_detection
+E src/edit_script/tests.rs:223 test_min_block_lines test:similar::edit_script::tests::test_min_block_lines
+E src/edit_script/tests.rs:242 test_display test:similar::edit_script::tests::test_display
+E src/edit_script/tests.rs:365 test_random_invariants test:similar::edit_script::tests::test_random_invariants
+E src/edit_script/tests.rs:407 test_large_hunk test:similar::edit_script::tests::test_large_hunk
+E src/iter.rs:61 next trait-impl:Iterator::next for ChangesIter
+E src/iter.rs:176 next trait-impl:Iterator::next for AllChangesIter
+E src/lookup.rs:61 new export:similar::algorithms::CachedLookup::new
+E src/lookup.rs:69 len export:similar::algorithms::CachedLookup::len
+E src/lookup.rs:74 is_empty export:similar::algorithms::CachedLookup::is_empty
+E src/lookup.rs:85 index trait-impl:Index::index for CachedLookup
+E src/lookup.rs:101 caches_values_once_per_index test:similar::lookup::tests::caches_values_once_per_index
+E src/lookup.rs:115 works_with_diff_algorithms test:similar::lookup::tests::works_with_diff_algorithms
+E src/merge.rs:68 resolution export:similar::merge::MergeRegion::resolution
+E src/merge.rs:73 base_range export:similar::merge::MergeRegion::base_range
+E src/merge.rs:78 ours_range export:similar::merge::MergeRegion::ours_range
+E src/merge.rs:83 theirs_range export:similar::merge::MergeRegion::theirs_range
+E src/merge.rs:88 is_conflict export:similar::merge::MergeRegion::is_conflict
+E src/merge.rs:113 new export:similar::merge::TextMergeConfig::new
+E src/merge.rs:121 algorithm export:similar::merge::TextMergeConfig::algorithm
+E src/merge.rs:130 whitespace_mode export:similar::merge::TextMergeConfig::whitespace_mode
+E src/merge.rs:136 merge_lines export:similar::merge::TextMergeConfig::merge_lines
+E src/merge.rs:193 configure export:similar::merge::TextMerge::configure
+E src/merge.rs:198 from_lines export:similar::merge::TextMerge::from_lines
+E src/merge.rs:215 regions export:similar::merge::TextMerge::regions
+E src/merge.rs:220 conflicts export:similar::merge::TextMerge::conflicts
+E src/merge.rs:225 conflict_count export:similar::merge::TextMerge::conflict_count
+E src/merge.rs:230 is_conflicted export:similar::merge::TextMerge::is_conflicted
+E src/merge.rs:235 algorithm export:similar::merge::TextMerge::algorithm
+E src/merge.rs:240 whitespace_mode export:similar::merge::TextMerge::whitespace_mode
+E src/merge.rs:245 conflict_style export:similar::merge::TextMerge::conflict_style
+E src/merge.rs:253 conflict_marker_size export:similar::merge::TextMerge::conflict_marker_size
+E src/merge.rs:263 labels export:similar::merge::TextMerge::labels
+E src/merge.rs:271 base_len export:similar::merge::TextMerge::base_len
+E src/merge.rs:276 ours_len export:similar::merge::TextMerge::ours_len
+E src/merge.rs:281 theirs_len export:similar::merge::TextMerge::theirs_len
+E src/merge.rs:286 base_line export:similar::merge::TextMerge::base_line
+E src/merge.rs:291 ours_line export:similar::merge::TextMerge::ours_line
+E src/merge.rs:296 theirs_line export:similar::merge::TextMerge::theirs_line
+E src/merge.rs:302 to_writer export:similar::merge::TextMerge::to_writer
+E src/merge.rs:380 fmt trait-impl:Display::fmt for TextMerge
+E src/merge.rs:896 test_non_overlapping_changes_merge_cleanly test:similar::merge::test_non_overlapping_changes_merge_cleanly
+E src/merge.rs:907 test_identical_changes_merge_cleanly test:similar::merge::test_identical_changes_merge_cleanly
+E src/merge.rs:920 test_conflicting_changes_are_structured_and_rendered test:similar::merge::test_conflicting_changes_are_structured_and_rendered
+E src/merge.rs:942 test_labels_with_line_endings_stay_on_one_line test:similar::merge::test_labels_with_line_endings_stay_on_one_line
+E src/merge.rs:955 test_labels_with_line_endings_match_in_writer test:similar::merge::test_labels_with_line_endings_match_in_writer
+E src/merge.rs:966 test_conflicting_insertions test:similar::merge::test_conflicting_insertions
+E src/merge.rs:973 test_insert_at_changed_range_boundary_conflicts test:similar::merge::test_insert_at_changed_range_boundary_conflicts
+E src/merge.rs:983 test_owned_inputs test:similar::merge::test_owned_inputs
+E src/merge.rs:993 test_whitespace_insensitive_merge test:similar::merge::test_whitespace_insensitive_merge
+E src/merge.rs:1002 test_conflict_adds_newlines_only_around_markers test:similar::merge::test_conflict_adds_newlines_only_around_markers
+E src/merge.rs:1011 test_merge_identity_and_range_invariants test:similar::merge::test_merge_identity_and_range_invariants
+E src/text/abstraction.rs:23 as_diffable_str export:similar::DiffableStrRef::as_diffable_str
+E src/text/abstraction.rs:63 as_diffable_str export:similar::DiffInput::as_diffable_str
+E src/text/abstraction.rs:80 into_diff_input export:similar::IntoDiffInput::into_diff_input
+E src/text/abstraction.rs:120 tokenize_lines export:similar::DiffableStr::tokenize_lines
+E src/text/abstraction.rs:123 tokenize_lines_and_newlines export:similar::DiffableStr::tokenize_lines_and_newlines
+E src/text/abstraction.rs:126 tokenize_words export:similar::DiffableStr::tokenize_words
+E src/text/abstraction.rs:129 tokenize_chars export:similar::DiffableStr::tokenize_chars
+E src/text/abstraction.rs:140 as_str export:similar::DiffableStr::as_str
+E src/text/abstraction.rs:143 to_string_lossy export:similar::DiffableStr::to_string_lossy
+E src/text/abstraction.rs:146 ends_with_newline export:similar::DiffableStr::ends_with_newline
+E src/text/abstraction.rs:149 len export:similar::DiffableStr::len
+E src/text/abstraction.rs:152 slice export:similar::DiffableStr::slice
+E src/text/abstraction.rs:155 as_bytes export:similar::DiffableStr::as_bytes
+E src/text/abstraction.rs:158 is_empty export:similar::DiffableStr::is_empty
+E src/text/abstraction.rs:490 test_split_lines test:similar::text::abstraction::test_split_lines
+E src/text/abstraction.rs:501 test_split_lines_word_boundaries test:similar::text::abstraction::test_split_lines_word_boundaries
+E src/text/abstraction.rs:567 test_long_token_capacity test:similar::text::abstraction::test_long_token_capacity
+E src/text/abstraction.rs:578 test_tokenizer_capacity_is_bounded test:similar::text::abstraction::test_tokenizer_capacity_is_bounded
+E src/text/abstraction.rs:591 test_split_words test:similar::text::abstraction::test_split_words
+E src/text/abstraction.rs:599 test_split_chars test:similar::text::abstraction::test_split_chars
+E src/text/indent.rs:553 test_line_indent test:similar::text::indent::tests::test_line_indent
+E src/text/indent.rs:564 test_insert_attributed_function test:similar::text::indent::tests::test_insert_attributed_function
+E src/text/indent.rs:609 test_insert_nested_block test:similar::text::indent::tests::test_insert_nested_block
+E src/text/indent.rs:634 test_random_inputs_stay_valid test:similar::text::indent::tests::test_random_inputs_stay_valid
+E src/text/indent.rs:690 test_unchanged_ops_are_preserved test:similar::text::indent::tests::test_unchanged_ops_are_preserved
+E src/text/mod.rs:94 eq trait-impl:PartialEq::eq for WhitespaceKey
+E src/text/mod.rs:102 hash trait-impl:Hash::hash for WhitespaceKey
+E src/text/mod.rs:121 next trait-impl:Iterator::next for WhitespaceIter
+E src/text/mod.rs:209 index trait-impl:Index::index for TextDiffSide
+E src/text/mod.rs:251 next trait-impl:Iterator::next for TextChangesIter
+E src/text/mod.rs:376 new export:similar::TextDiffConfig::new
+E src/text/mod.rs:390 algorithm export:similar::TextDiffConfig::algorithm
+E src/text/mod.rs:400 deadline export:similar::TextDiffConfig::deadline
+E src/text/mod.rs:408 timeout export:similar::TextDiffConfig::timeout
+E src/text/mod.rs:420 newline_terminated export:similar::TextDiffConfig::newline_terminated
+E src/text/mod.rs:439 whitespace_mode export:similar::TextDiffConfig::whitespace_mode
+E src/text/mod.rs:476 anchor export:similar::TextDiffConfig::anchor
+E src/text/mod.rs:516 indent_heuristic export:similar::TextDiffConfig::indent_heuristic
+E src/text/mod.rs:551 diff_lines export:similar::TextDiffConfig::diff_lines
+E src/text/mod.rs:592 diff_words export:similar::TextDiffConfig::diff_words
+E src/text/mod.rs:633 diff_chars export:similar::TextDiffConfig::diff_chars
+E src/text/mod.rs:767 diff_slices export:similar::TextDiffConfig::diff_slices
+E src/text/mod.rs:1051 configure export:similar::TextDiff::configure
+E src/text/mod.rs:1058 from_lines export:similar::TextDiff::from_lines
+E src/text/mod.rs:1070 from_words export:similar::TextDiff::from_words
+E src/text/mod.rs:1082 from_chars export:similar::TextDiff::from_chars
+E src/text/mod.rs:1126 from_slices export:similar::TextDiff::from_slices
+E src/text/mod.rs:1131 algorithm export:similar::TextDiff::algorithm
+E src/text/mod.rs:1136 whitespace_mode export:similar::TextDiff::whitespace_mode
+E src/text/mod.rs:1144 newline_terminated export:similar::TextDiff::newline_terminated
+E src/text/mod.rs:1149 old_len export:similar::TextDiff::old_len
+E src/text/mod.rs:1154 new_len export:similar::TextDiff::new_len
+E src/text/mod.rs:1159 old_slice export:similar::TextDiff::old_slice
+E src/text/mod.rs:1164 new_slice export:similar::TextDiff::new_slice
+E src/text/mod.rs:1169 iter_old_slices export:similar::TextDiff::iter_old_slices
+E src/text/mod.rs:1174 iter_new_slices export:similar::TextDiff::iter_new_slices
+E src/text/mod.rs:1179 old_lookup export:similar::TextDiff::old_lookup
+E src/text/mod.rs:1184 new_lookup export:similar::TextDiff::new_lookup
+E src/text/mod.rs:1206 ratio export:similar::TextDiff::ratio
+E src/text/mod.rs:1221 iter_changes export:similar::TextDiff::iter_changes
+E src/text/mod.rs:1226 ops export:similar::TextDiff::ops
+E src/text/mod.rs:1233 grouped_ops export:similar::TextDiff::grouped_ops
+E src/text/mod.rs:1241 iter_all_changes export:similar::TextDiff::iter_all_changes
+E src/text/mod.rs:1308 unified_diff export:similar::TextDiff::unified_diff
+E src/text/mod.rs:1405 get_close_matches export:similar::get_close_matches
+E src/text/mod.rs:1444 test_captured_ops test:similar::text::test_captured_ops
+E src/text/mod.rs:1453 test_captured_word_ops test:similar::text::test_captured_word_ops
+E src/text/mod.rs:1467 test_unified_diff test:similar::text::test_unified_diff
+E src/text/mod.rs:1483 test_whitespace_mode_issue_94 test:similar::text::test_whitespace_mode_issue_94
+E src/text/mod.rs:1526 test_whitespace_mode_semantics test:similar::text::test_whitespace_mode_semantics
+E src/text/mod.rs:1554 test_whitespace_mode_large_input_remapping test:similar::text::test_whitespace_mode_large_input_remapping
+E src/text/mod.rs:1577 test_line_ops test:similar::text::test_line_ops
+E src/text/mod.rs:1609 test_owned_inputs test:similar::text::test_owned_inputs
+E src/text/mod.rs:1627 test_iter_changes_panics_on_invalid_ops test:similar::text::test_iter_changes_panics_on_invalid_ops
+E src/text/mod.rs:1638 test_virtual_newlines test:similar::text::test_virtual_newlines
+E src/text/mod.rs:1650 test_char_diff test:similar::text::test_char_diff
+E src/text/mod.rs:1662 test_ratio test:similar::text::test_ratio
+E src/text/mod.rs:1670 test_get_close_matches test:similar::text::test_get_close_matches
+E src/text/mod.rs:1685 test_lifetimes_on_iter test:similar::text::test_lifetimes_on_iter
+E src/text/mod.rs:1722 test_regression_issue_37 test:similar::text::test_regression_issue_37
+E src/text/mod.rs:1733 test_regression_issue_95 test:similar::text::test_regression_issue_95
+E src/text/mod.rs:1785 test_anchor_lines test:similar::text::test_anchor_lines
+E src/text/mod.rs:1821 test_anchor_lines_large_input test:similar::text::test_anchor_lines_large_input
+E src/text/mod.rs:1838 test_anchor_lines_whitespace_mode test:similar::text::test_anchor_lines_whitespace_mode
+E src/text/mod.rs:1860 test_anchors_only_apply_to_lines test:similar::text::test_anchors_only_apply_to_lines
+E src/text/mod.rs:1867 test_indent_heuristic_whitespace_mode test:similar::text::test_indent_heuristic_whitespace_mode
+E src/types.rs:61 finish trait-impl:Hasher::finish for IntKeyHasher
+E src/types.rs:66 write trait-impl:Hasher::write for IntKeyHasher
+E src/types.rs:73 write_u8 trait-impl:Hasher::write_u8 for IntKeyHasher
+E src/types.rs:78 write_u16 trait-impl:Hasher::write_u16 for IntKeyHasher
+E src/types.rs:83 write_u32 trait-impl:Hasher::write_u32 for IntKeyHasher
+E src/types.rs:88 write_u64 trait-impl:Hasher::write_u64 for IntKeyHasher
+E src/types.rs:93 write_usize trait-impl:Hasher::write_usize for IntKeyHasher
+E src/types.rs:136 default trait-impl:Default::default for Algorithm
+E src/types.rs:158 fmt trait-impl:Display::fmt for ChangeTag
+E src/types.rs:193 tag export:similar::Change::tag
+E src/types.rs:198 old_index export:similar::Change::old_index
+E src/types.rs:203 new_index export:similar::Change::new_index
+E src/types.rs:213 value export:similar::Change::value
+E src/types.rs:218 value_ref export:similar::Change::value_ref
+E src/types.rs:223 value_mut export:similar::Change::value_mut
+E src/types.rs:298 tag export:similar::DiffOp::tag
+E src/types.rs:303 old_range export:similar::DiffOp::old_range
+E src/types.rs:308 new_range export:similar::DiffOp::new_range
+E src/types.rs:321 as_tag_tuple export:similar::DiffOp::as_tag_tuple
+E src/types.rs:364 apply_to_hook export:similar::DiffOp::apply_to_hook
+E src/types.rs:414 iter_changes export:similar::DiffOp::iter_changes
+E src/types.rs:450 iter_slices export:similar::DiffOp::iter_slices
+E src/types.rs:583 as_str export:similar::Change::as_str
+E src/types.rs:588 to_string_lossy export:similar::Change::to_string_lossy
+E src/types.rs:597 missing_newline export:similar::Change::missing_newline
+E src/types.rs:603 fmt trait-impl:Display::fmt for Change
+E src/udiff.rs:42 fmt trait-impl:Display::fmt for MissingNewlineHint
+E src/udiff.rs:64 fmt trait-impl:Display::fmt for UnifiedDiffHunkRange
+E src/udiff.rs:87 new export:similar::udiff::UnifiedHunkHeader::new
+E src/udiff.rs:102 fmt trait-impl:Display::fmt for UnifiedHunkHeader
+E src/udiff.rs:136 from_text_diff export:similar::udiff::UnifiedDiff::from_text_diff
+E src/udiff.rs:149 context_radius export:similar::udiff::UnifiedDiff::context_radius
+E src/udiff.rs:160 header export:similar::udiff::UnifiedDiff::header
+E src/udiff.rs:170 missing_newline_hint export:similar::udiff::UnifiedDiff::missing_newline_hint
+E src/udiff.rs:176 iter_hunks export:similar::udiff::UnifiedDiff::iter_hunks
+E src/udiff.rs:191 to_writer export:similar::udiff::UnifiedDiff::to_writer
+E src/udiff.rs:225 new export:similar::udiff::UnifiedDiffHunk::new
+E src/udiff.rs:238 header export:similar::udiff::UnifiedDiffHunk::header
+E src/udiff.rs:243 ops export:similar::udiff::UnifiedDiffHunk::ops
+E src/udiff.rs:248 missing_newline_hint export:similar::udiff::UnifiedDiffHunk::missing_newline_hint
+E src/udiff.rs:253 iter_changes export:similar::udiff::UnifiedDiffHunk::iter_changes
+E src/udiff.rs:259 to_writer export:similar::udiff::UnifiedDiffHunk::to_writer
+E src/udiff.rs:285 fmt trait-impl:Display::fmt for UnifiedDiffHunk
+E src/udiff.rs:306 fmt trait-impl:Display::fmt for UnifiedDiff
+E src/udiff.rs:323 unified_diff export:similar::udiff::unified_diff
+E src/udiff.rs:340 test_unified_diff test:similar::udiff::test_unified_diff
+E src/udiff.rs:348 test_empty_unified_diff test:similar::udiff::test_empty_unified_diff
+E src/udiff.rs:354 test_unified_diff_newline_hint test:similar::udiff::test_unified_diff_newline_hint
+E src/utils.rs:73 index trait-impl:Index::index for SliceRemapper
+E src/utils.rs:113 new export:similar::utils::TextDiffRemapper::new
+E src/utils.rs:126 from_text_diff export:similar::utils::TextDiffRemapper::from_text_diff
+E src/utils.rs:150 slice_old export:similar::utils::TextDiffRemapper::slice_old
+E src/utils.rs:155 slice_new export:similar::utils::TextDiffRemapper::slice_new
+E src/utils.rs:167 iter_slices export:similar::utils::TextDiffRemapper::iter_slices
+E src/utils.rs:232 diff_slices export:similar::utils::diff_slices
+E src/utils.rs:260 diff_chars export:similar::utils::diff_chars
+E src/utils.rs:293 diff_words export:similar::utils::diff_words
+E src/utils.rs:412 diff_lines export:similar::utils::diff_lines
+E src/utils.rs:443 test_empty_inputs_issue_99 test:similar::utils::test_empty_inputs_issue_99
+E src/utils.rs:456 test_remapper test:similar::utils::test_remapper
+TIMING {"queriesMs":26597,"entryMs":378,"totalMs":26975}
+Done
+# WALL 27.016482253 s  EXIT 0
