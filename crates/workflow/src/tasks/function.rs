@@ -100,6 +100,7 @@ fn call_with(
     isolates.semantic_provider = butterflow_core::jssg_runner::semantic_provider_for(
         &mode,
         &[],
+        false,
         &task.run.target,
         crate::api_compat::resolves_modules_as_2_1(task.run.compat, module),
     );

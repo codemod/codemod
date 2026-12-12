@@ -9,6 +9,7 @@
 //! links resolved, so a symbolic link inside the target that points out of
 //! it counts as outside.
 
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -23,21 +24,37 @@ pub struct ConfinedProvider {
     inner: Arc<dyn SemanticProvider>,
     /// The target, links resolved.
     root: PathBuf,
+    /// The files it was made with that are inside the target, links
+    /// resolved. A lookup about one of them, or an answer in one, is not
+    /// resolved again: lookups ask about the same few files thousands of
+    /// times a step.
+    files: BTreeSet<PathBuf>,
 }
 
 impl ConfinedProvider {
-    pub fn new(inner: Arc<dyn SemanticProvider>, target: &Path) -> Self {
-        Self {
-            inner,
-            root: std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf()),
-        }
+    /// Confine `inner` to `target`, with `files` (a step's files) checked
+    /// once, now.
+    pub fn new(inner: Arc<dyn SemanticProvider>, target: &Path, files: &[PathBuf]) -> Self {
+        let root = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+        let files = files
+            .iter()
+            .filter_map(|file| resolve(file))
+            .filter(|file| file.starts_with(&root))
+            .collect();
+        Self { inner, root, files }
+    }
+
+    /// The files it was made with that are inside the target, links
+    /// resolved, in path order.
+    pub fn files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.files.iter()
     }
 
     /// Whether `path` is inside the target, links resolved. A path that
     /// does not exist yet (a file a dry run created) is resolved through its
     /// nearest existing directory.
     pub fn contains(&self, path: &Path) -> bool {
-        resolve(path).is_some_and(|path| path.starts_with(&self.root))
+        self.files.contains(path) || resolve(path).is_some_and(|path| path.starts_with(&self.root))
     }
 
     fn refuse(&self, path: &Path) -> SemanticError {
@@ -373,7 +390,7 @@ mod tests {
         .unwrap();
         std::os::unix::fs::symlink(outside.path(), target.path().join("dir")).unwrap();
         let inner = Arc::new(Recording::default());
-        let confined = ConfinedProvider::new(inner.clone(), target.path());
+        let confined = ConfinedProvider::new(inner.clone(), target.path(), &[]);
         let link = target.path().join("link.ts");
         let through_dir = target.path().join("dir/secret.ts");
         let inside = target.path().join("a.ts");
