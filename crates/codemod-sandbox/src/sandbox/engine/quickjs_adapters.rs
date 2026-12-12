@@ -1,4 +1,5 @@
 use crate::codemod_modules::{codemod_module, codemod_module_specifier};
+use crate::sandbox::errors::ResolverError;
 use crate::sandbox::resolvers::ModuleResolver;
 use crate::utils::transpiler;
 use rquickjs::{
@@ -23,6 +24,11 @@ impl<R: ModuleResolver> Resolver for QuickJSResolver<R> {
         // Use the configured ModuleResolver to resolve the module
         match self.resolver.resolve(base, name) {
             Ok(resolved_path) => Ok(resolved_path),
+            // Say why: the file may well exist, and the broken manifest is
+            // what to fix.
+            Err(error @ ResolverError::InvalidJson { .. }) => {
+                Err(Error::new_resolving_message(base, name, error.to_string()))
+            }
             Err(_) => Err(Error::new_resolving(base, name)),
         }
     }

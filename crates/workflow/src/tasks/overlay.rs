@@ -31,6 +31,10 @@ pub(crate) struct Overlay {
     /// By path relative to the target, with `/`: the file's text now, or
     /// `None` when it is gone (deleted, or renamed away).
     files: Mutex<BTreeMap<String, Option<String>>>,
+    /// By path, as in `files`: the step that last changed it here, as its
+    /// position (unique: labels repeat) and label, to name it when a later
+    /// commit conflicts with that change.
+    writers: Mutex<BTreeMap<String, (u64, String)>>,
 }
 
 impl Overlay {
@@ -39,6 +43,7 @@ impl Overlay {
             target: target.to_path_buf(),
             root: std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf()),
             files: Mutex::default(),
+            writers: Mutex::default(),
         }
     }
 
@@ -123,8 +128,28 @@ impl Overlay {
         Ok(())
     }
 
-    /// Record a step's checked plan as done.
-    pub fn apply(&self, planned: &[PlannedChange]) {
+    /// The step (position, label) that last changed `path` here, if one did.
+    pub fn writer(&self, path: &str) -> Option<(u64, String)> {
+        self.writers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(path)
+            .cloned()
+    }
+
+    /// Record a step's checked plan as done, by the step at `position`,
+    /// labeled `label`.
+    pub fn apply(&self, planned: &[PlannedChange], position: u64, label: &str) {
+        {
+            let mut writers = self.writers.lock().unwrap_or_else(|e| e.into_inner());
+            let step = (position, label.to_string());
+            for plan in planned {
+                writers.insert(plan.path.clone(), step.clone());
+                if let Change::Move { to, .. } = &plan.change {
+                    writers.insert(to.clone(), step.clone());
+                }
+            }
+        }
         let mut files = self.files();
         // Files that move away first, so a file moved onto the path another
         // one left keeps its new text.

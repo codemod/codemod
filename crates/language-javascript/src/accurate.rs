@@ -3414,6 +3414,29 @@ console.log(PI);
     }
 
     #[test]
+    fn a_definition_in_a_js_file_with_jsx_is_found() {
+        let dir = TempDir::new().unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let content = "const Local = () => null;\nexport default <Local />;\n";
+        for name in ["index.js", "index.jsx"] {
+            let file_path = dir.path().join(name);
+            fs::write(&file_path, content).unwrap();
+            let start = content.rfind("Local").unwrap() as u32;
+            let definition = analyzer
+                .get_definition(
+                    &file_path,
+                    content,
+                    ByteRange::new(start, start + 5),
+                    DefinitionOptions::default(),
+                )
+                .unwrap_or_else(|e| panic!("{name}: {e}"))
+                .unwrap_or_else(|| panic!("{name}: no definition"));
+            assert_eq!(definition.location.name, "Local", "{name}");
+            assert_eq!(definition.location.range.start, 6, "{name}");
+        }
+    }
+
+    #[test]
     fn test_accurate_find_references_local() {
         let dir = TempDir::new().unwrap();
         let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());

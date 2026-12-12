@@ -1179,6 +1179,40 @@ mod tests {
         (temp_dir, codemod_path)
     }
 
+    #[tokio::test]
+    async fn a_package_json_that_is_not_json_is_named_not_the_entry() {
+        let (temp_dir, codemod_path) =
+            setup_test_codemod("export default function transform() { return null; }");
+        fs::write(temp_dir.path().join("package.json"), "\0").unwrap();
+        let resolver = Arc::new(OxcResolver::new(temp_dir.path().to_path_buf(), None).unwrap());
+        let options = JssgExecutionOptions {
+            script_path: &codemod_path,
+            resolver,
+            language: js_lang(),
+            file_path: Path::new("test.js"),
+            content: "const value = true;",
+            selector_config: None,
+            params: None,
+            matrix_values: None,
+            capabilities: None,
+            semantic_provider: None,
+            llm_request_handler: None,
+            runtime_event_callback: None,
+            cancellation_flag: None,
+            test_mode: false,
+            dry_run: false,
+            target_directory: Path::new("."),
+            pending_files: None,
+        };
+        let error = execute_codemod_with_quickjs(options)
+            .await
+            .expect_err("the entry cannot resolve")
+            .to_string();
+        // The path may be spelled with links resolved (`/private/var` on macOS).
+        assert!(error.contains("invalid JSON at "), "{error}");
+        assert!(error.contains("package.json: "), "{error}");
+    }
+
     #[test]
     fn dry_run_uses_curated_fs_virtual_path_normalization() {
         assert_eq!(

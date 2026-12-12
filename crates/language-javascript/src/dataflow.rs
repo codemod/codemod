@@ -19,7 +19,7 @@ use oxc::ast::ast::*;
 use oxc::ast::AstKind;
 use oxc::parser::Parser;
 use oxc::semantic::{AstNode, NodeId, Semantic, SemanticBuilder, SymbolFlags, SymbolId};
-use oxc::span::{GetSpan, SourceType, Span};
+use oxc::span::{GetSpan, Span};
 use parking_lot::RwLock;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::HashMap;
@@ -243,7 +243,7 @@ impl FlowCache {
 /// Parse a module and collect its value-flow facts.
 pub fn build_file_flow(file_path: &Path, content: &str) -> Result<FileFlow, JsSemanticError> {
     let allocator = Allocator::default();
-    let source_type = SourceType::from_path(file_path).unwrap_or_default();
+    let source_type = crate::oxc_adapter::source_type_for(file_path);
     let parsed = Parser::new(&allocator, content, source_type).parse();
     if !parsed.errors.is_empty() {
         let messages: Vec<String> = parsed.errors.iter().map(|e| e.to_string()).collect();

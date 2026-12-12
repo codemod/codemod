@@ -413,7 +413,15 @@ enum Imported {
 
 fn parse_module(path: &Path, text: &str) -> ModuleInfo {
     let allocator = Allocator::default();
+    // JSX on for `.js`, `.mjs` and `.cjs`, as semantic lookups parse them
+    // (`source_type_for` in language-javascript): React pages are often
+    // `.js`. TypeScript keeps the extension's choice (`<T>(x) => x`).
     let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::mjs());
+    let source_type = if source_type.is_javascript() {
+        source_type.with_jsx(true)
+    } else {
+        source_type
+    };
     let parsed = Parser::new(&allocator, text, source_type).parse();
     let mut info = ModuleInfo::default();
     for statement in &parsed.program.body {
@@ -728,6 +736,16 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/../codemod-sandbox/tests/integration/semantic/fixtures/typescript/reexport_definition"
     );
+
+    // A React page kept in `.js`: its imports are in `ask()`'s context.
+    #[test]
+    fn imports_of_a_js_file_with_jsx_are_read() {
+        let info = parse_module(
+            Path::new("page.js"),
+            "import { Button } from './button';\nexport default () => <Button />;\n",
+        );
+        assert_eq!(info.imports.len(), 1, "{:?}", info.imports);
+    }
 
     #[test]
     fn imports_are_followed_through_re_exports_to_their_definitions() {
