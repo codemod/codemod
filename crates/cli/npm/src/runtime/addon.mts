@@ -106,6 +106,8 @@ export interface SemanticOptions {
   callback: string;
   /** Turn the TypeScript 7 checker on whatever the callback reads like. */
   types?: boolean;
+  /** A `forEachFile` step's `semanticScope`: `"workspace"` (absent) or `"selection"`. */
+  scope?: string;
 }
 
 /** A step's semantic analysis: `SemanticSession` in crates/node/src/run.rs. */

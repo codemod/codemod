@@ -22,8 +22,8 @@ use codemod_sandbox::sandbox::runtime_module::{
 use codemod_sandbox::utils::project_discovery::find_tsconfig;
 pub use language_core::EntryPointRule;
 use language_core::SemanticProvider;
-pub use semantic_factory::SemanticTypes;
 use semantic_factory::{LazySemanticProvider, SemanticConfig};
+pub use semantic_factory::{SemanticTypes, SemanticWalk};
 
 use crate::confined_semantic::ConfinedProvider;
 use serde_json::Value;
@@ -37,8 +37,10 @@ pub enum SemanticMode {
     None,
     File,
     /// Workspace-wide, rooted here, with types from the TypeScript 7
-    /// checker when `types` is `SemanticTypes::Ts7`.
-    Workspace(PathBuf, SemanticTypes),
+    /// checker when `types` is `SemanticTypes::Ts7`. `SemanticWalk::Selection`
+    /// keeps whole-workspace lookups to the files handed over up front and
+    /// those lookups resolve to (`forEachFile({ semanticScope: "selection" })`).
+    Workspace(PathBuf, SemanticTypes, SemanticWalk),
 }
 
 pub struct JssgRunRequest {
@@ -149,9 +151,10 @@ pub fn semantic_provider_for(
     let inner: Arc<dyn SemanticProvider> = match mode {
         SemanticMode::None => return None,
         SemanticMode::File => Arc::new(LazySemanticProvider::file_scope()),
-        SemanticMode::Workspace(root, types) => Arc::new(LazySemanticProvider::new(
+        SemanticMode::Workspace(root, types, walk) => Arc::new(LazySemanticProvider::new(
             SemanticConfig::workspace_scope(root.clone())
                 .with_types(*types)
+                .with_walk(*walk)
                 .with_2_1_resolution(resolution_2_1),
         )),
     };

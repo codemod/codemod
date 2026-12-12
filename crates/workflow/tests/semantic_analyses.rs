@@ -38,6 +38,54 @@ export default async function main() {
 }
 
 #[test]
+fn semantic_scope_selection_keeps_references_to_the_selected_files() {
+    let h = harness();
+    h.write(
+        "other/b.ts",
+        "import { helper } from \"../src/lib\";\nhelper();\n",
+    );
+    let code = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: ["src/lib.ts", "src/a.ts"] SCOPE }, (file) => {
+    if (!file.path.endsWith("lib.ts")) return [];
+    const { references } = symbols("typescript");
+    const name = parse(file).root().find("function helper() {}").field("name");
+    return [...new Set((references.get(name) ?? []).map((edge) => edge.node.getRoot().filename().split("/").pop()))].sort();
+  }));
+  return found.outputs.flat();
+}
+"#;
+    let run = |scope: &str| output(&h.start(&code.replace("SCOPE", scope), Value::Null)).unwrap();
+    // The default and "workspace" see b.ts, outside the selection.
+    assert_eq!(run(""), json!(["a.ts", "b.ts"]));
+    assert_eq!(
+        run(r#", semanticScope: "workspace""#),
+        json!(["a.ts", "b.ts"])
+    );
+    // "selection": only the selected files.
+    assert_eq!(run(r#", semanticScope: "selection""#), json!(["a.ts"]));
+}
+
+#[test]
+fn an_unknown_semantic_scope_fails_the_step() {
+    let h = harness();
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step(forEachFile({ include: "src/lib.ts", semanticScope: "files" }, () => 1));
+}
+"#,
+        Value::Null,
+    );
+    let error = output(&report).unwrap_err();
+    assert!(error.contains("semanticScope"), "{error}");
+}
+
+#[test]
 fn symbols_see_the_workspace_and_a_root_narrows_them() {
     let h = harness();
     h.write(

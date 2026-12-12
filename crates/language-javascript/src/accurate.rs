@@ -182,6 +182,10 @@ pub struct AccurateAnalyzer {
     /// Set once a query needs facts for every workspace file (the callers
     /// table): from then on, indexing a file builds its facts in the same parse.
     flow_everywhere: AtomicBool,
+    /// A whole-workspace lookup reads only the files the provider was told
+    /// about and those lookups resolve to: no walk of the target
+    /// ([`Self::use_selection_walk`]).
+    selection_walk: bool,
     /// `canonicalize()` results, so a path is resolved once per run rather
     /// than on every lookup. Only successes are kept: a path that does not
     /// exist yet is tried again.
@@ -269,6 +273,7 @@ impl AccurateAnalyzer {
             importers_index: Default::default(),
             parse_errors: RwLock::new(HashMap::new()),
             flow_everywhere: AtomicBool::new(false),
+            selection_walk: false,
             canonical_paths: RwLock::new(HashMap::new()),
             unreadable_files: RwLock::new(HashSet::new()),
             workspace_packages: RwLock::new(None),
@@ -302,6 +307,15 @@ impl AccurateAnalyzer {
     /// Resolve modules as codemod 2.1 did, for 2.1 compatibility mode: no
     /// extension alias, so `./a.js` names only `a.js` (and `a.js.ts` and
     /// the like), not `a.ts`. Call it before the first query.
+    /// Keep the workspace to the files the provider was told about (a
+    /// step's selection, handed over up front) and those lookups resolve
+    /// to: references of an export, callers and importers no longer walk
+    /// the target, so a use in any other file is not seen. Call it before
+    /// the first query.
+    pub fn use_selection_walk(&mut self) {
+        self.selection_walk = true;
+    }
+
     pub fn use_2_1_resolution(&mut self) {
         self.resolver =
             Self::build_resolver(&self.workspace_root, &self.fs_root, self.walker, false);
@@ -1205,6 +1219,9 @@ impl AccurateAnalyzer {
     /// to the real-disk `ignore` walker or a VFS-backed recursion based
     /// on [`Self::walker`].
     fn index_workspace_files(&self) -> SemanticResult<()> {
+        if self.selection_walk {
+            return Ok(());
+        }
         match self.walker {
             WorkspaceWalker::Ignore => self.index_workspace_files_ignore(),
             WorkspaceWalker::Vfs => self.index_workspace_files_vfs(),
@@ -1269,7 +1286,7 @@ impl AccurateAnalyzer {
     /// the imports they hold. Only on the real filesystem; a VFS workspace
     /// answers none.
     fn markup_files(&self) -> Vec<PathBuf> {
-        if !matches!(self.walker, WorkspaceWalker::Ignore) {
+        if self.selection_walk || !matches!(self.walker, WorkspaceWalker::Ignore) {
             return Vec::new();
         }
         ignore::WalkBuilder::new(&self.workspace_root)

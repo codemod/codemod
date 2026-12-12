@@ -65,13 +65,14 @@ export interface StepSemantic {
 /**
  * The analysis for a step: `files` are a `forEachFile` step's files
  * (relative to the target), `callback` the step's function, whose source
- * says whether it calls `types`.
+ * says whether it calls `types`, `scope` a `forEachFile` step's `semanticScope`.
  */
 export function stepSemantic(
   run: NativeRun,
   step: StepScope,
   files: string[] | undefined,
   callback: string,
+  scope?: string,
 ): StepSemantic {
   let open: Session | undefined;
   return {
@@ -84,6 +85,7 @@ export function stepSemantic(
           language: step.language,
           callback,
           types,
+          scope,
         }),
       );
       return open;

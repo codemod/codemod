@@ -247,6 +247,8 @@ export interface Selector {
   containing?: string;
   concurrency?: number;
   semanticAnalysis?: Json;
+  /** Which files whole-workspace lookups read: the workspace (absent) or the selection. */
+  semanticScope?: "workspace" | "selection";
   capabilities?: string[];
 }
 
@@ -1470,6 +1472,7 @@ function normalizeSelector(selector: unknown): Selector {
     "containing",
     "concurrency",
     "semanticAnalysis",
+    "semanticScope",
     "capabilities",
   ]);
   for (const key of Object.keys(selector)) {
@@ -1493,6 +1496,13 @@ function normalizeSelector(selector: unknown): Selector {
       throw new TypeError("forEachFile: concurrency must be a whole number of at least 1");
     }
     normalized.concurrency = concurrency;
+  }
+  const { semanticScope } = selector;
+  if (semanticScope !== undefined) {
+    if (semanticScope !== "workspace" && semanticScope !== "selection") {
+      throw new TypeError('forEachFile: semanticScope must be "workspace" or "selection"');
+    }
+    normalized.semanticScope = semanticScope;
   }
   const { semanticAnalysis, capabilities } = selector;
   // Ignored since 2.1; passed on so the step's log can say where each setting moved.
