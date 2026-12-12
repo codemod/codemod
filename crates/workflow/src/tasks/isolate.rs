@@ -616,4 +616,18 @@ mod tests {
             "() => types()"
         ));
     }
+
+    /// `codemod/testing`'s callback cases turn the checker on as a step does.
+    #[test]
+    fn importing_types_turns_the_checker_on_for_a_callback_case() {
+        assert!(crate::imports_semantic_types(
+            "import { symbols, types } from \"codemod/semantic\";"
+        ));
+        assert!(!crate::imports_semantic_types(
+            "import { symbols } from \"codemod/semantic\";"
+        ));
+        assert!(!crate::imports_semantic_types(
+            "import { types } from \"other\";"
+        ));
+    }
 }

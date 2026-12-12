@@ -139,7 +139,10 @@ impl Default for RegistryConfig {
 
         Self {
             default_registry: registry_url,
-            cache_dir: get_cache_dir().unwrap(),
+            // Never fails: without a data folder it falls back to the temp
+            // folder.
+            cache_dir: get_cache_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("codemod-packages")),
         }
     }
 }

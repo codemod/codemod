@@ -57,6 +57,13 @@ pub use failure_telemetry::{failure_from_ending, sanitize_reason, FailureReport}
 pub use hosted::{HostedRun, HostedSemantic, OpenRequest, SelectedFiles, SemanticRequest};
 pub use js::orchestrator_version;
 pub use run::{Ending, RunError, TestPlan};
+
+/// Whether `code` imports `types` from `codemod/semantic`, which turns the
+/// TypeScript 7 checker on for a `forEachFile` step. Tools that run a
+/// callback outside a step (`codemod/testing`) use it to match.
+pub fn imports_semantic_types(code: &str) -> bool {
+    tasks::isolate::imported_analyses(code).contains(&"types")
+}
 pub mod api_compat;
 
 /// Services tasks call into, supplied by the host application.

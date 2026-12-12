@@ -167,9 +167,19 @@ pub async fn run_callback_case(request: CallbackCaseRequest) -> Result<Value> {
         .collect();
     files.sort();
 
-    // As in `forEachFile`, lookups see the whole target.
+    // As in `forEachFile`, lookups see the whole target, and importing
+    // `types` turns the TypeScript 7 checker on.
+    let types = std::fs::read_to_string(&request.callback)
+        .is_ok_and(|code| codemod_workflow::imports_semantic_types(&code));
     let semantic_provider: Arc<dyn SemanticProvider> =
-        Arc::new(LazySemanticProvider::workspace_scope(target.clone()));
+        Arc::new(LazySemanticProvider::workspace_scope_with_types(
+            target.clone(),
+            if types {
+                semantic_factory::SemanticTypes::Ts7
+            } else {
+                semantic_factory::SemanticTypes::Off
+            },
+        ));
     for (_, file) in &files {
         if let Ok(text) = std::fs::read_to_string(file) {
             let _ = semantic_provider.notify_file_processed(file, &text);
