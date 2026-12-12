@@ -1,7 +1,8 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more) and reruns on newer builds are appended at the end.
+> wave 7 (6 more), wave 8 (6 more)
+> and reruns on newer builds are appended at the end.
 > On `dev/2.2.2-semantic-fixes-3` at **5023488** (builds with no patch) the 300 wave 1 and 2 answers come to
 > **254 right** (wave 1 136, wave 2 118), up from 234 on 81d2c95; wave 3 is **66 right of 80**; 15 of 16 joins
 > are right (R1 fixed on axum). Wave 4 (7 more repos, on 5023488) is **56 right of 70**, with 2 new findings
@@ -12,6 +13,7 @@
 > (T18, R15 rest), plus a new R16. Wave 6 (8 more, on fixes-4) is **75 right of 80** with Rust deps fetched,
 > with 2 new findings (P17, T17); before `cargo fetch` all 3 new Rust repos lose answers (R14 is wider).
 > Wave 7 (6 more, on fixes-4) is **53 right of 60**, with 5 new findings (P18, P19, P20, T19, T20).
+> Wave 8 (6 more, on fixes-4) is **55 right of 60**, with 1 new finding (P21) and a low one not reduced (P22).
 
 Binary: `cargo build --release -p codemod` at **81d2c95** (branch `dev/2.2.2-semantic-fixes`, prints `codemod 2.2.0`).
 Run on Dec 11, 2026, Linux, 4 vCPU. 15 repos pinned to a commit: 5 TypeScript, 5 Python (deps installed in a
@@ -1229,3 +1231,60 @@ name. ureq's `def next.handle` picks `MiddlewareNext::handle`, not the blanket `
 | py-except-as | P20 | callers of Err.reraise = 1, Remote.reraise = 1 | 0, 0 | same |
 | ts-generic-callback | T19 | def of `ctx.lookup` in 5 callbacks; callers of lookup = 7 | empty x5; 2 | same |
 | ts-object-factory | T20 | def of 4 `.create(1)` calls; callers of each impl = 1 | right, empty, interface, empty; 1, 1, 0, 0 | same |
+
+# Eighth wave: 6 more repos on fixes-4
+
+Binary: `dev/2.2.2-semantic-fixes-4` at **171cd09** (still the branch tip at 02:20Z). Same method. Logs in
+`logs-w8/` (Rust before `cargo fetch` in `logs-w8/offline/`; same answers both ways), notes in `notes/`.
+
+**Result: 55 right of 60.** 1 new finding (P21), 1 low one not reduced (P22), and P19 again in rq.
+
+| Repo | Lang | Commit | Right | Wrong (finding) | Wall |
+|---|---|---|---|---|---|
+| rq | Python | b157f6d | 9 | q1 P19 | 0.9s |
+| more-itertools | Python | a54fa18 | 6 | q1, q4, q6 **P21**, q7 **P22** | 0.4s |
+| ts-pattern | TS | 05e20b6 | 10 | | 0.5s |
+| remeda (npm workspace) | TS | 800d4e8 | 10 | | 0.4s |
+| bytes | Rust | 67edc2b | 10 | | 24s |
+| semver | Rust | 9e60e4c | 10 | | 25s |
+
+Worth noting as right: remeda has two `isDeepEqual` functions (public, and an internal one the public one imports
+under another name) and callers keep them apart (103 vs 6). semver's three `parse`, two `matches` and five
+`FromStr` impls all resolve to the right type, and callers of the unused `Comparator::matches` is 0. bytes picks the
+non-loom `from_static` out of two `#[cfg]` copies. ts-pattern's tests call `isMatching` through `../src`, while the
+examples/ folders import the npm release, and only the former are listed.
+
+## New findings in wave 8
+
+- **P21 high for libraries that re-export with `*`. `callers` misses calls made through a package's
+  `from .module import *`, though `definition` follows it.** more-itertools' `__init__.py` is `from .more import *`
+  and `from .recipes import *`, and the tests call `mi.consume(...)`, `mi.take(...)`, `mi.sliding_window(...)`:
+  callers of those three find 3 of 9, 3 of about 28, and 0 of 3. Fixture `py-star-reexport`:
+
+  ```python
+  # pkg/__init__.py
+  from .a import *            # with `from .a import consume, batched` all 3 calls are found
+  # tests/test_a.py
+  import pkg as m
+  from pkg import consume
+  m.consume([1, 2])           # def -> pkg/a.py consume, right; not in callers
+  consume([3])                # not in callers either
+  ```
+
+  `.pyi` stubs beside the modules make no difference (`py-star-reexport-pyi`).
+
+- **P22 low, not reduced. `definition` of a conditionally defined function lands on its `.pyi` stub.** more-itertools
+  `mi.batched(...)` answers recipes.pyi:184; the code is recipes.py:957, a `def batched` under
+  `if hexversion >= 0x30D00A2:` with `batched = _batched` in the else. The same shape in the fixture (with
+  `sys.version_info`) lands on the `.py`. Repro in-repo: `def tests/test_recipes.py:1099 batched`.
+
+- **P19 again (rq).** `self.queue_class = queue_class if queue_class else Queue` (param `type[Queue] | None`), then
+  `queue = self.queue_class(...)`; `queue._enqueue_job(...)` at scheduler.py:275 is missing from callers.
+
+## Fixtures added in wave 8
+
+| Fixture | Finding | Expected | 5023488 | 171cd09 |
+|---|---|---|---|---|
+| py-star-reexport | P21 | callers of consume = 3, of batched = 1 | 1, 0 | same |
+| py-star-reexport-pyi | P21 | same, with `.pyi` stubs | 1, 0 | same |
+| py-star-reexport-explicit | P21 control | same, explicit re-export | 3, 1 | same |

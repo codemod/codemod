@@ -1,0 +1,12 @@
+{"lang": "typescript", "entry": true, "queries": [
+{"id": "q1", "api": "callers", "file": "packages/remeda/src/internal/isDeepEqual.ts", "line": 1, "name": "isDeepEqual"},
+{"id": "q2", "api": "callers", "file": "packages/remeda/src/isDeepEqual.ts", "line": 82, "name": "isDeepEqual"},
+{"id": "q3", "api": "callers", "file": "packages/remeda/src/internal/lazyDataLastImplementation.ts", "line": 87, "name": "withLazyImplementation"},
+{"id": "q4", "api": "callers", "file": "packages/remeda/src/map.ts", "line": 81, "name": "mapImplementation"},
+{"id": "q5", "api": "def", "file": "packages/remeda/src/map.ts", "line": 89, "name": "canReadData"},
+{"id": "q6", "api": "callers", "file": "packages/remeda/src/internal/swapInPlace.ts", "line": 4, "name": "swapInPlace"},
+{"id": "q7", "api": "callees", "file": "packages/remeda/src/map.ts", "line": 56, "name": "map"},
+{"id": "q8", "api": "uses", "file": "packages/remeda/src/map.ts", "line": 57, "name": "dataOrCallbackfn"},
+{"id": "q9", "api": "def", "file": "packages/remeda/src/isDeepEqual.ts", "line": 83, "name": "purry2"},
+{"id": "q10", "api": "callers", "file": "packages/remeda/src/internal/binarySearchCutoffIndex.ts", "line": 15, "name": "binarySearchCutoffIndex"}
+]}

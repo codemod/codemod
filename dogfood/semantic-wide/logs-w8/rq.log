@@ -1,0 +1,35 @@
+# 2026-12-12T02:15:00Z codemod 2.2.0 target=/home/user/wide/targets/rq commit=b157f6d24f1126406f5d04e69e08650a9bfbc80c
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rq --param spec=@specs/rq.json --no-interactive --allow-dirty --disable-analytics
+Run 3dbdd992-df96-4ac3-9039-dd266a29a5de
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.7s)
+Q {"id":"q1","api":"callers","at":"rq/queue.py:1344 _enqueue_job","node":"rq/queue.py:1344:9 <identifier>","fn":"rq/queue.py:1344:5 _enqueue_job","count":10,"ans":["method _handle_retry_result @rq/job.py:1706:5 site=rq/job.py:1756:13 queue._enqueue_job(self, pipeline=pipeline, at_front=self.enqueue_at_f","method retry @rq/job.py:1782:5 site=rq/job.py:1804:13 queue._enqueue_job(self, pipeline=pipeline, at_front=self.enqueue_at_f","method enqueue_many @rq/queue.py:874:5 site=rq/queue.py:938:17 self._enqueue_job( self.create_job(**get_job_kwargs(job_data, JobStatu","method enqueue_many @rq/queue.py:874:5 site=rq/queue.py:969:17 self._enqueue_job(job, pipeline=pipe, at_front=job.enqueue_at_front or","method enqueue_job @rq/queue.py:1239:5 site=rq/queue.py:1285:20 self._enqueue_job(job, pipeline=pipeline, at_front=at_front, unique=un","method requeue @rq/registry.py:202:5 site=rq/registry.py:235:19 queue._enqueue_job(job, pipeline=pipeline, at_front=at_front)","method enqueue_jobs @rq/registry.py:593:5 site=rq/registry.py:643:25 queue._enqueue_job(job, pipeline=pipe, at_front=job.should_enqueue_at_","method schedule @rq/repeat.py:78:5 site=rq/repeat.py:113:13 queue._enqueue_job(job, pipeline=pipe)","method test_enqueue_deferred_job_removes_it_from_deferred_registry @tests/test_queue.py:584:5 site=tests/test_queue.py:591:9 q._enqueue_job(job)","direct fake_enqueue @tests/test_registry.py:454:9 site=tests/test_registry.py:457:20 original(self_queue, job, *args, **kwargs)"],"ms":645}
+Q {"id":"q10","api":"callers","at":"rq/job.py:1782 retry","node":"rq/job.py:1782:9 <identifier>","fn":"rq/job.py:1782:5 retry","count":5,"ans":["method cleanup @rq/registry.py:279:5 site=rq/registry.py:334:25 job.retry(queue, pipeline)","method handle_job_failure @rq/worker/base.py:746:5 site=rq/worker/base.py:794:17 job.retry(queue, pipeline)","method test_job_retry @tests/test_retry.py:112:5 site=tests/test_retry.py:119:13 job.retry(queue, pipeline)","method test_job_retry @tests/test_retry.py:112:5 site=tests/test_retry.py:130:13 job.retry(queue, pipeline)","method test_job_retry @tests/test_retry.py:112:5 site=tests/test_retry.py:141:13 job.retry(queue, pipeline)"],"ms":635}
+Q {"id":"q2","api":"callers","at":"rq/queue.py:1366 _prepare_for_queue","node":"rq/queue.py:1366:9 <identifier>","fn":"rq/queue.py:1366:5 _prepare_for_queue","count":3,"ans":["method _enqueue_async_job @rq/queue.py:1396:5 site=rq/queue.py:1414:9 self._prepare_for_queue(job)","method _enqueue_sync_job @rq/queue.py:1433:5 site=rq/queue.py:1448:9 self._prepare_for_queue(job)","method test_enqueue_job_unique_stores_job_data_correctly @tests/test_scripts.py:115:5 site=tests/test_scripts.py:129:9 queue._prepare_for_queue(job)"],"ms":3}
+Q {"id":"q3","api":"callers","at":"rq/queue.py:525 push_job_id","node":"rq/queue.py:525:9 <identifier>","fn":"rq/queue.py:525:5 push_job_id","count":5,"ans":["method _enqueue_async_job @rq/queue.py:1396:5 site=rq/queue.py:1426:13 self.push_job_id(job.id, pipeline=pipe, at_front=at_front)","method test_pop_job_id @tests/test_queue.py:236:5 site=tests/test_queue.py:241:9 q.push_job_id(uuid)","method test_dequeue_any_ignores_nonexisting_jobs @tests/test_queue.py:320:5 site=tests/test_queue.py:325:9 q.push_job_id(uuid)","method test_work_is_unreadable @tests/test_worker.py:351:5 site=tests/test_worker.py:369:9 q.push_job_id(job.id)","method test_deserializing_failure_is_handled @tests/test_worker.py:415:5 site=tests/test_worker.py:435:9 q.push_job_id(job.id)"],"ms":14}
+Q {"id":"q4","api":"def","at":"rq/queue.py:993 _handle_success","node":"rq/queue.py:993:17 <identifier>","ans":["rq/job.py:1640:9 kind=external name=rq/job.py:1640:9 _handle_success export=null | _handle_success"],"ms":14}
+Q {"id":"q5","api":"def","at":"rq/queue.py:989 perform","node":"rq/queue.py:989:13 <identifier>","ans":["rq/job.py:1472:9 kind=external name=rq/job.py:1472:9 perform export=null | perform"],"ms":10}
+Q {"id":"q6","api":"callees","at":"rq/queue.py:1344 _enqueue_job","node":"rq/queue.py:1344:9 <identifier>","fn":"rq/queue.py:1344:5 _enqueue_job","count":2,"ans":["method _enqueue_async_job @rq/queue.py:1396:5 site=rq/queue.py:1362:20 self._enqueue_async_job(job, pipeline=pipeline, at_front=at_front, uni","method _enqueue_sync_job @rq/queue.py:1433:5 site=rq/queue.py:1364:20 self._enqueue_sync_job(job, pipeline=pipeline, unique=unique)"],"ms":2}
+Q {"id":"q7","api":"sources","at":"rq/queue.py:994 result_ttl","node":"rq/queue.py:994:25 <identifier>","ans":["variable/read name=result_ttl rq/queue.py:991:9 result_ttl"],"ms":2}
+Q {"id":"q8","api":"uses","at":"rq/queue.py:991 result_ttl","node":"rq/queue.py:991:9 <identifier>","ans":["reference/read name=result_ttl rq/queue.py:993:44 result_ttl","reference/read name=result_ttl rq/queue.py:994:25 result_ttl"],"ms":2}
+Q {"id":"q9","api":"refs","at":"rq/intermediate_queue.py:15 IntermediateQueue","node":"rq/intermediate_queue.py:15:7 <identifier>","count":10,"ans":["tests/test_intermediate_queue.py:7:35 IntermediateQueue","tests/test_intermediate_queue.py:18:35 IntermediateQueue","rq/maintenance.py:4:33 IntermediateQueue","rq/maintenance.py:25:26 IntermediateQueue","rq/intermediate_queue.py:15:7 IntermediateQueue","rq/queue.py:32:33 IntermediateQueue","rq/queue.py:261:16 IntermediateQueue","rq/queue.py:264:37 IntermediateQueue","rq/queue.py:266:16 IntermediateQueue","rq/queue.py:1715:30 IntermediateQueue"],"ms":178}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":12,"byKind":{"main":4,"cli":10,"script":3},"ms":123}
+E examples/run_example.py:11 enqueue main:python examples/run_example.py
+E examples/run_example.py:21 wait_for_all main:python examples/run_example.py
+E rq/cli/cli.py:35 main cli:click main,main:python -m rq.cli,main:python -m rq.cli.cli,script:rq
+E rq/cli/cli.py:44 empty cli:click main empty
+E rq/cli/cli.py:76 requeue cli:click main requeue
+E rq/cli/cli.py:110 info cli:click main info,script:rqinfo
+E rq/cli/cli.py:146 suspend cli:click main suspend
+E rq/cli/cli.py:165 resume cli:click main resume
+E rq/cli/cli.py:197 enqueue cli:click main enqueue
+E rq/cli/cli_cron.py:27 cron cli:click main cron
+E rq/cli/workers.py:64 worker cli:click main worker,script:rqworker
+E rq/cli/workers.py:186 worker_pool cli:click main worker-pool
+TIMING {"queriesMs":759,"entryMs":138,"totalMs":897}
+Done
+# WALL .922306498 s  EXIT 0

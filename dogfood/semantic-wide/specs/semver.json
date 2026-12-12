@@ -1,0 +1,12 @@
+{"lang": "rust", "entry": true, "queries": [
+{"id": "q1", "api": "callers", "file": "src/parse.rs", "line": 156, "name": "numeric_identifier"},
+{"id": "q2", "api": "callers", "file": "src/eval.rs", "line": 30, "name": "matches_impl"},
+{"id": "q3", "api": "callers", "file": "src/parse.rs", "line": 287, "name": "comparator"},
+{"id": "q4", "api": "callers", "file": "src/lib.rs", "line": 513, "name": "matches"},
+{"id": "q5", "api": "def", "file": "tests/test_version_req.rs", "line": 25, "name": "matches"},
+{"id": "q6", "api": "callers", "file": "src/lib.rs", "line": 530, "name": "matches"},
+{"id": "q7", "api": "callees", "file": "src/eval.rs", "line": 30, "name": "matches_impl"},
+{"id": "q8", "api": "uses", "file": "src/eval.rs", "line": 4, "name": "cmp"},
+{"id": "q9", "api": "def", "file": "src/lib.rs", "line": 527, "name": "from_str"},
+{"id": "q10", "api": "refs", "file": "src/lib.rs", "line": 466, "name": "cmp_precedence"}
+]}

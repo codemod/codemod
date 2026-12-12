@@ -1,0 +1,12 @@
+{"lang": "rust", "entry": true, "queries": [
+{"id": "q1", "api": "callers", "file": "src/bytes.rs", "line": 192, "name": "new_empty_with_ptr"},
+{"id": "q2", "api": "callers", "file": "src/bytes.rs", "line": 632, "name": "with_vtable"},
+{"id": "q3", "api": "callers", "file": "src/bytes.rs", "line": 654, "name": "inc_start"},
+{"id": "q4", "api": "callers", "file": "src/bytes_mut.rs", "line": 259, "name": "freeze"},
+{"id": "q5", "api": "def", "file": "tests/test_bytes.rs", "line": 148, "name": "from_static"},
+{"id": "q6", "api": "callees", "file": "src/bytes.rs", "line": 526, "name": "split_to"},
+{"id": "q7", "api": "def", "file": "tests/test_bytes.rs", "line": 545, "name": "advance"},
+{"id": "q8", "api": "sources", "file": "src/bytes.rs", "line": 549, "name": "ret"},
+{"id": "q9", "api": "uses", "file": "src/bytes.rs", "line": 528, "name": "end_ptr"},
+{"id": "q10", "api": "refs", "file": "src/bytes.rs", "line": 1070, "name": "STATIC_VTABLE"}
+]}

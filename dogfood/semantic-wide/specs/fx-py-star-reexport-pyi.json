@@ -1,0 +1,6 @@
+{"lang": "python", "entry": false, "queries": [
+{"id": "q1", "api": "callers", "file": "pkg/a.py", "line": 6, "name": "consume"},
+{"id": "q2", "api": "def", "file": "tests/test_a.py", "line": 6, "name": "consume"},
+{"id": "q3", "api": "def", "file": "tests/test_a.py", "line": 8, "name": "batched"},
+{"id": "q4", "api": "callers", "file": "pkg/a.py", "line": 16, "name": "batched"}
+]}
