@@ -36,7 +36,6 @@ const NPX_CACHE_DIR_NAME: &str = "_npx";
 const CODEMOD_NPM_PACKAGE: &str = "codemod";
 /// Version of the running CLI. The npm `codemod` package is published from the
 /// same release tag, so generated launchers pin `codemod@<this version>`.
-const MCP_SERVER_ARG_COMMAND: &str = "mcp";
 const REQUIRED_FRONTMATTER_KEYS: [&str; 3] = ["name:", "description:", "allowed-tools:"];
 const MCS_SKILL_MD: &str = include_str!("../templates/ai-native-cli/codemod-cli/SKILL.md");
 const MCS_COMMAND_MD: &str =
@@ -4822,7 +4821,7 @@ fn goose_config_text_with_slash_command(
         if !prefix.is_empty() && !prefix.ends_with('\n') {
             prefix.push('\n');
         }
-        prefix + &insert + &rest
+        prefix + insert.as_str() + rest.as_str()
     };
     let Some(start) = start else {
         if lines.iter().any(|line| line.starts_with("slash_commands")) {
@@ -5339,6 +5338,7 @@ mod tests {
             &InstallRequest {
                 scope,
                 force: false,
+                replace_mcp_entry: false,
             },
             runtime_paths,
         )
@@ -7829,6 +7829,7 @@ codemod-skill-version: 0.1.0
                 let install_request = InstallRequest {
                     scope,
                     force: false,
+                    replace_mcp_entry: false,
                 };
 
                 let installed = install_mcs_skill_bundle_with_runtime(
@@ -9003,7 +9004,7 @@ codemod-skill-version: 0.1.0
         )
         .unwrap();
 
-        upsert_codemod_mcp_server(Harness::Claude, &config_path).unwrap();
+        upsert_codemod_mcp_server(Harness::Claude, &config_path, false).unwrap();
 
         let parsed = read_json(&config_path);
         assert_eq!(
@@ -9014,24 +9015,18 @@ codemod-skill-version: 0.1.0
     }
 
     #[test]
-    fn upsert_mcp_server_backfills_opencode_schema_on_existing_hosted_entry() {
+    fn upsert_mcp_server_leaves_an_existing_hosted_opencode_entry_as_is() {
         let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
         let config_path = runtime_paths.cwd.join("opencode.json");
-        fs::write(
-            &config_path,
-            serde_json::to_string_pretty(&json!({
-                "mcp": { "codemod": expected_codemod_mcp_server_entry_opencode() }
-            }))
-            .unwrap(),
-        )
+        let existing = serde_json::to_string_pretty(&json!({
+            "mcp": { "codemod": expected_codemod_mcp_server_entry_opencode() }
+        }))
         .unwrap();
+        fs::write(&config_path, &existing).unwrap();
 
-        upsert_codemod_mcp_server(Harness::Opencode, &config_path).unwrap();
+        upsert_codemod_mcp_server(Harness::Opencode, &config_path, false).unwrap();
 
-        assert_eq!(
-            read_json(&config_path)["$schema"],
-            json!(OPENCODE_CONFIG_SCHEMA_URL)
-        );
+        assert_eq!(fs::read_to_string(&config_path).unwrap(), existing);
     }
 
     #[test]
@@ -9063,7 +9058,8 @@ codemod-skill-version: 0.1.0
         assert!(content.contains("/* keep me */"), "{content}");
         let parsed = parse_jsonc_value(&content).unwrap().unwrap();
         assert_eq!(parsed["theme"], json!("dark"));
-        assert_eq!(parsed["$schema"], json!(OPENCODE_CONFIG_SCHEMA_URL));
+        // Only the codemod entry is added to an existing file.
+        assert!(parsed.get("$schema").is_none(), "{content}");
         assert_eq!(
             parsed["mcp"]["other"],
             json!({ "type": "remote", "url": "https://example.com/mcp" })
