@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 36 (6 more, on 06c07e503) is **53 right of 60** with one new finding, **P49**: when a Python package's `__init__.py` imports its own submodule (`from pkg import helpers`), calls through `helpers.x()` elsewhere drop out of `callers` and `callees`; sqlparse loses five answers. The other two misses are T34 in ws and node-jsonwebtoken.
+
 > Wave 35 (6 more, on 06c07e503) is **58 right of 60** with one new finding, **P48**: in Python, `callers` misses a call through a parameter annotated with a subscripted generic class (`tree: Tree[_Leaf_T]`), though `def` at that call is right; lark loses one caller. The other miss is T36 in morgan.
 
 > Wave 34 (6 more, on 06c07e503) is **55 right of 60** with one new finding, **T40**: a TypeScript generic call signature (`<D>(x: D): D`) on its own line after another member with no semicolon is a parse error, and functions later in the file are lost; zx's src/core.ts has two, so three zx answers are wrong (fixtures `ts-generic-call-sig-asi`, `-semi`). The other misses are T32 and T36 in superagent.
@@ -3506,3 +3508,66 @@ call is right. The other miss is T36 in morgan.
   the first import branch.
 - env_logger: workspace crate `env_filter` resolves from the root crate (`self.filter.filter_module` → 
   crates/env_filter/src/filter.rs:77); all 25 `parse_spec` and 19 `try_parse` callers are found.
+
+# Thirty-sixth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w36/`; fixture runs in
+`logs-w36fx/`. Specs in `specs/{ws,tsup,sqlparse,hyperlink,node-jsonwebtoken,hexyl}.json`.
+
+**Result: 53 right of 60**, with one new finding, **P49**: in Python, when a package's `__init__.py` imports
+its own submodule (`from pkg import helpers`), every `from pkg import helpers` elsewhere stops resolving, so
+calls through `helpers.x()` drop out of `callers` and `callees`. sqlparse does this for `formatter`, `sql`,
+`engine` and others, and loses five answers. The other two misses are T34 (`def` stops at a
+`module.exports = { name }` property) in ws and node-jsonwebtoken.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| ws | js (CommonJS) | 56d7ea9 | 9/10 | T34 | 0.3s |
+| tsup | ts | 198479b | 10/10 | | 0.1s |
+| sqlparse | py | 7d5bbe3 | 5/10 | **P49** x5 | 0.2s |
+| hyperlink | py | 978f2e6 | 10/10 | | 0.2s |
+| node-jsonwebtoken | js (CommonJS) | b924272 | 9/10 | T34 | 0.1s |
+| hexyl | rust | 6ecc29b | 10/10 | | 10s |
+
+## New findings
+
+| ID | Repro |
+|---|---|
+| P49 | `fixtures/py-pkg-init-submodule-reexport` (`pkg/__init__.py` is `from pkg import helpers`): `callers pkg/helpers.py:1 work` gives 0, expected pkg/use.py:5 (`run`); `callees pkg/use.py:4 run` gives 0, expected `work`. `def pkg/use.py:5 work` is right. `fixtures/py-pkg-init-submodule-plain` is the same with an empty `__init__.py`, and all three answers are right |
+
+- **P49 high for packages that re-export submodules. A package that imports its own submodule hides that
+  submodule from everyone else.** sqlparse/__init__.py has `from sqlparse import cli, engine, filters, formatter,
+  sql, tokens`, and sqlparse/engine/__init__.py has `from sqlparse.engine import grouping`. After that:
+  - q2, q3: `callers` of `formatter.build_filter_stack` and `formatter.validate_options` are empty (expected
+    sqlparse/__init__.py:58 and :57, plus cli.py:199 for the second).
+  - q8: `callees` of `sqlparse.format` is empty; all four calls go through `engine.`, `formatter.` or `filters.`.
+  - q10: `callers` of `grouping.group` is empty (expected engine/filter_stack.py:41, `grouping.group(stmt)`).
+  - q7: `callers` of `TokenList.token_first` finds the `self.` call but not tests/test_tokenize.py:107,
+    `sql.TokenList([]).token_first()`.
+
+  `lexer`, which sqlparse/__init__.py does not import, works from the same files (q5 finds all 15 `tokenize`
+  calls), and `def` still lands on the right function. The name in `__init__.py` probably resolves to itself
+  (a cycle) instead of to the submodule file. Re-exporting submodules from `__init__.py` is common in Python
+  libraries, so this can hide most cross-module calls in a package.
+
+## Known findings seen again
+
+- **T34.** ws q9: `def` of `subprotocol.parse` at lib/websocket-server.js:292 answers lib/subprotocol.js:62,
+  the shorthand `module.exports = { parse }`, instead of `function parse` (:12). `callees` of `handleUpgrade`
+  resolves the same call to :12 (q8).
+- **T34.** node-jsonwebtoken q9: `def` of `jwt.verify` at test/jwt.malicious.tests.js:24 answers index.js:3,
+  the `verify: require('./verify')` property, instead of verify.js:21. `callers` of decode.js's exported function
+  finds all 20 `jwt.decode(...)` test calls through the same index.js object (q7).
+
+## Cases that worked (no fixture)
+
+- ws: `this.createError(...)` (19 sites in `Receiver`) and `this.dequeue()` inside arrow callbacks are found;
+  `process.nextTick(emitClose, this)` is reported as a callback.
+- tsup: `slash` callers across 7 files including `files.map(slash)`; method calls on a typed
+  `pluginContainer: PluginContainer` parameter; `logger.*` calls on an object returned by `createLogger()`.
+- hyperlink: calls inside generator expressions are attributed to the enclosing method; `callees` of
+  `URL.click` lists `@property` getters as well as calls.
+- node-jsonwebtoken: `module.exports = function (...)` in lib/ files works for `callers` from both sign.js and
+  verify.js; `JsonWebTokenError.call(this, ...)` in the subclasses is found.
+- hexyl: calls inside a test-only `macro_rules!` are found and reported at each macro use (`success!`,
+  `error!`, 39 sites); `self.` methods on `Printer` resolve across a 600-line impl.

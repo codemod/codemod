@@ -1,0 +1,15 @@
+# 2026-12-12T11:17:26Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-pkg-init-submodule-plain commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-pkg-init-submodule-plain --param spec=@specs/fx-py-pkg-init-submodule-plain.json --no-interactive --allow-dirty --disable-analytics
+Run e885d0c1-0a2c-4be2-abb6-7e2afb0dcc8c
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"pkg/helpers.py:1 work","node":"pkg/helpers.py:1:5 <identifier>","fn":"pkg/helpers.py:1:1 work","count":1,"ans":["method run @pkg/use.py:4:1 site=pkg/use.py:5:12 helpers.work()"],"ms":1}
+Q {"id":"q2","api":"callees","at":"pkg/use.py:4 run","node":"pkg/use.py:4:5 <identifier>","fn":"pkg/use.py:4:1 run","count":1,"ans":["method work @pkg/helpers.py:1:1 site=pkg/use.py:5:12 helpers.work()"],"ms":0}
+Q {"id":"q3","api":"def","at":"pkg/use.py:5 work","node":"pkg/use.py:5:20 <identifier>","ans":["pkg/helpers.py:1:5 kind=external name=pkg/helpers.py:1:5 work export=null | work"],"ms":20}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":0}
+TIMING {"queriesMs":71,"entryMs":6,"totalMs":77}
+Done
+# WALL .094666524 s  EXIT 0

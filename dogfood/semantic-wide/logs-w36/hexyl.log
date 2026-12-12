@@ -1,0 +1,106 @@
+# 2026-12-12T11:15:17Z codemod 2.2.2 target=/home/user/wide/targets/hexyl commit=6ecc29b9c8c84d08a7e860f7f69c22b113b480ea
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/hexyl --param spec=@specs/hexyl.json --no-interactive --allow-dirty --disable-analytics
+Run f0ab015d-661d-4f90-9431-7d4eff02f2d1
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (10.1s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:448 write_border","node":"src/lib.rs:448:8 <identifier>","fn":"src/lib.rs:448:5 write_border","count":2,"ans":["method print_header @src/lib.rs:483:5 site=src/lib.rs:485:13 self.write_border(e)","method print_footer @src/lib.rs:490:5 site=src/lib.rs:492:13 self.write_border(e)"],"ms":9389}
+Q {"id":"q10","api":"callers","at":"src/main.rs:714 parse_byte_offset","node":"src/main.rs:714:4 <identifier>","fn":"src/main.rs:714:1 parse_byte_offset","count":41,"ans":["direct |s| { parse_byte_offset(s, block_size).context(anyhow!( \"failed to par @src/main.rs:325:14 site=src/main.rs:326:13 parse_byte_offset(s, block_size)","direct |s| -> Result<u64> { Ok(parse_byte_offset(s, block_size)? .assume_forw @src/main.rs:353:28 site=src/main.rs:354:12 parse_byte_offset(s, block_size)","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:95:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:96:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:97:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:98:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:99:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:101:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:102:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:103:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:105:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:106:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:107:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:108:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:109:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:111:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:112:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:113:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:115:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:116:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:117:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:119:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:120:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:121:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:122:5 success","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:125:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:127:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:128:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:129:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:130:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:131:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:132:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:134:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:135:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:137:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:139:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:141:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:143:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:144:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:146:5 error","direct test_parse_byte_offset @src/tests.rs:66:1 site=src/tests.rs:149:15 parse_byte_offset"],"ms":2}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:541 print_char","node":"src/lib.rs:541:8 <identifier>","fn":"src/lib.rs:541:5 print_char","count":2,"ans":["method print_char_panel @src/lib.rs:585:5 site=src/lib.rs:587:13 self.print_char(i as u64)","method print_all @src/lib.rs:678:5 site=src/lib.rs:841:21 self.print_char(i as u64)"],"ms":3}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:592 print_byte","node":"src/lib.rs:592:8 <identifier>","fn":"src/lib.rs:592:5 print_byte","count":2,"ans":["method print_bytes @src/lib.rs:663:5 site=src/lib.rs:671:13 self.print_byte(i, b)","method print_all @src/lib.rs:678:5 site=src/lib.rs:834:17 self.print_byte(i, 0)"],"ms":3}
+Q {"id":"q4","api":"callers","at":"src/main.rs:749 extract_num_and_unit_from","node":"src/main.rs:749:4 <identifier>","fn":"src/main.rs:749:1 extract_num_and_unit_from","count":8,"ans":["direct run @src/main.rs:269:1 site=src/main.rs:309:23 extract_num_and_unit_from(&opt.block_size)","direct parse_byte_offset @src/main.rs:714:1 site=src/main.rs:730:27 extract_num_and_unit_from(n)","direct extract_num_and_unit @src/tests.rs:38:1 site=src/tests.rs:42:16 extract_num_and_unit_from","direct extract_num_and_unit @src/tests.rs:38:1 site=src/tests.rs:45:9 extract_num_and_unit_from","direct extract_num_and_unit @src/tests.rs:38:1 site=src/tests.rs:49:16 extract_num_and_unit_from","direct extract_num_and_unit @src/tests.rs:38:1 site=src/tests.rs:53:9 extract_num_and_unit_from","direct extract_num_and_unit @src/tests.rs:38:1 site=src/tests.rs:57:16 extract_num_and_unit_from","direct extract_num_and_unit @src/tests.rs:38:1 site=src/tests.rs:60:9 extract_num_and_unit_from"],"ms":9390}
+Q {"id":"q5","api":"callers","at":"src/main.rs:795 process_sign_of","node":"src/main.rs:795:4 <identifier>","fn":"src/main.rs:795:1 process_sign_of","count":7,"ans":["direct parse_byte_offset @src/main.rs:714:1 site=src/main.rs:717:21 process_sign_of(n)","direct test_process_sign @src/tests.rs:18:1 site=src/tests.rs:21:16 process_sign_of","direct test_process_sign @src/tests.rs:18:1 site=src/tests.rs:22:16 process_sign_of","direct test_process_sign @src/tests.rs:18:1 site=src/tests.rs:23:16 process_sign_of","direct test_process_sign @src/tests.rs:18:1 site=src/tests.rs:24:16 process_sign_of","direct test_process_sign @src/tests.rs:18:1 site=src/tests.rs:25:16 process_sign_of","direct test_process_sign @src/tests.rs:18:1 site=src/tests.rs:26:16 process_sign_of"],"ms":2}
+Q {"id":"q6","api":"callers","at":"src/main.rs:819 try_parse_as_hex_number","node":"src/main.rs:819:4 <identifier>","fn":"src/main.rs:819:1 try_parse_as_hex_number","count":6,"ans":["direct run @src/main.rs:269:1 site=src/main.rs:301:31 try_parse_as_hex_number(&opt.block_size)","direct parse_byte_offset @src/main.rs:714:1 site=src/main.rs:726:31 try_parse_as_hex_number(n)","direct test_parse_as_hex @src/tests.rs:30:1 site=src/tests.rs:31:16 try_parse_as_hex_number","direct test_parse_as_hex @src/tests.rs:30:1 site=src/tests.rs:32:16 try_parse_as_hex_number","direct test_parse_as_hex @src/tests.rs:30:1 site=src/tests.rs:33:22 try_parse_as_hex_number","direct test_parse_as_hex @src/tests.rs:30:1 site=src/tests.rs:34:22 try_parse_as_hex_number"],"ms":1}
+Q {"id":"q7","api":"callers","at":"src/colors.rs:59 rgb_bytes","node":"src/colors.rs:59:10 <identifier>","fn":"src/colors.rs:59:1 rgb_bytes","count":4,"ans":["direct rgb_bytes(100, 100, 100) @src/colors.rs:38:36 site=src/colors.rs:38:36 rgb_bytes(100, 100, 100)","direct rgb_bytes(64, 128, 0) @src/colors.rs:40:31 site=src/colors.rs:40:31 rgb_bytes(64, 128, 0)","direct generate_color_gradient @src/colors.rs:80:1 site=src/colors.rs:81:20 rgb_bytes(0, 0, 0)","direct generate_color_gradient @src/colors.rs:80:1 site=src/colors.rs:105:21 rgb_bytes(r, g, b)"],"ms":9392}
+Q {"id":"q8","api":"callees","at":"src/lib.rs:678 print_all","node":"src/lib.rs:678:12 <identifier>","fn":"src/lib.rs:678:5 print_all","count":19,"ans":["callback |c| if c.is_alphanumeric() { c } else { '_' } @src/lib.rs:691:26 site=src/lib.rs:689:32 filename .chars() .map(|c| if c.is_alphanumeric() { c } else { '_' })","method print_bytes_in_include_style @src/lib.rs:856:5 site=src/lib.rs:696:35 self.print_bytes_in_include_style(&mut buf)","method print_bytes_in_include_style @src/lib.rs:856:5 site=src/lib.rs:707:17 self.print_bytes_in_include_style(&mut buf)","method print_header @src/lib.rs:483:5 site=src/lib.rs:719:25 self.print_header()","method print_header @src/lib.rs:483:5 site=src/lib.rs:751:17 self.print_header()","callback |w| usize::from_ne_bytes(w.try_into().unwrap()) == self.squeeze_byte @src/lib.rs:760:26 site=src/lib.rs:757:20 self .line_buf .chunks_exact(std::mem::size_of::<usize>()) .all(|w| us","method print_position_panel @src/lib.rs:497:5 site=src/lib.rs:772:13 self.print_position_panel()","method print_bytes @src/lib.rs:663:5 site=src/lib.rs:773:13 self.print_bytes()","method print_char_panel @src/lib.rs:585:5 site=src/lib.rs:775:17 self.print_char_panel()","callback |w| usize::from_ne_bytes(w.try_into().unwrap()) == repeat_byte @src/lib.rs:800:26 site=src/lib.rs:797:20 self .line_buf .chunks_exact(std::mem::size_of::<usize>()) .all(|w| us","method print_header @src/lib.rs:483:5 site=src/lib.rs:811:13 self.print_header()","method panel_sz @src/lib.rs:440:5 site=src/lib.rs:820:22 panel_sz","method panel_sz @src/lib.rs:440:5 site=src/lib.rs:821:22 panel_sz","method print_position_panel @src/lib.rs:497:5 site=src/lib.rs:830:13 self.print_position_panel()","method print_bytes @src/lib.rs:663:5 site=src/lib.rs:831:13 self.print_bytes()","method print_byte @src/lib.rs:592:5 site=src/lib.rs:834:17 self.print_byte(i, 0)","method print_char_panel @src/lib.rs:585:5 site=src/lib.rs:838:17 self.print_char_panel()","method print_char @src/lib.rs:541:5 site=src/lib.rs:841:21 self.print_char(i as u64)","method print_footer @src/lib.rs:490:5 site=src/lib.rs:847:9 self.print_footer()"],"ms":106}
+Q {"id":"q9","api":"def","at":"src/tests.rs:149 new","node":"src/tests.rs:149:70 <identifier>","ans":["src/main.rs:599:12 kind=external name=src/main.rs:599:12 new export=null | new"],"ms":2833}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":84,"byKind":{"main":2,"trait-impl":5,"export":21,"test":56},"ms":42}
+E examples/simple.rs:5 main main:simple main
+E src/input.rs:10 read trait-impl:Read::read for Input
+E src/input.rs:19 seek trait-impl:Seek::seek for Input
+E src/input.rs:58 into_inner export:hexyl::Input::into_inner
+E src/lib.rs:282 new export:hexyl::PrinterBuilder::new
+E src/lib.rs:300 show_color export:hexyl::PrinterBuilder::show_color
+E src/lib.rs:305 show_char_panel export:hexyl::PrinterBuilder::show_char_panel
+E src/lib.rs:310 show_position_panel export:hexyl::PrinterBuilder::show_position_panel
+E src/lib.rs:315 with_border_style export:hexyl::PrinterBuilder::with_border_style
+E src/lib.rs:320 enable_squeezing export:hexyl::PrinterBuilder::enable_squeezing
+E src/lib.rs:325 num_panels export:hexyl::PrinterBuilder::num_panels
+E src/lib.rs:330 group_size export:hexyl::PrinterBuilder::group_size
+E src/lib.rs:335 with_base export:hexyl::PrinterBuilder::with_base
+E src/lib.rs:340 endianness export:hexyl::PrinterBuilder::endianness
+E src/lib.rs:345 character_table export:hexyl::PrinterBuilder::character_table
+E src/lib.rs:350 include_mode export:hexyl::PrinterBuilder::include_mode
+E src/lib.rs:355 color_scheme export:hexyl::PrinterBuilder::color_scheme
+E src/lib.rs:360 build export:hexyl::PrinterBuilder::build
+E src/lib.rs:435 display_offset export:hexyl::Printer::display_offset
+E src/lib.rs:483 print_header export:hexyl::Printer::print_header
+E src/lib.rs:490 print_footer export:hexyl::Printer::print_footer
+E src/lib.rs:585 print_char_panel export:hexyl::Printer::print_char_panel
+E src/lib.rs:663 print_bytes export:hexyl::Printer::print_bytes
+E src/lib.rs:678 print_all export:hexyl::Printer::print_all
+E src/lib.rs:924 empty_file_passes test:hexyl::tests::empty_file_passes
+E src/lib.rs:936 short_input_passes test:hexyl::tests::short_input_passes
+E src/lib.rs:948 display_offset test:hexyl::tests::display_offset
+E src/lib.rs:982 multiple_panels test:hexyl::tests::multiple_panels
+E src/lib.rs:1017 squeeze_works test:hexyl::tests::squeeze_works
+E src/lib.rs:1031 squeeze_nonzero test:hexyl::tests::squeeze_nonzero
+E src/lib.rs:1045 squeeze_multiple_panels test:hexyl::tests::squeeze_multiple_panels
+E src/lib.rs:1080 display_offset_in_last_line test:hexyl::tests::display_offset_in_last_line
+E src/lib.rs:1093 include_mode_from_file test:hexyl::tests::include_mode_from_file
+E src/lib.rs:1125 include_mode_from_stdin test:hexyl::tests::include_mode_from_stdin
+E src/main.rs:259 from trait-impl:From::from
+E src/main.rs:521 main main:hexyl main
+E src/main.rs:553 from trait-impl:From::from
+E src/main.rs:613 from trait-impl:From::from
+E src/tests.rs:4 unit_multipliers test:hexyl::tests::unit_multipliers
+E src/tests.rs:18 test_process_sign test:hexyl::tests::test_process_sign
+E src/tests.rs:30 test_parse_as_hex test:hexyl::tests::test_parse_as_hex
+E src/tests.rs:38 extract_num_and_unit test:hexyl::tests::extract_num_and_unit
+E src/tests.rs:66 test_parse_byte_offset test:hexyl::tests::test_parse_byte_offset
+E tests/integration_tests.rs:33 can_print_simple_ascii_file test:integration_tests::basic::can_print_simple_ascii_file
+E tests/integration_tests.rs:47 can_read_input_from_stdin test:integration_tests::basic::can_read_input_from_stdin
+E tests/integration_tests.rs:61 fails_on_non_existing_input test:integration_tests::basic::fails_on_non_existing_input
+E tests/integration_tests.rs:66 prints_warning_on_empty_content test:integration_tests::basic::prints_warning_on_empty_content
+E tests/integration_tests.rs:84 length_restricts_output_size test:integration_tests::length::length_restricts_output_size
+E tests/integration_tests.rs:100 fail_if_length_and_bytes_options_are_used_simultaneously test:integration_tests::length::fail_if_length_and_bytes_options_are_used_simultaneously
+E tests/integration_tests.rs:110 fail_if_length_and_count_options_are_used_simultaneously test:integration_tests::length::fail_if_length_and_count_options_are_used_simultaneously
+E tests/integration_tests.rs:124 fail_if_bytes_and_count_options_are_used_simultaneously test:integration_tests::bytes::fail_if_bytes_and_count_options_are_used_simultaneously
+E tests/integration_tests.rs:138 basic test:integration_tests::skip::basic
+E tests/integration_tests.rs:154 prints_warning_when_skipping_past_the_end test:integration_tests::skip::prints_warning_when_skipping_past_the_end
+E tests/integration_tests.rs:169 negative_offset test:integration_tests::skip::negative_offset
+E tests/integration_tests.rs:185 fails_if_negative_offset_is_too_large test:integration_tests::skip::fails_if_negative_offset_is_too_large
+E tests/integration_tests.rs:200 basic test:integration_tests::display_offset::basic
+E tests/integration_tests.rs:215 display_offset_and_skip test:integration_tests::display_offset::display_offset_and_skip
+E tests/integration_tests.rs:236 fails_for_zero_or_negative_blocksize test:integration_tests::blocksize::fails_for_zero_or_negative_blocksize
+E tests/integration_tests.rs:255 plain test:integration_tests::display_settings::plain
+E tests/integration_tests.rs:265 no_chars test:integration_tests::display_settings::no_chars
+E tests/integration_tests.rs:280 no_position test:integration_tests::display_settings::no_position
+E tests/integration_tests.rs:300 group_2_bytes_be test:integration_tests::group_and_endianness::group_2_bytes_be
+E tests/integration_tests.rs:315 group_2_bytes_le test:integration_tests::group_and_endianness::group_2_bytes_le
+E tests/integration_tests.rs:331 group_4_bytes_be test:integration_tests::group_and_endianness::group_4_bytes_be
+E tests/integration_tests.rs:346 group_4_bytes_le test:integration_tests::group_and_endianness::group_4_bytes_le
+E tests/integration_tests.rs:362 group_8_bytes_be test:integration_tests::group_and_endianness::group_8_bytes_be
+E tests/integration_tests.rs:377 group_8_bytes_le test:integration_tests::group_and_endianness::group_8_bytes_le
+E tests/integration_tests.rs:393 group_size_plain test:integration_tests::group_and_endianness::group_size_plain
+E tests/integration_tests.rs:405 group_size_fill_space test:integration_tests::group_and_endianness::group_size_fill_space
+E tests/integration_tests.rs:420 group_size_invalid test:integration_tests::group_and_endianness::group_size_invalid
+E tests/integration_tests.rs:430 squeeze_no_chars test:integration_tests::group_and_endianness::squeeze_no_chars
+E tests/integration_tests.rs:454 squeeze_no_chars_one_panel test:integration_tests::group_and_endianness::squeeze_no_chars_one_panel
+E tests/integration_tests.rs:481 squeeze_no_position test:integration_tests::group_and_endianness::squeeze_no_position
+E tests/integration_tests.rs:505 squeeze_no_position_one_panel test:integration_tests::group_and_endianness::squeeze_no_position_one_panel
+E tests/integration_tests.rs:532 squeeze_odd_panels_remainder_bytes test:integration_tests::group_and_endianness::squeeze_odd_panels_remainder_bytes
+E tests/integration_tests.rs:557 squeeze_plain test:integration_tests::group_and_endianness::squeeze_plain
+E tests/integration_tests.rs:580 squeeze_plain_remainder test:integration_tests::group_and_endianness::squeeze_plain_remainder
+E tests/integration_tests.rs:608 base2 test:integration_tests::base::base2
+E tests/integration_tests.rs:627 ascii test:integration_tests::character_table::ascii
+E tests/integration_tests.rs:681 codepage_437 test:integration_tests::character_table::codepage_437
+E tests/integration_tests.rs:735 codepage_1047 test:integration_tests::character_table::codepage_1047
+E tests/integration_tests.rs:854 hex_colors test:integration_tests::colors::hex_colors
+E tests/integration_tests.rs:890 binary_colors test:integration_tests::colors::binary_colors
+E tests/integration_tests.rs:928 groupsize_colors test:integration_tests::colors::groupsize_colors
+TIMING {"queriesMs":10141,"entryMs":71,"totalMs":10212}
+Done
+# WALL 10.260300484 s  EXIT 0
