@@ -15,6 +15,12 @@ All notable changes to this project will be documented in this file.
 - *(ai)* `codemod ai update` keeps a hand-edited file yours; `--update-policy manual` adds no update check; Goose recipes and user-scope hooks are fixed.
 - *(ai)* The update check runs `npx -y codemod@latest`; unchanged files `codemod ai` wrote are replaced without `--force`.
 - *(ai)* `sdk-migration` is opt-in (`--sdk-migration`), `AGENTS.md`/`CLAUDE.md` sections are asked for (`--agents-md`), Cursor's hook uses a project-relative path, and a skill `codemod ai` didn't install only warns instead of failing with `E_SKILL_INVALID`.
+- *(semantic)* Python `references` includes ordinary `from` imports that point at a re-export, not only the uses of the imported name.
+- *(semantic)* Python definitions and references find qualified uses of submodules loaded by a preceding `from` import.
+- *(semantic)* Python `references` finds explicit same-name re-exports such as `from .mod import f as f`.
+- *(semantic)* TypeScript `entryPoints` follows matching package-name `paths` aliases for root wildcard exports.
+- *(semantic)* TypeScript `entryPoints` finds exported functions assigned through parentheses or a type assertion.
+- *(semantic)* TypeScript `entryPoints` labels the implementation body of an exported overload set.
 - *(semantic)* Rust `references` includes the written name of a function or method in an expanded declarative macro template, once per source location.
 - *(semantic)* TypeScript `callGraph` excludes impossible branches of a conditional function return when the argument's truthiness is known.
 - *(semantic)* TypeScript symbol definitions resolve members of namespace imports (`ns.fn`) through their module's exports.

@@ -67,9 +67,10 @@ fn references_reach_a_module_the_run_did_not_tell_the_provider_about() {
 #[test]
 fn src_layout_references_connect_absolute_imports_to_the_declaration() {
     const DECL: &str = "def helper():\n    return 1\n";
-    const USES: &str = "import pkg\nfrom pkg.util import helper\nhelper()\npkg.util.helper()\n";
+    const INIT: &str = "from .util import helper\n";
+    const USES: &str = "import pkg\nfrom pkg.util import helper\nhelper()\npkg.util.helper()\n\ndef shadow(pkg):\n    pkg.util.helper()\n";
     let (_dir, root) = workspace(&[
-        ("src/pkg/__init__.py", "from . import util\n"),
+        ("src/pkg/__init__.py", INIT),
         ("src/pkg/util.py", DECL),
         ("tests/test_util.py", USES),
     ]);
@@ -82,7 +83,8 @@ fn src_layout_references_connect_absolute_imports_to_the_declaration() {
     };
     let decl_range = name_at(DECL, DECL.find("helper").unwrap());
     let plain_range = name_at(USES, USES.find("helper()").unwrap());
-    let member_range = name_at(USES, USES.rfind("helper").unwrap());
+    let member_range = name_at(USES, USES.find("util.helper").unwrap() + "util.".len());
+    let shadow_range = name_at(USES, USES.rfind("helper").unwrap());
     let refs = |file: &Path, range| {
         let mut locations: Vec<_> = provider
             .find_references(file, range)
@@ -96,6 +98,10 @@ fn src_layout_references_connect_absolute_imports_to_the_declaration() {
         locations
     };
     let expected = vec![
+        (
+            root.join("src/pkg/__init__.py"),
+            INIT.find("helper").unwrap() as u32,
+        ),
         (decl.clone(), decl_range.start),
         (user.clone(), USES.find("helper").unwrap() as u32),
         (user.clone(), plain_range.start),
@@ -103,18 +109,89 @@ fn src_layout_references_connect_absolute_imports_to_the_declaration() {
     ];
     assert_eq!(refs(&decl, decl_range), expected);
     assert_eq!(refs(&user, plain_range), expected);
-    assert_eq!(
-        with_2_1_symbols(|| refs(&decl, decl_range)),
-        [(decl.clone(), decl_range.start)]
+    assert_eq!(refs(&user, member_range), expected);
+    assert!(
+        !with_2_1_symbols(|| refs(&decl, decl_range)).contains(&(user.clone(), member_range.start))
     );
     assert_eq!(refs(&decl, decl_range), expected);
 
-    let def = provider
-        .get_definition(&user, member_range, DefinitionOptions::default())
-        .unwrap()
-        .unwrap();
+    let definition = |range| {
+        provider
+            .get_definition(&user, range, DefinitionOptions::default())
+            .unwrap()
+    };
+    let def = definition(member_range).unwrap();
     assert_eq!(def.location.file_path, decl);
     assert_eq!(def.location.range, decl_range);
+    assert!(definition(shadow_range).is_none());
+    assert!(with_2_1_symbols(|| definition(member_range)).is_none());
+}
+
+#[test]
+fn redundant_reexports_are_references_to_the_resolved_original() {
+    let path = "pkg/__init__.py";
+    let (_dir, root) = workspace(&[
+        ("main.py", "import pkg\npkg.helper()\n"),
+        (path, "from .util import helper as helper\n"),
+        ("pkg/util.py", "def helper(): pass\n"),
+        ("other.py", "from other_util import helper as helper\n"),
+        ("other_util.py", "def helper(): pass\n"),
+    ]);
+    let provider = RuffSemanticProvider::workspace_scope(root.clone());
+    let refs = || {
+        provider
+            .find_references(&root.join("pkg/util.py"), ByteRange::new(4, 10))
+            .unwrap()
+            .files
+    };
+    let found = refs();
+    let reexport = found
+        .iter()
+        .find(|file| file.file_path == root.join(path))
+        .unwrap();
+    let mut starts: Vec<_> = reexport
+        .locations
+        .iter()
+        .map(|loc| loc.range.start)
+        .collect();
+    starts.sort_unstable();
+    assert_eq!(starts, [18, 28]);
+    assert!(!found
+        .iter()
+        .any(|file| file.file_path == root.join("other.py")));
+    assert!(!with_2_1_symbols(refs)
+        .iter()
+        .any(|file| file.file_path == root.join(path)));
+}
+
+#[test]
+fn plain_imports_through_reexports_include_the_import_token() {
+    let path = "main.py";
+    let (_dir, root) = workspace(&[
+        (path, "from pkg import helper\nhelper()\n"),
+        ("pkg/__init__.py", "from .util import helper as helper\n"),
+        ("pkg/util.py", "def helper(): pass\n"),
+        ("other.py", "from other_util import helper\n"),
+        ("other_util.py", "def helper(): pass\n"),
+    ]);
+    let provider = RuffSemanticProvider::workspace_scope(root.clone());
+    let refs = provider
+        .find_references(&root.join("pkg/util.py"), ByteRange::new(4, 10))
+        .unwrap()
+        .files;
+    let mut starts: Vec<_> = refs
+        .iter()
+        .find(|file| file.file_path == root.join(path))
+        .unwrap()
+        .locations
+        .iter()
+        .map(|loc| loc.range.start)
+        .collect();
+    starts.sort_unstable();
+    assert_eq!(starts, [16, 23]);
+    assert!(!refs
+        .iter()
+        .any(|file| file.file_path == root.join("other.py")));
 }
 
 #[test]

@@ -13,6 +13,7 @@ use oxc::ast::ast::{
     ImportDeclaration, ImportDeclarationSpecifier, ModuleDeclaration, ModuleExportName, Statement,
     TSExportAssignment, TSModuleReference,
 };
+use oxc::ast::AstKind;
 use oxc::parser::Parser;
 use oxc::semantic::{Scoping, SemanticBuilder, SymbolFlags};
 use oxc::span::{GetSpan, SourceType, Span};
@@ -86,6 +87,23 @@ pub fn analyze(
             range: span_to_byte_range(span),
             symbol_id: symbol_id.index() as u32,
         });
+
+        // TypeScript overload signatures and their implementation share
+        // one OXC binding. Package exports name that binding; an entry point
+        // should label the executable body, without moving symbol answers.
+        if source_type.is_typescript() {
+            for redeclaration in scoping.symbol_redeclarations(symbol_id) {
+                if let AstKind::Function(function) =
+                    semantic.nodes().kind(redeclaration.declaration)
+                {
+                    if function.body.is_some() {
+                        file_symbols
+                            .entry_function_bindings
+                            .insert(span_to_byte_range(function.span), symbol_id.index() as u32);
+                    }
+                }
+            }
+        }
 
         // Extract references for this symbol
         for reference_id in scoping.get_resolved_reference_ids(symbol_id) {
@@ -202,6 +220,35 @@ pub fn analyze(
                         .push(export_equals(assignment, scoping));
                 }
                 _ => {}
+            }
+        }
+    }
+
+    if source_type.is_typescript() {
+        // Parentheses and type assertions do not stop the initializer from
+        // being the exported binding's function. Record its binding only
+        // for entry-point queries; call graph names and symbol spans are
+        // unchanged.
+        for node in semantic.nodes().iter() {
+            let AstKind::VariableDeclarator(declaration) = node.kind() else {
+                continue;
+            };
+            let (Some(binding), Some(init)) =
+                (declaration.id.get_binding_identifier(), &declaration.init)
+            else {
+                continue;
+            };
+            let function = init.get_inner_expression();
+            if function.span() != init.span()
+                && matches!(
+                    function,
+                    Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+                )
+            {
+                file_symbols.entry_function_bindings.insert(
+                    span_to_byte_range(function.span()),
+                    binding.symbol_id().index() as u32,
+                );
             }
         }
     }

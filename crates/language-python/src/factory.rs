@@ -279,7 +279,7 @@ fn has_definition(db: &PythonSemanticDb, file: File, at: TextSize) -> bool {
     goto_definition(db, file, at).is_some_and(|found| found.value.into_iter().next().is_some())
 }
 
-fn attribute_at(module: &ast::ModModule, at: TextSize) -> Option<&ast::ExprAttribute> {
+pub(crate) fn attribute_at(module: &ast::ModModule, at: TextSize) -> Option<&ast::ExprAttribute> {
     find_at(module, at, |node| match node {
         AnyNodeRef::ExprAttribute(attr) if attr.attr.range.contains(at) => Some(attr),
         _ => None,
