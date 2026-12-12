@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 30 (6 more, on 06c07e503) is **55 right of 60** with no new findings; ejs loses 3 (T32 x2, T35). T35 and T37 are wider: they also hit an ES module that builds a plain object with `u.name = ...` (fixture `js-obj-expando-def`). The other misses are P21 and R9.
+
 > Wave 29 (6 more, on 06c07e503) is **58 right of 60** with no new findings; furl's two misses are P11 and P21.
 
 > Wave 28 (6 more, on 06c07e503) is **57 right of 60** with two new findings from picomatch's CommonJS `exports.name = ...` style: **T36** (`def` of `mod.name` is empty) and **T37** (calls to itself through `exports.name(...)` are missed); the third miss is P9. Fixture `js-cjs-exports-dot`.
@@ -3126,3 +3128,80 @@ None.
 - same-file: `callers` of the Unix `Handle::from_file` find `Handle::from_file(...)` inside the module and
   `imp::Handle::from_file(file)` in lib.rs; `self.0.dev()` and `self.0.as_file()` resolve through the tuple-struct
   field to the platform `Handle`; `callers` of `is_same_file` include the example binary's function-value use.
+
+# Thirtieth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w30/`; ejs q6 and q9 rerun in
+`logs-w30b/` (spec `specs/ejs-b.json`), because those methods are written `key: function () {...}` and the probe
+has to point at the `function` token, not the key; fixture run in `logs-w30fx/`. Specs in
+`specs/{deepmerge,mlly,python-slugify,pathvalidate,unicase,ejs}.json`. kleur was cloned and dropped: every
+function in it is made by one `init()` factory, so it has nothing to check.
+
+**Result: 55 right of 60**, with no new findings. ejs loses 3 (T32 twice, T35), and a fixture shows T35 and T37
+are wider than reported: they also hit an ES module that builds a plain object with `u.name = ...`.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| deepmerge | js (CommonJS) | d774850 | 10/10 | | 0.1s |
+| mlly | ts | beece9b | 10/10 | | 0.1s |
+| python-slugify | py | 1993bc3 | 9/10 | P21 | 0.3s |
+| pathvalidate | py | 1ca0a50 | 10/10 | | 0.2s |
+| unicase | rust | 1e739ff | 9/10 | R9 | 10s |
+| ejs | js (ESM) | f40249b | 7/10 | T32 x2, T35 | 0.1s |
+
+## New findings
+
+None. One known finding is wider:
+
+- **T35 and T37 are wider: they also hit an ES module that builds a plain object with `u.name = ...`.** ejs's
+  lib/esm/utils.js is `const utils = {}; utils.escapeRegExpChars = function (string) {...}; ... export default
+  utils`, and ejs.js does `import utils from './utils.js'`. `def` of `utils.escapeRegExpChars` at ejs.js:566 is
+  empty, though `callees` of `includeFile` does follow `utils.shallowCopy(...)` to utils.js:133. The fixture also
+  shows that calls through the object inside its own module are not call edges, while the same calls from another
+  module are. An object literal (`const v = { esc: function () {} }`) works for both. Repro: fixture
+  `js-obj-expando-def`:
+
+  ```js
+  // lib/u.js
+  const u = {};
+  u.esc = function (s) { return s + '!'; };
+  function named(x) { return x; }
+  u.named = named;
+  export function local() { return u.esc('a') + u.named('b'); }   // def of u.esc, u.named: empty; not callers
+  export function local2() { const r = u.esc('c'); return r; }     // not a caller either
+  export default u;
+  // lib/main.js
+  import u from './u.js';
+  export function run(a) { return u.esc(a) + u.named(a); }        // def: empty; callers: found
+  // lib/plain.js
+  const v = { esc: function (s) { return s; } };
+  export function local3() { return v.esc('d'); }                  // def and callers: right
+  ```
+
+## Known findings seen again
+
+- **T32 (x2).** ejs builds `Template.prototype = { createRegex: function () {...}, scanLine: function (line) {...} }`.
+  `callers` of `createRegex` misses `this.createRegex()` in the `Template` constructor (ejs.js:522), and `callers` of
+  `scanLine` misses `self.scanLine(line)` (ejs.js:762, `self = this`). Both are 0.
+- **T35 (wider, above).** ejs `def` of `utils.escapeRegExpChars` at ejs.js:566 is empty.
+- **P21.** python-slugify: `callers` of `smart_truncate` (slugify/_legacy.py:68) finds only `_legacy.py:162`. It
+  misses 12 calls in tests/test_release.py, tests/test_legacy.py and tools/check_algorithms.py, which do
+  `from slugify import smart_truncate`; slugify/__init__.py is `from .slugify import *`, and slugify.py re-exports
+  the name from `._legacy` through `__all__`.
+- **R9.** unicase: `callers` of `UniCase::unicode` (src/lib.rs:148) finds the three test calls but misses
+  `UniCase::unicode(s.$by())` at lib.rs:245, inside the `fn from` that the `from_impl!` macro generates.
+
+## Cases that worked (no fixture)
+
+- deepmerge: `callers` of `deepmerge` finds all 60 calls, including the tests' `merge(...)` through `require('../')`
+  and `getMergeFunction(key, options)(...)`, a call through the function it returns; `callees` of `deepmerge` follows
+  `options.arrayMerge(...)` to `defaultArrayMerge`, which is assigned on the line above.
+- mlly: `callers` of `fileURLToPath` and `findExports` reach the tests through `export * from` in src/index.ts, and a
+  fixture that imports the package by its own name (`from "mlly"`).
+- python-slugify: `callers` of slugify.py's `_decode_entities` leaves out the same-named function in `_legacy.py`.
+- pathvalidate: `callers` of the name-mangled `__validate_win_filename` is right; `callees` of
+  `FileNameSanitizer.sanitize` resolves `self._null_value_handler(e)` to the default `NullValueHandler` method set in
+  the base `__init__`.
+- unicase: `callers` of the test helper `hash` leaves out `Hash::hash` and ascii.rs's own `hash`; `callers` of
+  `UniCase::is_ascii` leaves out `str::is_ascii` and a bench function named `is_ascii`; `flat_map(lookup)` counts as a
+  callback edge.

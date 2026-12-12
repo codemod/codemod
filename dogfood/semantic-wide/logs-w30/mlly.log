@@ -1,0 +1,57 @@
+# 2026-12-12T10:45:20Z codemod 2.2.2 target=/home/user/wide/targets/mlly commit=beece9be0a98bd170bfef6a4dca4cc84eb84cf74
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/mlly --param spec=@specs/mlly.json --no-interactive --allow-dirty --disable-analytics
+Run 30b55148-758a-4721-b16f-faf1092cf1d3
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/analyze.ts:751 _tryGetLocations","node":"src/analyze.ts:751:10 <identifier>","fn":"src/analyze.ts:751:1 _tryGetLocations","count":4,"ans":["direct findStaticImports @src/analyze.ts:288:8 site=src/analyze.ts:290:5 _tryGetLocations(code, \"import\")","direct findDynamicImports @src/analyze.ts:300:8 site=src/analyze.ts:302:5 _tryGetLocations(code, \"import\")","direct findExports @src/analyze.ts:487:8 site=src/analyze.ts:568:27 _tryGetLocations(code, \"export\")","direct findTypeExports @src/analyze.ts:596:8 site=src/analyze.ts:621:27 _tryGetLocations(code, \"export\")"],"ms":12}
+Q {"id":"q10","api":"callers","at":"src/analyze.ts:487 findExports","node":"src/analyze.ts:487:17 <identifier>","fn":"src/analyze.ts:487:8 findExports","count":13,"ans":["direct findExportNames @src/analyze.ts:682:8 site=src/analyze.ts:683:10 findExports(code)","direct resolveModuleExportNames @src/analyze.ts:696:8 site=src/analyze.ts:702:19 findExports(code)","direct () => { const matches = findExports(input); expect(matches.length).toE @test/exports.test.ts:192:46 site=test/exports.test.ts:193:23 findExports(input)","direct () => { const matches = findExports(` export { useTestMe1 } from \"@/te @test/exports.test.ts:213:34 site=test/exports.test.ts:214:21 findExports(` export { useTestMe1 } from \"@/test/foo1\"; export { useTe","direct () => { const code = ` export { foo } from 'foo1'; export { bar } from @test/exports.test.ts:222:43 site=test/exports.test.ts:228:21 findExports(code)","direct () => { const code = ` // export { foo } from 'foo1'; // exports defau @test/exports.test.ts:232:57 site=test/exports.test.ts:259:21 findExports(code)","direct () => { const tests: string[] = [ \"export function useA () { return 'a @test/exports.test.ts:262:26 site=test/exports.test.ts:288:21 findExports(code)","direct () => { const code = ` export { _foo as foo, bar, }; `; const matches  @test/exports.test.ts:292:44 site=test/exports.test.ts:299:21 findExports(code)","direct () => { const code1 = ` export default function useMain() {} `; const  @test/exports.test.ts:304:48 site=test/exports.test.ts:312:22 findExports(code1)","direct () => { const code1 = ` export default function useMain() {} `; const  @test/exports.test.ts:304:48 site=test/exports.test.ts:313:22 findExports(code2)","direct () => { const code = ` export { type AType, type B as BType, foo } fro @test/exports.test.ts:319:28 site=test/exports.test.ts:323:21 findExports(code)","direct () => { const code = `export default class Foo`; const matches = findE @test/exports.test.ts:330:30 site=test/exports.test.ts:332:21 findExports(code)","direct () => { const code = ` export { foo } from 'foo1';export { bar } from  @test/exports.test.ts:461:25 site=test/exports.test.ts:465:21 findExports(code)"],"ms":3}
+Q {"id":"q2","api":"callers","at":"src/_utils.ts:13 matchAll","node":"src/_utils.ts:13:17 <identifier>","fn":"src/_utils.ts:13:8 matchAll","count":12,"ans":["direct findStaticImports @src/analyze.ts:288:8 site=src/analyze.ts:291:5 matchAll(ESM_STATIC_IMPORT_RE, code, { type: \"static\" })","direct findDynamicImports @src/analyze.ts:300:8 site=src/analyze.ts:303:5 matchAll(DYNAMIC_IMPORT_RE, code, { type: \"dynamic\" })","direct findTypeImports @src/analyze.ts:313:8 site=src/analyze.ts:315:8 matchAll(IMPORT_NAMED_TYPE_RE, code, { type: \"type\" })","direct findTypeImports @src/analyze.ts:313:8 site=src/analyze.ts:316:8 matchAll(ESM_STATIC_IMPORT_RE, code, { type: \"static\" })","direct findExports @src/analyze.ts:487:8 site=src/analyze.ts:489:48 matchAll(EXPORT_DECAL_RE, code, { type: \"declaration\", })","direct findExports @src/analyze.ts:487:8 site=src/analyze.ts:512:5 matchAll(EXPORT_NAMED_RE, code, { type: \"named\", })","direct findExports @src/analyze.ts:487:8 site=src/analyze.ts:517:46 matchAll( EXPORT_NAMED_DESTRUCT, code, { type: \"named\" }, )","direct findExports @src/analyze.ts:487:8 site=src/analyze.ts:538:42 matchAll(EXPORT_DEFAULT_RE, code, { type: \"default\", name: \"default\", ","direct findExports @src/analyze.ts:487:8 site=src/analyze.ts:544:31 matchAll(EXPORT_DEFAULT_CLASS_RE, code, { type: \"declaration\", })","direct findExports @src/analyze.ts:487:8 site=src/analyze.ts:549:36 matchAll(EXPORT_STAR_RE, code, { type: \"star\", })","direct findTypeExports @src/analyze.ts:596:8 site=src/analyze.ts:598:48 matchAll( EXPORT_DECAL_TYPE_RE, code, { type: \"declaration\" }, )","direct findTypeExports @src/analyze.ts:596:8 site=src/analyze.ts:606:5 matchAll(EXPORT_NAMED_TYPE_RE, code, { type: \"named\", })"],"ms":14}
+Q {"id":"q3","api":"callers","at":"src/utils.ts:14 fileURLToPath","node":"src/utils.ts:14:17 <identifier>","fn":"src/utils.ts:14:8 fileURLToPath","count":13,"ans":["direct createCommonJS @src/cjs.ts:34:8 site=src/cjs.ts:35:22 fileURLToPath(url)","direct _resolve @src/resolve.ts:49:1 site=src/resolve.ts:52:12 fileURLToPath(id)","direct _resolve @src/resolve.ts:49:1 site=src/resolve.ts:70:10 fileURLToPath(id)","direct resolvePathSync @src/resolve.ts:188:8 site=src/resolve.ts:189:10 fileURLToPath(resolveSync(id, options))","direct parseNodeModulePath @src/resolve.ts:230:8 site=src/resolve.ts:234:20 fileURLToPath(path)","direct lookupNodeModuleSubpath @src/resolve.ts:253:8 site=src/resolve.ts:256:20 fileURLToPath(path)","direct pathToFileURL @src/utils.ts:27:8 site=src/utils.ts:28:25 fileURLToPath(id)","direct loadURL @src/utils.ts:89:8 site=src/utils.ts:90:35 fileURLToPath(url)","direct fileURLToPath(import.meta.url) @test/fixture/eval.mjs:11:10 site=test/fixture/eval.mjs:11:10 fileURLToPath(import.meta.url)","direct () => { switch (test.action) { case \"resolves\": { const resolved = res @test/resolve.test.ts:20:47 site=test/resolve.test.ts:24:29 fileURLToPath(resolved)","direct () => { const resolved = resolveSync(\"./fixture/hello.link\", { url: im @test/resolve.test.ts:40:26 site=test/resolve.test.ts:44:12 fileURLToPath(resolved)","direct () => { const resolved = resolveSync(\"./fixture/hello.link\", { url: im @test/resolve.test.ts:40:26 site=test/resolve.test.ts:49:12 fileURLToPath(resolved2)","direct () => { expect(fileURLToPath(input)).toBe(output); } @test/utils.test.ts:173:48 site=test/utils.test.ts:174:14 fileURLToPath(input)"],"ms":16}
+Q {"id":"q4","api":"callers","at":"src/analyze.ts:642 normalizeExports","node":"src/analyze.ts:642:10 <identifier>","fn":"src/analyze.ts:642:1 normalizeExports","count":2,"ans":["direct findExports @src/analyze.ts:487:8 site=src/analyze.ts:555:32 normalizeExports([ ...declaredExports, ...namedExports, ...destructure","direct findTypeExports @src/analyze.ts:596:8 site=src/analyze.ts:612:32 normalizeExports([ ...declaredExports, ...namedExports, ])"],"ms":0}
+Q {"id":"q5","api":"callers","at":"src/_utils.ts:27 clearImports","node":"src/_utils.ts:27:17 <identifier>","fn":"src/_utils.ts:27:8 clearImports","count":2,"ans":["direct parseStaticImport @src/analyze.ts:327:8 site=src/analyze.ts:330:26 clearImports(matched.imports)","direct parseTypeImport @src/analyze.ts:357:8 site=src/analyze.ts:364:26 clearImports(matched.imports)"],"ms":1}
+Q {"id":"q6","api":"callers","at":"src/analyze.ts:327 parseStaticImport","node":"src/analyze.ts:327:17 <identifier>","fn":"src/analyze.ts:327:8 parseStaticImport","count":2,"ans":["direct parseTypeImport @src/analyze.ts:357:8 site=src/analyze.ts:361:12 parseStaticImport(matched)","direct () => { const matches = findStaticImports(input); const expected = Arr @test/imports.test.ts:262:46 site=test/imports.test.ts:272:24 parseStaticImport(match)"],"ms":2}
+Q {"id":"q7","api":"callees","at":"src/resolve.ts:188 resolvePathSync","node":"src/resolve.ts:188:17 <identifier>","fn":"src/resolve.ts:188:8 resolvePathSync","count":2,"ans":["direct fileURLToPath @src/utils.ts:14:8 site=src/resolve.ts:189:10 fileURLToPath(resolveSync(id, options))","direct resolveSync @src/resolve.ts:162:8 site=src/resolve.ts:189:24 resolveSync(id, options)"],"ms":2}
+Q {"id":"q8","api":"def","at":"test/resolve.test.ts:24 fileURLToPath","node":"test/resolve.test.ts:24:29 <identifier>","ans":["src/utils.ts:14:17 kind=external name=src/utils.ts:14:17 fileURLToPath export=fileURLToPath | fileURLToPath"],"ms":0}
+Q {"id":"q9","api":"callers","at":"src/resolve.ts:292 _flattenExports","node":"src/resolve.ts:292:10 <identifier>","fn":"src/resolve.ts:292:1 _flattenExports","count":2,"ans":["direct _findSubpath @src/resolve.ts:276:1 site=src/resolve.ts:289:10 _flattenExports(exports)","direct ([key, value]) => { const [subpath, condition] = key.startsWith(\".\") ? @src/resolve.ts:296:42 site=src/resolve.ts:305:14 _flattenExports(value, _subPath)"],"ms":10}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":35,"byKind":{"export":35},"ms":8}
+E src/analyze.ts:288 findStaticImports export:mlly#findStaticImports
+E src/analyze.ts:300 findDynamicImports export:mlly#findDynamicImports
+E src/analyze.ts:313 findTypeImports export:mlly#findTypeImports
+E src/analyze.ts:327 parseStaticImport export:mlly#parseStaticImport
+E src/analyze.ts:357 parseTypeImport export:mlly#parseTypeImport
+E src/analyze.ts:487 findExports export:mlly#findExports
+E src/analyze.ts:596 findTypeExports export:mlly#findTypeExports
+E src/analyze.ts:682 findExportNames export:mlly#findExportNames
+E src/analyze.ts:696 resolveModuleExportNames export:mlly#resolveModuleExportNames
+E src/cjs.ts:34 createCommonJS export:mlly#createCommonJS
+E src/cjs.ts:59 interopDefault export:mlly#interopDefault
+E src/eval.ts:27 loadModule export:mlly#loadModule
+E src/eval.ts:43 evalModule export:mlly#evalModule
+E src/eval.ts:65 transformModule export:mlly#transformModule
+E src/eval.ts:89 resolveImports export:mlly#resolveImports
+E src/resolve.ts:162 resolveSync export:mlly#resolveSync
+E src/resolve.ts:173 resolve export:mlly#resolve
+E src/resolve.ts:188 resolvePathSync export:mlly#resolvePathSync
+E src/resolve.ts:199 resolvePath export:mlly#resolvePath
+E src/resolve.ts:216 createResolve export:mlly#createResolve
+E src/resolve.ts:230 parseNodeModulePath export:mlly#parseNodeModulePath
+E src/resolve.ts:253 lookupNodeModuleSubpath export:mlly#lookupNodeModuleSubpath
+E src/syntax.ts:35 hasESMSyntax export:mlly#hasESMSyntax
+E src/syntax.ts:52 hasCJSSyntax export:mlly#hasCJSSyntax
+E src/syntax.ts:69 detectSyntax export:mlly#detectSyntax
+E src/syntax.ts:116 isValidNodeImport export:mlly#isValidNodeImport
+E src/utils.ts:14 fileURLToPath export:mlly#fileURLToPath
+E src/utils.ts:27 pathToFileURL export:mlly#pathToFileURL
+E src/utils.ts:42 sanitizeURIComponent export:mlly#sanitizeURIComponent
+E src/utils.ts:54 sanitizeFilePath export:mlly#sanitizeFilePath
+E src/utils.ts:69 normalizeid export:mlly#normalizeid
+E src/utils.ts:89 loadURL export:mlly#loadURL
+E src/utils.ts:100 toDataURL export:mlly#toDataURL
+E src/utils.ts:111 isNodeBuiltin export:mlly#isNodeBuiltin
+E src/utils.ts:127 getProtocol export:mlly#getProtocol
+TIMING {"queriesMs":48,"entryMs":14,"totalMs":62}
+Done
+# WALL .076821026 s  EXIT 0

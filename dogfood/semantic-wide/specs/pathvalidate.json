@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"pathvalidate/_common.py","line":154,"name":"findall_to_str"},
+{"id":"q2","api":"callers","file":"pathvalidate/_filename.py","line":119,"name":"_get_sanitize_regexp"},
+{"id":"q3","api":"callers","file":"pathvalidate/_filename.py","line":238,"name":"__validate_win_filename"},
+{"id":"q4","api":"callers","file":"pathvalidate/_base.py","line":217,"name":"_validate_reserved_keywords"},
+{"id":"q5","api":"callers","file":"pathvalidate/_common.py","line":20,"name":"validate_pathtype"},
+{"id":"q6","api":"callers","file":"pathvalidate/_common.py","line":44,"name":"is_nt_abspath"},
+{"id":"q7","api":"callees","file":"pathvalidate/_filename.py","line":68,"name":"sanitize"},
+{"id":"q8","api":"def","file":"pathvalidate/_filename.py","line":80,"name":"truncate_str"},
+{"id":"q9","api":"callers","file":"pathvalidate/_base.py","line":142,"name":"_is_reserved_keyword"},
+{"id":"q10","api":"callers","file":"pathvalidate/_common.py","line":120,"name":"replace_ansi_escape"}
+]}

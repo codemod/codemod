@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/lib.rs","line":123,"name":"new"},
+{"id":"q2","api":"callers","file":"src/unicode/mod.rs","line":16,"name":"to_folded_case"},
+{"id":"q3","api":"callers","file":"src/unicode/mod.rs","line":12,"name":"to_folded_chars"},
+{"id":"q4","api":"callers","file":"src/unicode/map.rs","line":7,"name":"lookup"},
+{"id":"q5","api":"callers","file":"src/lib.rs","line":317,"name":"hash"},
+{"id":"q6","api":"callers","file":"src/lib.rs","line":158,"name":"is_ascii"},
+{"id":"q7","api":"callees","file":"src/lib.rs","line":138,"name":"to_folded_case"},
+{"id":"q8","api":"def","file":"src/unicode/mod.rs","line":13,"name":"lookup"},
+{"id":"q9","api":"callers","file":"src/lib.rs","line":148,"name":"unicode"},
+{"id":"q10","api":"callers","file":"src/lib.rs","line":153,"name":"ascii"}
+]}

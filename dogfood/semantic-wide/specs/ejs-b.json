@@ -1,0 +1,20 @@
+{
+"lang": "javascript",
+"entry": true,
+"queries": [
+{
+"id": "q6",
+"api": "callers",
+"file": "lib/esm/ejs.js",
+"line": 822,
+"name": "function"
+},
+{
+"id": "q9",
+"api": "callers",
+"file": "lib/esm/ejs.js",
+"line": 564,
+"name": "function"
+}
+]
+}

@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"slugify/slugify.py","line":36,"name":"_numeric_reference"},
+{"id":"q2","api":"callers","file":"slugify/slugify.py","line":47,"name":"_decode_entities"},
+{"id":"q3","api":"callers","file":"slugify/_legacy.py","line":50,"name":"_transliterate"},
+{"id":"q4","api":"callers","file":"slugify/slugify.py","line":75,"name":"_is_combining_mark"},
+{"id":"q5","api":"callers","file":"slugify/_legacy.py","line":68,"name":"smart_truncate"},
+{"id":"q6","api":"callers","file":"slugify/slugify.py","line":82,"name":"_replace_disallowed_unicode"},
+{"id":"q7","api":"callees","file":"slugify/slugify.py","line":246,"name":"slugify"},
+{"id":"q8","api":"def","file":"slugify/slugify.py","line":283,"name":"_legacy_slugify"},
+{"id":"q9","api":"callers","file":"slugify/__main__.py","line":75,"name":"slugify_params"},
+{"id":"q10","api":"callers","file":"slugify/special.py","line":4,"name":"add_uppercase_char"}
+]}

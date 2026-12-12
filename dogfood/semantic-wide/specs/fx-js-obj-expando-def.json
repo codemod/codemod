@@ -1,0 +1,62 @@
+{
+"lang": "javascript",
+"entry": true,
+"queries": [
+{
+"id": "q1",
+"api": "def",
+"file": "lib/u.js",
+"line": 5,
+"name": "esc"
+},
+{
+"id": "q2",
+"api": "def",
+"file": "lib/u.js",
+"line": 5,
+"name": "named"
+},
+{
+"id": "q3",
+"api": "def",
+"file": "lib/main.js",
+"line": 3,
+"name": "esc"
+},
+{
+"id": "q4",
+"api": "def",
+"file": "lib/main.js",
+"line": 3,
+"name": "named"
+},
+{
+"id": "q5",
+"api": "callers",
+"file": "lib/u.js",
+"line": 2,
+"name": "function"
+},
+{
+"id": "q6",
+"api": "callers",
+"file": "lib/u.js",
+"line": 3,
+"name": "named"
+},
+{
+"id": "q7",
+"api": "callers",
+"file": "lib/plain.js",
+"line": 1,
+"name": "function"
+},
+{
+"id": "q8",
+"api": "def",
+"file": "lib/plain.js",
+"line": 2,
+"name": "esc"
+}
+]
+}

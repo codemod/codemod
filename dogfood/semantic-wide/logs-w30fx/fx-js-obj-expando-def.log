@@ -1,0 +1,21 @@
+# 2026-12-12T10:46:45Z codemod 2.2.2 target=/home/user/wide/targets/fx/js-obj-expando-def commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/js-obj-expando-def --param spec=@specs/fx-js-obj-expando-def.json --no-interactive --allow-dirty --disable-analytics
+Run 0992d384-527a-42c4-bb2e-74daa82199d7
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"lib/u.js:5 esc","node":"lib/u.js:5:36 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q2","api":"def","at":"lib/u.js:5 named","node":"lib/u.js:5:49 <property_identifier>","ans":[],"ms":1}
+Q {"id":"q3","api":"def","at":"lib/main.js:3 esc","node":"lib/main.js:3:12 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q4","api":"def","at":"lib/main.js:3 named","node":"lib/main.js:3:23 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q5","api":"callers","at":"lib/u.js:2 function","node":"lib/u.js:2:9 <function>","fn":"lib/u.js:2:9 function (s) { return s + '!'; }","count":1,"ans":["method run @lib/main.js:2:8 site=lib/main.js:3:10 u.esc(a)"],"ms":2}
+Q {"id":"q6","api":"callers","at":"lib/u.js:3 named","node":"lib/u.js:3:10 <identifier>","fn":"lib/u.js:3:1 named","count":1,"ans":["method run @lib/main.js:2:8 site=lib/main.js:3:21 u.named(a)"],"ms":1}
+Q {"id":"q7","api":"callers","at":"lib/plain.js:1 function","node":"lib/plain.js:1:18 <function>","fn":"lib/plain.js:1:18 function (s) { return s; }","count":1,"ans":["method local3 @lib/plain.js:2:8 site=lib/plain.js:2:35 v.esc('d')"],"ms":3}
+Q {"id":"q8","api":"def","at":"lib/plain.js:2 esc","node":"lib/plain.js:2:37 <property_identifier>","ans":["lib/plain.js:1:13 kind=local name=lib/plain.js:1:13 esc export=null | esc"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":1,"byKind":{"export":1},"ms":2}
+E lib/main.js:2 run export:obj-expando-def#run
+TIMING {"queriesMs":43,"entryMs":8,"totalMs":51}
+Done
+# WALL .065987045 s  EXIT 0

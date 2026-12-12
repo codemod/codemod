@@ -1,0 +1,13 @@
+# 2026-12-12T10:46:26Z codemod 2.2.2 target=/home/user/wide/targets/ejs commit=f40249b8a853cf52d39f7183bda8b494002f83d8
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/ejs --param spec=@specs/ejs-b.json --no-interactive --allow-dirty --disable-analytics
+Run 3b176337-5683-4204-a880-445dd5d966e0
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q6","api":"callers","at":"lib/esm/ejs.js:822 function","node":"lib/esm/ejs.js:822:13 <function>","fn":"lib/esm/ejs.js:822:13 function (line) { let self = this; let tags = this.tags; let newLineCo","count":0,"ans":[],"ms":20}
+Q {"id":"q9","api":"callers","at":"lib/esm/ejs.js:564 function","node":"lib/esm/ejs.js:564:16 <function>","fn":"lib/esm/ejs.js:564:16 function () { let str = _REGEX_STRING; let delim = utils.escapeRegExpC","count":0,"ans":[],"ms":2}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":6}
+TIMING {"queriesMs":81,"entryMs":13,"totalMs":94}
+Done
+# WALL .127965663 s  EXIT 0

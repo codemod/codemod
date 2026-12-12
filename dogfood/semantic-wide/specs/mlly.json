@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/analyze.ts","line":751,"name":"_tryGetLocations"},
+{"id":"q2","api":"callers","file":"src/_utils.ts","line":13,"name":"matchAll"},
+{"id":"q3","api":"callers","file":"src/utils.ts","line":14,"name":"fileURLToPath"},
+{"id":"q4","api":"callers","file":"src/analyze.ts","line":642,"name":"normalizeExports"},
+{"id":"q5","api":"callers","file":"src/_utils.ts","line":27,"name":"clearImports"},
+{"id":"q6","api":"callers","file":"src/analyze.ts","line":327,"name":"parseStaticImport"},
+{"id":"q7","api":"callees","file":"src/resolve.ts","line":188,"name":"resolvePathSync"},
+{"id":"q8","api":"def","file":"test/resolve.test.ts","line":24,"name":"fileURLToPath"},
+{"id":"q9","api":"callers","file":"src/resolve.ts","line":292,"name":"_flattenExports"},
+{"id":"q10","api":"callers","file":"src/analyze.ts","line":487,"name":"findExports"}
+]}

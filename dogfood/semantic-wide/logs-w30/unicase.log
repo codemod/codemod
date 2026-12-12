@@ -1,0 +1,84 @@
+# 2026-12-12T10:45:21Z codemod 2.2.2 target=/home/user/wide/targets/unicase commit=1e739ff80fe2297c52efda9d05f0bea1038a7eb9
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/unicase --param spec=@specs/unicase.json --no-interactive --allow-dirty --disable-analytics
+Run 16bd3f93-c220-494a-bf7a-88985e45726a
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (9.6s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:123 new","node":"src/lib.rs:123:12 <identifier>","fn":"src/lib.rs:123:5 new","count":24,"ans":["direct eq @src/lib.rs:80:1 site=src/lib.rs:81:5 UniCase::new(left)","direct eq @src/lib.rs:80:1 site=src/lib.rs:81:27 UniCase::new(right)","direct default @src/lib.rs:114:5 site=src/lib.rs:115:9 Self::new(Default::default())","direct from @src/lib.rs:263:5 site=src/lib.rs:264:9 UniCase::new(s)","callback from_str @src/lib.rs:303:5 site=src/lib.rs:304:9 s.parse().map(UniCase::new)","direct test_copy_for_refs @src/lib.rs:324:5 site=src/lib.rs:327:17 UniCase::new(\"foobar\")","direct test_eq_ascii @src/lib.rs:333:5 site=src/lib.rs:334:17 UniCase::new(\"foobar\")","direct test_eq_ascii @src/lib.rs:333:5 site=src/lib.rs:335:17 UniCase::new(\"FOOBAR\")","direct test_str_ascii @src/lib.rs:366:5 site=src/lib.rs:369:17 UniCase::new(\"foobar\")","direct test_eq_unicode @src/lib.rs:381:5 site=src/lib.rs:382:17 UniCase::new(\"στιγμας\")","direct test_eq_unicode @src/lib.rs:381:5 site=src/lib.rs:383:17 UniCase::new(\"στιγμασ\")","direct bench_unicase_ascii @src/lib.rs:401:5 site=src/lib.rs:403:17 UniCase::new(\"foobar\")","direct bench_unicase_ascii @src/lib.rs:401:5 site=src/lib.rs:404:17 UniCase::new(\"FOOBAR\")","direct test_case_cmp @src/lib.rs:432:5 site=src/lib.rs:433:26 new","direct test_case_cmp @src/lib.rs:432:5 site=src/lib.rs:433:46 new","direct test_case_cmp @src/lib.rs:432:5 site=src/lib.rs:435:26 new","direct test_case_cmp @src/lib.rs:432:5 site=src/lib.rs:435:46 new","direct test_case_cmp @src/lib.rs:432:5 site=src/lib.rs:436:26 new","direct test_case_cmp @src/lib.rs:432:5 site=src/lib.rs:436:47 new","direct test_case_cmp @src/lib.rs:432:5 site=src/lib.rs:438:26 new","direct test_case_cmp @src/lib.rs:432:5 site=src/lib.rs:438:46 new","direct test_case_cmp @src/lib.rs:432:5 site=src/lib.rs:439:26 new","direct test_case_cmp @src/lib.rs:432:5 site=src/lib.rs:439:46 new","direct test_into_impls @src/lib.rs:455:5 site=src/lib.rs:456:43 UniCase::new(\"foobar\")"],"ms":9049}
+Q {"id":"q10","api":"callers","at":"src/lib.rs:153 ascii","node":"src/lib.rs:153:18 <identifier>","fn":"src/lib.rs:153:5 ascii","count":1,"ans":["direct test_eq_ascii @src/lib.rs:333:5 site=src/lib.rs:336:17 UniCase::ascii(\"FoObAr\")"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/unicode/mod.rs:16 to_folded_case","node":"src/unicode/mod.rs:16:12 <identifier>","fn":"src/unicode/mod.rs:16:5 to_folded_case","count":3,"ans":["method to_folded_case @src/lib.rs:138:5 site=src/lib.rs:141:41 s.to_folded_case()","method test_three_char_case_folding @src/unicode/mod.rs:154:5 site=src/unicode/mod.rs:160:33 to_folded_case","method test_to_folded_case @src/unicode/mod.rs:164:5 site=src/unicode/mod.rs:165:36 to_folded_case"],"ms":9051}
+Q {"id":"q3","api":"callers","at":"src/unicode/mod.rs:12 to_folded_chars","node":"src/unicode/mod.rs:12:8 <identifier>","fn":"src/unicode/mod.rs:12:5 to_folded_chars","count":6,"ans":["method to_folded_case @src/unicode/mod.rs:16:5 site=src/unicode/mod.rs:17:9 self.to_folded_chars()","method eq @src/unicode/mod.rs:23:5 site=src/unicode/mod.rs:24:9 self.to_folded_chars()","method eq @src/unicode/mod.rs:23:5 site=src/unicode/mod.rs:24:35 other.to_folded_chars()","method cmp @src/unicode/mod.rs:39:5 site=src/unicode/mod.rs:40:9 self.to_folded_chars()","method cmp @src/unicode/mod.rs:39:5 site=src/unicode/mod.rs:40:36 other.to_folded_chars()","method hash @src/unicode/mod.rs:46:5 site=src/unicode/mod.rs:48:18 self.to_folded_chars()"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/unicode/map.rs:7 lookup","node":"src/unicode/map.rs:7:8 <identifier>","fn":"src/unicode/map.rs:7:1 lookup","count":2,"ans":["direct lookup_consistency @src/unicode/map.rs:428:1 site=src/unicode/map.rs:2046:37 lookup(c)","callback to_folded_chars @src/unicode/mod.rs:12:5 site=src/unicode/mod.rs:13:9 self.0.as_ref().chars().flat_map(lookup)"],"ms":9046}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:317 hash","node":"src/lib.rs:317:8 <identifier>","fn":"src/lib.rs:317:5 hash","count":8,"ans":["direct test_eq_ascii @src/lib.rs:333:5 site=src/lib.rs:355:20 hash","direct test_eq_ascii @src/lib.rs:333:5 site=src/lib.rs:355:30 hash","direct test_eq_ascii @src/lib.rs:333:5 site=src/lib.rs:356:20 hash","direct test_eq_ascii @src/lib.rs:333:5 site=src/lib.rs:356:30 hash","direct test_eq_ascii @src/lib.rs:333:5 site=src/lib.rs:357:20 hash","direct test_eq_ascii @src/lib.rs:333:5 site=src/lib.rs:357:30 hash","direct test_eq_unicode @src/lib.rs:381:5 site=src/lib.rs:386:20 hash","direct test_eq_unicode @src/lib.rs:381:5 site=src/lib.rs:386:30 hash"],"ms":1}
+Q {"id":"q6","api":"callers","at":"src/lib.rs:158 is_ascii","node":"src/lib.rs:158:12 <identifier>","fn":"src/lib.rs:158:5 is_ascii","count":8,"ans":["method test_eq_ascii @src/lib.rs:333:5 site=src/lib.rs:359:19 is_ascii","method test_eq_ascii @src/lib.rs:333:5 site=src/lib.rs:360:19 is_ascii","method test_eq_ascii @src/lib.rs:333:5 site=src/lib.rs:361:19 is_ascii","method test_eq_ascii @src/lib.rs:333:5 site=src/lib.rs:362:19 is_ascii","method test_str_ascii @src/lib.rs:366:5 site=src/lib.rs:374:19 is_ascii","method test_str_ascii @src/lib.rs:366:5 site=src/lib.rs:375:19 is_ascii","method test_str_ascii @src/lib.rs:366:5 site=src/lib.rs:376:19 is_ascii","method test_str_ascii @src/lib.rs:366:5 site=src/lib.rs:377:19 is_ascii"],"ms":1}
+Q {"id":"q7","api":"callees","at":"src/lib.rs:138 to_folded_case","node":"src/lib.rs:138:12 <identifier>","fn":"src/lib.rs:138:5 to_folded_case","count":3,"ans":["type as_ref @src/ascii.rs:64:5 site=src/lib.rs:140:39 s.0.as_ref()","type as_ref @src/lib.rs:192:5 site=src/lib.rs:140:39 s.0.as_ref()","method to_folded_case @src/unicode/mod.rs:16:5 site=src/lib.rs:141:41 s.to_folded_case()"],"ms":1}
+Q {"id":"q8","api":"def","at":"src/unicode/mod.rs:13 lookup","node":"src/unicode/mod.rs:13:42 <identifier>","ans":["src/unicode/map.rs:7:8 kind=external name=src/unicode/map.rs:7:8 lookup export=null | lookup"],"ms":9}
+Q {"id":"q9","api":"callers","at":"src/lib.rs:148 unicode","node":"src/lib.rs:148:18 <identifier>","fn":"src/lib.rs:148:5 unicode","count":3,"ans":["direct test_eq_unicode_left_is_substring @src/lib.rs:390:5 site=src/lib.rs:392:17 UniCase::unicode(\"foo\")","direct test_eq_unicode_left_is_substring @src/lib.rs:390:5 site=src/lib.rs:393:17 UniCase::unicode(\"foobar\")","direct test_unicase_unicode_const @src/lib.rs:466:5 site=src/lib.rs:467:49 UniCase::unicode(\"\")"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":62,"byKind":{"export":11,"trait-impl":33,"test":18},"ms":20}
+E src/ascii.rs:15 new export:unicase::Ascii::new
+E src/ascii.rs:20 into_unicase export:unicase::Ascii::into_unicase
+E src/ascii.rs:26 into_inner export:unicase::Ascii::into_inner
+E src/ascii.rs:34 deref trait-impl:Deref::deref for Ascii
+E src/ascii.rs:41 deref_mut trait-impl:DerefMut::deref_mut for Ascii
+E src/ascii.rs:48 partial_cmp trait-impl:PartialOrd::partial_cmp for Ascii
+E src/ascii.rs:55 cmp trait-impl:Ord::cmp for Ascii
+E src/ascii.rs:64 as_ref trait-impl:AsRef::as_ref for Ascii
+E src/ascii.rs:71 fmt trait-impl:Display::fmt for Ascii
+E src/ascii.rs:78 eq trait-impl:PartialEq::eq for String
+E src/ascii.rs:85 eq trait-impl:PartialEq::eq
+E src/ascii.rs:92 eq trait-impl:PartialEq::eq for Ascii
+E src/ascii.rs:101 from_str trait-impl:FromStr::from_str for Ascii
+E src/ascii.rs:108 hash trait-impl:Hash::hash for Ascii
+E src/ascii.rs:131 test_case_insensitive test:unicase::ascii::tests::test_case_insensitive
+E src/ascii.rs:152 test_case_cmp test:unicase::ascii::tests::test_case_cmp
+E src/ascii.rs:164 test_ascii_new_const test:unicase::ascii::tests::test_ascii_new_const
+E src/lib.rs:80 eq export:unicase::eq
+E src/lib.rs:88 eq_ascii export:unicase::eq_ascii
+E src/lib.rs:114 default trait-impl:Default::default for UniCase
+E src/lib.rs:123 new export:unicase::UniCase::new
+E src/lib.rs:138 to_folded_case export:unicase::UniCase::to_folded_case
+E src/lib.rs:148 unicode export:unicase::UniCase::unicode
+E src/lib.rs:153 ascii export:unicase::UniCase::ascii
+E src/lib.rs:158 is_ascii export:unicase::UniCase::is_ascii
+E src/lib.rs:167 into_inner export:unicase::UniCase::into_inner
+E src/lib.rs:178 deref trait-impl:Deref::deref for UniCase
+E src/lib.rs:185 deref_mut trait-impl:DerefMut::deref_mut for UniCase
+E src/lib.rs:192 as_ref trait-impl:AsRef::as_ref for UniCase
+E src/lib.rs:199 fmt trait-impl:Debug::fmt for UniCase
+E src/lib.rs:206 fmt trait-impl:Display::fmt for UniCase
+E src/lib.rs:213 eq trait-impl:PartialEq::eq for UniCase
+E src/lib.rs:227 hash trait-impl:Hash::hash for UniCase
+E src/lib.rs:236 from trait-impl:From::from for UniCase
+E src/lib.rs:263 from trait-impl:From::from for UniCase
+E src/lib.rs:280 partial_cmp trait-impl:PartialOrd::partial_cmp for UniCase
+E src/lib.rs:287 cmp trait-impl:Ord::cmp for UniCase
+E src/lib.rs:303 from_str trait-impl:FromStr::from_str for UniCase
+E src/lib.rs:324 test_copy_for_refs test:unicase::tests::test_copy_for_refs
+E src/lib.rs:333 test_eq_ascii test:unicase::tests::test_eq_ascii
+E src/lib.rs:366 test_str_ascii test:unicase::tests::test_str_ascii
+E src/lib.rs:381 test_eq_unicode test:unicase::tests::test_eq_unicode
+E src/lib.rs:390 test_eq_unicode_left_is_substring test:unicase::tests::test_eq_unicode_left_is_substring
+E src/lib.rs:432 test_case_cmp test:unicase::tests::test_case_cmp
+E src/lib.rs:443 test_from_impls test:unicase::tests::test_from_impls
+E src/lib.rs:455 test_into_impls test:unicase::tests::test_into_impls
+E src/lib.rs:466 test_unicase_unicode_const test:unicase::tests::test_unicase_unicode_const
+E src/unicode/map.rs:428 lookup_consistency test:unicase::unicode::map::lookup_consistency
+E src/unicode/mod.rs:23 eq trait-impl:PartialEq::eq for Unicode
+E src/unicode/mod.rs:32 partial_cmp trait-impl:PartialOrd::partial_cmp for Unicode
+E src/unicode/mod.rs:39 cmp trait-impl:Ord::cmp for Unicode
+E src/unicode/mod.rs:46 hash trait-impl:Hash::hash for Unicode
+E src/unicode/mod.rs:76 next trait-impl:Iterator::next for Fold
+E src/unicode/mod.rs:95 size_hint trait-impl:Iterator::size_hint for Fold
+E src/unicode/mod.rs:106 from trait-impl:From::from for Fold
+E src/unicode/mod.rs:113 from trait-impl:From::from for Fold
+E src/unicode/mod.rs:120 from trait-impl:From::from for Fold
+E src/unicode/mod.rs:137 test_ascii_folding test:unicase::unicode::tests::test_ascii_folding
+E src/unicode/mod.rs:142 test_simple_case_folding test:unicase::unicode::tests::test_simple_case_folding
+E src/unicode/mod.rs:147 test_full_case_folding test:unicase::unicode::tests::test_full_case_folding
+E src/unicode/mod.rs:154 test_three_char_case_folding test:unicase::unicode::tests::test_three_char_case_folding
+E src/unicode/mod.rs:164 test_to_folded_case test:unicase::unicode::tests::test_to_folded_case
+TIMING {"queriesMs":9615,"entryMs":32,"totalMs":9647}
+Done
+# WALL 9.681179412 s  EXIT 0
