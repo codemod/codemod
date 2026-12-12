@@ -1,0 +1,109 @@
+# 2026-12-12T12:41:57Z codemod 2.2.2 target=/home/user/wide/targets/rustc-demangle commit=811b2bc194b6c0cef9967191ad1a9a7f4caeea9b
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rustc-demangle --param spec=@specs/rustc-demangle.json --no-interactive --allow-dirty --disable-analytics
+Run 8a75f835-9930-4724-8d63-3d4a5f1255fe
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (11.7s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:255 is_symbol_like","node":"src/lib.rs:255:4 <identifier>","fn":"src/lib.rs:255:1 is_symbol_like","count":1,"ans":["direct demangle @src/lib.rs:92:1 site=src/lib.rs:123:17 is_symbol_like(s)"],"ms":11019}
+Q {"id":"q10","api":"def","at":"src/lib.rs:99 demangle","node":"src/lib.rs:99:30 <identifier>","ans":["src/v0.rs:37:8 kind=external name=src/v0.rs:37:8 demangle export=null | demangle"],"ms":3}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:264 is_ascii_alphanumeric","node":"src/lib.rs:264:4 <identifier>","fn":"src/lib.rs:264:1 is_ascii_alphanumeric","count":1,"ans":["direct |c| { // Once `char::is_ascii_punctuation` and `char::is_ascii_alphanu @src/lib.rs:256:19 site=src/lib.rs:259:9 is_ascii_alphanumeric(c)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/legacy.rs:103 is_rust_hash","node":"src/legacy.rs:103:4 <identifier>","fn":"src/legacy.rs:103:1 is_rust_hash","count":1,"ans":["direct fmt @src/legacy.rs:108:5 site=src/legacy.rs:121:65 is_rust_hash(&rest)"],"ms":11019}
+Q {"id":"q4","api":"sources","at":"src/lib.rs:146 suffix","node":"src/lib.rs:146:9 <identifier>","ans":["variable/read name=suffix src/lib.rs:93:13 suffix"],"ms":1}
+Q {"id":"q5","api":"sources","at":"src/lib.rs:144 style","node":"src/lib.rs:144:9 <identifier>","ans":["variable/read name=style src/lib.rs:94:13 style"],"ms":0}
+Q {"id":"q6","api":"sources","at":"src/legacy.rs:92 len","node":"src/legacy.rs:92:21 <identifier>","ans":["variable/read name=len src/legacy.rs:81:17 len"],"ms":1}
+Q {"id":"q7","api":"sources","at":"src/legacy.rs:76 c","node":"src/legacy.rs:76:11 <identifier>","ans":["variable/read name=c src/legacy.rs:75:13 c"],"ms":1}
+Q {"id":"q8","api":"callees","at":"src/lib.rs:92 demangle","node":"src/lib.rs:92:8 <identifier>","fn":"src/lib.rs:92:1 demangle","count":4,"ans":["direct demangle @src/legacy.rs:49:1 site=src/lib.rs:94:27 legacy::demangle(s)","direct demangle @src/v0.rs:37:1 site=src/lib.rs:99:26 v0::demangle(s)","direct is_symbol_like @src/lib.rs:255:1 site=src/lib.rs:123:17 is_symbol_like(s)","callback |s| s.chars().all(|c| matches!(c, 'A'..='F' | '0'..='9' | '@')) @src/lib.rs:125:34 site=src/lib.rs:124:20 s.strip_prefix(\"llvm.\") .is_some_and(|s| s.chars().all(|c| matches!(c,"],"ms":11}
+Q {"id":"q9","api":"callers","at":"src/v0.rs:372 basic_type","node":"src/v0.rs:372:4 <identifier>","fn":"src/v0.rs:372:1 basic_type","count":2,"ans":["direct print_type @src/v0.rs:904:5 site=src/v0.rs:914:27 basic_type(tag)","direct print_const_uint @src/v0.rs:1259:5 site=src/v0.rs:1274:26 basic_type(ty_tag)"],"ms":11017}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":87,"byKind":{"export":5,"ffi":1,"test":71,"trait-impl":10,"main":1},"ms":68}
+E crates/capi/src/lib.rs:14 rustc_demangle export:rustc_demangle::rustc_demangle,ffi:rustc_demangle
+E crates/capi/src/lib.rs:40 demangle_c_str_large test:rustc_demangle::tests::demangle_c_str_large
+E crates/capi/src/lib.rs:56 demangle_c_str_exact test:rustc_demangle::tests::demangle_c_str_exact
+E crates/capi/src/lib.rs:72 demangle_c_str_small test:rustc_demangle::tests::demangle_c_str_small
+E crates/capi/src/lib.rs:88 demangle_c_str_smaller test:rustc_demangle::tests::demangle_c_str_smaller
+E crates/capi/src/lib.rs:104 demangle_c_str_zero test:rustc_demangle::tests::demangle_c_str_zero
+E crates/capi/src/lib.rs:120 demangle_c_str_not_rust_symbol test:rustc_demangle::tests::demangle_c_str_not_rust_symbol
+E crates/capi/src/lib.rs:134 demangle_c_str_null test:rustc_demangle::tests::demangle_c_str_null
+E crates/capi/src/lib.rs:148 demangle_c_str_invalid_utf8 test:rustc_demangle::tests::demangle_c_str_invalid_utf8
+E crates/native-c/src/lib.rs:20 zero export:rustc_demangle_native_c::CDemangle::zero
+E crates/native-c/src/lib.rs:47 smoke_test test:rustc_demangle_native_c::smoke_test
+E crates/rustfilt/src/lib.rs:30 ignores_text test:rustfilt::ignores_text
+E crates/rustfilt/src/lib.rs:41 standalone_demangles test:rustfilt::standalone_demangles
+E crates/rustfilt/src/lib.rs:51 not_noop_demangles test:rustfilt::not_noop_demangles
+E crates/rustfilt/src/lib.rs:58 standalone_demangles_nohash test:rustfilt::standalone_demangles_nohash
+E crates/rustfilt/src/lib.rs:103 embedded_demangle test:rustfilt::embedded_demangle
+E crates/rustfilt/src/lib.rs:111 embedded_demangle_nohash test:rustfilt::embedded_demangle_nohash
+E crates/rustfilt/src/lib.rs:119 stream_without_newlines test:rustfilt::stream_without_newlines
+E crates/rustfilt/src/main.rs:49 from_str trait-impl:FromStr::from_str for InputType
+E crates/rustfilt/src/main.rs:128 from_str trait-impl:FromStr::from_str for OutputType
+E crates/rustfilt/src/main.rs:142 main main:rustfilt main
+E fuzz/fuzz_targets/native_c.rs:20 write_str trait-impl:Write::write_str for FormatBuf
+E src/legacy.rs:108 fmt trait-impl:Display::fmt for Demangle
+E src/legacy.rs:245 demangle test:rustc_demangle::legacy::tests::demangle
+E src/legacy.rs:253 demangle_dollars test:rustc_demangle::legacy::tests::demangle_dollars
+E src/legacy.rs:262 demangle_many_dollars test:rustc_demangle::legacy::tests::demangle_many_dollars
+E src/legacy.rs:268 demangle_osx test:rustc_demangle::legacy::tests::demangle_osx
+E src/legacy.rs:278 demangle_windows test:rustc_demangle::legacy::tests::demangle_windows
+E src/legacy.rs:285 demangle_elements_beginning_with_underscore test:rustc_demangle::legacy::tests::demangle_elements_beginning_with_underscore
+E src/legacy.rs:292 demangle_trait_impls test:rustc_demangle::legacy::tests::demangle_trait_impls
+E src/legacy.rs:300 demangle_without_hash test:rustc_demangle::legacy::tests::demangle_without_hash
+E src/legacy.rs:307 demangle_without_hash_edgecases test:rustc_demangle::legacy::tests::demangle_without_hash_edgecases
+E src/legacy.rs:325 dont_panic test:rustc_demangle::legacy::tests::dont_panic
+E src/legacy.rs:340 invalid_no_chop test:rustc_demangle::legacy::tests::invalid_no_chop
+E src/legacy.rs:345 handle_assoc_types test:rustc_demangle::legacy::tests::handle_assoc_types
+E src/legacy.rs:350 handle_bang test:rustc_demangle::legacy::tests::handle_bang
+E src/legacy.rs:358 demangle_utf8_idents test:rustc_demangle::legacy::tests::demangle_utf8_idents
+E src/legacy.rs:366 demangle_issue_60925 test:rustc_demangle::legacy::tests::demangle_issue_60925
+E src/legacy.rs:374 demangle_splat test:rustc_demangle::legacy::tests::demangle_splat
+E src/lib.rs:92 demangle export:rustc_demangle::demangle
+E src/lib.rs:239 try_demangle export:rustc_demangle::try_demangle
+E src/lib.rs:250 as_str export:rustc_demangle::Demangle::as_str
+E src/lib.rs:283 fmt trait-impl:Display::fmt for DemangleStyle
+E src/lib.rs:303 write_str trait-impl:Write::write_str for SizeLimitedFmtAdapter
+E src/lib.rs:316 fmt trait-impl:Display::fmt for Demangle
+E src/lib.rs:351 fmt trait-impl:Debug::fmt for Demangle
+E src/lib.rs:406 demangle test:rustc_demangle::tests::demangle
+E src/lib.rs:414 demangle_dollars test:rustc_demangle::tests::demangle_dollars
+E src/lib.rs:423 demangle_many_dollars test:rustc_demangle::tests::demangle_many_dollars
+E src/lib.rs:429 demangle_osx test:rustc_demangle::tests::demangle_osx
+E src/lib.rs:439 demangle_windows test:rustc_demangle::tests::demangle_windows
+E src/lib.rs:446 demangle_elements_beginning_with_underscore test:rustc_demangle::tests::demangle_elements_beginning_with_underscore
+E src/lib.rs:453 demangle_trait_impls test:rustc_demangle::tests::demangle_trait_impls
+E src/lib.rs:461 demangle_without_hash test:rustc_demangle::tests::demangle_without_hash
+E src/lib.rs:468 demangle_without_hash_edgecases test:rustc_demangle::tests::demangle_without_hash_edgecases
+E src/lib.rs:486 demangle_dollar_suffixes test:rustc_demangle::tests::demangle_dollar_suffixes
+E src/lib.rs:499 demangle_dot_suffixes_llvm_ir_branch_labels test:rustc_demangle::tests::demangle_dot_suffixes_llvm_ir_branch_labels
+E src/lib.rs:506 demangle_dot_suffixes_thinlto test:rustc_demangle::tests::demangle_dot_suffixes_thinlto
+E src/lib.rs:520 demangle_dot_suffixes test:rustc_demangle::tests::demangle_dot_suffixes
+E src/lib.rs:538 dont_panic test:rustc_demangle::tests::dont_panic
+E src/lib.rs:553 invalid_no_chop test:rustc_demangle::tests::invalid_no_chop
+E src/lib.rs:558 handle_assoc_types test:rustc_demangle::tests::handle_assoc_types
+E src/lib.rs:563 handle_bang test:rustc_demangle::tests::handle_bang
+E src/lib.rs:571 limit_recursion test:rustc_demangle::tests::limit_recursion
+E src/lib.rs:583 limit_output test:rustc_demangle::tests::limit_output
+E src/v0.rs:96 fmt trait-impl:Display::fmt for Demangle
+E src/v0.rs:243 fmt trait-impl:Display::fmt for Ident
+E src/v0.rs:1328 demangle_crate_with_leading_digit test:rustc_demangle::v0::tests::demangle_crate_with_leading_digit
+E src/v0.rs:1333 demangle_crate_with_zero_disambiguator test:rustc_demangle::v0::tests::demangle_crate_with_zero_disambiguator
+E src/v0.rs:1339 demangle_utf8_idents test:rustc_demangle::v0::tests::demangle_utf8_idents
+E src/v0.rs:1347 demangle_closure test:rustc_demangle::v0::tests::demangle_closure
+E src/v0.rs:1359 demangle_dyn_trait test:rustc_demangle::v0::tests::demangle_dyn_trait
+E src/v0.rs:1367 demangle_dyn_trait_assoc_const_binding test:rustc_demangle::v0::tests::demangle_dyn_trait_assoc_const_binding
+E src/v0.rs:1372 demangle_pat_ty test:rustc_demangle::v0::tests::demangle_pat_ty
+E src/v0.rs:1379 demangle_splat test:rustc_demangle::v0::tests::demangle_splat
+E src/v0.rs:1423 demangle_const_generics_preview test:rustc_demangle::v0::tests::demangle_const_generics_preview
+E src/v0.rs:1434 demangle_min_const_generics test:rustc_demangle::v0::tests::demangle_min_const_generics
+E src/v0.rs:1449 demangle_const_str test:rustc_demangle::v0::tests::demangle_const_str
+E src/v0.rs:1470 demangle_const_ref_str test:rustc_demangle::v0::tests::demangle_const_ref_str
+E src/v0.rs:1488 demangle_const_ref test:rustc_demangle::v0::tests::demangle_const_ref
+E src/v0.rs:1499 demangle_const_array test:rustc_demangle::v0::tests::demangle_const_array
+E src/v0.rs:1508 demangle_const_tuple test:rustc_demangle::v0::tests::demangle_const_tuple
+E src/v0.rs:1519 demangle_const_adt test:rustc_demangle::v0::tests::demangle_const_adt
+E src/v0.rs:1535 demangle_exponential_explosion test:rustc_demangle::v0::tests::demangle_exponential_explosion
+E src/v0.rs:1551 demangling_limits test:rustc_demangle::v0::tests::demangling_limits
+E src/v0.rs:1575 recursion_limit_leaks test:rustc_demangle::v0::tests::recursion_limit_leaks
+E src/v0.rs:1598 recursion_limit_backref_free_bypass test:rustc_demangle::v0::tests::recursion_limit_backref_free_bypass
+TIMING {"queriesMs":11751,"entryMs":102,"totalMs":11853}
+Done
+# WALL 11.892274364 s  EXIT 0

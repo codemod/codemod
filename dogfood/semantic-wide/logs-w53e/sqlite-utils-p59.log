@@ -1,0 +1,62 @@
+# 2026-12-12T12:45:21Z codemod 2.2.2 target=/home/user/wide/targets/sqlite-utils commit=024097b465128c28b87a114fff6aee88ffecb116
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/sqlite-utils --param spec=@specs/sqlite-utils-p59.json --no-interactive --allow-dirty --disable-analytics
+Run dd72e6e3-e560-4993-a4a9-d8df993bf322
+▸ point queries
+✓ point queries (0.1s)
+Q {"id":"q1","api":"sources","at":"sqlite_utils/db.py:4766 result","node":"sqlite_utils/db.py:4766:16 <identifier>","ans":["variable/read name=result sqlite_utils/db.py:4714:9 result","variable/read name=result sqlite_utils/db.py:4723:25 result","variable/read name=result sqlite_utils/db.py:4746:25 result"],"ms":8}
+▸ entry points
+✓ entry points (0.2s)
+ENTRY {"size":50,"byKind":{"cli":50,"main":1,"script":1},"ms":146}
+E sqlite_utils/cli.py:172 cli cli:click cli,main:python -m sqlite_utils,script:sqlite-utils
+E sqlite_utils/cli.py:205 tables cli:click cli tables
+E sqlite_utils/cli.py:305 views cli:click cli views
+E sqlite_utils/cli.py:359 optimize cli:click cli optimize
+E sqlite_utils/cli.py:387 rebuild_fts cli:click cli rebuild-fts
+E sqlite_utils/cli.py:412 analyze cli:click cli analyze
+E sqlite_utils/cli.py:438 vacuum cli:click cli vacuum
+E sqlite_utils/cli.py:458 dump cli:click cli dump
+E sqlite_utils/cli.py:521 add_column cli:click cli add-column
+E sqlite_utils/cli.py:594 add_foreign_key cli:click cli add-foreign-key
+E sqlite_utils/cli.py:623 add_foreign_keys cli:click cli add-foreign-keys
+E sqlite_utils/cli.py:657 index_foreign_keys cli:click cli index-foreign-keys
+E sqlite_utils/cli.py:696 create_index cli:click cli create-index
+E sqlite_utils/cli.py:756 drop_index cli:click cli drop-index
+E sqlite_utils/cli.py:797 enable_fts cli:click cli enable-fts
+E sqlite_utils/cli.py:838 populate_fts cli:click cli populate-fts
+E sqlite_utils/cli.py:860 disable_fts cli:click cli disable-fts
+E sqlite_utils/cli.py:882 enable_wal cli:click cli enable-wal
+E sqlite_utils/cli.py:905 disable_wal cli:click cli disable-wal
+E sqlite_utils/cli.py:928 enable_counts cli:click cli enable-counts
+E sqlite_utils/cli.py:957 reset_counts cli:click cli reset-counts
+E sqlite_utils/cli.py:1404 insert cli:click cli insert
+E sqlite_utils/cli.py:1540 upsert cli:click cli upsert
+E sqlite_utils/cli.py:1640 bulk cli:click cli bulk
+E sqlite_utils/cli.py:1724 create_database cli:click cli create-database
+E sqlite_utils/cli.py:1796 create_table cli:click cli create-table
+E sqlite_utils/cli.py:1877 duplicate cli:click cli duplicate
+E sqlite_utils/cli.py:1901 rename_table cli:click cli rename-table
+E sqlite_utils/cli.py:1925 drop_table cli:click cli drop-table
+E sqlite_utils/cli.py:1973 create_view cli:click cli create-view
+E sqlite_utils/cli.py:2007 drop_view cli:click cli drop-view
+E sqlite_utils/cli.py:2055 query cli:click cli query
+E sqlite_utils/cli.py:2171 memory cli:click cli memory
+E sqlite_utils/cli.py:2412 search cli:click cli search
+E sqlite_utils/cli.py:2518 rows cli:click cli rows
+E sqlite_utils/cli.py:2588 triggers cli:click cli triggers
+E sqlite_utils/cli.py:2646 indexes cli:click cli indexes
+E sqlite_utils/cli.py:2714 schema cli:click cli schema
+E sqlite_utils/cli.py:2796 transform cli:click cli transform
+E sqlite_utils/cli.py:2916 extract cli:click cli extract
+E sqlite_utils/cli.py:2980 insert_files cli:click cli insert-files
+E sqlite_utils/cli.py:3125 analyze_tables cli:click cli analyze-tables
+E sqlite_utils/cli.py:3224 install cli:click cli install
+E sqlite_utils/cli.py:3239 uninstall cli:click cli uninstall
+E sqlite_utils/cli.py:3324 convert cli:click cli convert
+E sqlite_utils/cli.py:3463 add_geometry_column cli:click cli add-geometry-column
+E sqlite_utils/cli.py:3504 create_spatial_index cli:click cli create-spatial-index
+E sqlite_utils/cli.py:3531 plugins_list cli:click cli plugins
+E sqlite_utils/cli_migrations.py:484 migrate cli:click migrate
+E sqlite_utils/cli_migrations.py:683 create_migration cli:click create-migration
+TIMING {"queriesMs":86,"entryMs":163,"totalMs":249}
+Done
+# WALL .269105056 s  EXIT 0

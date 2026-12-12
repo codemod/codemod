@@ -1,0 +1,49 @@
+# 2026-12-12T12:41:56Z codemod 2.2.2 target=/home/user/wide/targets/changelogen commit=3717bb3d214a111c3c8d2e72da16799cef64f4ba
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/changelogen --param spec=@specs/changelogen.json --no-interactive --allow-dirty --disable-analytics
+Run bd77f770-8f67-4ba3-bdd5-3974a8cc7e26
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/exec.ts:4 execCommand","node":"src/exec.ts:4:17 <identifier>","fn":"src/exec.ts:4:8 execCommand","count":11,"ans":["direct defaultMain @src/commands/default.ts:47:16 site=src/commands/default.ts:159:7 execCommand(`git add ${filesToAdd.map((f) => `\"${f}\"`).join(\" \")}`, cw","direct defaultMain @src/commands/default.ts:47:16 site=src/commands/default.ts:164:7 execCommand(`git commit -m \"${msg}\"`, cwd)","direct defaultMain @src/commands/default.ts:47:16 site=src/commands/default.ts:175:7 execCommand( `git tag ${config.signTags ? \"-s\" : \"\"} -am \"${msg}\" \"${b","direct defaultMain @src/commands/default.ts:47:16 site=src/commands/default.ts:181:7 execCommand(\"git push --follow-tags\", cwd)","direct getLastGitTag @src/git.ts:30:8 site=src/git.ts:32:12 execCommand(\"git describe --tags --abbrev=0\", cwd)","direct getCurrentGitBranch @src/git.ts:40:8 site=src/git.ts:41:10 execCommand(\"git rev-parse --abbrev-ref HEAD\", cwd)","direct getCurrentGitTag @src/git.ts:44:8 site=src/git.ts:45:10 execCommand(\"git tag --points-at HEAD\", cwd)","direct getGitRemoteURL @src/git.ts:52:8 site=src/git.ts:53:10 execCommand( `git --work-tree=\"${cwd}\" remote get-url \"${remote}\"`, cw","direct getCurrentGitStatus @src/git.ts:59:8 site=src/git.ts:60:10 execCommand(\"git status --porcelain\", cwd)","direct getGitDiff @src/git.ts:63:8 site=src/git.ts:69:13 execCommand( `git --no-pager log \"${from ? `${from}...` : \"\"}${to}\" --","direct npmPublish @src/package.ts:36:8 site=src/package.ts:57:10 execCommand(`npm publish ${args.join(\" \")}`, config.cwd)"],"ms":19}
+Q {"id":"q10","api":"def","at":"src/markdown.ts:34 formatCommit","node":"src/markdown.ts:34:20 <identifier>","ans":["src/markdown.ts:139:10 kind=local name=src/markdown.ts:139:10 formatCommit export=null | formatCommit"],"ms":0}
+Q {"id":"q2","api":"callers","at":"src/repo.ts:45 baseUrl","node":"src/repo.ts:45:10 <identifier>","fn":"src/repo.ts:45:1 baseUrl","count":2,"ans":["direct formatReference @src/repo.ts:50:8 site=src/repo.ts:55:28 baseUrl(repo)","direct formatCompareChanges @src/repo.ts:60:8 site=src/repo.ts:70:31 baseUrl(config.repo)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/git.ts:107 parseGitCommit","node":"src/git.ts:107:17 <identifier>","fn":"src/git.ts:107:8 parseGitCommit","count":1,"ans":["direct (commit) => parseGitCommit(commit, config) @src/git.ts:95:10 site=src/git.ts:95:22 parseGitCommit(commit, config)"],"ms":17}
+Q {"id":"q4","api":"callers","at":"src/github.ts:140 githubFetch","node":"src/github.ts:140:16 <identifier>","fn":"src/github.ts:140:1 githubFetch","count":5,"ans":["direct listGithubReleases @src/github.ts:20:8 site=src/github.ts:23:16 githubFetch(config, `/repos/${config.repo.repo}/releases`, { query: { ","direct getGithubReleaseByTag @src/github.ts:28:8 site=src/github.ts:32:16 githubFetch( config, `/repos/${config.repo.repo}/releases/tags/${tag}`","direct getGithubChangelog @src/github.ts:38:8 site=src/github.ts:39:16 githubFetch( config, `https://raw.githubusercontent.com/${config.repo.","direct createGithubRelease @src/github.ts:45:8 site=src/github.ts:49:16 githubFetch(config, `/repos/${config.repo.repo}/releases`, { method: \"","direct updateGithubRelease @src/github.ts:55:8 site=src/github.ts:60:16 githubFetch( config, `/repos/${config.repo.repo}/releases/${id}`, { me"],"ms":16}
+Q {"id":"q5","api":"callers","at":"src/markdown.ts:181 groupBy","node":"src/markdown.ts:181:10 <identifier>","fn":"src/markdown.ts:181:1 groupBy","count":1,"ans":["direct generateMarkDown @src/markdown.ts:7:8 site=src/markdown.ts:11:22 groupBy(commits, \"type\")"],"ms":1}
+Q {"id":"q6","api":"sources","at":"src/semver.ts:33 hasMajor","node":"src/semver.ts:33:10 <identifier>","ans":["variable/read name=hasMajor src/semver.ts:20:8 hasMajor"],"ms":0}
+Q {"id":"q7","api":"sources","at":"src/semver.ts:64 type","node":"src/semver.ts:64:46 <identifier>","ans":["variable/read name=type src/semver.ts:47:7 type"],"ms":0}
+Q {"id":"q8","api":"callers","at":"src/args.ts:89 _getSpec","node":"src/args.ts:89:10 <identifier>","fn":"src/args.ts:89:1 _getSpec","count":1,"ans":["direct _normalize @src/args.ts:49:1 site=src/args.ts:60:20 _getSpec(spec, name)"],"ms":17}
+Q {"id":"q9","api":"callees","at":"src/git.ts:63 getGitDiff","node":"src/git.ts:63:23 <identifier>","fn":"src/git.ts:63:8 getGitDiff","count":2,"ans":["direct execCommand @src/exec.ts:4:8 site=src/git.ts:69:13 execCommand( `git --no-pager log \"${from ? `${from}...` : \"\"}${to}\" --","callback (line) => { const [firstLine, ..._body] = line.split(\"\\n\"); const [mes @src/git.ts:76:10 site=src/git.ts:73:10 r .split(\"----\\n\") .splice(1) .map((line) => { const [firstLine, ..._b"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":27,"byKind":{"export":27},"ms":10}
+E src/config.ts:80 loadChangelogConfig export:changelogen#loadChangelogConfig
+E src/config.ts:100 resolveChangelogConfig export:changelogen#resolveChangelogConfig
+E src/git.ts:30 getLastGitTag export:changelogen#getLastGitTag
+E src/git.ts:40 getCurrentGitBranch export:changelogen#getCurrentGitBranch
+E src/git.ts:44 getCurrentGitTag export:changelogen#getCurrentGitTag
+E src/git.ts:48 getCurrentGitRef export:changelogen#getCurrentGitRef
+E src/git.ts:52 getGitRemoteURL export:changelogen#getGitRemoteURL
+E src/git.ts:59 getCurrentGitStatus export:changelogen#getCurrentGitStatus
+E src/git.ts:63 getGitDiff export:changelogen#getGitDiff
+E src/git.ts:90 parseCommits export:changelogen#parseCommits
+E src/git.ts:107 parseGitCommit export:changelogen#parseGitCommit
+E src/github.ts:20 listGithubReleases export:changelogen#listGithubReleases
+E src/github.ts:28 getGithubReleaseByTag export:changelogen#getGithubReleaseByTag
+E src/github.ts:38 getGithubChangelog export:changelogen#getGithubChangelog
+E src/github.ts:45 createGithubRelease export:changelogen#createGithubRelease
+E src/github.ts:55 updateGithubRelease export:changelogen#updateGithubRelease
+E src/github.ts:70 syncGithubRelease export:changelogen#syncGithubRelease
+E src/github.ts:109 githubNewReleaseURL export:changelogen#githubNewReleaseURL
+E src/github.ts:118 resolveGithubToken export:changelogen#resolveGithubToken
+E src/markdown.ts:7 generateMarkDown export:changelogen#generateMarkDown
+E src/markdown.ts:111 parseChangelogMarkdown export:changelogen#parseChangelogMarkdown
+E src/repo.ts:50 formatReference export:changelogen#formatReference
+E src/repo.ts:60 formatCompareChanges export:changelogen#formatCompareChanges
+E src/repo.ts:73 resolveRepoConfig export:changelogen#resolveRepoConfig
+E src/repo.ts:92 getRepoConfig export:changelogen#getRepoConfig
+E src/semver.ts:16 determineSemverChange export:changelogen#determineSemverChange
+E src/semver.ts:42 bumpVersion export:changelogen#bumpVersion
+TIMING {"queriesMs":64,"entryMs":16,"totalMs":80}
+Done
+# WALL .098586166 s  EXIT 0

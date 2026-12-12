@@ -1,0 +1,21 @@
+# 2026-12-12T12:45:21Z codemod 2.2.2 target=/home/user/wide/targets/quart commit=29d339c87f9efd1ba5268666e2404530fe078911
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/quart --param spec=@specs/quart-p59.json --no-interactive --allow-dirty --disable-analytics
+Run ba93dcc9-877e-4eac-b1f9-2eca887d2195
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"src/quart/app.py:1638 response","node":"src/quart/app.py:1638:16 <identifier>","ans":["variable/read name=response src/quart/app.py:1626:9 response"],"ms":3}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":9,"byKind":{"script":6,"cli":3,"main":2},"ms":52}
+E examples/api/src/api/__init__.py:41 run script:start
+E examples/blog/src/blog/__init__.py:59 init_db script:init_db
+E examples/blog/src/blog/__init__.py:66 run script:start
+E examples/chat/src/chat/__init__.py:34 run script:start
+E examples/video/src/video/__init__.py:18 run script:start
+E src/quart/cli.py:634 run_command cli:click run
+E src/quart/cli.py:664 shell_command cli:click shell
+E src/quart/cli.py:721 routes_command cli:click routes
+E src/quart/cli.py:771 main main:python -m quart,main:python -m quart.cli,script:quart
+TIMING {"queriesMs":60,"entryMs":61,"totalMs":121}
+Done
+# WALL .138519693 s  EXIT 0

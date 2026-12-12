@@ -1,0 +1,22 @@
+# 2026-12-12T12:44:58Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-except-shapes commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-except-shapes --param spec=@specs/fx-py-except-shapes.json --no-interactive --allow-dirty --disable-analytics
+Run ebdecd96-5420-4c75-8754-b526c29af96c
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"app.py:6 x","node":"app.py:6:12 <identifier>","ans":["variable/read name=x app.py:3:9 x"],"ms":1}
+Q {"id":"q10","api":"sources","at":"app.py:81 x","node":"app.py:81:12 <identifier>","ans":["variable/read name=x app.py:80:9 x"],"ms":0}
+Q {"id":"q11","api":"sources","at":"app.py:88 x","node":"app.py:88:9 <identifier>","ans":["variable/read name=x app.py:85:5 x"],"ms":0}
+Q {"id":"q2","api":"sources","at":"app.py:16 x","node":"app.py:16:12 <identifier>","ans":["variable/read name=x app.py:10:5 x","variable/read name=x app.py:13:13 x","variable/read name=x app.py:15:13 x"],"ms":0}
+Q {"id":"q3","api":"sources","at":"app.py:25 x","node":"app.py:25:12 <identifier>","ans":["parameter/read/boundary name=x i=2 app.py:19:28 x","variable/read name=x app.py:22:13 x","variable/read name=x app.py:24:13 x"],"ms":0}
+Q {"id":"q4","api":"sources","at":"app.py:33 x","node":"app.py:33:12 <identifier>","ans":["parameter/read/boundary name=x i=2 app.py:28:29 x"],"ms":0}
+Q {"id":"q5","api":"sources","at":"app.py:42 x","node":"app.py:42:12 <identifier>","ans":["variable/read name=x app.py:37:5 x"],"ms":0}
+Q {"id":"q6","api":"sources","at":"app.py:51 x","node":"app.py:51:12 <identifier>","ans":["variable/read name=x app.py:46:5 x"],"ms":0}
+Q {"id":"q7","api":"sources","at":"app.py:60 x","node":"app.py:60:12 <identifier>","ans":["variable/read name=x app.py:55:5 x"],"ms":1}
+Q {"id":"q8","api":"sources","at":"app.py:67 x","node":"app.py:67:12 <identifier>","ans":["variable/read name=x app.py:64:5 x"],"ms":0}
+Q {"id":"q9","api":"sources","at":"app.py:75 x","node":"app.py:75:12 <identifier>","ans":["variable/read name=x app.py:71:5 x","variable/read name=x app.py:74:13 x"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":0}
+TIMING {"queriesMs":50,"entryMs":7,"totalMs":57}
+Done
+# WALL .075605399 s  EXIT 0

@@ -1,0 +1,22 @@
+# 2026-12-12T12:41:56Z codemod 2.2.2 target=/home/user/wide/targets/serve-index commit=fc0c0abd890e79c3f16b0ea9cf49551b3ee66ecb
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/serve-index --param spec=@specs/serve-index.json --no-interactive --allow-dirty --disable-analytics
+Run a22b7d3e-c677-41cf-a16d-9f29fafb9457
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"index.js:395 iconLookup","node":"index.js:395:10 <identifier>","fn":"index.js:395:1 iconLookup","count":2,"ans":["direct function (file) { var classes = []; var isDir = file.stat && file.stat @index.js:272:21 site=index.js:284:20 iconLookup(file.name)","direct iconStyle @index.js:453:1 site=index.js:468:9 iconLookup(file.name)"],"ms":17}
+Q {"id":"q10","api":"def","at":"index.js:179 createHtmlRender","node":"index.js:179:7 <identifier>","ans":["index.js:323:10 kind=local name=index.js:323:10 createHtmlRender export=null | createHtmlRender"],"ms":1}
+Q {"id":"q2","api":"callers","at":"index.js:559 stat","node":"index.js:559:10 <identifier>","fn":"index.js:559:1 stat","count":3,"ans":["direct _html @index.js:177:19 site=index.js:187:3 stat(path, files, function (err, fileList) { if (err) return next(err)","direct _json @index.js:220:19 site=index.js:222:3 stat(path, files, function (err, fileList) { if (err) return next(err)","direct _plain @index.js:241:20 site=index.js:243:3 stat(path, files, function (err, fileList) { if (err) return next(err)"],"ms":2}
+Q {"id":"q3","api":"callers","at":"index.js:538 send","node":"index.js:538:10 <identifier>","fn":"index.js:538:1 send","count":3,"ans":["direct function (err, body) { if (err) return next(err); send(res, 'text/html @index.js:208:22 site=index.js:210:9 send(res, 'text/html', body)","direct function (err, fileList) { if (err) return next(err) // sort file list @index.js:222:21 site=index.js:233:5 send(res, 'application/json', body)","direct function (err, fileList) { if (err) return next(err) // sort file list @index.js:243:21 site=index.js:254:5 send(res, 'text/plain', body)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"index.js:344 fileSort","node":"index.js:344:10 <identifier>","fn":"index.js:344:1 fileSort","count":3,"ans":["callback function (err, fileList) { if (err) return next(err); // sort file lis @index.js:187:21 site=index.js:191:5 fileList.sort(fileSort)","callback function (err, fileList) { if (err) return next(err) // sort file list @index.js:222:21 site=index.js:226:5 fileList.sort(fileSort)","callback function (err, fileList) { if (err) return next(err) // sort file list @index.js:243:21 site=index.js:247:5 fileList.sort(fileSort)"],"ms":1}
+Q {"id":"q5","api":"callers","at":"index.js:527 removeHidden","node":"index.js:527:10 <identifier>","fn":"index.js:527:1 removeHidden","count":1,"ans":["direct function(err, files){ if (err) return next(err); if (!hidden) files =  @index.js:153:24 site=index.js:155:30 removeHidden(files)"],"ms":1}
+Q {"id":"q6","api":"sources","at":"index.js:486 iconName","node":"index.js:486:24 <identifier>","ans":["variable/read name=iconName index.js:469:9 iconName"],"ms":1}
+Q {"id":"q7","api":"sources","at":"index.js:489 style","node":"index.js:489:10 <identifier>","ans":["variable/read name=style index.js:460:7 style"],"ms":1}
+Q {"id":"q8","api":"callees","at":"index.js:453 iconStyle","node":"index.js:453:10 <identifier>","fn":"index.js:453:1 iconStyle","count":2,"ans":["direct iconLookup @index.js:395:1 site=index.js:468:9 iconLookup(file.name)","direct load @index.js:500:1 site=index.js:474:74 load(iconName)"],"ms":1}
+Q {"id":"q9","api":"callers","at":"index.js:375 htmlPath","node":"index.js:375:10 <identifier>","fn":"index.js:375:1 htmlPath","count":1,"ans":["direct function (err, str) { if (err) return callback(err); var body = str .r @index.js:326:35 site=index.js:333:38 htmlPath(locals.directory)"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":4}
+TIMING {"queriesMs":102,"entryMs":12,"totalMs":114}
+Done
+# WALL .154666284 s  EXIT 0

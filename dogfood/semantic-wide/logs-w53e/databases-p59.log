@@ -1,0 +1,12 @@
+# 2026-12-12T12:45:21Z codemod 2.2.2 target=/home/user/wide/targets/databases commit=ae3fb16f40201d9ed0ed31bea31a289127169568
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/databases --param spec=@specs/databases-p59.json --no-interactive --allow-dirty --disable-analytics
+Run 97736117-6c7a-4990-8c2a-5e9793bad42a
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"databases/importer.py:35 instance","node":"databases/importer.py:35:12 <identifier>","ans":["variable/read name=instance databases/importer.py:25:5 instance"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":17}
+TIMING {"queriesMs":48,"entryMs":23,"totalMs":71}
+Done
+# WALL .087318835 s  EXIT 0
