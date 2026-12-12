@@ -33,6 +33,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The TypeScript minor this client speaks. `tsc --version` must start
 /// with `Version <PINNED_VERSION>.`.
@@ -436,7 +437,49 @@ struct Session {
     opened_ahead: HashSet<PathBuf>,
     /// Round trips and time spent, by method (for the corpus metric).
     stats: HashMap<String, (u32, std::time::Duration)>,
+    /// The files this session opened, by the project they opened (their
+    /// default project), to close them when the project goes.
+    opened_by_project: HashMap<String, Vec<PathBuf>>,
+    /// When each project was last asked about (see [`IDLE_PROJECT`]).
+    project_used: HashMap<String, Instant>,
+    /// How long a project may go unasked before it is closed.
+    idle: Duration,
+    /// Projects this session kept at once, most (tests).
+    #[cfg(test)]
+    projects_most: usize,
+    /// Projects the checker had loaded after the latest snapshot (tests).
+    #[cfg(test)]
+    loaded_now: usize,
     broken: bool,
+}
+
+/// How long a project may go without a question before the files this
+/// session opened in it are closed, so the checker unloads it. An open file
+/// keeps its project, with the whole program (its libraries' declarations
+/// among them), until it is closed: a run over a monorepo opened every
+/// package's project and held them all (12 GB for codemod-app's checker).
+/// A project nobody has asked about for this long is one the run has moved
+/// past. A later question opens it again, with the same answer.
+pub(crate) const IDLE_PROJECT: Duration = Duration::from_secs(60);
+
+/// Configured projects a session keeps loaded at most, however recently
+/// used: past this many, the least recently asked about is closed. Workers
+/// ask about several packages at once, so a small cap closes projects still
+/// in use and opens them again and again (2 made codemod-app's run more
+/// than twice as long); 6 took its checker from 12 to 8 GB.
+pub(crate) const MAX_PROJECTS: usize = 6;
+
+/// Files a session may keep open in the inferred project (files no tsconfig
+/// lists: a crawl's library `.js` and `.d.ts` files). Every lookup asks it
+/// something, so it is never idle, and each library file brings its own
+/// imports into its program. Past this many, the others are closed; the
+/// checker rebuilds the inferred project on every open anyway.
+pub(crate) const INFERRED_FILES: usize = 64;
+
+/// The project of files no tsconfig lists. Configured projects are named by
+/// their tsconfig (or jsconfig) file.
+fn is_inferred(project: &str) -> bool {
+    !project.ends_with(".json")
 }
 
 impl Drop for Session {
@@ -479,6 +522,13 @@ impl Session {
             prefetched: HashSet::new(),
             opened_ahead: HashSet::new(),
             stats: HashMap::new(),
+            opened_by_project: HashMap::new(),
+            project_used: HashMap::new(),
+            idle: IDLE_PROJECT,
+            #[cfg(test)]
+            projects_most: 0,
+            #[cfg(test)]
+            loaded_now: 0,
             broken: false,
         };
         let init = session.request_json("initialize", &Value::Null)?;
@@ -527,6 +577,10 @@ impl Session {
         if previous != 0 {
             let _ = self.request_json("release", &json!({ "snapshot": previous }));
         }
+        #[cfg(test)]
+        {
+            self.loaded_now = loaded_projects(&snapshot);
+        }
         for project in snapshot
             .get("projects")
             .and_then(Value::as_array)
@@ -557,13 +611,21 @@ impl Session {
     /// it, else the one the checker opens for it (nearest tsconfig, or an
     /// inferred project).
     fn project_for(&mut self, file: &Path) -> Result<Option<String>, String> {
+        let project = self.find_project(file)?;
+        if let Some(project) = &project {
+            self.keep_projects(project)?;
+        }
+        Ok(project)
+    }
+
+    fn find_project(&mut self, file: &Path) -> Result<Option<String>, String> {
         if let Some(project) = self.file_project.get(file) {
             return Ok(project.clone());
         }
         let key = self.server_path(file);
         // Opened ahead: already open, but its project is what the checker
         // says, as for a file opened now.
-        if !self.opened_ahead.contains(file) {
+        if !self.opened_ahead.remove(file) {
             if let Some(project) = self.root_owner.get(&key) {
                 let project = Some(project.clone());
                 self.file_project
@@ -589,7 +651,92 @@ impl Session {
         self.real_paths.insert(key, file.to_path_buf());
         self.file_project
             .insert(file.to_path_buf(), project.clone());
+        if let Some(project) = &project {
+            let opened = self.opened_by_project.entry(project.clone()).or_default();
+            opened.push(file.to_path_buf());
+            if is_inferred(project) && opened.len() > INFERRED_FILES {
+                // Every file but this one: the project is rebuilt from it.
+                let others: Vec<PathBuf> = opened.drain(..opened.len() - 1).collect();
+                for other in &others {
+                    self.file_project.remove(other);
+                }
+                self.close_files(&others)?;
+            }
+        }
         Ok(project)
+    }
+
+    /// Note that `project` is in use, and close the projects nobody asked
+    /// about for [`IDLE_PROJECT`], so the checker unloads them.
+    fn keep_projects(&mut self, project: &str) -> Result<(), String> {
+        let now = Instant::now();
+        self.project_used.insert(project.to_string(), now);
+        let idle: Vec<String> = self
+            .project_used
+            .iter()
+            .filter(|(id, used)| id.as_str() != project && now.duration_since(**used) > self.idle)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in idle {
+            self.close_project(&id)?;
+        }
+        loop {
+            let configured = self
+                .project_used
+                .keys()
+                .filter(|id| !is_inferred(id))
+                .count();
+            if configured <= MAX_PROJECTS {
+                break;
+            }
+            let Some(oldest) = self
+                .project_used
+                .iter()
+                .filter(|(id, _)| id.as_str() != project && !is_inferred(id))
+                .min_by_key(|(_, used)| **used)
+                .map(|(id, _)| id.clone())
+            else {
+                break;
+            };
+            self.close_project(&oldest)?;
+        }
+        #[cfg(test)]
+        {
+            self.projects_most = self.projects_most.max(self.project_used.len());
+        }
+        Ok(())
+    }
+
+    /// Close the files this session opened in `project`, and forget which
+    /// files belong to it: a later question opens them again.
+    fn close_project(&mut self, project: &str) -> Result<(), String> {
+        self.project_used.remove(project);
+        self.file_project
+            .retain(|_, owner| owner.as_deref() != Some(project));
+        self.root_owner.retain(|_, owner| owner != project);
+        let files = self.opened_by_project.remove(project).unwrap_or_default();
+        self.close_files(&files)
+    }
+
+    /// Close `files` in a new snapshot.
+    fn close_files(&mut self, files: &[PathBuf]) -> Result<(), String> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let previous = self.snapshot;
+        let snapshot = self.request_json("updateSnapshot", &json!({ "closeFiles": files }))?;
+        self.snapshot = snapshot
+            .get("snapshot")
+            .and_then(Value::as_u64)
+            .ok_or("updateSnapshot: no snapshot")?;
+        if previous != 0 {
+            let _ = self.request_json("release", &json!({ "snapshot": previous }));
+        }
+        #[cfg(test)]
+        {
+            self.loaded_now = loaded_projects(&snapshot);
+        }
+        Ok(())
     }
 
     fn source_file(&mut self, project: &str, path: &str) -> Result<Option<Arc<BinaryAst>>, String> {
@@ -775,6 +922,14 @@ impl Session {
         write_bin(&mut reply, answer.to_string().as_bytes());
         reply
     }
+}
+
+#[cfg(test)]
+fn loaded_projects(snapshot: &Value) -> usize {
+    snapshot
+        .get("projects")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
 }
 
 /// The checker lowercases paths on a case-insensitive file system. The
@@ -1111,6 +1266,52 @@ mod tests {
         let end = byte_of(content, decls[0].end16) as usize;
         assert_eq!(&content[start..end], "m() {}");
         assert!(!decls[0].library);
+    }
+
+    /// Against a real checker: with no idle time, a question about one
+    /// tsconfig project closes the others, the checker unloads them, and a
+    /// project closed and opened again answers as before.
+    #[test]
+    fn idle_projects_are_closed_and_answer_the_same_when_reopened() {
+        if std::env::var_os("CODEMOD_TS_API").is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let content = "class C { m() {} }\nconst c: C = new C();\nc.m();\n";
+        let packages = ["a", "b", "c", "d"];
+        for package in packages {
+            std::fs::create_dir_all(root.join(package)).unwrap();
+            std::fs::write(root.join(package).join("tsconfig.json"), "{}").unwrap();
+            std::fs::write(root.join(package).join("index.ts"), content).unwrap();
+        }
+        let types = TsTypes::discover(&root, true, Default::default()).expect("the pinned checker");
+        let c = content.rfind("c.m").unwrap() as u32;
+        let ask = |package: &str| {
+            let file = root.join(package).join("index.ts");
+            let ty = types.type_at(&file, content, ByteRange::new(c, c + 1));
+            let decls = types.declarations_at(&file, content, c + 2);
+            (
+                ty,
+                decls.iter().map(|d| (d.pos16, d.end16)).collect::<Vec<_>>(),
+            )
+        };
+        let first = ask("a");
+        assert_eq!(first.0.as_deref(), Some("C"));
+        types.session.lock().as_mut().unwrap().idle = Duration::ZERO;
+        for package in &packages[1..] {
+            assert_eq!(ask(package), first);
+        }
+        // `a` was closed on the way; asked again it opens and answers alike.
+        assert_eq!(ask("a"), first);
+        let session = types.session.lock();
+        let session = session.as_ref().unwrap();
+        assert_eq!(session.projects_most, 1);
+        assert!(
+            session.loaded_now <= 2,
+            "the checker still has {} projects loaded",
+            session.loaded_now
+        );
     }
 
     #[test]
