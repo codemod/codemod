@@ -492,8 +492,10 @@ impl NativeFiles {
     }
 
     #[napi]
-    pub fn list(&self, glob: String) -> Result<Vec<String>> {
-        self.0.list(&glob).map_err(Error::from_reason)
+    pub fn list(&self, glob: String, include_ignored: Option<bool>) -> Result<Vec<String>> {
+        self.0
+            .list_with(&glob, include_ignored.unwrap_or(false))
+            .map_err(Error::from_reason)
     }
 
     #[napi]

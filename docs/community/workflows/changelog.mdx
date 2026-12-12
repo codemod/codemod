@@ -35,7 +35,7 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 **Fixes**
 
 - **Ctrl-C stops a run.** The first Ctrl-C stops the run and the CLI exits `130`; while the run is still stopping, a second Ctrl-C quits at once and ends the commands the run started. Before, every Ctrl-C after the first was ignored, so a run inside a long step could not be stopped. See [Exit codes](/community/workflows/exit-codes).
-- **`files.list(glob)` leaves out ignored files,** as `forEachFile` does: a `**/*` glob no longer walks `node_modules` and build output, which took minutes and gigabytes in a large checkout.
+- **`files.list(glob)` leaves out ignored files,** as `forEachFile` does: a `**/*` glob no longer walks `node_modules` and build output, which took minutes and gigabytes in a large checkout. Files git tracks stay listed even when an ignore rule matches them. To list ignored files too, such as a gitignored `.env`, pass `files.list(glob, { includeIgnored: true })`: it still skips `node_modules`, `.git` and build output folders unless the glob names one. See [Target files](/community/workflows/reference#target-files). The `@codemod/pqc-audit` package should pass `{ includeIgnored: true }` in step 1 if it wants to keep reporting gitignored secret and key files.
 - **Faster, smaller semantic answers:** `symbols(lang).definition` and `references` reuse the parse of a file they point into, call graph and data flow answers no longer copy or re-resolve a file per entry, type lookups no longer re-read declaration files and `package.json`s, and on macOS the TypeScript checker's file reads no longer scan every file the run has seen. A file the checker can't open is asked about once.
 </Update>
 
