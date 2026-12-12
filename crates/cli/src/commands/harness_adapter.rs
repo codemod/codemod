@@ -2903,12 +2903,18 @@ fn persist_managed_install_state_with_options(
     }
     if !files_written {
         if let Some(previous) = previous {
+            // Match by the file the entry names, not its spelling: a state
+            // written before 2.2.2 records an absolute path where the new one
+            // is relative. Matching only on equal strings would fingerprint
+            // the bytes on disk, a hand edit included, as Codemod's own.
+            let root = state_paths_root(scope, runtime_paths);
             for component in &mut expected_state.components {
-                if let Some(recorded) = previous
-                    .components
-                    .iter()
-                    .find(|recorded| recorded.id == component.id && recorded.path == component.path)
-                {
+                let path = normalize_lexically(&state_path_from_string(&component.path, root));
+                if let Some(recorded) = previous.components.iter().find(|recorded| {
+                    recorded.id == component.id
+                        && normalize_lexically(&state_path_from_string(&recorded.path, root))
+                            == path
+                }) {
                     component.fingerprint = recorded.fingerprint.clone();
                 }
             }
@@ -3306,6 +3312,23 @@ fn state_path_from_string(path: &str, root: Option<&Path>) -> PathBuf {
         Some(root) if path.is_relative() => root.join(path),
         _ => path.to_path_buf(),
     }
+}
+
+/// `path` with `.` and `..` resolved without touching the filesystem.
+fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push("..");
+                }
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
 }
 
 fn build_managed_install_state(
@@ -3751,36 +3774,65 @@ fn remove_sdk_migration_skill_with_runtime(
         let skill_root = skills_root_for_harness(harness, scope, runtime_paths)?
             .join(SDK_MIGRATION_SKILL_DIR_NAME);
         let mut shipped = sdk_migration_skill_files(harness, &skill_root);
-        if let Some(command_path) = mcs_command_entrypoint_path_for_harness(
+        let command_path = mcs_command_entrypoint_path_for_harness(
             harness,
             scope,
             SDK_MIGRATION_SKILL_COMPONENT_ID,
             runtime_paths,
-        )? {
-            shipped.push((command_path, SDK_MIGRATION_COMMAND_MD));
+        )?;
+        if let Some(command_path) = &command_path {
+            shipped.push((command_path.clone(), SDK_MIGRATION_COMMAND_MD));
         }
+        // Only this checkout's (or this user's) skill folder and command file
+        // can be deleted. A state path is never a target by itself: a state
+        // written before 2.2.2 holds absolute paths, possibly another
+        // checkout's, and a project state is shared by every clone.
+        let root = state_paths_root(scope, runtime_paths);
+        let skill_root = normalize_lexically(&skill_root);
+        let command_path = command_path.map(|path| normalize_lexically(&path));
+        let allowed = |path: &Path| {
+            path.starts_with(&skill_root) && path != skill_root.as_path()
+                || command_path.as_deref() == Some(path)
+        };
         // Every file of the skill: the recorded ones with their fingerprint,
         // the others (an older state) compared with what this CLI ships.
-        let mut candidates = recorded
-            .iter()
-            .map(|component| {
-                (
-                    PathBuf::from(&component.path),
-                    component.fingerprint.clone(),
-                )
-            })
-            .collect::<Vec<_>>();
-        for (path, content) in &shipped {
-            if !candidates.iter().any(|(recorded, _)| recorded == path) {
-                let mut hasher = Sha256::new();
-                hasher.update(content.as_bytes());
-                candidates.push((path.clone(), Some(format!("{:x}", hasher.finalize()))));
+        let mut candidates: Vec<(PathBuf, Option<String>)> = Vec::new();
+        for component in &recorded {
+            let path = normalize_lexically(&state_path_from_string(&component.path, root));
+            if allowed(&path) && !candidates.iter().any(|(known, _)| *known == path) {
+                candidates.push((path, component.fingerprint.clone()));
             }
         }
+        for (path, content) in &shipped {
+            let path = normalize_lexically(path);
+            if !candidates.iter().any(|(known, _)| *known == path) {
+                let mut hasher = Sha256::new();
+                hasher.update(content.as_bytes());
+                candidates.push((path, Some(format!("{:x}", hasher.finalize()))));
+            }
+        }
+        // A folder replaced by a link must not lead the removal outside.
+        let confine = match scope {
+            InstallScope::Project => Some(runtime_paths.cwd.clone()),
+            InstallScope::User => None,
+        }
+        .and_then(|base| base.canonicalize().ok());
 
         for (path, fingerprint) in candidates {
-            if !path.is_file() {
+            let Ok(metadata) = fs::symlink_metadata(&path) else {
                 continue;
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            if let Some(base) = &confine {
+                if !path
+                    .canonicalize()
+                    .is_ok_and(|resolved| resolved.starts_with(base))
+                {
+                    removal.kept.push(path);
+                    continue;
+                }
             }
             if fingerprint.is_some() && fingerprint == content_fingerprint(&path) {
                 fs::remove_file(&path).map_err(|error| {
@@ -6799,6 +6851,58 @@ mod tests {
 
         // Then the update check runs codemod ai.
         let _ = install_mcs_skill_bundle_with_runtime(Harness::Cursor, &request, &runtime_paths);
+        assert_eq!(fs::read_to_string(&skill_md).unwrap(), "my team's edits\n");
+    }
+
+    #[test]
+    fn a_hand_edit_survives_a_state_refresh_from_a_legacy_absolute_state() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let (harness, scope) = (Harness::Cursor, InstallScope::Project);
+        let request = InstallRequest {
+            scope,
+            force: false,
+            replace_mcp_entry: false,
+            unattended: false,
+        };
+        let installed =
+            install_mcs_skill_bundle_with_runtime(harness, &request, &runtime_paths).unwrap();
+        let snapshots = snapshots_for(&installed);
+        // A state written before 2.2.2: absolute paths.
+        let state_path = managed_state_path_for_harness(harness, scope, &runtime_paths).unwrap();
+        let legacy = build_managed_install_state(harness, scope, &snapshots, None);
+        assert!(Path::new(&legacy.components[0].path).is_absolute());
+        persist_managed_install_state_locked(&state_path, &legacy).unwrap();
+        let skill_md = installed[0].path.clone();
+        fs::write(&skill_md, "my team's edits\n").unwrap();
+
+        // A state-only refresh (no files written) migrates the paths.
+        let loaded = read_managed_install_state_with_runtime(harness, scope, &runtime_paths)
+            .unwrap()
+            .unwrap();
+        persist_managed_install_state_with_options(
+            harness,
+            scope,
+            &loaded.components,
+            false,
+            &runtime_paths,
+        )
+        .unwrap();
+        let refreshed = read_state(harness, scope, &runtime_paths);
+        let entry = refreshed
+            .components
+            .iter()
+            .find(|component| component.id == installed[0].name)
+            .unwrap();
+        let legacy_entry = legacy
+            .components
+            .iter()
+            .find(|component| component.id == installed[0].name)
+            .unwrap();
+        assert!(Path::new(&entry.path).is_relative());
+        assert!(legacy_entry.fingerprint.is_some());
+        assert_eq!(entry.fingerprint, legacy_entry.fingerprint);
+
+        let _ = install_mcs_skill_bundle_with_runtime(harness, &request, &runtime_paths);
         assert_eq!(fs::read_to_string(&skill_md).unwrap(), "my team's edits\n");
     }
 
@@ -10732,6 +10836,131 @@ codemod-skill-version: 0.1.0
         let again =
             remove_sdk_migration_skill_with_runtime(harness, scope, &runtime_paths).unwrap();
         assert!(!again.was_installed && again.removed.is_empty());
+    }
+
+    fn install_and_record_sdk_migration(
+        harness: Harness,
+        scope: InstallScope,
+        runtime_paths: &RuntimePaths,
+    ) -> Vec<ManagedComponentSnapshot> {
+        let request = InstallRequest {
+            scope,
+            force: false,
+            replace_mcp_entry: false,
+            unattended: false,
+        };
+        let SdkMigrationInstall::Installed {
+            skill,
+            command_paths,
+            other_files,
+        } = install_sdk_migration_skill_with_runtime(harness, &request, runtime_paths).unwrap()
+        else {
+            panic!("sdk-migration should install");
+        };
+        let mut snapshots = snapshots_for(std::slice::from_ref(&skill));
+        for path in &command_paths {
+            snapshots.push(ManagedComponentSnapshot {
+                id: "command:sdk-migration".to_string(),
+                kind: ManagedComponentKind::Command,
+                path: path.clone(),
+                version: None,
+            });
+        }
+        for path in &other_files {
+            snapshots.push(ManagedComponentSnapshot {
+                id: format!(
+                    "sdk-migration-file:{}",
+                    path.file_name().unwrap().to_string_lossy()
+                ),
+                kind: ManagedComponentKind::Skill,
+                path: path.clone(),
+                version: None,
+            });
+        }
+        snapshots
+    }
+
+    #[test]
+    fn remove_sdk_migration_never_touches_another_checkout() {
+        let (harness, scope) = (Harness::Claude, InstallScope::Project);
+        let (checkout_a, _temp_a) = runtime_paths_with_temp_roots();
+        let (checkout_b, _temp_b) = runtime_paths_with_temp_roots();
+        let a_files = install_and_record_sdk_migration(harness, scope, &checkout_a);
+        let b_files = install_and_record_sdk_migration(harness, scope, &checkout_b);
+        // B inherited (say, through git) a 2.2.1 state written in A: absolute
+        // paths into A, with A's fingerprints.
+        let legacy = build_managed_install_state(harness, scope, &a_files, None);
+        let b_state = managed_state_path_for_harness(harness, scope, &checkout_b).unwrap();
+        persist_managed_install_state_locked(&b_state, &legacy).unwrap();
+
+        let removal = remove_sdk_migration_skill_with_runtime(harness, scope, &checkout_b).unwrap();
+        assert!(removal.was_installed);
+        assert!(
+            a_files.iter().all(|file| file.path.exists()),
+            "checkout A lost files: {removal:?}"
+        );
+        // B's own files, unchanged from what this CLI ships, are removed once.
+        assert!(b_files.iter().all(|file| !file.path.exists()));
+        let mut removed = removal.removed.clone();
+        removed.sort();
+        removed.dedup();
+        assert_eq!(removed.len(), removal.removed.len());
+        assert!(removal.kept.is_empty(), "{removal:?}");
+    }
+
+    #[test]
+    fn remove_sdk_migration_reads_relative_state_against_the_checkout() {
+        let (harness, scope) = (Harness::Claude, InstallScope::Project);
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let files = install_and_record_sdk_migration(harness, scope, &runtime_paths);
+        persist_managed_install_state_with_runtime(harness, scope, &files, &runtime_paths).unwrap();
+        let state = read_state(harness, scope, &runtime_paths);
+        assert!(state
+            .components
+            .iter()
+            .all(|component| Path::new(&component.path).is_relative()));
+        // The recorded fingerprint decides, not what this CLI ships: an
+        // older CLI wrote this content and nobody changed it since.
+        let skill_md = files[0].path.clone();
+        fs::write(&skill_md, "written by an older codemod ai\n").unwrap();
+        let older = build_managed_install_state(harness, scope, &files, Some(&runtime_paths.cwd));
+        let state_path = managed_state_path_for_harness(harness, scope, &runtime_paths).unwrap();
+        persist_managed_install_state_locked(&state_path, &older).unwrap();
+        let removal =
+            remove_sdk_migration_skill_with_runtime(harness, scope, &runtime_paths).unwrap();
+        assert!(!skill_md.exists(), "{removal:?}");
+        assert!(removal.kept.is_empty(), "{removal:?}");
+        assert_eq!(
+            removal
+                .removed
+                .iter()
+                .filter(|path| **path == skill_md)
+                .count(),
+            1
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_sdk_migration_does_not_follow_a_linked_folder_out_of_the_checkout() {
+        let (harness, scope) = (Harness::Claude, InstallScope::Project);
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let files = install_and_record_sdk_migration(harness, scope, &runtime_paths);
+        persist_managed_install_state_with_runtime(harness, scope, &files, &runtime_paths).unwrap();
+        // The skills folder now links to a copy outside the checkout.
+        let skills = skills_root_for_harness(harness, scope, &runtime_paths).unwrap();
+        let outside = tempdir().unwrap();
+        let moved = outside.path().join("skills");
+        fs::rename(&skills, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &skills).unwrap();
+
+        let removal =
+            remove_sdk_migration_skill_with_runtime(harness, scope, &runtime_paths).unwrap();
+        assert!(moved
+            .join(SDK_MIGRATION_SKILL_DIR_NAME)
+            .join(SKILL_FILE_NAME)
+            .exists());
+        assert!(!removal.kept.is_empty(), "{removal:?}");
     }
 
     #[test]

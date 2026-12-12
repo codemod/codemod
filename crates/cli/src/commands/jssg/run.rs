@@ -465,6 +465,18 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
 
     // Every file is done: apply what is left (everything, in a dry run).
     let mut renames = renames.into_inner().unwrap();
+    // Each renamed file's new path, by the path it was given as and its
+    // canonical path: the report shows a file under the path it had, and
+    // withholds its diff when either path may hold secrets.
+    let mut moved: HashMap<PathBuf, PathBuf> = HashMap::new();
+    // A renamed file's earlier writes are recorded under its canonical path:
+    // its rename is recorded there too, so it is one change.
+    let mut canonical_of: HashMap<PathBuf, PathBuf> = HashMap::new();
+    for (canonical, (given, to)) in &renames {
+        moved.insert(canonical.clone(), to.clone());
+        moved.insert(given.clone(), to.clone());
+        canonical_of.insert(given.clone(), canonical.clone());
+    }
     type Change = (PathBuf, Option<String>, String, Option<PathBuf>);
     let mut changes: Vec<Change> = pending
         .changed()
@@ -496,7 +508,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             color: false,
             ..DiffConfig::default()
         };
-        let plain_diff = generate_unified_diff(
+        let mut plain_diff = generate_unified_diff(
             path,
             original,
             content,
@@ -507,6 +519,9 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
                 ..DiffMetadata::default()
             },
         );
+        plain_diff.sensitive |= moved.get(path).is_some_and(|to| {
+            butterflow_core::report::is_sensitive_share_path(&to.to_string_lossy())
+        });
         if let Ok(mut diffs) = collector.lock() {
             diffs.push(plain_diff);
         }
@@ -550,7 +565,13 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             if let Some(ref provider) = semantic_provider {
                 let _ = provider.notify_file_processed(write_path, content);
             }
-            note_written(change_path, original.clone(), content);
+            note_written(
+                canonical_of
+                    .get(change_path)
+                    .map_or(change_path.as_path(), PathBuf::as_path),
+                original.clone(),
+                content,
+            );
         } else {
             // Dry-run mode: print diff
             if rename_to.is_some() {
@@ -579,10 +600,10 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         }
     }
     // A real run's changes, each file once: from before its first write.
+    // A rename with the same text and a new empty file are changes too.
     for (path, (before, after)) in written.into_inner().unwrap() {
-        let before = before.unwrap_or_default();
-        if before != after {
-            report_diff(&path, &before, &after);
+        if before.as_deref() != Some(after.as_str()) || moved.contains_key(&path) {
+            report_diff(&path, before.as_deref().unwrap_or_default(), &after);
         }
     }
 

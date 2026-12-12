@@ -35,6 +35,9 @@ pub struct ReportFileDiff {
     pub step_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step_name: Option<String>,
+    /// Never share the diff text: see [`crate::diff::FileDiff::sensitive`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sensitive: bool,
 }
 
 /// A group of file diffs produced by a specific step
@@ -250,6 +253,8 @@ fn shared_codemod_name(name: &str) -> String {
 }
 
 const WITHHELD_NOTE: &str = "\\ Diff not shared: env, key or credentials file";
+const WITHHELD_KEY_NOTE: &str =
+    "\\ Diff not shared: the file holds a private key, or was renamed from or to an env, key or credentials file";
 
 /// Shares diff text within [`SHARE_FILE_DIFF_LIMIT`] per file and
 /// [`SHARE_TOTAL_DIFF_LIMIT`] in all.
@@ -262,10 +267,13 @@ struct ShareBudget<'r> {
 }
 
 impl ShareBudget<'_> {
-    fn diff_text(&mut self, path: &str, diff_text: Option<String>) -> Option<String> {
-        let text = diff_text?;
-        if is_sensitive_share_path(path) {
+    fn diff_text(&mut self, diff: &mut ReportFileDiff) -> Option<String> {
+        let text = diff.diff_text.take()?;
+        if is_sensitive_share_path(&diff.path) {
             return Some(WITHHELD_NOTE.to_string());
+        }
+        if diff.sensitive {
+            return Some(WITHHELD_KEY_NOTE.to_string());
         }
         if let Some(shared) = self.shared.get(&text) {
             return shared.clone();
@@ -278,13 +286,6 @@ impl ShareBudget<'_> {
     fn share(&mut self, text: &str) -> Option<String> {
         let (text, scrubbed) = scrub_secrets(&(self.redact)(text));
         let (kept, cut) = cut_at_line(&text, SHARE_FILE_DIFF_LIMIT);
-        if kept.len() > self.remaining {
-            return Some(format!(
-                "\\ Diff not shared: the report reached its {} MiB code limit",
-                SHARE_TOTAL_DIFF_LIMIT / (1024 * 1024)
-            ));
-        }
-        self.remaining -= kept.len();
         let mut notes = Vec::new();
         if cut {
             notes.push(format!(
@@ -299,15 +300,60 @@ impl ShareBudget<'_> {
                 if scrubbed == 1 { "" } else { "s" }
             ));
         }
-        if notes.is_empty() {
-            return Some(kept);
+        let shared = if notes.is_empty() {
+            kept
+        } else {
+            format!("{}\n{}", kept.trim_end_matches('\n'), notes.join("\n"))
+        };
+        // The text as uploaded, notes included, counts.
+        if shared.len() > self.remaining {
+            return Some(format!(
+                "\\ Diff not shared: the report reached its {} MiB code limit",
+                SHARE_TOTAL_DIFF_LIMIT / (1024 * 1024)
+            ));
         }
-        Some(format!(
-            "{}\n{}",
-            kept.trim_end_matches('\n'),
-            notes.join("\n")
-        ))
+        self.remaining -= shared.len();
+        Some(shared)
     }
+}
+
+/// One metric string as shared: the run's known secrets and well-known
+/// token formats replaced by their markers.
+fn share_metric_text(text: &str, redact: &dyn Fn(&str) -> String) -> String {
+    scrub_secrets(&redact(text)).0
+}
+
+/// `metrics` as shared, names, label keys and label values redacted. Names
+/// that become the same keep all their entries under it; label keys that
+/// become the same keep the value of the first key in sorted order.
+fn share_metrics(
+    metrics: &HashMap<String, Vec<ReportMetricEntry>>,
+    redact: &dyn Fn(&str) -> String,
+) -> HashMap<String, Vec<ReportMetricEntry>> {
+    let mut names: Vec<_> = metrics.iter().collect();
+    names.sort_by(|left, right| left.0.cmp(right.0));
+    let mut shared: HashMap<String, Vec<ReportMetricEntry>> = HashMap::new();
+    for (name, entries) in names {
+        let entries = entries.iter().map(|entry| {
+            let mut labels: Vec<_> = entry.cardinality.iter().collect();
+            labels.sort();
+            let mut cardinality = HashMap::new();
+            for (key, value) in labels {
+                cardinality
+                    .entry(share_metric_text(key, redact))
+                    .or_insert_with(|| share_metric_text(value, redact));
+            }
+            ReportMetricEntry {
+                cardinality,
+                count: entry.count,
+            }
+        });
+        shared
+            .entry(share_metric_text(name, redact))
+            .or_default()
+            .extend(entries);
+    }
+    shared
 }
 
 /// `text` up to `limit` bytes, cut after the last whole line that fits,
@@ -440,6 +486,16 @@ impl ExecutionReport {
 
         // Never share local disk paths
         stripped.target_path = String::new();
+        // Metric names and labels can be strings a transform read (a 1.x
+        // `codemod:metrics` call), so they get the diffs' redaction at
+        // every level.
+        stripped.metrics = share_metrics(&stripped.metrics, redact);
+        // Nor a registry's credentials: a report written by an older CLI
+        // (or from a credential-bearing registry URL) may carry them.
+        stripped.registry_link_url = stripped
+            .registry_link_url
+            .as_deref()
+            .map(crate::registry::redact_url);
         stripped.codemod_name = shared_codemod_name(&stripped.codemod_name);
         stripped.code_included = Some(false);
 
@@ -454,13 +510,23 @@ impl ExecutionReport {
                     redact,
                     shared: HashMap::new(),
                 };
-                for diff in &mut stripped.diffs {
-                    diff.diff_text = budget.diff_text(&diff.path, diff.diff_text.take());
-                }
-                for group in &mut stripped.diff_groups {
-                    for diff in &mut group.diffs {
-                        diff.diff_text = budget.diff_text(&diff.path, diff.diff_text.take());
-                    }
+                // A file one step's diff marks is withheld in every step's
+                // copy: another step's diff can show the same lines.
+                let sensitive: std::collections::HashSet<String> = stripped
+                    .diffs
+                    .iter()
+                    .chain(stripped.diff_groups.iter().flat_map(|group| &group.diffs))
+                    .filter(|diff| diff.sensitive)
+                    .map(|diff| diff.path.clone())
+                    .collect();
+                for diff in stripped.diffs.iter_mut().chain(
+                    stripped
+                        .diff_groups
+                        .iter_mut()
+                        .flat_map(|group| &mut group.diffs),
+                ) {
+                    diff.sensitive |= sensitive.contains(&diff.path);
+                    diff.diff_text = budget.diff_text(diff);
                 }
                 stripped.code_included = Some(true);
             }
@@ -475,6 +541,7 @@ impl ExecutionReport {
                         deletions: d.deletions,
                         step_id: None,
                         step_name: None,
+                        sensitive: d.sensitive,
                     })
                     .collect();
                 stripped.diff_groups = Vec::new();
@@ -505,12 +572,14 @@ pub fn convert_diffs(diffs: &[crate::diff::FileDiff], target_path: &str) -> Repo
             deletions: diff.deletions,
             step_id: diff.step_id.clone(),
             step_name: diff.step_name.clone(),
+            sensitive: diff.sensitive,
         };
 
         if let Some(&index) = consolidated_index.get(&rel) {
             let existing: &mut ReportFileDiff = &mut consolidated[index];
             existing.additions += report_diff.additions;
             existing.deletions += report_diff.deletions;
+            existing.sensitive |= report_diff.sensitive;
             existing.diff_text = Some(merge_diff_text(
                 existing.diff_text.as_deref(),
                 report_diff.diff_text.as_deref(),
@@ -655,9 +724,10 @@ mod tests {
     use super::{
         convert_diffs, is_sensitive_share_path, normalize_report_diff_path, scrub_secrets,
         shared_codemod_name, ExecutionReport, ReportDiffGroup, ReportDiffs, ReportFileDiff,
-        ShareLevel, ShareOptions, SHARE_FILE_DIFF_LIMIT, SHARE_TOTAL_DIFF_LIMIT,
+        ReportMetricEntry, ShareLevel, ShareOptions, SHARE_FILE_DIFF_LIMIT, SHARE_TOTAL_DIFF_LIMIT,
     };
     use crate::diff::FileDiff;
+    use std::collections::HashMap;
     use std::path::Path;
 
     #[test]
@@ -671,6 +741,7 @@ mod tests {
             step_name: None,
             parent_step_id: None,
             parent_step_name: None,
+            sensitive: false,
         }];
 
         let report_diffs = convert_diffs(&diffs, "/tmp/repo");
@@ -689,6 +760,7 @@ mod tests {
             step_name: None,
             parent_step_id: None,
             parent_step_name: None,
+            sensitive: false,
         }];
 
         let report_diffs = convert_diffs(&diffs, "/Users/me/backstage");
@@ -707,6 +779,7 @@ mod tests {
                 step_name: Some("First Step".to_string()),
                 parent_step_id: None,
                 parent_step_name: None,
+                sensitive: false,
             },
             FileDiff {
                 path: "/tmp/repo/src/app.ts".to_string(),
@@ -717,6 +790,7 @@ mod tests {
                 step_name: Some("Second Step".to_string()),
                 parent_step_id: None,
                 parent_step_name: None,
+                sensitive: false,
             },
         ];
 
@@ -747,6 +821,7 @@ mod tests {
                 step_name: Some("First Step".to_string()),
                 parent_step_id: None,
                 parent_step_name: None,
+                sensitive: false,
             },
             FileDiff {
                 path: "/tmp/repo/src/app.ts".to_string(),
@@ -757,6 +832,7 @@ mod tests {
                 step_name: Some("Second Step".to_string()),
                 parent_step_id: None,
                 parent_step_name: None,
+                sensitive: false,
             },
         ];
 
@@ -781,6 +857,7 @@ mod tests {
                 step_name: Some("Nested Step One".to_string()),
                 parent_step_id: Some("codemod-1".to_string()),
                 parent_step_name: Some("Outer Codemod".to_string()),
+                sensitive: false,
             },
             FileDiff {
                 path: "/tmp/repo/src/other.ts".to_string(),
@@ -791,6 +868,7 @@ mod tests {
                 step_name: Some("Nested Step Two".to_string()),
                 parent_step_id: Some("codemod-1".to_string()),
                 parent_step_name: Some("Outer Codemod".to_string()),
+                sensitive: false,
             },
         ];
 
@@ -854,6 +932,7 @@ mod tests {
                     deletions: 1,
                     step_id: None,
                     step_name: None,
+                    sensitive: false,
                 }],
                 by_step: vec![ReportDiffGroup {
                     step_id: None,
@@ -878,6 +957,7 @@ mod tests {
             deletions: 1,
             step_id: Some("s".to_string()),
             step_name: Some("Step".to_string()),
+            sensitive: false,
         }
     }
 
@@ -1063,6 +1143,7 @@ mod tests {
             step_name: None,
             parent_step_id: None,
             parent_step_name: None,
+            sensitive: false,
         }];
         let report_diffs = convert_diffs(&diffs, "/home/alice/work/repo");
         let text = report_diffs.consolidated[0].diff_text.as_deref().unwrap();
@@ -1175,5 +1256,190 @@ mod tests {
             .map(|diff| diff.diff_text.as_deref().map_or(0, str::len))
             .sum();
         assert!(total <= SHARE_TOTAL_DIFF_LIMIT + 64 * 1024);
+    }
+
+    fn pem(label: &str, lines: usize) -> String {
+        let mut pem = format!("-----BEGIN {label}-----\n");
+        for i in 0..lines {
+            pem.push_str(&format!(
+                "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC{i:04}KeyBodyLine\n"
+            ));
+        }
+        pem.push_str(&format!("-----END {label}-----\n"));
+        pem
+    }
+
+    fn shared_text_of(original: &str, modified: &str, path: &str) -> String {
+        let diff = crate::diff::generate_unified_diff(
+            Path::new(path),
+            original,
+            modified,
+            &crate::diff::DiffConfig {
+                color: false,
+                ..Default::default()
+            },
+            crate::diff::DiffMetadata::default(),
+        );
+        let report = report_with(convert_diffs(&[diff], "/Users/me/repo").consolidated);
+        let shared = share(&report, ShareLevel::WithFiles, true);
+        shared.diffs[0].diff_text.clone().unwrap()
+    }
+
+    #[test]
+    fn a_hunk_inside_a_private_key_is_not_shared() {
+        // A key embedded in source; the change is far from both delimiters,
+        // so the hunk shows key lines without BEGIN or END.
+        let key = pem("RSA PRIVATE KEY", 30);
+        let original = format!("const KEY = `\n{key}`;\n");
+        let modified = original.replace(
+            "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC0015KeyBodyLine",
+            "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC0015KeyBodyLinX",
+        );
+        let text = shared_text_of(&original, &modified, "src/keys.ts");
+        assert!(!text.contains("KeyBodyLine"), "{text}");
+        assert!(text.starts_with("\\ Diff not shared"), "{text}");
+    }
+
+    #[test]
+    fn a_rotated_private_key_is_not_shared() {
+        // The old key's END comes before the new key's last line: a
+        // line-by-line scrubber leaves key mode there.
+        let original =
+            "a\n-----BEGIN RSA PRIVATE KEY-----\nSharedBodyLine\n-----END RSA PRIVATE KEY-----\nb\n";
+        let modified = "a\n-----BEGIN PRIVATE KEY-----\nSharedBodyLine\nNewKeyBodyLine\n-----END PRIVATE KEY-----\nb\n";
+        let text = shared_text_of(original, modified, "config/app.txt");
+        assert!(!text.contains("BodyLine"), "{text}");
+    }
+
+    #[test]
+    fn a_rename_to_or_from_a_sensitive_file_is_not_shared() {
+        let mut diff = file("config.txt", "-PASSWORD=hunter2\n+PASSWORD=hunter3\n");
+        diff.sensitive = true;
+        let shared = share(&report_with(vec![diff]), ShareLevel::WithFiles, true);
+        for diff in shared
+            .diffs
+            .iter()
+            .chain(shared.diff_groups.iter().flat_map(|group| &group.diffs))
+        {
+            let text = diff.diff_text.as_deref().unwrap();
+            assert!(!text.contains("hunter"), "{text}");
+        }
+        // Another step's diff of that file is withheld too.
+        let marked = {
+            let mut diff = file("config.txt", "+x\n");
+            diff.sensitive = true;
+            diff
+        };
+        let other_step = file("config.txt", "-PASSWORD=hunter2\n+PASSWORD=hunter4\n");
+        let mut report = report_with(vec![marked.clone()]);
+        report.diff_groups[0].diffs = vec![other_step, marked];
+        let shared = share(&report, ShareLevel::WithFiles, true);
+        assert!(!serde_json::to_string(&shared).unwrap().contains("hunter"));
+        // The bit survives the local report's JSON (shared later from it).
+        let mut diff = file("config.txt", "+x\n");
+        diff.sensitive = true;
+        let json = serde_json::to_string(&report_with(vec![diff])).unwrap();
+        let reloaded: ExecutionReport = serde_json::from_str(&json).unwrap();
+        assert!(reloaded.diffs[0].sensitive);
+    }
+
+    #[test]
+    fn a_registry_link_with_credentials_is_not_shared() {
+        let report = report_with(vec![file("a.ts", "+x\n")]).with_registry_link_url(Some(
+            "https://bob:s3cret@reg.example.com/registry?token=t0k#f".to_string(),
+        ));
+        for (level, include_code) in [
+            (ShareLevel::MetricsOnly, false),
+            (ShareLevel::WithFiles, false),
+            (ShareLevel::WithFiles, true),
+        ] {
+            let shared = share(&report, level, include_code);
+            assert_eq!(
+                shared.registry_link_url.as_deref(),
+                Some("https://reg.example.com/registry")
+            );
+            let json = serde_json::to_string(&shared).unwrap();
+            assert!(!json.contains("s3cret") && !json.contains("t0k"), "{json}");
+        }
+    }
+
+    #[test]
+    fn metric_names_and_labels_are_redacted_at_every_level() {
+        let mut report = report_with(vec![file("a.ts", "+x\n")]);
+        report.metrics.insert(
+            "calls tok_live_123".to_string(),
+            vec![ReportMetricEntry {
+                cardinality: HashMap::from([
+                    ("key tok_live_123".to_string(), "tok_live_123".to_string()),
+                    ("plain".to_string(), "ok".to_string()),
+                ]),
+                count: 2,
+            }],
+        );
+        report.metrics.insert(
+            "calls [redacted:env.API_TOKEN]".to_string(),
+            vec![ReportMetricEntry {
+                cardinality: HashMap::new(),
+                count: 1,
+            }],
+        );
+        for (level, include_code) in [
+            (ShareLevel::MetricsOnly, false),
+            (ShareLevel::WithFiles, false),
+            (ShareLevel::WithFiles, true),
+        ] {
+            let shared = share(&report, level, include_code);
+            let json = serde_json::to_string(&shared.metrics).unwrap();
+            assert!(!json.contains("tok_live_123"), "{json}");
+            // The two names became one: both entries are kept.
+            let entries = &shared.metrics["calls [redacted:env.API_TOKEN]"];
+            assert_eq!(entries.iter().map(|entry| entry.count).sum::<u64>(), 3);
+            assert!(entries
+                .iter()
+                .any(|entry| entry.cardinality.get("plain").map(String::as_str) == Some("ok")));
+        }
+    }
+
+    #[test]
+    fn notes_count_toward_the_total_limit() {
+        // Files that fill the limit exactly; each one's redaction note
+        // would take it past.
+        let token = format!("ghp_{}", "a1B2c3D4e5".repeat(4));
+        let size = SHARE_TOTAL_DIFF_LIMIT / 16;
+        let files: Vec<_> = (0..16)
+            .map(|i| {
+                let head = format!("@@ {i:02} @@\n+const k = \"{token}\";\n+");
+                let text = format!("{head}{}\n", "x".repeat(size - head.len() - 1));
+                assert_eq!(text.len(), size);
+                file(&format!("src/{i:02}.ts"), &text)
+            })
+            .collect();
+        let shared = share(&report_with(files), ShareLevel::WithFiles, true);
+        let total: usize = shared
+            .diffs
+            .iter()
+            .map(|diff| diff.diff_text.as_deref().map_or(0, str::len))
+            .sum();
+        assert!(total <= SHARE_TOTAL_DIFF_LIMIT, "{total}");
+        assert!(shared.diffs[15]
+            .diff_text
+            .as_deref()
+            .unwrap()
+            .starts_with("\\ Diff not shared: the report reached"));
+    }
+
+    #[test]
+    fn private_key_detection() {
+        use crate::diff::contains_private_key;
+        assert!(contains_private_key(
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nabc"
+        ));
+        assert!(contains_private_key(
+            "k = \"-----BEGIN PRIVATE KEY-----\\nMII\""
+        ));
+        assert!(!contains_private_key("-----BEGIN CERTIFICATE-----\nabc\n"));
+        assert!(!contains_private_key(
+            "-----BEGIN PUBLIC KEY-----\nPRIVATE KEY later\n"
+        ));
     }
 }

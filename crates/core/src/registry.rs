@@ -321,6 +321,14 @@ const RETRY_DELAYS: [Duration; 3] = if cfg!(test) {
     ]
 };
 
+/// The most the optional check for an unscoped package that a bare name's
+/// official package shadows may take.
+const SHADOW_CHECK_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(3)
+};
+
 /// The longest `Retry-After` honored; a longer one waits this long.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
 
@@ -379,20 +387,10 @@ pub fn redact_urls_in_text(text: &str) -> std::borrow::Cow<'_, str> {
             .find(|c: char| {
                 matches!(
                     c,
-                    '/' | '?'
-                        | '#'
-                        | '"'
-                        | '\''
-                        | '<'
-                        | '>'
-                        | '('
-                        | ')'
-                        | '['
-                        | ']'
-                        | '{'
-                        | '}'
-                        | '`'
-                        | ','
+                    // Not `,` `(` `)` `'`: they are legal in user info
+                    // (`https://u:pa,ss@host`), and stopping at them
+                    // would leave the password in place.
+                    '/' | '?' | '#' | '"' | '<' | '>' | '[' | ']' | '{' | '}' | '`'
                 ) || c.is_whitespace()
             })
             .unwrap_or(after.len());
@@ -495,10 +493,21 @@ async fn get_with_retry(
     url: &str,
     prepare: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
 ) -> std::result::Result<Fetched, (reqwest::Error, u32)> {
+    get_with_retries(client, url, RETRY_DELAYS.len(), prepare).await
+}
+
+/// [`get_with_retry`] with at most `retries` retries (0: one attempt).
+async fn get_with_retries(
+    client: &reqwest::Client,
+    url: &str,
+    retries: usize,
+    prepare: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> std::result::Result<Fetched, (reqwest::Error, u32)> {
+    let retries = retries.min(RETRY_DELAYS.len());
     let mut attempts = 0;
     loop {
         attempts += 1;
-        let last = attempts as usize > RETRY_DELAYS.len();
+        let last = attempts as usize > retries;
         let outcome = async {
             let mut response = prepare(client.get(url)).send().await?;
             let status = response.status();
@@ -828,10 +837,14 @@ impl RegistryClient {
                     );
                     // Only "it exists" counts: any error means we can't
                     // tell, and the run goes on with the official package.
-                    let shadows_unscoped = self
-                        .get_package_info(registry_url, &spec, use_cache)
-                        .await
-                        .is_ok();
+                    // The check only adds a note, so it is one short try:
+                    // a throttled or slow registry doesn't hold the run.
+                    let shadows_unscoped = tokio::time::timeout(
+                        SHADOW_CHECK_TIMEOUT,
+                        self.fetch_package_info_with_retries(registry_url, &spec, 0),
+                    )
+                    .await
+                    .is_ok_and(|info| info.is_ok());
                     if shadows_unscoped {
                         info!(
                             "{} also exists; {UNSCOPED_PREFIX}{} runs it",
@@ -923,6 +936,16 @@ impl RegistryClient {
         registry_url: &str,
         spec: &PackageSpec,
     ) -> Result<PackageInfo> {
+        self.fetch_package_info_with_retries(registry_url, spec, RETRY_DELAYS.len())
+            .await
+    }
+
+    async fn fetch_package_info_with_retries(
+        &self,
+        registry_url: &str,
+        spec: &PackageSpec,
+        retries: usize,
+    ) -> Result<PackageInfo> {
         let package_path = if let Some(scope) = &spec.scope {
             format!("{}/{}", scope, spec.name)
         } else {
@@ -940,7 +963,7 @@ impl RegistryClient {
                 .flatten()
                 .map(|auth| auth.tokens.access_token)
         });
-        let response = get_with_retry(&self.client, &url, |request| {
+        let response = get_with_retries(&self.client, &url, retries, |request| {
             let request = request.header("x-supports-dry-run-only", "true");
             match &token {
                 Some(token) => request.header("Authorization", format!("Bearer {token}")),
@@ -1526,6 +1549,25 @@ mod tests {
             "https://cdn.example.com/pkg/@scope/name.tgz"
         );
         assert_eq!(redact_url("http://127.0.0.1:9/a"), "http://127.0.0.1:9/a");
+    }
+
+    #[test]
+    fn redact_urls_in_text_handles_user_info_punctuation() {
+        for secret in ["pa,ss", "pa(ss)", "pa'ss", "a,b(c)'d"] {
+            let text =
+                format!("error sending request for url (https://bob:{secret}@reg.example/api)");
+            let redacted = redact_urls_in_text(&text);
+            assert!(!redacted.contains(secret), "{redacted}");
+            assert_eq!(
+                redacted,
+                "error sending request for url (https://reg.example/api)"
+            );
+        }
+        // A URL ending at `,` or `)` keeps the text after it.
+        assert_eq!(
+            redact_urls_in_text("see (https://h.example), then bob@x.example"),
+            "see (https://h.example), then bob@x.example"
+        );
     }
 
     #[test]
@@ -2796,6 +2838,50 @@ mod tests {
         assert_eq!(
             info_requests(&heads),
             vec![INFO_PATH.to_string(), UNSCOPED_INFO_PATH.to_string()]
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_throttled_shadow_check_does_not_hold_the_official_package() {
+        // The unscoped lookup only adds a note: a 429 with a long
+        // Retry-After is one try, not four waits.
+        let (url, heads, server) = spawn_flaky(
+            |_| {
+                [(Some("@codemod"), INFO_PATH, DOWNLOAD_PATH)]
+                    .into_iter()
+                    .flat_map(|(scope, info, download)| {
+                        [
+                            Route {
+                                path: info,
+                                headers: vec![("Content-Type", "application/json")],
+                                body: package_info_response("example", scope).into_bytes(),
+                            },
+                            archive_route(download, package_archive()),
+                        ]
+                    })
+                    .collect()
+            },
+            vec![(UNSCOPED_INFO_PATH, vec![Fault::RateLimited(30); 4])],
+        )
+        .await;
+
+        let started = std::time::Instant::now();
+        let resolved = resolve_source(&url, "example").await.unwrap();
+
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(format_package_spec(&resolved.spec), "@codemod/example");
+        assert!(!resolved.shadows_unscoped);
+        assert_eq!(
+            info_requests(&heads)
+                .iter()
+                .filter(|path| *path == UNSCOPED_INFO_PATH)
+                .count(),
+            1
         );
         server.abort();
     }

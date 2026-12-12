@@ -73,7 +73,12 @@ pub async fn share_and_show(
                     " (without code changes)"
                 }
             ),
-            Err(error) => eprintln!("Could not share the report: {error}"),
+            // A registry URL in the error (a request that failed to send)
+            // may carry credentials.
+            Err(error) => eprintln!(
+                "Could not share the report: {}",
+                butterflow_core::registry::redact_urls_in_text(&format!("{error:#}"))
+            ),
         }
     }
     if show {
