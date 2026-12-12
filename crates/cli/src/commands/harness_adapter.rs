@@ -197,6 +197,9 @@ pub struct InstallRequest {
     /// explicit `--force` sets this: accepting the skill overwrite prompt
     /// doesn't, and neither does the update check.
     pub replace_mcp_entry: bool,
+    /// Nobody ran this by hand: the update check (or `codemod ai update`). A
+    /// `codemod` MCP entry the user deleted isn't added back.
+    pub unattended: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -321,6 +324,10 @@ struct ManagedInstallState {
     harness: String,
     scope: String,
     components: Vec<ManagedInstallStateComponent>,
+    /// Components the user removed (`codemod-mcp`, `sdk-migration`). Only a
+    /// run by hand adds them back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -837,13 +844,34 @@ pub fn skill_discovery_guide_paths(
     discovery_guide_paths_with_runtime(harness, scope, &runtime_paths)
 }
 
+/// `create_goose_hints`: the user agreed to `.goosehints` (picked Goose, or
+/// said yes to the guide files / passed `--agents-md`). Without it Goose's
+/// update check, a block in `.goosehints`, is only kept up to date where an
+/// earlier run added it.
 pub fn upsert_periodic_update_trigger(
     harness: Harness,
     scope: InstallScope,
     periodic_policy: PeriodicUpdatePolicy,
+    create_goose_hints: bool,
 ) -> AdapterResult<PeriodicUpdateTriggerUpsertResult> {
     let runtime_paths = RuntimePaths::current()?;
-    upsert_periodic_update_trigger_with_runtime(harness, scope, periodic_policy, &runtime_paths)
+    upsert_periodic_update_trigger_with_options(
+        harness,
+        scope,
+        periodic_policy,
+        create_goose_hints,
+        &runtime_paths,
+    )
+}
+
+/// `--update-policy manual`: removes the update check an earlier install
+/// added. Returns notes on what was removed.
+pub fn remove_periodic_update_trigger(
+    harness: Harness,
+    scope: InstallScope,
+) -> AdapterResult<Vec<String>> {
+    let runtime_paths = RuntimePaths::current()?;
+    remove_periodic_update_trigger_with_runtime(harness, scope, &runtime_paths)
 }
 
 /// Files `codemod ai` would overwrite: they differ from what it installs and
@@ -868,12 +896,45 @@ fn upsert_periodic_update_trigger_with_runtime(
     periodic_policy: PeriodicUpdatePolicy,
     runtime_paths: &RuntimePaths,
 ) -> AdapterResult<PeriodicUpdateTriggerUpsertResult> {
+    upsert_periodic_update_trigger_with_options(
+        harness,
+        scope,
+        periodic_policy,
+        true,
+        runtime_paths,
+    )
+}
+
+fn upsert_periodic_update_trigger_with_options(
+    harness: Harness,
+    scope: InstallScope,
+    periodic_policy: PeriodicUpdatePolicy,
+    create_goose_hints: bool,
+    runtime_paths: &RuntimePaths,
+) -> AdapterResult<PeriodicUpdateTriggerUpsertResult> {
     let harness_root = harness_root_for_scope(harness, scope, runtime_paths)?;
     let trigger_strategy =
         periodic_update_trigger_strategy(harness, scope, runtime_paths, &harness_root)?;
     let periodic_root = harness_root.join(CODEMOD_PERIODIC_UPDATE_RELATIVE_DIR);
     let runner_path = periodic_root.join(CODEMOD_PERIODIC_UPDATE_RUNNER_FILE_NAME);
     let state_path = periodic_root.join(CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME);
+
+    // Goose's update check is a note in `.goosehints`, a guide file: it is
+    // created or added to only with the user's yes.
+    if harness == Harness::Goose
+        && !create_goose_hints
+        && !fs::read_to_string(&trigger_strategy.integration_path)
+            .is_ok_and(|content| content.contains(CODEMOD_PERIODIC_TRIGGER_GOOSE_HINTS_BEGIN))
+    {
+        return Ok(PeriodicUpdateTriggerUpsertResult {
+            tracked_paths: Vec::new(),
+            updated_paths: Vec::new(),
+            notes: vec![format!(
+                "No update check was added: for Goose it is a note in {}, which codemod ai writes only with --agents-md or when you pick Goose. Run `npx codemod ai update` to update.",
+                trigger_strategy.integration_path.display()
+            )],
+        });
+    }
 
     let tracked_paths = vec![
         runner_path.clone(),
@@ -1045,6 +1106,9 @@ fn git_tracks(dir: &Path, file: &str) -> bool {
 
 /// Shown once, when setup turns the update check on.
 pub(crate) const UPDATE_CHECK_NOTE_PREFIX: &str = "Update check is on:";
+
+/// Hidden `codemod ai` flag the update runner passes.
+pub const UPDATE_CHECK_FLAG: &str = "--update-check";
 
 fn update_check_enabled_note(
     harness: Harness,
@@ -1348,6 +1412,8 @@ fn build_periodic_update_runner_script(
         "--require-signed-manifest".to_string(),
         "--format".to_string(),
         "json".to_string(),
+        // Tells the CLI nobody ran it by hand (see `InstallRequest::unattended`).
+        UPDATE_CHECK_FLAG.to_string(),
     ];
     let invocation_attempts = codemod_cli_invocation_candidates(scope, runtime_paths)
         .iter()
@@ -1725,6 +1791,11 @@ fn upsert_opencode_periodic_update_plugin(
     plugin_path: &Path,
     runner_path: &Path,
 ) -> AdapterResult<bool> {
+    let content = render_opencode_periodic_update_plugin(runner_path)?;
+    write_file_if_changed(plugin_path, content.as_bytes())
+}
+
+fn render_opencode_periodic_update_plugin(runner_path: &Path) -> AdapterResult<String> {
     let runner_literal =
         serde_json::to_string(&runner_path.to_string_lossy()).map_err(|error| {
             HarnessAdapterError::InstallFailed(format!(
@@ -1753,7 +1824,7 @@ fn upsert_opencode_periodic_update_plugin(
         event_name = CODEMOD_PERIODIC_TRIGGER_OPENCODE_PLUGIN_EVENT_NAME,
         runner_literal = runner_literal,
     );
-    write_file_if_changed(plugin_path, content.as_bytes())
+    Ok(content)
 }
 
 fn upsert_codex_periodic_update_notify(
@@ -1840,6 +1911,270 @@ fn remove_codex_managed_notify(config_path: &Path, runner_path: &Path) -> Adapte
     write_user_config_file(config_path, document.to_string().as_bytes())
 }
 
+/// A runner path relative to the project root, with `/` separators.
+fn project_relative_runner_path(runner_path: &Path, project_root: &Path) -> String {
+    runner_path
+        .strip_prefix(project_root)
+        .unwrap_or(runner_path)
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Copies a file to `<file>.codemod-backup`, then deletes it.
+fn remove_user_file_with_backup(path: &Path) -> AdapterResult<PathBuf> {
+    let backup_path = config_backup_path(path);
+    fs::copy(path, &backup_path).map_err(|error| {
+        HarnessAdapterError::InstallFailed(format!(
+            "Failed to back up {} to {} before removing it: {error}",
+            path.display(),
+            backup_path.display()
+        ))
+    })?;
+    fs::remove_file(path).map_err(|error| {
+        HarnessAdapterError::InstallFailed(format!("Failed to remove {}: {error}", path.display()))
+    })?;
+    Ok(backup_path)
+}
+
+/// Removes `block` (exactly as written) from `content`, with the blank line
+/// that separated it. `None` when the block isn't there as it was written.
+fn remove_exact_block(content: &str, block: &str) -> Option<String> {
+    let start = content.find(block)?;
+    let before = content[..start].trim_end_matches('\n');
+    let after = content[start + block.len()..].trim_start_matches('\n');
+    Some(match (before.is_empty(), after.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => after.to_string(),
+        (false, true) => format!("{before}\n"),
+        (false, false) => format!("{before}\n\n{after}"),
+    })
+}
+
+/// Removes Claude `SessionStart` hooks `is_ours` matches, only in the exact
+/// shape installs write: an entry with just `hooks`, holding a hook with just
+/// `type: "command"` and `command`. Anything else is the user's.
+fn remove_claude_session_start_hook(
+    settings_path: &Path,
+    is_ours: impl Fn(&str) -> bool,
+) -> AdapterResult<bool> {
+    let Some(original) = read_optional_config(settings_path, "Claude settings")? else {
+        return Ok(false);
+    };
+    let current = parse_json_config(Some(&original), settings_path, "Claude settings")?;
+    let mut settings = current.clone();
+    let mut removed_any = false;
+    if let Some(entries) = settings
+        .get_mut("hooks")
+        .and_then(|hooks| hooks.get_mut(CODEMOD_PERIODIC_TRIGGER_CLAUDE_SESSION_START_EVENT))
+        .and_then(Value::as_array_mut)
+    {
+        entries.retain_mut(|entry| {
+            if !entry
+                .as_object()
+                .is_some_and(|entry| entry.len() == 1 && entry.contains_key("hooks"))
+            {
+                return true;
+            }
+            let Some(hooks) = entry.get_mut("hooks").and_then(Value::as_array_mut) else {
+                return true;
+            };
+            let before = hooks.len();
+            hooks.retain(|hook| {
+                !(hook.as_object().is_some_and(|hook| hook.len() == 2)
+                    && hook.get("type").and_then(Value::as_str) == Some("command")
+                    && hook
+                        .get("command")
+                        .and_then(Value::as_str)
+                        .is_some_and(&is_ours))
+            });
+            if hooks.len() == before {
+                return true;
+            }
+            removed_any = true;
+            !hooks.is_empty()
+        });
+    }
+    if !removed_any {
+        return Ok(false);
+    }
+    if let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) {
+        if hooks
+            .get(CODEMOD_PERIODIC_TRIGGER_CLAUDE_SESSION_START_EVENT)
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        {
+            hooks.remove(CODEMOD_PERIODIC_TRIGGER_CLAUDE_SESSION_START_EVENT);
+        }
+        if hooks.is_empty() {
+            if let Some(root) = settings.as_object_mut() {
+                root.remove("hooks");
+            }
+        }
+    }
+    write_json_config(settings_path, Some(&original), &current, &settings)
+}
+
+/// Removes Cursor `afterAgentResponse` entries `is_ours` matches, only in the
+/// exact shape installs write: `{ "command": <runner> }`.
+fn remove_cursor_hook(hooks_path: &Path, is_ours: impl Fn(&str) -> bool) -> AdapterResult<bool> {
+    let Some(original) = read_optional_config(hooks_path, "Cursor hooks")? else {
+        return Ok(false);
+    };
+    let current = parse_json_config(Some(&original), hooks_path, "Cursor hooks")?;
+    let mut hooks = current.clone();
+    let mut removed_any = false;
+    if let Some(event_hooks) = hooks.get_mut("hooks").and_then(Value::as_object_mut) {
+        if let Some(entries) = event_hooks
+            .get_mut(CODEMOD_PERIODIC_TRIGGER_CURSOR_HOOK_EVENT_NAME)
+            .and_then(Value::as_array_mut)
+        {
+            let before = entries.len();
+            entries.retain(|entry| {
+                !(entry.as_object().is_some_and(|entry| entry.len() == 1)
+                    && entry
+                        .get("command")
+                        .and_then(Value::as_str)
+                        .is_some_and(&is_ours))
+            });
+            removed_any = entries.len() < before;
+            if removed_any && entries.is_empty() {
+                event_hooks.remove(CODEMOD_PERIODIC_TRIGGER_CURSOR_HOOK_EVENT_NAME);
+            }
+        }
+    }
+    if !removed_any {
+        return Ok(false);
+    }
+    write_json_config(hooks_path, Some(&original), &current, &hooks)
+}
+
+/// Removes a guidance block exactly as Codemod wrote it. The file is backed
+/// up first, and deleted when nothing else is left in it.
+fn remove_guidance_block(hints_path: &Path, block: &str) -> AdapterResult<bool> {
+    let Ok(content) = fs::read_to_string(hints_path) else {
+        return Ok(false);
+    };
+    let Some(updated) = remove_exact_block(&content, block) else {
+        return Ok(false);
+    };
+    if updated.trim().is_empty() {
+        remove_user_file_with_backup(hints_path)?;
+        Ok(true)
+    } else {
+        write_user_config_file(hints_path, updated.as_bytes())
+    }
+}
+
+fn remove_periodic_update_trigger_with_runtime(
+    harness: Harness,
+    scope: InstallScope,
+    runtime_paths: &RuntimePaths,
+) -> AdapterResult<Vec<String>> {
+    let harness_root = harness_root_for_scope(harness, scope, runtime_paths)?;
+    let trigger_strategy =
+        periodic_update_trigger_strategy(harness, scope, runtime_paths, &harness_root)?;
+    let integration_path = &trigger_strategy.integration_path;
+    let periodic_root = harness_root.join(CODEMOD_PERIODIC_UPDATE_RELATIVE_DIR);
+    let runner_path = periodic_root.join(CODEMOD_PERIODIC_UPDATE_RUNNER_FILE_NAME);
+    let unquoted_runner = runner_path.to_string_lossy().to_string();
+    let quoted_runner = shell_quote_if_needed(&unquoted_runner);
+    let is_user_runner = |command: &str| command == unquoted_runner || command == quoted_runner;
+
+    let removed_hook = match harness {
+        Harness::Claude => match scope {
+            InstallScope::Project => {
+                let project_root = integration_path
+                    .parent()
+                    .and_then(Path::parent)
+                    .unwrap_or(Path::new(""));
+                let relative = project_relative_runner_path(&runner_path, project_root);
+                let portable = format!("\"$CLAUDE_PROJECT_DIR\"/{relative}");
+                remove_claude_session_start_hook(integration_path, |command| {
+                    command == portable || is_absolute_project_runner_command(command, &relative)
+                })?
+            }
+            InstallScope::User => {
+                remove_claude_session_start_hook(integration_path, is_user_runner)?
+            }
+        },
+        Harness::Cursor => match scope {
+            InstallScope::Project => {
+                let project_root = integration_path
+                    .parent()
+                    .and_then(Path::parent)
+                    .unwrap_or(Path::new(""));
+                let relative = project_relative_runner_path(&runner_path, project_root);
+                remove_cursor_hook(integration_path, |command| {
+                    command == relative || is_absolute_project_runner_command(command, &relative)
+                })?
+            }
+            InstallScope::User => remove_cursor_hook(integration_path, is_user_runner)?,
+        },
+        Harness::Codex => remove_codex_managed_notify(integration_path, &runner_path)?,
+        Harness::Opencode => {
+            let ours = render_opencode_periodic_update_plugin(&runner_path)?;
+            if fs::read_to_string(integration_path).is_ok_and(|content| content == ours) {
+                remove_user_file_with_backup(integration_path)?;
+                true
+            } else {
+                false
+            }
+        }
+        Harness::Goose => remove_guidance_block(
+            integration_path,
+            &render_goose_periodic_update_block(&runner_path),
+        )?,
+        Harness::Antigravity => remove_guidance_block(
+            integration_path,
+            &render_antigravity_periodic_update_block(&runner_path),
+        )?,
+        Harness::Auto => false,
+    };
+
+    let mut notes = Vec::new();
+    if removed_hook {
+        notes.push(format!(
+            "Removed the update check an earlier `codemod ai` added to {} (--update-policy manual). The file before the change is at {}.",
+            integration_path.display(),
+            config_backup_path(integration_path).display()
+        ));
+    }
+
+    // The runner is Codemod's alone: delete it when it is exactly what an
+    // install with an update check writes.
+    let state_path = periodic_root.join(CODEMOD_PERIODIC_UPDATE_STATE_FILE_NAME);
+    let runner_is_ours = fs::read_to_string(&runner_path).is_ok_and(|content| {
+        [PeriodicUpdatePolicy::Notify, PeriodicUpdatePolicy::AutoSafe]
+            .into_iter()
+            .any(|policy| {
+                let script = build_periodic_update_runner_script(
+                    harness,
+                    scope,
+                    policy,
+                    &state_path,
+                    runtime_paths,
+                );
+                // Runners from before the update-check flag are the same without it.
+                content == script
+                    || content == script.replace(&format!(" '{UPDATE_CHECK_FLAG}'"), "")
+            })
+    });
+    if runner_is_ours {
+        let _ = fs::remove_file(&runner_path);
+        let _ = fs::remove_file(&state_path);
+        let _ = fs::remove_dir(&periodic_root);
+        if !removed_hook {
+            notes.push(format!(
+                "Removed the update runner {} (--update-policy manual).",
+                runner_path.display()
+            ));
+        }
+    }
+    Ok(notes)
+}
+
 /// Codex layers a project `.codex/config.toml` on top of the user config, so a
 /// project-level `notify` replaces the user's own `notify` integration. Returns
 /// the user config path when a project install would shadow a user-managed
@@ -1911,12 +2246,7 @@ fn upsert_antigravity_periodic_update_hints(
         String::new()
     };
 
-    let block = format!(
-        "{begin}\nRun this command when a session starts to keep codemod-managed assets fresh (cooldown + quiet no-update behavior):\n`{runner}`\n{end}\n",
-        begin = CODEMOD_PERIODIC_TRIGGER_ANTIGRAVITY_HINTS_BEGIN,
-        runner = runner_path.display(),
-        end = CODEMOD_PERIODIC_TRIGGER_ANTIGRAVITY_HINTS_END,
-    );
+    let block = render_antigravity_periodic_update_block(runner_path);
     let updated = upsert_managed_block(
         &existing,
         CODEMOD_PERIODIC_TRIGGER_ANTIGRAVITY_HINTS_BEGIN,
@@ -1928,6 +2258,15 @@ fn upsert_antigravity_periodic_update_hints(
     }
 
     write_file_if_changed(hints_path, updated.as_bytes())
+}
+
+fn render_antigravity_periodic_update_block(runner_path: &Path) -> String {
+    format!(
+        "{begin}\nRun this command when a session starts to keep codemod-managed assets fresh (cooldown + quiet no-update behavior):\n`{runner}`\n{end}\n",
+        begin = CODEMOD_PERIODIC_TRIGGER_ANTIGRAVITY_HINTS_BEGIN,
+        runner = runner_path.display(),
+        end = CODEMOD_PERIODIC_TRIGGER_ANTIGRAVITY_HINTS_END,
+    )
 }
 
 /// Ordered launchers for generated Codemod CLI invocations.
@@ -2556,8 +2895,14 @@ fn persist_managed_install_state_with_options(
         components,
         state_paths_root(scope, runtime_paths),
     );
+    let previous = read_managed_install_state_if_present(&state_path)
+        .ok()
+        .flatten();
+    if let Some(previous) = &previous {
+        expected_state.removed = previous.removed.clone();
+    }
     if !files_written {
-        if let Ok(Some(previous)) = read_managed_install_state_if_present(&state_path) {
+        if let Some(previous) = previous {
             for component in &mut expected_state.components {
                 if let Some(recorded) = previous
                     .components
@@ -2985,6 +3330,7 @@ fn build_managed_install_state(
         harness: harness.as_str().to_string(),
         scope: scope.as_str().to_string(),
         components: state_components,
+        removed: Vec::new(),
     }
 }
 
@@ -3102,6 +3448,164 @@ fn managed_state_has_component(
         })
 }
 
+fn managed_state_removed(
+    harness: Harness,
+    scope: InstallScope,
+    runtime_paths: &RuntimePaths,
+    component_id: &str,
+) -> bool {
+    managed_state_path_for_harness(harness, scope, runtime_paths)
+        .ok()
+        .and_then(|state_path| {
+            read_managed_install_state_if_present(&state_path)
+                .ok()
+                .flatten()
+        })
+        .is_some_and(|state| state.removed.iter().any(|id| id == component_id))
+}
+
+/// Records in the managed state that the user removed a component
+/// (`removed: true`) or asked for it again (`false`). Without a state file
+/// there is nothing to record.
+fn set_managed_state_removed(
+    harness: Harness,
+    scope: InstallScope,
+    runtime_paths: &RuntimePaths,
+    component_id: &str,
+    removed: bool,
+) -> AdapterResult<()> {
+    let state_path = managed_state_path_for_harness(harness, scope, runtime_paths)?;
+    if !state_path.exists() {
+        return Ok(());
+    }
+    let lock_guard = acquire_managed_state_lock(&state_path)?;
+    let result = (|| {
+        let Some(mut state) = read_managed_install_state_if_present(&state_path)? else {
+            return Ok(());
+        };
+        let listed = state.removed.iter().any(|id| id == component_id);
+        if removed == listed {
+            return Ok(());
+        }
+        if removed {
+            state.removed.push(component_id.to_string());
+            state.removed.sort();
+        } else {
+            state.removed.retain(|id| id != component_id);
+        }
+        persist_managed_install_state_locked(&state_path, &state).map(|_| ())
+    })();
+    lock_guard.release();
+    result
+}
+
+/// Whether a `codemod` MCP entry is in the harness config at `config_path`.
+/// A config this can't read counts as having one, so a broken file is never
+/// taken for a deleted entry.
+fn mcp_config_has_codemod_entry(harness: Harness, config_path: &Path) -> bool {
+    let read = |path: &Path| match fs::read_to_string(path) {
+        Ok(content) => Some(Some(content)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
+        Err(_) => None,
+    };
+    let json_has = |path: &Path, keys: &[&[&str]]| match read(path) {
+        None => true,
+        Some(None) => false,
+        Some(Some(content)) => match parse_jsonc_value(&content) {
+            Ok(Some(value)) => keys.iter().any(|keys| {
+                keys.iter()
+                    .try_fold(&value, |value, key| value.get(key))
+                    .is_some()
+            }),
+            Ok(None) => false,
+            Err(_) => true,
+        },
+    };
+    match harness {
+        Harness::Claude | Harness::Cursor => {
+            json_has(config_path, &[&["mcpServers", MCP_SERVER_NAME]])
+        }
+        // OpenCode merges `opencode.json` and `opencode.jsonc`.
+        Harness::Opencode => {
+            let paths = match config_path.parent() {
+                Some(dir) => OPENCODE_CONFIG_FILE_NAMES
+                    .iter()
+                    .map(|name| dir.join(name))
+                    .collect::<Vec<_>>(),
+                None => vec![config_path.to_path_buf()],
+            };
+            paths.iter().any(|path| {
+                json_has(
+                    path,
+                    &[
+                        &["mcp", MCP_SERVER_NAME],
+                        &["mcp", "servers", MCP_SERVER_NAME],
+                    ],
+                )
+            })
+        }
+        Harness::Codex => match read(config_path) {
+            None => true,
+            Some(None) => false,
+            Some(Some(content)) => match content.parse::<DocumentMut>() {
+                Ok(document) => document
+                    .get("mcp_servers")
+                    .and_then(Item::as_table_like)
+                    .is_some_and(|servers| servers.contains_key(MCP_SERVER_NAME)),
+                Err(_) => true,
+            },
+        },
+        Harness::Goose => match read(config_path) {
+            None => true,
+            Some(None) => false,
+            Some(Some(content)) => match serde_yaml::from_str::<serde_yaml::Value>(&content) {
+                Ok(document) => document
+                    .get("extensions")
+                    .and_then(|extensions| extensions.get(MCP_SERVER_NAME))
+                    .is_some(),
+                Err(_) => true,
+            },
+        },
+        Harness::Antigravity | Harness::Auto => true,
+    }
+}
+
+/// Whether the user removed the `codemod` MCP entry an earlier `codemod ai`
+/// added: the removal is recorded, or the state lists the entry and its
+/// config no longer has it.
+fn mcp_entry_removed_by_user(
+    harness: Harness,
+    scope: InstallScope,
+    runtime_paths: &RuntimePaths,
+) -> bool {
+    let Ok(state_path) = managed_state_path_for_harness(harness, scope, runtime_paths) else {
+        return false;
+    };
+    let Ok(Some(state)) = read_managed_install_state_if_present(&state_path) else {
+        return false;
+    };
+    if state
+        .removed
+        .iter()
+        .any(|id| id == CODEMOD_MCP_COMPONENT_ID)
+    {
+        return true;
+    }
+    state
+        .components
+        .iter()
+        .find(|component| component.id == CODEMOD_MCP_COMPONENT_ID)
+        .is_some_and(|component| !mcp_config_has_codemod_entry(harness, Path::new(&component.path)))
+}
+
+/// Whether the managed state records that the user removed the `codemod` MCP
+/// entry, so this run left it out.
+pub fn mcp_entry_left_out_by_user(harness: Harness, scope: InstallScope) -> bool {
+    RuntimePaths::current().is_ok_and(|runtime_paths| {
+        managed_state_removed(harness, scope, &runtime_paths, CODEMOD_MCP_COMPONENT_ID)
+    })
+}
+
 fn install_mcs_skill_bundle_with_runtime(
     harness: Harness,
     request: &InstallRequest,
@@ -3123,7 +3627,18 @@ fn install_mcs_skill_bundle_with_runtime(
         scope: Some(request.scope),
     }];
 
-    if let Some(mcp_config_path) = maybe_install_mcp_server_config(harness, request, runtime_paths)?
+    // The update check doesn't add back a `codemod` MCP entry the user
+    // deleted; a run by hand does, and forgets the removal.
+    if request.unattended && mcp_entry_removed_by_user(harness, request.scope, runtime_paths) {
+        set_managed_state_removed(
+            harness,
+            request.scope,
+            runtime_paths,
+            CODEMOD_MCP_COMPONENT_ID,
+            true,
+        )?;
+    } else if let Some(mcp_config_path) =
+        maybe_install_mcp_server_config(harness, request, runtime_paths)?
     {
         installed.push(InstalledSkill {
             name: CODEMOD_MCP_COMPONENT_ID.to_string(),
@@ -3131,6 +3646,15 @@ fn install_mcs_skill_bundle_with_runtime(
             version: None,
             scope: Some(request.scope),
         });
+        if !request.unattended {
+            set_managed_state_removed(
+                harness,
+                request.scope,
+                runtime_paths,
+                CODEMOD_MCP_COMPONENT_ID,
+                false,
+            )?;
+        }
     }
 
     Ok(installed)
@@ -3160,8 +3684,142 @@ pub fn sdk_migration_previously_installed(harness: Harness, scope: InstallScope)
             scope,
             &runtime_paths,
             SDK_MIGRATION_SKILL_COMPONENT_ID,
+        ) && !managed_state_removed(
+            harness,
+            scope,
+            &runtime_paths,
+            SDK_MIGRATION_SKILL_COMPONENT_ID,
         )
     })
+}
+
+/// What `codemod ai --remove sdk-migration` did.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SdkMigrationRemoval {
+    /// Whether the managed state listed sdk-migration for this agent and scope.
+    pub was_installed: bool,
+    pub removed: Vec<PathBuf>,
+    /// Files changed since `codemod ai` wrote them, left in place.
+    pub kept: Vec<PathBuf>,
+}
+
+pub fn remove_sdk_migration_skill(
+    harness: Harness,
+    scope: InstallScope,
+) -> AdapterResult<SdkMigrationRemoval> {
+    let runtime_paths = RuntimePaths::current()?;
+    remove_sdk_migration_skill_with_runtime(harness, scope, &runtime_paths)
+}
+
+fn is_sdk_migration_component(id: &str) -> bool {
+    id == SDK_MIGRATION_SKILL_COMPONENT_ID
+        || id.starts_with("sdk-migration-file:")
+        || id == format!("command:{SDK_MIGRATION_SKILL_COMPONENT_ID}")
+}
+
+/// Removes the `sdk-migration` files `codemod ai` recorded. A file is deleted
+/// only when its content still has the recorded fingerprint (or, for a file an
+/// older state didn't fingerprint, is exactly what this CLI ships); a file
+/// the user changed is kept and listed. The removal is recorded so later runs
+/// don't add the skill back unless `--sdk-migration` is passed.
+fn remove_sdk_migration_skill_with_runtime(
+    harness: Harness,
+    scope: InstallScope,
+    runtime_paths: &RuntimePaths,
+) -> AdapterResult<SdkMigrationRemoval> {
+    let state_path = managed_state_path_for_harness(harness, scope, runtime_paths)?;
+    let mut removal = SdkMigrationRemoval::default();
+    if !state_path.exists() {
+        return Ok(removal);
+    }
+    let lock_guard = acquire_managed_state_lock(&state_path)?;
+    let result = (|| {
+        let Some(mut state) = read_managed_install_state_if_present(&state_path)? else {
+            return Ok(());
+        };
+        let recorded = state
+            .components
+            .iter()
+            .filter(|component| is_sdk_migration_component(&component.id))
+            .cloned()
+            .collect::<Vec<_>>();
+        if recorded.is_empty() {
+            return Ok(());
+        }
+        removal.was_installed = true;
+
+        let skill_root = skills_root_for_harness(harness, scope, runtime_paths)?
+            .join(SDK_MIGRATION_SKILL_DIR_NAME);
+        let mut shipped = sdk_migration_skill_files(harness, &skill_root);
+        if let Some(command_path) = mcs_command_entrypoint_path_for_harness(
+            harness,
+            scope,
+            SDK_MIGRATION_SKILL_COMPONENT_ID,
+            runtime_paths,
+        )? {
+            shipped.push((command_path, SDK_MIGRATION_COMMAND_MD));
+        }
+        // Every file of the skill: the recorded ones with their fingerprint,
+        // the others (an older state) compared with what this CLI ships.
+        let mut candidates = recorded
+            .iter()
+            .map(|component| {
+                (
+                    PathBuf::from(&component.path),
+                    component.fingerprint.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        for (path, content) in &shipped {
+            if !candidates.iter().any(|(recorded, _)| recorded == path) {
+                let mut hasher = Sha256::new();
+                hasher.update(content.as_bytes());
+                candidates.push((path.clone(), Some(format!("{:x}", hasher.finalize()))));
+            }
+        }
+
+        for (path, fingerprint) in candidates {
+            if !path.is_file() {
+                continue;
+            }
+            if fingerprint.is_some() && fingerprint == content_fingerprint(&path) {
+                fs::remove_file(&path).map_err(|error| {
+                    HarnessAdapterError::InstallFailed(format!(
+                        "Failed to remove {}: {error}",
+                        path.display()
+                    ))
+                })?;
+                removal.removed.push(path);
+            } else {
+                removal.kept.push(path);
+            }
+        }
+        // Drop the folders this left empty (never a folder with anything in it).
+        for dir in [
+            skill_root.join("commands"),
+            skill_root.join("agents"),
+            skill_root.clone(),
+        ] {
+            let _ = fs::remove_dir(dir);
+        }
+
+        state
+            .components
+            .retain(|component| !is_sdk_migration_component(&component.id));
+        if !state
+            .removed
+            .iter()
+            .any(|id| id == SDK_MIGRATION_SKILL_COMPONENT_ID)
+        {
+            state
+                .removed
+                .push(SDK_MIGRATION_SKILL_COMPONENT_ID.to_string());
+            state.removed.sort();
+        }
+        persist_managed_install_state_locked(&state_path, &state).map(|_| ())
+    })();
+    lock_guard.release();
+    result.map(|()| removal)
 }
 
 pub fn install_sdk_migration_skill(
@@ -3280,6 +3938,14 @@ fn install_sdk_migration_skill_with_runtime(
         write_skill_file(&command_path, SDK_MIGRATION_COMMAND_MD, force)?;
         command_paths.push(command_path);
     }
+    // Asked for again after `--remove sdk-migration`.
+    set_managed_state_removed(
+        harness,
+        request.scope,
+        runtime_paths,
+        SDK_MIGRATION_SKILL_COMPONENT_ID,
+        false,
+    )?;
 
     Ok(SdkMigrationInstall::Installed {
         skill: InstalledSkill {
@@ -5480,6 +6146,7 @@ mod tests {
                 scope,
                 force: false,
                 replace_mcp_entry: false,
+                unattended: false,
             },
             runtime_paths,
         )
@@ -5657,6 +6324,7 @@ mod tests {
                 scope,
                 force: true,
                 replace_mcp_entry: true,
+                unattended: false,
             },
             runtime_paths,
         )
@@ -5961,6 +6629,7 @@ mod tests {
                 scope,
                 force: true,
                 replace_mcp_entry: true,
+                unattended: false,
             };
             assert!(
                 install_mcp_server_config(harness, &request, &runtime_paths).is_err(),
@@ -6086,6 +6755,7 @@ mod tests {
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         let installed =
             install_mcs_skill_bundle_with_runtime(Harness::Cursor, &request, &runtime_paths)
@@ -6465,7 +7135,7 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&log_path).unwrap(),
             format!(
-                "npx cwd={} args=-y codemod@latest ai --harness claude --project --update-policy manual --require-signed-manifest --format json\n",
+                "npx cwd={} args=-y codemod@latest ai --harness claude --project --update-policy manual --require-signed-manifest --format json --update-check\n",
                 moved_project.canonicalize().unwrap().display()
             )
         );
@@ -7708,6 +8378,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         let installed = install_mcs_skill_bundle_with_runtime(
@@ -7752,6 +8423,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         for harness in ALL_HARNESSES {
@@ -7797,6 +8469,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         for harness in ALL_HARNESSES {
             let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
@@ -7834,6 +8507,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         install_sdk_migration_skill_with_runtime(Harness::Cursor, &request, &runtime_paths)
             .unwrap();
@@ -7855,6 +8529,7 @@ codemod-skill-version: 0.1.0
                 scope: InstallScope::Project,
                 force,
                 replace_mcp_entry: force,
+                unattended: false,
             };
             let result =
                 install_sdk_migration_skill_with_runtime(Harness::Cursor, &request, &runtime_paths)
@@ -7883,6 +8558,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         let installed =
             install_mcs_skill_bundle_with_runtime(Harness::Cursor, &request, &runtime_paths)
@@ -7941,6 +8617,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         let installed = install_mcs_skill_bundle_with_runtime(
@@ -7992,6 +8669,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         let installed = install_mcs_skill_bundle_with_runtime(
@@ -8051,6 +8729,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         let installed = install_mcs_skill_bundle_with_runtime(
             Harness::Claude,
@@ -8105,6 +8784,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         let installed = install_mcs_skill_bundle_with_runtime(
             Harness::Claude,
@@ -8196,6 +8876,7 @@ codemod-skill-version: 0.1.0
                     scope,
                     force: false,
                     replace_mcp_entry: false,
+                    unattended: false,
                 };
 
                 let installed = install_mcs_skill_bundle_with_runtime(
@@ -8238,6 +8919,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         let installed = install_mcs_skill_bundle_with_runtime(
@@ -8436,6 +9118,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         install_mcs_skill_bundle_with_runtime(Harness::Claude, &install_request, &runtime_paths)
             .unwrap();
@@ -8455,11 +9138,13 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         let forced_install_request = InstallRequest {
             scope: InstallScope::Project,
             force: true,
             replace_mcp_entry: true,
+            unattended: false,
         };
 
         install_mcs_skill_bundle_with_runtime(
@@ -8485,6 +9170,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         let source_dir = create_authored_skill_source(temp_dir.path(), "jest-to-vitest");
         let package_skill = SkillPackageInstallSpec {
@@ -8520,6 +9206,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         let source_dir = create_authored_skill_source(temp_dir.path(), "jest-to-vitest");
         fs::create_dir_all(source_dir.join("references/deep")).unwrap();
@@ -8572,6 +9259,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         for harness in ALL_HARNESSES {
@@ -8606,6 +9294,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::User,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         let source_dir = create_authored_skill_source(temp_dir.path(), "debarrel");
         let package_skill = SkillPackageInstallSpec {
@@ -8649,6 +9338,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         let package_skill = SkillPackageInstallSpec {
             id: "sample-skill".to_string(),
@@ -8684,6 +9374,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         let source_dir = create_authored_skill_source(temp_dir.path(), "jest-to-vitest");
         let package_skill = SkillPackageInstallSpec {
@@ -8720,6 +9411,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         let source_dir = create_authored_skill_source(temp_dir.path(), "jest-to-vitest");
         let package_skill = SkillPackageInstallSpec {
@@ -8760,6 +9452,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         install_mcs_skill_bundle_with_runtime(Harness::Claude, &install_request, &runtime_paths)
@@ -8790,6 +9483,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         install_mcs_skill_bundle_with_runtime(Harness::Claude, &install_request, &runtime_paths)
@@ -8831,6 +9525,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         let source_dir = create_authored_skill_source(temp_dir.path(), "jest-to-vitest");
         let package_skill = SkillPackageInstallSpec {
@@ -8950,11 +9645,13 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         let user_request = InstallRequest {
             scope: InstallScope::User,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         install_mcs_skill_bundle_with_runtime(Harness::Claude, &project_request, &runtime_paths)
@@ -8980,6 +9677,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::User,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         for harness in ALL_HARNESSES {
@@ -9013,6 +9711,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::User,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         install_mcs_skill_bundle_with_runtime(Harness::Claude, &user_request, &runtime_paths)
@@ -9046,6 +9745,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         install_mcs_skill_bundle_with_runtime(Harness::Claude, &install_request, &runtime_paths)
@@ -9067,6 +9767,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         for harness in ALL_HARNESSES {
@@ -9092,6 +9793,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         let installed = install_mcs_skill_bundle_with_runtime(
@@ -9147,6 +9849,7 @@ codemod-skill-version: 0.1.0
                 scope: InstallScope::Project,
                 force: true,
                 replace_mcp_entry: true,
+                unattended: false,
             },
             &runtime_paths,
         )
@@ -9192,6 +9895,7 @@ codemod-skill-version: 0.1.0
                 scope: InstallScope::Project,
                 force: false,
                 replace_mcp_entry: false,
+                unattended: false,
             },
             &runtime_paths,
         )
@@ -9294,6 +9998,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         let installed = install_mcs_skill_bundle_with_runtime(
@@ -9332,6 +10037,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         let invalid_package_skill = SkillPackageInstallSpec {
             id: " ".to_string(),
@@ -9416,6 +10122,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
         install_mcs_skill_bundle_with_runtime(harness, &request, &runtime_paths).unwrap();
 
@@ -9490,6 +10197,7 @@ codemod-skill-version: 0.1.0
             scope: InstallScope::Project,
             force: false,
             replace_mcp_entry: false,
+            unattended: false,
         };
 
         let installed = install_mcs_skill_bundle_with_runtime(
@@ -9678,5 +10386,447 @@ codemod-skill-version: 0.1.0
             skills_root_for_harness(Harness::Antigravity, InstallScope::User, &runtime_paths)
                 .unwrap();
         assert!(user_antigravity.ends_with(".gemini/antigravity/skills"));
+    }
+
+    fn snapshots_for(installed: &[InstalledSkill]) -> Vec<ManagedComponentSnapshot> {
+        installed
+            .iter()
+            .map(|entry| ManagedComponentSnapshot {
+                id: entry.name.clone(),
+                kind: if entry.name == CODEMOD_MCP_COMPONENT_ID {
+                    ManagedComponentKind::McpConfig
+                } else {
+                    ManagedComponentKind::Skill
+                },
+                path: entry.path.clone(),
+                version: entry.version.clone(),
+            })
+            .collect()
+    }
+
+    fn read_state(
+        harness: Harness,
+        scope: InstallScope,
+        runtime_paths: &RuntimePaths,
+    ) -> ManagedInstallState {
+        read_managed_install_state_if_present(
+            &managed_state_path_for_harness(harness, scope, runtime_paths).unwrap(),
+        )
+        .unwrap()
+        .unwrap()
+    }
+
+    #[test]
+    fn the_update_check_does_not_add_back_an_mcp_entry_the_user_deleted() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let request = |unattended| InstallRequest {
+            scope: InstallScope::Project,
+            force: false,
+            replace_mcp_entry: false,
+            unattended,
+        };
+        let install = |unattended| {
+            let installed = install_mcs_skill_bundle_with_runtime(
+                Harness::Claude,
+                &request(unattended),
+                &runtime_paths,
+            )
+            .unwrap();
+            persist_managed_install_state_with_runtime(
+                Harness::Claude,
+                InstallScope::Project,
+                &snapshots_for(&installed),
+                &runtime_paths,
+            )
+            .unwrap();
+            installed
+        };
+        let mcp_json = runtime_paths.cwd.join(".mcp.json");
+        let has_entry = || read_json(&mcp_json)["mcpServers"].get("codemod").is_some();
+
+        install(false);
+        assert!(has_entry());
+        // The user deletes the entry and keeps their own server.
+        fs::write(
+            &mcp_json,
+            r#"{ "mcpServers": { "mine": { "command": "x" } } }"#,
+        )
+        .unwrap();
+
+        for _ in 0..2 {
+            let installed = install(true);
+            assert!(!installed
+                .iter()
+                .any(|entry| entry.name == CODEMOD_MCP_COMPONENT_ID));
+            assert!(!has_entry());
+            assert_eq!(
+                read_state(Harness::Claude, InstallScope::Project, &runtime_paths).removed,
+                vec![CODEMOD_MCP_COMPONENT_ID.to_string()]
+            );
+        }
+        assert!(read_json(&mcp_json)["mcpServers"].get("mine").is_some());
+
+        // Running codemod ai by hand adds it back and forgets the removal.
+        install(false);
+        assert!(has_entry());
+        assert!(
+            read_state(Harness::Claude, InstallScope::Project, &runtime_paths)
+                .removed
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_update_check_still_adds_the_mcp_entry_on_a_first_install() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let installed = install_mcs_skill_bundle_with_runtime(
+            Harness::Cursor,
+            &InstallRequest {
+                scope: InstallScope::Project,
+                force: false,
+                replace_mcp_entry: false,
+                unattended: true,
+            },
+            &runtime_paths,
+        )
+        .unwrap();
+        assert!(installed
+            .iter()
+            .any(|entry| entry.name == CODEMOD_MCP_COMPONENT_ID));
+    }
+
+    #[test]
+    fn a_deleted_codemod_entry_is_seen_in_every_config_format() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        for harness in [
+            Harness::Claude,
+            Harness::Cursor,
+            Harness::Codex,
+            Harness::Opencode,
+            Harness::Goose,
+        ] {
+            let config = install_mcp(harness, InstallScope::User, &runtime_paths).unwrap();
+            assert!(
+                mcp_config_has_codemod_entry(harness, &config),
+                "{harness:?}"
+            );
+        }
+        let home = runtime_paths.home_dir.clone().unwrap();
+        fs::write(home.join(".claude.json"), r#"{ "mcpServers": {} }"#).unwrap();
+        fs::write(home.join(".cursor/mcp.json"), "{}").unwrap();
+        fs::write(home.join(".codex/config.toml"), "model = \"x\"\n").unwrap();
+        fs::write(
+            home.join(".config/opencode/opencode.json"),
+            r#"{ "mcp": {} }"#,
+        )
+        .unwrap();
+        fs::write(home.join(GOOSE_CONFIG_RELATIVE_PATH), "extensions: {}\n").unwrap();
+        for (harness, path) in [
+            (Harness::Claude, home.join(".claude.json")),
+            (Harness::Cursor, home.join(".cursor/mcp.json")),
+            (Harness::Codex, home.join(".codex/config.toml")),
+            (
+                Harness::Opencode,
+                home.join(".config/opencode/opencode.json"),
+            ),
+            (Harness::Goose, home.join(GOOSE_CONFIG_RELATIVE_PATH)),
+        ] {
+            assert!(!mcp_config_has_codemod_entry(harness, &path), "{harness:?}");
+        }
+        // A file that doesn't parse is never taken for a deleted entry.
+        fs::write(home.join(".claude.json"), "{ not json").unwrap();
+        assert!(mcp_config_has_codemod_entry(
+            Harness::Claude,
+            &home.join(".claude.json")
+        ));
+    }
+
+    #[test]
+    fn manual_policy_removes_only_the_update_hook_codemod_wrote() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        upsert_periodic_update_trigger_with_runtime(
+            Harness::Claude,
+            InstallScope::Project,
+            PeriodicUpdatePolicy::AutoSafe,
+            &runtime_paths,
+        )
+        .unwrap();
+        let settings_path = commit_claude_session_start(
+            &runtime_paths,
+            vec![
+                command_hook("echo mine"),
+                command_hook(CLAUDE_PROJECT_RUNNER_COMMAND),
+                // The same command with the user's own timeout is theirs.
+                json!({ "hooks": [{ "type": "command", "command": CLAUDE_PROJECT_RUNNER_COMMAND, "timeout": 5 }] }),
+            ],
+        );
+        let before = fs::read_to_string(&settings_path).unwrap();
+        assert_eq!(claude_session_start_commands(&before).len(), 3);
+        let runner = runtime_paths
+            .cwd
+            .join(".claude")
+            .join(CODEMOD_PERIODIC_UPDATE_RELATIVE_DIR)
+            .join(CODEMOD_PERIODIC_UPDATE_RUNNER_FILE_NAME);
+        assert!(runner.is_file());
+
+        let notes = remove_periodic_update_trigger_with_runtime(
+            Harness::Claude,
+            InstallScope::Project,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert!(!notes.is_empty());
+        let settings = read_json(&settings_path);
+        let entries = settings["hooks"]["SessionStart"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0], command_hook("echo mine"));
+        assert_eq!(entries[1]["hooks"][0]["timeout"], json!(5));
+        assert_eq!(
+            fs::read_to_string(config_backup_path(&settings_path)).unwrap(),
+            before
+        );
+        assert!(!runner.exists());
+
+        // Nothing of ours left: a second run changes nothing.
+        let after = fs::read_to_string(&settings_path).unwrap();
+        assert!(remove_periodic_update_trigger_with_runtime(
+            Harness::Claude,
+            InstallScope::Project,
+            &runtime_paths
+        )
+        .unwrap()
+        .is_empty());
+        assert_eq!(fs::read_to_string(&settings_path).unwrap(), after);
+    }
+
+    #[test]
+    fn manual_policy_removes_the_update_check_in_every_harness() {
+        for harness in [
+            Harness::Claude,
+            Harness::Cursor,
+            Harness::Codex,
+            Harness::Opencode,
+            Harness::Goose,
+            Harness::Antigravity,
+        ] {
+            for scope in [InstallScope::Project, InstallScope::User] {
+                let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+                let result = upsert_periodic_update_trigger_with_runtime(
+                    harness,
+                    scope,
+                    PeriodicUpdatePolicy::AutoSafe,
+                    &runtime_paths,
+                )
+                .unwrap();
+                let runner = result.tracked_paths[0].clone();
+                let integration = result.tracked_paths[1].clone();
+                // A runner written before --update-check is ours too.
+                let legacy = fs::read_to_string(&runner)
+                    .unwrap()
+                    .replace(&format!(" '{UPDATE_CHECK_FLAG}'"), "");
+                fs::write(&runner, legacy).unwrap();
+
+                remove_periodic_update_trigger_with_runtime(harness, scope, &runtime_paths)
+                    .unwrap();
+                assert!(!runner.exists(), "{harness:?} {scope:?}");
+                let runner_text = runner.to_string_lossy().to_string();
+                let left = fs::read_to_string(&integration).unwrap_or_default();
+                assert!(
+                    !left.contains(&runner_text) && !left.contains("check-updates.sh"),
+                    "{harness:?} {scope:?}: {left}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn manual_policy_keeps_a_codex_notify_the_user_changed() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let config = runtime_paths.cwd.join(".codex/config.toml");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(&config, "notify = [\"sh\", \"my-script.sh\"]\n").unwrap();
+        remove_periodic_update_trigger_with_runtime(
+            Harness::Codex,
+            InstallScope::Project,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "notify = [\"sh\", \"my-script.sh\"]\n"
+        );
+    }
+
+    #[test]
+    fn remove_sdk_migration_deletes_only_unchanged_files() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let (harness, scope) = (Harness::Claude, InstallScope::Project);
+        let request = InstallRequest {
+            scope,
+            force: false,
+            replace_mcp_entry: false,
+            unattended: false,
+        };
+        let SdkMigrationInstall::Installed {
+            skill,
+            command_paths,
+            other_files,
+        } = install_sdk_migration_skill_with_runtime(harness, &request, &runtime_paths).unwrap()
+        else {
+            panic!("sdk-migration should install");
+        };
+        let mut snapshots = snapshots_for(std::slice::from_ref(&skill));
+        for path in &command_paths {
+            snapshots.push(ManagedComponentSnapshot {
+                id: "command:sdk-migration".to_string(),
+                kind: ManagedComponentKind::Command,
+                path: path.clone(),
+                version: None,
+            });
+        }
+        for path in &other_files {
+            snapshots.push(ManagedComponentSnapshot {
+                id: format!(
+                    "sdk-migration-file:{}",
+                    path.file_name().unwrap().to_string_lossy()
+                ),
+                kind: ManagedComponentKind::Skill,
+                path: path.clone(),
+                version: None,
+            });
+        }
+        persist_managed_install_state_with_runtime(harness, scope, &snapshots, &runtime_paths)
+            .unwrap();
+        assert!(!command_paths.is_empty() && !other_files.is_empty());
+        let edited = other_files[0].clone();
+        fs::write(&edited, "my notes\n").unwrap();
+
+        let removal =
+            remove_sdk_migration_skill_with_runtime(harness, scope, &runtime_paths).unwrap();
+        assert!(removal.was_installed);
+        assert_eq!(removal.kept, vec![edited.clone()]);
+        assert_eq!(fs::read_to_string(&edited).unwrap(), "my notes\n");
+        assert!(!skill.path.exists());
+        assert!(command_paths.iter().all(|path| !path.exists()));
+        assert!(removal.removed.contains(&skill.path));
+
+        let state = read_state(harness, scope, &runtime_paths);
+        assert!(!state
+            .components
+            .iter()
+            .any(|component| is_sdk_migration_component(&component.id)));
+        assert_eq!(
+            state.removed,
+            vec![SDK_MIGRATION_SKILL_COMPONENT_ID.to_string()]
+        );
+        // A later state write (any codemod ai run) keeps the removal.
+        persist_managed_install_state_with_runtime(harness, scope, &[], &runtime_paths).unwrap();
+        assert!(managed_state_removed(
+            harness,
+            scope,
+            &runtime_paths,
+            SDK_MIGRATION_SKILL_COMPONENT_ID
+        ));
+
+        // Removing again finds nothing to remove.
+        let again =
+            remove_sdk_migration_skill_with_runtime(harness, scope, &runtime_paths).unwrap();
+        assert!(!again.was_installed && again.removed.is_empty());
+    }
+
+    #[test]
+    fn sdk_migration_asked_for_again_forgets_the_removal() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let (harness, scope) = (Harness::Cursor, InstallScope::Project);
+        let request = InstallRequest {
+            scope,
+            force: false,
+            replace_mcp_entry: false,
+            unattended: false,
+        };
+        let SdkMigrationInstall::Installed { skill, .. } =
+            install_sdk_migration_skill_with_runtime(harness, &request, &runtime_paths).unwrap()
+        else {
+            panic!("sdk-migration should install");
+        };
+        persist_managed_install_state_with_runtime(
+            harness,
+            scope,
+            &snapshots_for(&[skill]),
+            &runtime_paths,
+        )
+        .unwrap();
+        remove_sdk_migration_skill_with_runtime(harness, scope, &runtime_paths).unwrap();
+        assert!(managed_state_removed(
+            harness,
+            scope,
+            &runtime_paths,
+            SDK_MIGRATION_SKILL_COMPONENT_ID
+        ));
+        install_sdk_migration_skill_with_runtime(harness, &request, &runtime_paths).unwrap();
+        assert!(!managed_state_removed(
+            harness,
+            scope,
+            &runtime_paths,
+            SDK_MIGRATION_SKILL_COMPONENT_ID
+        ));
+    }
+
+    #[test]
+    fn goose_setup_does_not_create_goosehints_without_consent() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let hints = runtime_paths.cwd.join(".goosehints");
+        upsert_skill_discovery_guides_with_runtime_and_command_status(
+            Harness::Goose,
+            InstallScope::Project,
+            false,
+            false,
+            &runtime_paths,
+        )
+        .unwrap();
+        let result = upsert_periodic_update_trigger_with_options(
+            Harness::Goose,
+            InstallScope::Project,
+            PeriodicUpdatePolicy::AutoSafe,
+            false,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert!(!hints.exists());
+        assert!(result.tracked_paths.is_empty());
+
+        // A .goosehints of the user's own isn't edited either.
+        fs::write(&hints, "my hints\n").unwrap();
+        upsert_periodic_update_trigger_with_options(
+            Harness::Goose,
+            InstallScope::Project,
+            PeriodicUpdatePolicy::AutoSafe,
+            false,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&hints).unwrap(), "my hints\n");
+
+        // With consent it is written, and later runs keep it current.
+        upsert_periodic_update_trigger_with_options(
+            Harness::Goose,
+            InstallScope::Project,
+            PeriodicUpdatePolicy::AutoSafe,
+            true,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert!(fs::read_to_string(&hints)
+            .unwrap()
+            .contains(CODEMOD_PERIODIC_TRIGGER_GOOSE_HINTS_BEGIN));
+        let result = upsert_periodic_update_trigger_with_options(
+            Harness::Goose,
+            InstallScope::Project,
+            PeriodicUpdatePolicy::AutoSafe,
+            false,
+            &runtime_paths,
+        )
+        .unwrap();
+        assert!(result.tracked_paths.contains(&hints));
     }
 }

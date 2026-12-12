@@ -1686,3 +1686,47 @@ fn install_logs_end_with_numbered_next_steps() {
 
     assert!(logs.trim_end().ends_with("1. Reload Cursor"), "{logs}");
 }
+
+use super::{is_unattended, Command, RemovableSkill};
+
+#[derive(clap::Parser, Debug)]
+struct AiCli {
+    #[command(flatten)]
+    ai: Command,
+}
+
+fn parse_ai(args: &[&str]) -> Result<Command, clap::Error> {
+    use clap::Parser;
+    AiCli::try_parse_from(std::iter::once("codemod-ai").chain(args.iter().copied()))
+        .map(|cli| cli.ai)
+}
+
+#[test]
+fn remove_sdk_migration_parses_and_conflicts_with_adding_it() {
+    let command = parse_ai(&["--remove", "sdk-migration"]).unwrap();
+    assert_eq!(command.install.remove, Some(RemovableSkill::SdkMigration));
+    assert!(parse_ai(&["--remove", "sdk-migration", "--sdk-migration"]).is_err());
+    assert!(parse_ai(&["--remove", "codemod"]).is_err());
+}
+
+#[test]
+fn only_the_update_check_counts_as_unattended() {
+    let by_hand = parse_ai(&["--harness", "claude", "--project"]).unwrap();
+    assert!(!is_unattended(&by_hand.install, false));
+    let runner = parse_ai(&["--harness", "claude", "--project", "--update-check"]).unwrap();
+    assert!(is_unattended(&runner.install, false));
+    // What runners written before --update-check pass.
+    let legacy_runner = parse_ai(&[
+        "--harness",
+        "claude",
+        "--project",
+        "--update-policy",
+        "auto-safe",
+        "--require-signed-manifest",
+        "--format",
+        "json",
+    ])
+    .unwrap();
+    assert!(is_unattended(&legacy_runner.install, false));
+    assert!(!is_unattended(&legacy_runner.install, true));
+}

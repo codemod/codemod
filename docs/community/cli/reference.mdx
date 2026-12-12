@@ -27,13 +27,13 @@ Manage Master Codemod Skill (MCS) lifecycle for supported harnesses.
 Install the `codemod` skill, add Codemod's hosted MCP server, and install the `/codemod` command where the agent supports it.
 
 ```bash
-npx codemod ai [--harness <claude|goose|opencode|cursor|codex|auto>] [--project|--user] [--force] [--sdk-migration] [--agents-md] [--no-interactive] [--update-policy <manual|notify|auto-safe>] [--update-source <local|registry|URL>] [--require-signed-manifest|--allow-unsigned-manifest] [--format <logs|table|json|yaml>]
+npx codemod ai [--harness <claude|goose|opencode|cursor|codex|auto>] [--project|--user] [--force] [--sdk-migration] [--remove sdk-migration] [--agents-md] [--no-interactive] [--update-policy <manual|notify|auto-safe>] [--update-source <local|registry|URL>] [--require-signed-manifest|--allow-unsigned-manifest] [--format <logs|table|json|yaml>]
 ```
 
 Interactive prompts are enabled by default in TTY sessions. Use `--no-interactive` to skip prompts and use flags/defaults directly.
 
 In an interactive session, install also asks:
-- whether to add the `sdk-migration` skill, for writing codemods for an SDK upgrade (default no). `--sdk-migration` adds it without asking. Once added, later runs keep it up to date. If the agent's skills folder already has an `sdk-migration` skill that `codemod ai` didn't install, it is left as it is.
+- whether to add the `sdk-migration` skill, for writing codemods for an SDK upgrade (default no). `--sdk-migration` adds it without asking. Once added, later runs keep it up to date. If the agent's skills folder already has an `sdk-migration` skill that `codemod ai` didn't install, it is left as it is. To remove it, run `npx codemod ai --remove sdk-migration` with the same `--harness` and `--project` or `--user`: it deletes the skill's files that are unchanged since `codemod ai` wrote them (their recorded fingerprint still matches), keeps and lists the ones you changed, and later runs and the update check don't add it back unless you pass `--sdk-migration`.
 - whether to add a short Codemod section to `AGENTS.md` (`CLAUDE.md` for Claude Code) so the agent finds the skill (default yes). `--agents-md` adds it without asking. Without a yes or the flag, install never creates or edits these files, except to keep a Codemod section it added before up to date.
 - whether to overwrite files that differ from Codemod's versions, listing them. Files that `codemod ai` wrote and nobody changed since are replaced without asking.
 
@@ -94,10 +94,10 @@ The installed skill also points users to CLI fallbacks when MCP is unavailable o
   Only unmodified generated hooks with an unambiguous absolute runner command are migrated automatically. Commands containing whitespace (including old unquoted paths with spaces), quoting, arguments or shell syntax are preserved, as are hooks with custom matchers, timeouts or other fields. Review and remove obsolete preserved hooks manually when moving a checkout; install adds the portable hook without deleting those commands.
 - `cursor`: `hooks.afterAgentResponse` command in `./.cursor/hooks.json` (project) or `~/.cursor/hooks.json` (user). Cursor runs project hooks from the project root, so the project hook names the runner by its relative path, `.cursor/codemod/periodic-update/check-updates.sh`. Re-running `ai` replaces a project hook an earlier install wrote with an absolute runner path.
 - `opencode`: plugin `codemod-periodic-update.js` in `./.opencode/plugins/` (project) or `~/.config/opencode/plugins/` (user), listening to `session.idle`
-- `goose`: managed `codemod-periodic-update` block in `./.goosehints` (project) or `~/.config/goose/.goosehints` (user) as fallback guidance
+- `goose`: managed `codemod-periodic-update` block in `./.goosehints` (project) or `~/.config/goose/.goosehints` (user) as fallback guidance. `.goosehints` is only created or edited when you picked Goose (in the prompt or with `--harness goose`) or agreed to the guide files (yes or `--agents-md`); otherwise Goose gets no update check, and a block an earlier run added is kept up to date
 - `codex`: `notify = ["sh", "<runner>"]` in `./.codex/config.toml` (project) or `~/.codex/config.toml` (user)
 Managed update policy is install-flag driven and shared by install-time reconciliation and periodic checks:
-- `--update-policy <manual|notify|auto-safe>` (default: `auto-safe`). With `manual`, setup adds no update check; run `npx codemod ai update` yourself.
+- `--update-policy <manual|notify|auto-safe>` (default: `auto-safe`). With `manual`, install adds no update check, and removes the one an earlier install added: only the entry it wrote, matched exactly (a hook you changed, or one with a matcher or extra fields, stays), after copying the file to `<file>.codemod-backup`, plus the runner script when it is exactly Codemod's. Run `npx codemod ai update` yourself.
 - `--update-source <local|registry|URL>` (default: `registry`)
 - `--require-signed-manifest` or `--allow-unsigned-manifest` (optional override)
   `--update-source` only accepts `local`, `registry`, or an absolute `http(s)` URL (legacy `registry:`/`url:` aliases are rejected).
