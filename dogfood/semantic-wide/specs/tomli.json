@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/tomli/_parser.py","line":500,"name":"parse_key_part"},
+ {"id":"q2","api":"callees","file":"src/tomli/_parser.py","line":428,"name":"key_value_rule"},
+ {"id":"q3","api":"callers","file":"src/tomli/_parser.py","line":703,"name":"parse_value"},
+ {"id":"q4","api":"callers","file":"src/tomli/_parser.py","line":298,"name":"get_or_create_nest"},
+ {"id":"q5","api":"sources","file":"src/tomli/_parser.py","line":202,"name":"parse_float"},
+ {"id":"q6","api":"def","file":"src/tomli/_parser.py","line":438,"name":"EXPLICIT_NEST"},
+ {"id":"q7","api":"callers","file":"src/tomli/_parser.py","line":251,"name":"finalize_pending"},
+ {"id":"q8","api":"callees","file":"src/tomli/_parser.py","line":671,"name":"parse_basic_str"},
+ {"id":"q9","api":"refs","file":"src/tomli/_parser.py","line":376,"name":"skip_comments_and_array_ws"},
+ {"id":"q10","api":"callers","file":"src/tomli/_re.py","line":59,"name":"match_to_datetime"}
+]}

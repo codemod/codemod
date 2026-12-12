@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"lib/core.ts","line":838,"name":"addRule"},
+ {"id":"q2","api":"callers","file":"lib/core.ts","line":745,"name":"_compileMetaSchema"},
+ {"id":"q3","api":"callees","file":"lib/core.ts","line":294,"name":"constructor"},
+ {"id":"q4","api":"callers","file":"lib/core.ts","line":730,"name":"_checkUnique"},
+ {"id":"q5","api":"def","file":"lib/core.ts","line":846,"name":"RULES"},
+ {"id":"q6","api":"callers","file":"lib/core.ts","line":699,"name":"_addSchema"},
+ {"id":"q7","api":"sources","file":"lib/core.ts","line":723,"name":"baseId"},
+ {"id":"q8","api":"callees","file":"lib/core.ts","line":838,"name":"addRule"},
+ {"id":"q9","api":"callers","file":"lib/core.ts","line":774,"name":"getSchEnv"},
+ {"id":"q10","api":"callers","file":"lib/compile/codegen/index.ts","line":792,"name":"optimizeExpr"}
+]}

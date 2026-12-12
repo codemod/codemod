@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/d2s_intrinsics.rs","line":78,"name":"mul_shift_all_64"},
+ {"id":"q2","api":"callers","file":"src/s2d.rs","line":10,"name":"floor_log2"},
+ {"id":"q3","api":"callers","file":"src/common.rs","line":64,"name":"pow5bits"},
+ {"id":"q4","api":"def","file":"src/s2d.rs","line":141,"name":"DOUBLE_POW5_SPLIT"},
+ {"id":"q5","api":"callers","file":"src/d2s.rs","line":38,"name":"decimal_length17"},
+ {"id":"q6","api":"callees","file":"src/pretty/mod.rs","line":52,"name":"format64"},
+ {"id":"q7","api":"callers","file":"src/pretty/exponent.rs","line":5,"name":"write_exponent3"},
+ {"id":"q8","api":"callers","file":"src/buffer/mod.rs","line":72,"name":"format_finite"},
+ {"id":"q9","api":"callees","file":"src/buffer/mod.rs","line":47,"name":"format"},
+ {"id":"q10","api":"callees","file":"src/buffer/mod.rs","line":168,"name":"write_to_ryu_buffer"}
+]}

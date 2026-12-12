@@ -1,0 +1,81 @@
+# 2026-12-12T09:51:16Z codemod 2.2.2 target=/home/user/wide/targets/ryu commit=75f9e707e77c89717ffb9c2a01fe2c28a016cc82
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/ryu --param spec=@specs/ryu.json --no-interactive --allow-dirty --disable-analytics
+Run af0678a9-01a6-40fd-a395-7ba2eb341e35
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (22.5s)
+Q {"id":"q1","api":"callers","at":"src/d2s_intrinsics.rs:78 mul_shift_all_64","node":"src/d2s_intrinsics.rs:78:15 <identifier>","fn":"src/d2s_intrinsics.rs:78:1 mul_shift_all_64","count":2,"ans":["direct d2d @src/d2s.rs:91:1 site=src/d2s.rs:132:13 mul_shift_all_64( m2, #[cfg(feature = \"small\")] &compute_inv_pow5(q), ","direct d2d @src/d2s.rs:91:1 site=src/d2s.rs:174:13 mul_shift_all_64( m2, #[cfg(feature = \"small\")] &compute_pow5(i as u32"],"ms":21919}
+Q {"id":"q10","api":"callees","at":"src/buffer/mod.rs:168 write_to_ryu_buffer","node":"src/buffer/mod.rs:168:15 <identifier>","fn":"src/buffer/mod.rs:168:5 write_to_ryu_buffer","count":1,"ans":["direct format64 @src/pretty/mod.rs:52:1 site=src/buffer/mod.rs:169:9 raw::format64(self, result)"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/s2d.rs:10 floor_log2","node":"src/s2d.rs:10:4 <identifier>","fn":"src/s2d.rs:10:1 floor_log2","count":3,"ans":["direct s2d @src/s2d.rs:15:1 site=src/s2d.rs:129:14 floor_log2(m10)","direct s2d @src/s2d.rs:15:1 site=src/s2d.rs:157:14 floor_log2(m10)","direct s2d @src/s2d.rs:15:1 site=src/s2d.rs:176:70 floor_log2(m2)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/common.rs:64 pow5bits","node":"src/common.rs:64:8 <identifier>","fn":"src/common.rs:64:1 pow5bits","count":10,"ans":["direct d2d @src/d2s.rs:91:1 site=src/d2s.rs:129:44 pow5bits(q as i32)","direct d2d @src/d2s.rs:91:1 site=src/d2s.rs:171:17 pow5bits(i)","direct compute_pow5 @src/d2s_small_table.rs:100:1 site=src/d2s_small_table.rs:113:17 pow5bits(i as i32)","direct compute_pow5 @src/d2s_small_table.rs:100:1 site=src/d2s_small_table.rs:113:38 pow5bits(base2 as i32)","direct compute_inv_pow5 @src/d2s_small_table.rs:123:1 site=src/d2s_small_table.rs:136:17 pow5bits(base2 as i32)","direct compute_inv_pow5 @src/d2s_small_table.rs:123:1 site=src/d2s_small_table.rs:136:42 pow5bits(i as i32)","direct f2d @src/f2s.rs:40:1 site=src/f2s.rs:74:43 pow5bits(q as i32)","direct f2d @src/f2s.rs:40:1 site=src/f2s.rs:83:47 pow5bits(q as i32 - 1)","direct f2d @src/f2s.rs:40:1 site=src/f2s.rs:102:17 pow5bits(i)","direct f2d @src/f2s.rs:40:1 site=src/f2s.rs:108:33 pow5bits(i + 1)"],"ms":21920}
+Q {"id":"q4","api":"def","at":"src/s2d.rs:141 DOUBLE_POW5_SPLIT","node":"src/s2d.rs:141:34 <identifier>","ans":["src/d2s_full_table.rs:369:12 kind=external name=src/d2s_full_table.rs:369:12 DOUBLE_POW5_SPLIT export=null | DOUBLE_POW5_SPLIT"],"ms":6}
+Q {"id":"q5","api":"callers","at":"src/d2s.rs:38 decimal_length17","node":"src/d2s.rs:38:8 <identifier>","fn":"src/d2s.rs:38:1 decimal_length17","count":1,"ans":["direct format64 @src/pretty/mod.rs:52:1 site=src/pretty/mod.rs:72:18 d2s::decimal_length17(v.mantissa)"],"ms":21916}
+Q {"id":"q6","api":"callees","at":"src/pretty/mod.rs:52 format64","node":"src/pretty/mod.rs:52:15 <identifier>","fn":"src/pretty/mod.rs:52:1 format64","count":8,"ans":["direct d2d @src/d2s.rs:91:1 site=src/pretty/mod.rs:70:13 d2d(ieee_mantissa, ieee_exponent)","direct decimal_length17 @src/d2s.rs:38:1 site=src/pretty/mod.rs:72:18 d2s::decimal_length17(v.mantissa)","direct write_mantissa_long @src/pretty/mantissa.rs:5:1 site=src/pretty/mod.rs:79:9 write_mantissa_long(v.mantissa, result.offset(index + length))","direct write_mantissa_long @src/pretty/mantissa.rs:5:1 site=src/pretty/mod.rs:88:9 write_mantissa_long(v.mantissa, result.offset(index + length + 1))","direct write_mantissa_long @src/pretty/mantissa.rs:5:1 site=src/pretty/mod.rs:100:9 write_mantissa_long(v.mantissa, result.offset(index + length + offset)","direct write_mantissa_long @src/pretty/mantissa.rs:5:1 site=src/pretty/mod.rs:109:9 write_mantissa_long(v.mantissa, result.offset(index + length + 1))","direct write_exponent3 @src/pretty/exponent.rs:5:1 site=src/pretty/mod.rs:106:30 write_exponent3(kk - 1, result.offset(index + 2))","direct write_exponent3 @src/pretty/exponent.rs:5:1 site=src/pretty/mod.rs:116:15 write_exponent3(kk - 1, result.offset(index + length + 2))"],"ms":2}
+Q {"id":"q7","api":"callers","at":"src/pretty/exponent.rs:5 write_exponent3","node":"src/pretty/exponent.rs:5:15 <identifier>","fn":"src/pretty/exponent.rs:5:1 write_exponent3","count":2,"ans":["direct format64 @src/pretty/mod.rs:52:1 site=src/pretty/mod.rs:106:30 write_exponent3(kk - 1, result.offset(index + 2))","direct format64 @src/pretty/mod.rs:52:1 site=src/pretty/mod.rs:116:15 write_exponent3(kk - 1, result.offset(index + length + 2))"],"ms":1}
+Q {"id":"q8","api":"callers","at":"src/buffer/mod.rs:72 format_finite","node":"src/buffer/mod.rs:72:12 <identifier>","fn":"src/buffer/mod.rs:72:5 format_finite","count":7,"ans":["method move || { let float = hint::black_box(float); let formatted = buf.form @benches/bench.rs:10:16 site=benches/bench.rs:12:29 buf.format_finite(float)","method format @src/buffer/mod.rs:47:5 site=src/buffer/mod.rs:51:13 self.format_finite(f)","method test_random @tests/d2s_test.rs:58:1 site=tests/d2s_test.rs:63:30 format_finite","method test_non_finite @tests/d2s_test.rs:69:1 site=tests/d2s_test.rs:73:9 ryu::Buffer::new().format_finite(f)","method move || loop { let batch = counter.fetch_add(1, Ordering::Relaxed); if @tests/exhaustive.rs:19:36 site=tests/exhaustive.rs:41:42 format_finite","method test_random @tests/f2s_test.rs:51:1 site=tests/f2s_test.rs:56:30 format_finite","method test_non_finite @tests/f2s_test.rs:62:1 site=tests/f2s_test.rs:66:9 ryu::Buffer::new().format_finite(f)"],"ms":21920}
+Q {"id":"q9","api":"callees","at":"src/buffer/mod.rs:47 format","node":"src/buffer/mod.rs:47:12 <identifier>","fn":"src/buffer/mod.rs:47:5 format","count":5,"ans":["type is_nonfinite @src/buffer/mod.rs:117:5 site=src/buffer/mod.rs:48:12 f.is_nonfinite()","type is_nonfinite @src/buffer/mod.rs:146:5 site=src/buffer/mod.rs:48:12 f.is_nonfinite()","type format_nonfinite @src/buffer/mod.rs:125:5 site=src/buffer/mod.rs:49:13 f.format_nonfinite()","type format_nonfinite @src/buffer/mod.rs:154:5 site=src/buffer/mod.rs:49:13 f.format_nonfinite()","method format_finite @src/buffer/mod.rs:72:5 site=src/buffer/mod.rs:51:13 self.format_finite(f)"],"ms":0}
+▸ entry points
+✓ entry points (8.1s)
+ENTRY {"size":59,"byKind":{"main":2,"export":5,"trait-impl":5,"test":47},"ms":7877}
+E build.rs:1 main main:build_script_build main
+E examples/upstream_benchmark.rs:76 main main:upstream_benchmark main
+E src/buffer/mod.rs:29 new export:ryu::Buffer::new
+E src/buffer/mod.rs:47 format export:ryu::Buffer::format
+E src/buffer/mod.rs:72 format_finite export:ryu::Buffer::format_finite
+E src/buffer/mod.rs:87 clone trait-impl:Clone::clone for Buffer
+E src/buffer/mod.rs:95 default trait-impl:Default::default for Buffer
+E src/parse.rs:11 fmt trait-impl:Display::fmt for Error
+E src/pretty/mod.rs:52 format64 export:ryu::raw::format64
+E src/pretty/mod.rs:159 format32 export:ryu::raw::format32
+E tests/common_test.rs:37 test_decimal_length9 test:common_test::test_decimal_length9
+E tests/common_test.rs:49 test_ceil_log2_pow5 test:common_test::test_ceil_log2_pow5
+E tests/common_test.rs:59 test_log10_pow2 test:common_test::test_log10_pow2
+E tests/common_test.rs:69 test_log10_pow5 test:common_test::test_log10_pow5
+E tests/common_test.rs:79 test_float_to_bits test:common_test::test_float_to_bits
+E tests/common_test.rs:85 test_double_to_bits test:common_test::test_double_to_bits
+E tests/d2s_intrinsics_test.rs:34 test_pow5_factor test:d2s_intrinsics_test::test_pow5_factor
+E tests/d2s_table_test.rs:49 test_compute_pow5 test:d2s_table_test::test_compute_pow5
+E tests/d2s_table_test.rs:56 test_compute_inv_pow5 test:d2s_table_test::test_compute_inv_pow5
+E tests/d2s_test.rs:45 test_ryu test:d2s_test::test_ryu
+E tests/d2s_test.rs:58 test_random test:d2s_test::test_random
+E tests/d2s_test.rs:69 test_non_finite test:d2s_test::test_non_finite
+E tests/d2s_test.rs:78 test_basic test:d2s_test::test_basic
+E tests/d2s_test.rs:90 test_switch_to_subnormal test:d2s_test::test_switch_to_subnormal
+E tests/d2s_test.rs:95 test_min_and_max test:d2s_test::test_min_and_max
+E tests/d2s_test.rs:103 test_lots_of_trailing_zeros test:d2s_test::test_lots_of_trailing_zeros
+E tests/d2s_test.rs:108 test_regression test:d2s_test::test_regression
+E tests/d2s_test.rs:120 test_looks_like_pow5 test:d2s_test::test_looks_like_pow5
+E tests/d2s_test.rs:133 test_output_length test:d2s_test::test_output_length
+E tests/d2s_test.rs:162 test_min_max_shift test:d2s_test::test_min_max_shift
+E tests/d2s_test.rs:240 test_small_integers test:d2s_test::test_small_integers
+E tests/exhaustive.rs:10 test_exhaustive test:exhaustive::test_exhaustive
+E tests/f2s_test.rs:37 test_ryu test:f2s_test::test_ryu
+E tests/f2s_test.rs:51 test_random test:f2s_test::test_random
+E tests/f2s_test.rs:62 test_non_finite test:f2s_test::test_non_finite
+E tests/f2s_test.rs:71 test_basic test:f2s_test::test_basic
+E tests/f2s_test.rs:83 test_switch_to_subnormal test:f2s_test::test_switch_to_subnormal
+E tests/f2s_test.rs:88 test_min_and_max test:f2s_test::test_min_and_max
+E tests/f2s_test.rs:98 test_boundary_round_even test:f2s_test::test_boundary_round_even
+E tests/f2s_test.rs:108 test_exact_value_round_even test:f2s_test::test_exact_value_round_even
+E tests/f2s_test.rs:114 test_lots_of_trailing_zeros test:f2s_test::test_lots_of_trailing_zeros
+E tests/f2s_test.rs:123 test_regression test:f2s_test::test_regression
+E tests/f2s_test.rs:156 test_looks_like_pow5 test:f2s_test::test_looks_like_pow5
+E tests/f2s_test.rs:169 test_output_length test:f2s_test::test_output_length
+E tests/s2d_test.rs:65 eq trait-impl:PartialEq::eq for Error
+E tests/s2d_test.rs:71 test_bad_input test:s2d_test::test_bad_input
+E tests/s2d_test.rs:84 test_basic test:s2d_test::test_basic
+E tests/s2d_test.rs:103 test_min_max test:s2d_test::test_min_max
+E tests/s2d_test.rs:112 test_mantissa_rounding_overflow test:s2d_test::test_mantissa_rounding_overflow
+E tests/s2d_test.rs:123 test_underflow test:s2d_test::test_underflow
+E tests/s2d_test.rs:134 test_overflow test:s2d_test::test_overflow
+E tests/s2d_test.rs:140 test_table_size_denormal test:s2d_test::test_table_size_denormal
+E tests/s2d_test.rs:145 test_issue157 test:s2d_test::test_issue157
+E tests/s2d_test.rs:153 test_issue173 test:s2d_test::test_issue173
+E tests/s2f_test.rs:70 eq trait-impl:PartialEq::eq for Error
+E tests/s2f_test.rs:76 test_basic test:s2f_test::test_basic
+E tests/s2f_test.rs:86 test_min_max test:s2f_test::test_min_max
+E tests/s2f_test.rs:93 test_mantissa_rounding_overflow test:s2f_test::test_mantissa_rounding_overflow
+E tests/s2f_test.rs:105 test_trailing_zeros test:s2f_test::test_trailing_zeros
+TIMING {"queriesMs":22551,"entryMs":8120,"totalMs":30671}
+Done
+# WALL 30.764887986 s  EXIT 0

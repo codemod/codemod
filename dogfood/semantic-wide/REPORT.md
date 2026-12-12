@@ -1,10 +1,11 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
+> Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > **On 06c07e503 (Dec 12, integration after the recursive-dataflow fix):** every answer of waves 3 to 10, 19 and 20 and the 24 Rust repos as cloned is the same as on 666ca9d44 (153 runs, nothing regressed); memchr peaks at 6.4 GB and takes 313s, as before. See "Reruns on 06c07e503".
 > **On 666ca9d44 (Dec 12):** waves 3 to 10 give the same answers as on 24b7326 (482 of 550, nothing regressed, no new
 > wrong answers), and regex's peak memory (M1) drops from 11.3 GB to 3.5 GB. See "Reruns of waves 3 to 10 on 666ca9d44".
@@ -2568,3 +2569,46 @@ Nothing regressed and no answer changed, so the counts stay as reported for 666c
 129 cached runs went from 982s to 903s, nearly all of it Rust project loading, which varies by about 20% between runs
 here; I wouldn't read a speedup into it. Logs in `logs-r06c07e5/` and `logs-r06c07e5-offline/`; the run list is
 `rerun-06c-list.txt`; compared with `alldiff.py logs-r06c07e5 logs-r666ca9d logs-w19 logs-w19/fx logs-w20/r666 logs-w20`.
+
+# Twenty-first wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip at 09:50Z Dec 12). Logs in `logs-w21/`. Rust deps
+fetched before the runs. Specs in `specs/{tomli,pyee,chalk,ajv,arrayvec,ryu}.json`.
+
+**Result: 58 right of 60.** No new findings. The two misses are P31 and T7, both already reported.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| tomli | py | 43a86ad | 10/10 | | 0.2s |
+| pyee | py | 3ce201a | 9/10 | P31 | 0.1s |
+| chalk | js | 7211001 | 10/10 | | 0.1s |
+| ajv | ts | f177fe3 | 9/10 | T7 | 0.2s |
+| arrayvec | rust | f1a5753 | 10/10 | | 22s |
+| ryu | rust | 75f9e70 | 10/10 | | 31s |
+
+The misses:
+
+- **P31 again.** pyee `callees` of `EventEmitter._call_handlers` (base.py:203) lists only the base `_emit_run`. The
+  `self._emit_run(...)` call runs the override in `AsyncIOEventEmitter`, `TrioEventEmitter`, `TwistedEventEmitter`
+  and `ExecutorEventEmitter` (4 classes) for every subclass instance. Repro: `fixtures/py-override-self`.
+- **T7 again.** ajv `sources` of `baseId` at core.ts:723 gives the parameter (:702) only, not the reassignment
+  `baseId = normalizeId(id || baseId)` at :717. Repro: `fixtures/ts-union-method-def/b.ts` (spec `fx-ts-sources-branch`).
+
+Cases that worked and are worth keeping as regression checks (none of these had a fixture before):
+
+- JavaScript `def` through a package.json `imports` map: chalk `import ansiStyles from '#ansi-styles'` resolves to
+  `source/vendor/ansi-styles/index.js:259`.
+- TypeScript `callers`/`callees` through `fn.call(this, ...)`: ajv `addRule.call(this, kwd)` (3 sites) and the
+  constructor's 13 callees, 6 of them `.call(this)`.
+- TypeScript `callers` of an overloaded function (ajv `optimizeExpr`, 6 sites) and of a base method called from a
+  subclass file (ajv `_addSchema` from jtd.ts).
+- Python `callees` through a local that holds one of two functions (tomli `parse_escapes = a if multiline else b`,
+  both listed) and through `out.flags.is_(...)` where `out: Output` and `Output.flags = Flags()`.
+- Python `def` of a class constant through the class name (tomli `Flags.EXPLICIT_NEST`), unlike P42's `self.` case.
+- Rust UFCS trait calls (`ArrayVecImpl::push(self, x)`), trait default methods calling `self.try_push`, re-exports
+  under `#[cfg]` (`d2s::DOUBLE_POW5_SPLIT`), and generic `F: Float` calls to both `Sealed` impls (ryu `format`).
+
+Cosmetic (DX notes already listed): chalk callers name a top-level call or an arrow by its source text; Python
+labels module-level functions `method` in tomli `callers` of `get_or_create_nest`; JS `refs` omit the declaration.
+Spec note: arrayvec q6 first matched the local `let len`; rerun with `nth: 1` hit `self.len()` and gave the trait
+declaration (arrayvec_impl.rs:12), right.

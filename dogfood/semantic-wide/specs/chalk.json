@@ -1,0 +1,12 @@
+{"lang":"javascript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"source/index.js","line":172,"name":"createBuilder"},
+ {"id":"q2","api":"callers","file":"source/index.js","line":197,"name":"applyStyle"},
+ {"id":"q3","api":"callees","file":"source/index.js","line":197,"name":"applyStyle"},
+ {"id":"q4","api":"def","file":"source/index.js","line":88,"name":"ansiStyles"},
+ {"id":"q5","api":"sources","file":"source/index.js","line":125,"name":"converters"},
+ {"id":"q6","api":"callers","file":"source/index.js","line":87,"name":"createModelConverters"},
+ {"id":"q7","api":"callers","file":"source/index.js","line":152,"name":"createStyler"},
+ {"id":"q8","api":"def","file":"source/index.js","line":216,"name":"stringReplaceAll"},
+ {"id":"q9","api":"callers","file":"source/index.js","line":17,"name":"assertValidLevel"},
+ {"id":"q10","api":"refs","file":"source/index.js","line":52,"name":"chalkFactory"}
+]}

@@ -1,0 +1,214 @@
+# 2026-12-12T09:53:58Z codemod 2.2.2 target=/home/user/wide/targets/arrayvec commit=f1a57539648565150cace9873f86240a7186aa0e
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/arrayvec --param spec=@specs/arrayvec-q6.json --no-interactive --allow-dirty --disable-analytics
+Run f2279c8f-0a9c-47c3-981a-edeeb0e5919e
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (3.8s)
+Q {"id":"q6","api":"def","at":"src/arrayvec_impl.rs:18 len","node":"src/arrayvec_impl.rs:18:24 <field_identifier>","ans":["src/arrayvec_impl.rs:12:8 kind=local name=src/arrayvec_impl.rs:12:8 len export=null | len"],"ms":3125}
+▸ entry points
+✓ entry points (10.1s)
+ENTRY {"size":201,"byKind":{"trait-impl":86,"export":59,"test":56},"ms":10023}
+E src/array_string.rs:46 default trait-impl:Default::default for ArrayString
+E src/array_string.rs:65 new export:arrayvec::ArrayString::new
+E src/array_string.rs:81 new_const export:arrayvec::ArrayString::new_const
+E src/array_string.rs:88 len export:arrayvec::ArrayString::len
+E src/array_string.rs:92 is_empty export:arrayvec::ArrayString::is_empty
+E src/array_string.rs:108 from export:arrayvec::ArrayString::from
+E src/array_string.rs:123 from_byte_string export:arrayvec::ArrayString::from_byte_string
+E src/array_string.rs:145 zero_filled export:arrayvec::ArrayString::zero_filled
+E src/array_string.rs:166 capacity export:arrayvec::ArrayString::capacity
+E src/array_string.rs:178 is_full export:arrayvec::ArrayString::is_full
+E src/array_string.rs:189 remaining_capacity export:arrayvec::ArrayString::remaining_capacity
+E src/array_string.rs:208 push export:arrayvec::ArrayString::push
+E src/array_string.rs:230 try_push export:arrayvec::ArrayString::try_push
+E src/array_string.rs:260 push_str export:arrayvec::ArrayString::push_str
+E src/array_string.rs:284 try_push_str export:arrayvec::ArrayString::try_push_str
+E src/array_string.rs:313 pop export:arrayvec::ArrayString::pop
+E src/array_string.rs:338 truncate export:arrayvec::ArrayString::truncate
+E src/array_string.rs:368 remove export:arrayvec::ArrayString::remove
+E src/array_string.rs:388 clear export:arrayvec::ArrayString::clear
+E src/array_string.rs:401 set_len export:arrayvec::ArrayString::set_len
+E src/array_string.rs:408 as_str export:arrayvec::ArrayString::as_str
+E src/array_string.rs:413 as_mut_str export:arrayvec::ArrayString::as_mut_str
+E src/array_string.rs:418 as_ptr export:arrayvec::ArrayString::as_ptr
+E src/array_string.rs:423 as_mut_ptr export:arrayvec::ArrayString::as_mut_ptr
+E src/array_string.rs:432 deref trait-impl:Deref::deref for ArrayString
+E src/array_string.rs:443 deref_mut trait-impl:DerefMut::deref_mut for ArrayString
+E src/array_string.rs:454 eq trait-impl:PartialEq::eq for ArrayString
+E src/array_string.rs:461 eq trait-impl:PartialEq::eq for ArrayString
+E src/array_string.rs:468 eq trait-impl:PartialEq::eq
+E src/array_string.rs:478 hash trait-impl:Hash::hash for ArrayString
+E src/array_string.rs:485 borrow trait-impl:Borrow::borrow for ArrayString
+E src/array_string.rs:490 borrow_mut trait-impl:BorrowMut::borrow_mut for ArrayString
+E src/array_string.rs:495 as_ref trait-impl:AsRef::as_ref for ArrayString
+E src/array_string.rs:500 fmt trait-impl:Debug::fmt for ArrayString
+E src/array_string.rs:505 as_ref trait-impl:AsRef::as_ref for ArrayString
+E src/array_string.rs:512 fmt trait-impl:Display::fmt for ArrayString
+E src/array_string.rs:518 write_char trait-impl:Write::write_char for ArrayString
+E src/array_string.rs:522 write_str trait-impl:Write::write_str for ArrayString
+E src/array_string.rs:529 clone trait-impl:Clone::clone for ArrayString
+E src/array_string.rs:532 clone_from trait-impl:Clone::clone_from for ArrayString
+E src/array_string.rs:541 partial_cmp trait-impl:PartialOrd::partial_cmp for ArrayString
+E src/array_string.rs:544 lt trait-impl:PartialOrd::lt for ArrayString
+E src/array_string.rs:545 le trait-impl:PartialOrd::le for ArrayString
+E src/array_string.rs:546 gt trait-impl:PartialOrd::gt for ArrayString
+E src/array_string.rs:547 ge trait-impl:PartialOrd::ge for ArrayString
+E src/array_string.rs:552 partial_cmp trait-impl:PartialOrd::partial_cmp for ArrayString
+E src/array_string.rs:555 lt trait-impl:PartialOrd::lt for ArrayString
+E src/array_string.rs:556 le trait-impl:PartialOrd::le for ArrayString
+E src/array_string.rs:557 gt trait-impl:PartialOrd::gt for ArrayString
+E src/array_string.rs:558 ge trait-impl:PartialOrd::ge for ArrayString
+E src/array_string.rs:563 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/array_string.rs:566 lt trait-impl:PartialOrd::lt
+E src/array_string.rs:567 le trait-impl:PartialOrd::le
+E src/array_string.rs:568 gt trait-impl:PartialOrd::gt
+E src/array_string.rs:569 ge trait-impl:PartialOrd::ge
+E src/array_string.rs:574 cmp trait-impl:Ord::cmp for ArrayString
+E src/array_string.rs:583 from_str trait-impl:FromStr::from_str for ArrayString
+E src/array_string.rs:672 try_from trait-impl:TryFrom::try_from for ArrayString
+E src/array_string.rs:683 try_from trait-impl:TryFrom::try_from for ArrayString
+E src/arrayvec.rs:50 drop trait-impl:Drop::drop for ArrayVec
+E src/arrayvec.rs:85 new export:arrayvec::ArrayVec::new
+E src/arrayvec.rs:101 new_const export:arrayvec::ArrayVec::new_const
+E src/arrayvec.rs:116 len export:arrayvec::ArrayVec::len
+E src/arrayvec.rs:128 is_empty export:arrayvec::ArrayVec::is_empty
+E src/arrayvec.rs:139 capacity export:arrayvec::ArrayVec::capacity
+E src/arrayvec.rs:151 is_full export:arrayvec::ArrayVec::is_full
+E src/arrayvec.rs:162 remaining_capacity export:arrayvec::ArrayVec::remaining_capacity
+E src/arrayvec.rs:181 push export:arrayvec::ArrayVec::push
+E src/arrayvec.rs:207 try_push export:arrayvec::ArrayVec::try_push
+E src/arrayvec.rs:232 push_unchecked export:arrayvec::ArrayVec::push_unchecked
+E src/arrayvec.rs:251 truncate export:arrayvec::ArrayVec::truncate
+E src/arrayvec.rs:256 clear export:arrayvec::ArrayVec::clear
+E src/arrayvec.rs:287 insert export:arrayvec::ArrayVec::insert
+E src/arrayvec.rs:311 try_insert export:arrayvec::ArrayVec::try_insert
+E src/arrayvec.rs:351 pop export:arrayvec::ArrayVec::pop
+E src/arrayvec.rs:374 swap_remove export:arrayvec::ArrayVec::swap_remove
+E src/arrayvec.rs:398 swap_pop export:arrayvec::ArrayVec::swap_pop
+E src/arrayvec.rs:422 remove export:arrayvec::ArrayVec::remove
+E src/arrayvec.rs:445 pop_at export:arrayvec::ArrayVec::pop_at
+E src/arrayvec.rs:466 retain export:arrayvec::ArrayVec::retain
+E src/arrayvec.rs:485 drop trait-impl:Drop::drop for BackshiftOnDrop
+E src/arrayvec.rs:571 spare_capacity_mut export:arrayvec::ArrayVec::spare_capacity_mut
+E src/arrayvec.rs:583 set_len export:arrayvec::ArrayVec::set_len
+E src/arrayvec.rs:607 try_extend_from_slice export:arrayvec::ArrayVec::try_extend_from_slice
+E src/arrayvec.rs:643 drain export:arrayvec::ArrayVec::drain
+E src/arrayvec.rs:695 into_inner export:arrayvec::ArrayVec::into_inner
+E src/arrayvec.rs:707 into_inner_unchecked export:arrayvec::ArrayVec::into_inner_unchecked
+E src/arrayvec.rs:723 take export:arrayvec::ArrayVec::take
+E src/arrayvec.rs:728 as_slice export:arrayvec::ArrayVec::as_slice
+E src/arrayvec.rs:733 as_mut_slice export:arrayvec::ArrayVec::as_mut_slice
+E src/arrayvec.rs:738 as_ptr export:arrayvec::ArrayVec::as_ptr
+E src/arrayvec.rs:743 as_mut_ptr export:arrayvec::ArrayVec::as_mut_ptr
+E src/arrayvec.rs:771 deref trait-impl:Deref::deref for ArrayVec
+E src/arrayvec.rs:778 deref_mut trait-impl:DerefMut::deref_mut for ArrayVec
+E src/arrayvec.rs:795 from trait-impl:From::from for ArrayVec
+E src/arrayvec.rs:824 try_from trait-impl:TryFrom::try_from for ArrayVec
+E src/arrayvec.rs:850 into_iter trait-impl:IntoIterator::into_iter
+E src/arrayvec.rs:867 into_iter trait-impl:IntoIterator::into_iter
+E src/arrayvec.rs:884 into_iter trait-impl:IntoIterator::into_iter for ArrayVec
+E src/arrayvec.rs:925 as_slice export:arrayvec::IntoIter::as_slice
+E src/arrayvec.rs:935 as_mut_slice export:arrayvec::IntoIter::as_mut_slice
+E src/arrayvec.rs:948 next trait-impl:Iterator::next for IntoIter
+E src/arrayvec.rs:960 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/arrayvec.rs:967 next_back trait-impl:DoubleEndedIterator::next_back for IntoIter
+E src/arrayvec.rs:981 len trait-impl:ExactSizeIterator::len for IntoIter
+E src/arrayvec.rs:987 drop trait-impl:Drop::drop for IntoIter
+E src/arrayvec.rs:1004 clone trait-impl:Clone::clone for IntoIter
+E src/arrayvec.rs:1015 fmt trait-impl:Debug::fmt for IntoIter
+E src/arrayvec.rs:1039 next trait-impl:Iterator::next for Drain
+E src/arrayvec.rs:1047 size_hint trait-impl:Iterator::size_hint for Drain
+E src/arrayvec.rs:1054 next_back trait-impl:DoubleEndedIterator::next_back for Drain
+E src/arrayvec.rs:1066 drop trait-impl:Drop::drop for Drain
+E src/arrayvec.rs:1098 drop trait-impl:Drop::drop for WritebackGuard
+E src/arrayvec.rs:1113 extend trait-impl:Extend::extend for ArrayVec
+E src/arrayvec.rs:1183 from_iter trait-impl:FromIterator::from_iter for ArrayVec
+E src/arrayvec.rs:1193 clone trait-impl:Clone::clone for ArrayVec
+E src/arrayvec.rs:1237 clone_from trait-impl:Clone::clone_from for ArrayVec
+E src/arrayvec.rs:1255 hash trait-impl:Hash::hash for ArrayVec
+E src/arrayvec.rs:1263 eq trait-impl:PartialEq::eq for ArrayVec
+E src/arrayvec.rs:1271 eq trait-impl:PartialEq::eq for ArrayVec
+E src/arrayvec.rs:1279 borrow trait-impl:Borrow::borrow for ArrayVec
+E src/arrayvec.rs:1283 borrow_mut trait-impl:BorrowMut::borrow_mut for ArrayVec
+E src/arrayvec.rs:1287 as_ref trait-impl:AsRef::as_ref for ArrayVec
+E src/arrayvec.rs:1291 as_mut trait-impl:AsMut::as_mut for ArrayVec
+E src/arrayvec.rs:1295 fmt trait-impl:Debug::fmt for ArrayVec
+E src/arrayvec.rs:1300 default trait-impl:Default::default for ArrayVec
+E src/arrayvec.rs:1306 partial_cmp trait-impl:PartialOrd::partial_cmp for ArrayVec
+E src/arrayvec.rs:1310 lt trait-impl:PartialOrd::lt for ArrayVec
+E src/arrayvec.rs:1314 le trait-impl:PartialOrd::le for ArrayVec
+E src/arrayvec.rs:1318 ge trait-impl:PartialOrd::ge for ArrayVec
+E src/arrayvec.rs:1322 gt trait-impl:PartialOrd::gt for ArrayVec
+E src/arrayvec.rs:1328 cmp trait-impl:Ord::cmp for ArrayVec
+E src/arrayvec.rs:1338 write trait-impl:Write::write for ArrayVec
+E src/arrayvec.rs:1344 flush trait-impl:Write::flush for ArrayVec
+E src/char.rs:60 test_encode_utf8 test:arrayvec::char::test_encode_utf8
+E src/char.rs:79 test_encode_utf8_oob test:arrayvec::char::test_encode_utf8_oob
+E src/errors.rs:15 new export:arrayvec::CapacityError::new
+E src/errors.rs:22 element export:arrayvec::CapacityError::element
+E src/errors.rs:27 simplify export:arrayvec::CapacityError::simplify
+E src/errors.rs:39 fmt trait-impl:Display::fmt for CapacityError
+E src/errors.rs:45 fmt trait-impl:Debug::fmt for CapacityError
+E tests/tests.rs:13 test_simple test:tests::test_simple
+E tests/tests.rs:31 test_clone_simple test:tests::test_clone_simple
+E tests/tests.rs:42 test_clone_complex test:tests::test_clone_complex
+E tests/tests.rs:52 test_capacity_left test:tests::test_capacity_left
+E tests/tests.rs:66 test_extend_from_slice test:tests::test_extend_from_slice
+E tests/tests.rs:77 test_extend_from_slice_error test:tests::test_extend_from_slice_error
+E tests/tests.rs:90 test_try_from_slice_error test:tests::test_try_from_slice_error
+E tests/tests.rs:99 test_u16_index test:tests::test_u16_index
+E tests/tests.rs:110 test_iter test:tests::test_iter
+E tests/tests.rs:121 test_into_iter_slices test:tests::test_into_iter_slices
+E tests/tests.rs:148 test_drop test:tests::test_drop
+E tests/tests.rs:157 drop trait-impl:Drop::drop for Bump
+E tests/tests.rs:240 test_drop_panics test:tests::test_drop_panics
+E tests/tests.rs:251 drop trait-impl:Drop::drop for Bump
+E tests/tests.rs:314 test_extend test:tests::test_extend
+E tests/tests.rs:332 test_extend_capacity_panic_1 test:tests::test_extend_capacity_panic_1
+E tests/tests.rs:340 test_extend_capacity_panic_2 test:tests::test_extend_capacity_panic_2
+E tests/tests.rs:350 test_is_send_sync test:tests::test_is_send_sync
+E tests/tests.rs:357 test_compact_size test:tests::test_compact_size
+E tests/tests.rs:375 test_still_works_with_option_arrayvec test:tests::test_still_works_with_option_arrayvec
+E tests/tests.rs:383 test_drain test:tests::test_drain
+E tests/tests.rs:400 test_drain_range_inclusive test:tests::test_drain_range_inclusive
+E tests/tests.rs:417 test_drain_range_inclusive_oob test:tests::test_drain_range_inclusive_oob
+E tests/tests.rs:423 test_retain test:tests::test_retain
+E tests/tests.rs:441 test_retain_panic test:tests::test_retain_panic
+E tests/tests.rs:452 test_drain_oob test:tests::test_drain_oob
+E tests/tests.rs:460 test_drop_panic test:tests::test_drop_panic
+E tests/tests.rs:464 drop trait-impl:Drop::drop for DropPanic
+E tests/tests.rs:475 test_drop_panic_into_iter test:tests::test_drop_panic_into_iter
+E tests/tests.rs:479 drop trait-impl:Drop::drop for DropPanic
+E tests/tests.rs:490 test_insert test:tests::test_insert
+E tests/tests.rs:514 test_into_inner_1 test:tests::test_into_inner_1
+E tests/tests.rs:522 test_into_inner_2 test:tests::test_into_inner_2
+E tests/tests.rs:532 test_into_inner_3 test:tests::test_into_inner_3
+E tests/tests.rs:539 test_take test:tests::test_take
+E tests/tests.rs:549 test_write test:tests::test_write
+E tests/tests.rs:560 array_clone_from test:tests::array_clone_from
+E tests/tests.rs:584 test_string test:tests::test_string
+E tests/tests.rs:617 test_string_from test:tests::test_string_from
+E tests/tests.rs:626 test_string_parse_from_str test:tests::test_string_parse_from_str
+E tests/tests.rs:634 test_string_from_bytes test:tests::test_string_from_bytes
+E tests/tests.rs:642 test_string_clone test:tests::test_string_clone
+E tests/tests.rs:652 test_string_push test:tests::test_string_push
+E tests/tests.rs:668 test_insert_at_length test:tests::test_insert_at_length
+E tests/tests.rs:678 test_insert_out_of_bounds test:tests::test_insert_out_of_bounds
+E tests/tests.rs:695 test_drop_in_insert test:tests::test_drop_in_insert
+E tests/tests.rs:703 drop trait-impl:Drop::drop for Bump
+E tests/tests.rs:726 test_pop_at test:tests::test_pop_at
+E tests/tests.rs:743 test_sizes test:tests::test_sizes
+E tests/tests.rs:749 test_default test:tests::test_default
+E tests/tests.rs:759 test_extend_zst test:tests::test_extend_zst
+E tests/tests.rs:779 test_extend_zst_with_drop_is_not_dropped_twice_via_safe_api test:tests::test_extend_zst_with_drop_is_not_dropped_twice_via_safe_api
+E tests/tests.rs:787 drop trait-impl:Drop::drop for ZstWithSafeDrop
+E tests/tests.rs:805 test_try_from_argument test:tests::test_try_from_argument
+E tests/tests.rs:812 allow_max_capacity_arrayvec_type test:tests::allow_max_capacity_arrayvec_type
+E tests/tests.rs:820 deny_max_capacity_arrayvec_value test:tests::deny_max_capacity_arrayvec_value
+E tests/tests.rs:828 deny_max_capacity_arrayvec_value_const test:tests::deny_max_capacity_arrayvec_value_const
+E tests/tests.rs:834 test_arrayvec_const_constructible test:tests::test_arrayvec_const_constructible
+E tests/tests.rs:845 test_arraystring_const_constructible test:tests::test_arraystring_const_constructible
+E tests/tests.rs:857 test_arraystring_zero_filled_has_some_sanity_checks test:tests::test_arraystring_zero_filled_has_some_sanity_checks
+TIMING {"queriesMs":3846,"entryMs":10062,"totalMs":13908}
+Done
+# WALL 13.977422179 s  EXIT 0

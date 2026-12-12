@@ -1,0 +1,23 @@
+# 2026-12-12T09:50:54Z codemod 2.2.2 target=/home/user/wide/targets/pyee commit=3ce201ace9dd09955e77b7c8d3267428a25395fe
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/pyee --param spec=@specs/pyee.json --no-interactive --allow-dirty --disable-analytics
+Run 65eead74-fe22-4bb3-b148-258ee0b3e12f
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"pyee/base.py:203 _call_handlers","node":"pyee/base.py:203:9 <identifier>","fn":"pyee/base.py:203:5 _call_handlers","count":3,"ans":["method emit @pyee/base.py:219:5 site=pyee/base.py:255:19 self._call_handlers(event, args, kwargs)","method wrapped_emit @pyee/uplift.py:32:5 site=pyee/uplift.py:33:30 left._call_handlers(event, args, kwargs)","method wrapped_emit @pyee/uplift.py:32:5 site=pyee/uplift.py:37:29 right._call_handlers(event, args, kwargs)"],"ms":36}
+Q {"id":"q10","api":"callees","at":"pyee/asyncio.py:47 emit","node":"pyee/asyncio.py:47:9 <identifier>","fn":"pyee/asyncio.py:47:5 emit","count":1,"ans":["method emit @pyee/base.py:219:5 site=pyee/asyncio.py:88:16 super().emit(event, *args, **kwargs)"],"ms":2}
+Q {"id":"q2","api":"callees","at":"pyee/base.py:203 _call_handlers","node":"pyee/base.py:203:9 <identifier>","fn":"pyee/base.py:203:5 _call_handlers","count":1,"ans":["method _emit_run @pyee/base.py:180:5 site=pyee/base.py:214:13 self._emit_run(f, args, kwargs)"],"ms":0}
+Q {"id":"q3","api":"callers","at":"pyee/base.py:305 _remove_listener","node":"pyee/base.py:305:9 <identifier>","fn":"pyee/base.py:305:5 _remove_listener","count":2,"ans":["method g @pyee/base.py:282:13 site=pyee/base.py:290:25 self._remove_listener(event, f)","method remove_listener @pyee/base.py:312:5 site=pyee/base.py:322:13 self._remove_listener(event, f)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"pyee/base.py:167 _add_event_handler","node":"pyee/base.py:167:9 <identifier>","fn":"pyee/base.py:167:5 _add_event_handler","count":3,"ans":["method on @pyee/base.py:138:9 site=pyee/base.py:139:13 self._add_event_handler(event, f, f)","method add_listener @pyee/base.py:144:5 site=pyee/base.py:164:9 self._add_event_handler(event, f, f)","method _wrapper @pyee/base.py:281:9 site=pyee/base.py:297:13 self._add_event_handler(event, f, g)"],"ms":0}
+Q {"id":"q5","api":"def","at":"pyee/uplift.py:60 left_emit","node":"pyee/uplift.py:60:32 <identifier>","ans":["pyee/uplift.py:28:5 kind=local name=pyee/uplift.py:28:5 left_emit export=null | left_emit"],"ms":6}
+Q {"id":"q6","api":"sources","at":"pyee/uplift.py:48 handled","node":"pyee/uplift.py:48:16 <identifier>","ans":["variable/read name=handled pyee/uplift.py:41:9 handled"],"ms":0}
+Q {"id":"q7","api":"callers","at":"pyee/base.py:196 _emit_handle_potential_error","node":"pyee/base.py:196:9 <identifier>","fn":"pyee/base.py:196:5 _emit_handle_potential_error","count":2,"ans":["method emit @pyee/base.py:219:5 site=pyee/base.py:258:13 self._emit_handle_potential_error(event, args[0] if args else None)","method _emit_handle_potential_error @pyee/twisted.py:77:5 site=pyee/twisted.py:89:13 (super())._emit_handle_potential_error(event, error)"],"ms":1}
+Q {"id":"q8","api":"refs","at":"pyee/base.py:15 PyeeError","node":"pyee/base.py:15:7 <identifier>","count":13,"ans":["pyee/base.py:15:7 PyeeError","pyee/base.py:201:23 PyeeError","tests/test_trio.py:7:23 PyeeError","tests/test_trio.py:201:24 PyeeError","tests/test_trio.py:239:24 PyeeError","pyee/trio.py:13:37 PyeeError","pyee/trio.py:77:23 PyeeError","pyee/trio.py:109:19 PyeeError","pyee/trio.py:141:19 PyeeError","pyee/trio.py:156:19 PyeeError","pyee/twisted.py:8:37 PyeeError","pyee/twisted.py:87:36 PyeeError","pyee/__init__.py:28:37 PyeeError"],"ms":38}
+Q {"id":"q9","api":"callers","at":"pyee/uplift.py:11 unwrap","node":"pyee/uplift.py:11:5 <identifier>","fn":"pyee/uplift.py:11:1 unwrap","count":3,"ans":["direct _unwrap @pyee/uplift.py:50:5 site=pyee/uplift.py:57:9 unwrap(left)","direct unwrap_hook @pyee/uplift.py:59:5 site=pyee/uplift.py:68:9 unwrap(right)","direct test_uplift_emit @tests/test_uplift.py:14:1 site=tests/test_uplift.py:72:5 unwrap(uplifted_ee)"],"ms":31}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":8}
+TIMING {"queriesMs":114,"entryMs":15,"totalMs":129}
+Done
+# WALL .144367491 s  EXIT 0

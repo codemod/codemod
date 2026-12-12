@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"pyee/base.py","line":203,"name":"_call_handlers"},
+ {"id":"q2","api":"callees","file":"pyee/base.py","line":203,"name":"_call_handlers"},
+ {"id":"q3","api":"callers","file":"pyee/base.py","line":305,"name":"_remove_listener"},
+ {"id":"q4","api":"callers","file":"pyee/base.py","line":167,"name":"_add_event_handler"},
+ {"id":"q5","api":"def","file":"pyee/uplift.py","line":60,"name":"left_emit"},
+ {"id":"q6","api":"sources","file":"pyee/uplift.py","line":48,"name":"handled"},
+ {"id":"q7","api":"callers","file":"pyee/base.py","line":196,"name":"_emit_handle_potential_error"},
+ {"id":"q8","api":"refs","file":"pyee/base.py","line":15,"name":"PyeeError"},
+ {"id":"q9","api":"callers","file":"pyee/uplift.py","line":11,"name":"unwrap"},
+ {"id":"q10","api":"callees","file":"pyee/asyncio.py","line":47,"name":"emit"}
+]}

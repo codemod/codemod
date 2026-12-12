@@ -1,0 +1,1 @@
+{"lang": "rust", "entry": true, "queries": [{"id": "q6", "api": "def", "file": "src/arrayvec_impl.rs", "line": 18, "name": "len", "nth": 1}]}

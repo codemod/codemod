@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callees","file":"src/arrayvec.rs","line":181,"name":"push"},
+ {"id":"q2","api":"callers","file":"src/arrayvec_impl.rs","line":43,"name":"try_push"},
+ {"id":"q3","api":"callers","file":"src/arrayvec_impl.rs","line":76,"name":"truncate"},
+ {"id":"q4","api":"callers","file":"src/arrayvec.rs","line":670,"name":"drain_range"},
+ {"id":"q5","api":"callers","file":"src/arrayvec.rs","line":1123,"name":"extend_panic"},
+ {"id":"q6","api":"def","file":"src/arrayvec_impl.rs","line":18,"name":"len","nth":1},
+ {"id":"q7","api":"callees","file":"src/arrayvec.rs","line":466,"name":"retain"},
+ {"id":"q8","api":"callers","file":"src/arrayvec.rs","line":505,"name":"process_one"},
+ {"id":"q9","api":"sources","file":"src/arrayvec_impl.rs","line":58,"name":"len"},
+ {"id":"q10","api":"callers","file":"src/array_string.rs","line":230,"name":"try_push"}
+]}
