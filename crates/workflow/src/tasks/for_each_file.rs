@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use butterflow_core::execution::{self, language_globs};
-use butterflow_core::jssg_runner::{JssgFileChange, SemanticMode};
+use butterflow_core::jssg_runner::{JssgFileChange, SemanticMode, SemanticWalk};
 use butterflow_state::run_store::FileCount;
 use codemod_deps::Registry;
 use codemod_sandbox::commit::Committed;
@@ -56,6 +56,11 @@ pub struct Selector {
     /// and warned about with where each setting moved.
     #[serde(rename = "semanticAnalysis")]
     pub semantic_analysis: Option<Value>,
+    /// Which files a lookup that needs the whole workspace (references of
+    /// an export, callers, importers) reads: `"workspace"` (the default)
+    /// or `"selection"`, the step's files and what lookups resolve to.
+    #[serde(rename = "semanticScope")]
+    pub semantic_scope: Option<String>,
     /// Capabilities the callback needs besides the run's (`fs`, `fetch`,
     /// `child_process`).
     #[serde(default)]
@@ -549,10 +554,13 @@ fn run_callback(
     }
     isolate::ignore_capabilities(task, &selector.capabilities)?;
     isolate::warn_semantic_analysis(task, selector.semantic_analysis.as_ref());
-    let mode = isolate::semantic_mode_for(task, module)?;
+    let walk = isolate::semantic_walk(selector.semantic_scope.as_deref())?;
+    let mode = isolate::with_walk(isolate::semantic_mode_for(task, module)?, walk);
     // In 2.1 compatibility mode a workspace step had its files indexed up
-    // front, so references() found uses in files not yet visited.
+    // front, so references() found uses in files not yet visited. A step
+    // whose lookups see only its selection hands the selection over.
     let up_front = !isolate::imported_analyses(module).is_empty()
+        || walk == SemanticWalk::Selection
         || isolates
             .compat
             .as_ref()

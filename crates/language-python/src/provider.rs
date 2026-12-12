@@ -143,6 +143,18 @@ impl RuffSemanticProvider {
         self
     }
 
+    /// Keep whole-workspace lookups (callers, importers, references
+    /// through imports) to the files read so far: the files the provider
+    /// was told about and those lookups resolved to, instead of every
+    /// `.py` under the root. Workspace scope only.
+    pub fn with_selection_walk(mut self, enabled: bool) -> Self {
+        if self.flow.selection_walk != enabled {
+            self.flow.selection_walk = enabled;
+            self.flow.clear();
+        }
+        self
+    }
+
     /// Turn on types from ty, Ruff's type checker (workspace scope on the
     /// real file system): `get_type` infers, and method calls the values
     /// leave unresolved resolve by the receiver's type. A step turns them on

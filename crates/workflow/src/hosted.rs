@@ -424,7 +424,11 @@ impl HostedRun {
         let types = request.types
             || std::fs::read_to_string(&self.context.workflow_path)
                 .is_ok_and(|module| crate::tasks::isolate::calls_types(&module, &request.callback));
-        let mode = crate::tasks::isolate::workspace_mode(&task, types)?;
+        let walk = crate::tasks::isolate::semantic_walk(request.scope.as_deref())?;
+        let mode = crate::tasks::isolate::with_walk(
+            crate::tasks::isolate::workspace_mode(&task, types)?,
+            walk,
+        );
         isolates.semantic_provider = match &request.files {
             Some(files) => {
                 let files: Vec<PathBuf> = files
@@ -459,6 +463,8 @@ pub struct SemanticRequest {
     pub callback: String,
     /// Run the checker whatever the callback reads like (it called `types`).
     pub types: bool,
+    /// A `forEachFile` step's `semanticScope` (`"workspace"` when absent).
+    pub scope: Option<String>,
 }
 
 type SemanticCall = (String, std::sync::mpsc::Sender<String>);

@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(workflow)* `forEachFile({ semanticScope: "selection" })` keeps the step's whole-workspace lookups (`references()` of an export, callers, importers, entry points) to its selected files and what lookups resolve to, instead of reading every JavaScript, TypeScript and Python file of the target. The default, `"workspace"`, is unchanged. With it, `@codemod/pqc-audit` (prefilter patch) completes on repositories it ran out of memory on (6 GiB cap): heygen-com/hyperframes in 82 s at 1.3 GiB, apache/airflow in 355 s at 4.1 GiB.
 - *(semantic)* Less memory on Rust workspaces: cfg-gated variants are analyzed one at a time when a workflow asks about most files; on Linux a finished step's freed memory goes back to the system and the allocator keeps one arena per CPU (`@codemod/pqc-audit` on a 660-file Rust repo: 6.3 GB peak to 2.7 GB).
 - *(cli)* Ctrl-C pauses a run and exits `130`. If the run is still stopping, press it again at least 750 ms later to quit immediately; on Unix, this also kills the run's child processes.
 - *(workflow)* `files.list(glob)` leaves out ignored files, as `forEachFile` does; `files.list(glob, { includeIgnored: true })` lists them, and tracked files in ignored folders are listed.

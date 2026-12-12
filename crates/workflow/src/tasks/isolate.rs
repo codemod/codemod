@@ -16,7 +16,7 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use butterflow_core::jssg_runner::{SemanticMode, SemanticTypes};
+use butterflow_core::jssg_runner::{SemanticMode, SemanticTypes, SemanticWalk};
 use codemod_deps::Registry;
 use codemod_llrt_capabilities::types::LlrtSupportedModules;
 use codemod_sandbox::sandbox::engine::JssgTransformGate;
@@ -312,7 +312,31 @@ pub(crate) fn workspace_mode(task: &TaskContext<'_>, types: bool) -> Result<Sema
     let target = &task.run.target;
     let canonical = std::fs::canonicalize(target)
         .map_err(|e| format!("cannot resolve the target '{}': {e}", target.display()))?;
-    Ok(SemanticMode::Workspace(canonical, types))
+    Ok(SemanticMode::Workspace(
+        canonical,
+        types,
+        SemanticWalk::Workspace,
+    ))
+}
+
+/// A `forEachFile` step's `semanticScope`: which files its whole-workspace
+/// lookups read. Absent is `"workspace"`, as before the option existed.
+pub(crate) fn semantic_walk(scope: Option<&str>) -> Result<SemanticWalk, String> {
+    match scope {
+        None | Some("workspace") => Ok(SemanticWalk::Workspace),
+        Some("selection") => Ok(SemanticWalk::Selection),
+        Some(other) => Err(format!(
+            "forEachFile: semanticScope must be \"workspace\" or \"selection\", not {other:?}"
+        )),
+    }
+}
+
+/// `mode` with its whole-workspace lookups reading `walk`'s files.
+pub(crate) fn with_walk(mode: SemanticMode, walk: SemanticWalk) -> SemanticMode {
+    match mode {
+        SemanticMode::Workspace(root, types, _) => SemanticMode::Workspace(root, types, walk),
+        other => other,
+    }
 }
 
 /// `semanticAnalysis` is gone from `forEachFile`: lookups always see the

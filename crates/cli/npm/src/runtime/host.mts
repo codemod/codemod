@@ -644,6 +644,7 @@ async function forEachFile(
     step,
     files.map(([path]) => path),
     String(fn),
+    selector.semanticScope,
   );
   try {
     return await forEachFileIn(run, outer, task, fn, limit, step, files);

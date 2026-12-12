@@ -29,6 +29,9 @@ pub struct SemanticOptions {
     pub callback: String,
     /// Turn the checker on whatever the callback reads like.
     pub types: Option<bool>,
+    /// A `forEachFile` step's `semanticScope`: `"workspace"` (absent) or
+    /// `"selection"`.
+    pub scope: Option<String>,
 }
 
 /// A step's semantic analysis: `call(request)` answers one
@@ -394,6 +397,7 @@ impl Run {
                 language: options.language,
                 callback: options.callback,
                 types: options.types.unwrap_or(false),
+                scope: options.scope,
             })
             .map_err(Error::from_reason)?;
         Ok(SemanticSession { inner: session })

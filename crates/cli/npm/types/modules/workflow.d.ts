@@ -306,6 +306,18 @@ declare module "codemod:workflow" {
      */
     concurrency?: number;
     /**
+     * Which files lookups from `"codemod/semantic"` read when they need the
+     * whole target (`references()` of an export, call-graph callers,
+     * importers, entry points). `"workspace"` (the default): every file of
+     * the target. `"selection"`: the step's selected files and the files
+     * lookups resolve to (an import's target); a use in any other file is
+     * not found. Keeps a step over a few files of a big repository from
+     * reading all of it. JavaScript, TypeScript and Python (Python's
+     * `references()` still searches the whole target); Rust loads whole
+     * crates either way.
+     */
+    semanticScope?: "workspace" | "selection";
+    /**
      * @deprecated Lookups from `"codemod/semantic"` always see the whole
      * target. `root` is now `symbols(lang, { root })`, `entryPoints` is
      * `entryPoints(lang, { rules })`, and importing `types` turns the

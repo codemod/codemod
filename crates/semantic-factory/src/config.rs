@@ -55,6 +55,25 @@ pub struct SemanticConfig {
     /// Resolve JavaScript and TypeScript modules as codemod 2.1 did, for a
     /// package in 2.1 compatibility mode: `./a.js` does not name `a.ts`.
     pub resolution_2_1: bool,
+    /// Which files a lookup that needs the whole workspace (references of
+    /// an export, callers, importers) reads. Workspace scope only.
+    pub walk: SemanticWalk,
+}
+
+/// Which files a workspace-scope provider reads for a lookup that needs
+/// every file (references of an exported symbol, callers, importers): the
+/// `semanticScope` option of `forEachFile`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SemanticWalk {
+    /// Every file of the workspace (the default): the provider walks the
+    /// target for them.
+    #[default]
+    Workspace,
+    /// Only the files the provider was told about (a `forEachFile` step's
+    /// selection, handed over up front) and those lookups resolve to on the
+    /// way (an import's target). A use in any other file is not seen. No
+    /// effect on Rust: rust-analyzer loads crates whole.
+    Selection,
 }
 
 /// Where a provider gets types from (`typeInfo()`, method calls resolved
@@ -79,6 +98,7 @@ impl std::fmt::Debug for SemanticConfig {
             .field("walker", &self.walker)
             .field("types", &self.types)
             .field("resolution_2_1", &self.resolution_2_1)
+            .field("walk", &self.walk)
             .finish()
     }
 }
@@ -92,6 +112,7 @@ impl SemanticConfig {
             walker: WorkspaceWalker::Ignore,
             types: SemanticTypes::Off,
             resolution_2_1: false,
+            walk: SemanticWalk::Workspace,
         }
     }
 
@@ -103,6 +124,7 @@ impl SemanticConfig {
             walker: WorkspaceWalker::Ignore,
             types: SemanticTypes::Off,
             resolution_2_1: false,
+            walk: SemanticWalk::Workspace,
         }
     }
 
@@ -114,6 +136,7 @@ impl SemanticConfig {
             walker: WorkspaceWalker::Ignore,
             types: SemanticTypes::Off,
             resolution_2_1: false,
+            walk: SemanticWalk::Workspace,
         }
     }
 
@@ -125,6 +148,7 @@ impl SemanticConfig {
             walker: WorkspaceWalker::Ignore,
             types: SemanticTypes::Off,
             resolution_2_1: false,
+            walk: SemanticWalk::Workspace,
         }
     }
 
@@ -137,6 +161,12 @@ impl SemanticConfig {
     /// Resolve modules as codemod 2.1 did (2.1 compatibility mode).
     pub fn with_2_1_resolution(mut self, enabled: bool) -> Self {
         self.resolution_2_1 = enabled;
+        self
+    }
+
+    /// Which files a whole-workspace lookup reads ([`SemanticWalk`]).
+    pub fn with_walk(mut self, walk: SemanticWalk) -> Self {
+        self.walk = walk;
         self
     }
 

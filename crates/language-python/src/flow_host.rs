@@ -66,6 +66,10 @@ pub struct PyFlow {
     /// Workspace scope on a real file system only.
     ty: Option<TySession>,
     pub(crate) resolution_2_1: bool,
+    /// Whole-workspace lookups read only the files read so far (the step's
+    /// selection, handed over up front, and what lookups resolved to)
+    /// instead of every `.py` under the root.
+    pub(crate) selection_walk: bool,
     /// The importers table of the module queries.
     pub(crate) modules: crate::modules::PyModules,
     /// Packaging, `__main__` and framework entry points.
@@ -93,6 +97,7 @@ impl PyFlow {
             snapshot: None,
             ty: None,
             resolution_2_1: false,
+            selection_walk: false,
             modules: Default::default(),
             builtin: BuiltinEntryPoints::default(),
             pytest_paths: RwLock::default(),
@@ -768,8 +773,10 @@ impl FlowHost for PyFlow {
     }
 
     fn workspace_files(&self) -> Vec<PathBuf> {
-        let Some(root) = &self.root else {
-            return self.files.read().keys().cloned().collect();
+        let Some(root) = self.root.as_ref().filter(|_| !self.selection_walk) else {
+            let mut files: Vec<PathBuf> = self.files.read().keys().cloned().collect();
+            files.sort();
+            return files;
         };
         let mut found = Vec::new();
         let mut stack = vec![root.clone()];
