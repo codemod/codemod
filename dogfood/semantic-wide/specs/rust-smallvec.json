@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/lib.rs","line":621,"name":"try_grow"},
+ {"id":"q2","api":"callers","file":"src/lib.rs","line":615,"name":"grow"},
+ {"id":"q3","api":"callers","file":"src/rawsmallvec.rs","line":143,"name":"try_grow_raw"},
+ {"id":"q4","api":"callers","file":"src/lib.rs","line":1385,"name":"from_elem"},
+ {"id":"q5","api":"callees","file":"src/lib.rs","line":1000,"name":"retain_mut"},
+ {"id":"q6","api":"callers","file":"src/lib.rs","line":1486,"name":"extend_fallback"},
+ {"id":"q7","api":"callers","file":"src/lib.rs","line":891,"name":"insert_mut"},
+ {"id":"q8","api":"refs","file":"src/rawsmallvec.rs","line":34,"name":"RawSmallVec"},
+ {"id":"q9","api":"def","file":"tests/main.rs","line":463,"name":"grow"},
+ {"id":"q10","api":"callers","file":"src/lib.rs","line":1247,"name":"with_capacity_in"}]}

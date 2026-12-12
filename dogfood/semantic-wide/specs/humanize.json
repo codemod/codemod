@@ -1,0 +1,11 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/humanize/time.py","line":94,"name":"naturaldelta"},
+{"id":"q2","api":"def","file":"src/humanize/time.py","line":302,"name":"_"},
+{"id":"q3","api":"callers","file":"src/humanize/i18n.py","line":131,"name":"_ngettext"},
+{"id":"q4","api":"sources","file":"src/humanize/time.py","line":302,"name":"future"},
+{"id":"q5","api":"callees","file":"src/humanize/time.py","line":260,"name":"naturaltime"},
+{"id":"q6","api":"def","file":"src/humanize/time.py","line":257,"name":"intcomma"},
+{"id":"q7","api":"callers","file":"src/humanize/time.py","line":431,"name":"_suitable_minimum_unit"},
+{"id":"q8","api":"uses","file":"src/humanize/time.py","line":303,"name":"delta"},
+{"id":"q9","api":"refs","file":"src/humanize/time.py","line":33,"name":"Unit"},
+{"id":"q10","api":"def","file":"tests/test_filesize.py","line":95,"name":"naturalsize"}]}

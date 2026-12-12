@@ -1,0 +1,405 @@
+# 2026-12-12T03:41:53Z codemod 2.2.0 target=/home/user/wide/targets/rust-smallvec commit=163eb43704ef8f8a7b5cee884eb22024b10f520f
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rust-smallvec --param spec=@specs/rust-smallvec.json --no-interactive --allow-dirty --disable-analytics
+Run 8e2537a6-f304-414e-b443-a1a7e30da815
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (67.9s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:621 try_grow","node":"src/lib.rs:621:12 <identifier>","fn":"src/lib.rs:621:5 try_grow","count":6,"ans":["method grow @src/lib.rs:615:5 site=src/lib.rs:616:29 self.try_grow(new_capacity)","method try_reserve @src/lib.rs:682:5 site=src/lib.rs:696:13 self.try_grow(new_capacity)","method try_reserve_exact @src/lib.rs:711:5 site=src/lib.rs:717:13 self.try_grow(new_capacity)","method failed_allocation_leaves_an_inline_vec_unchanged @tests/allocator.rs:166:1 site=tests/allocator.rs:182:29 v.try_grow(8)","method failed_allocation_leaves_a_spilled_vec_unchanged @tests/allocator.rs:194:1 site=tests/allocator.rs:211:29 v.try_grow(before.capacity * 2)","method capacity_overflow_never_reaches_the_allocator @tests/allocator.rs:247:1 site=tests/allocator.rs:263:30 v.try_grow(usize::MAX)"],"ms":66794}
+Q {"id":"q10","api":"callers","at":"src/lib.rs:1247 with_capacity_in","node":"src/lib.rs:1247:12 <identifier>","fn":"src/lib.rs:1247:5 with_capacity_in","count":9,"ans":["direct with_capacity @src/lib.rs:190:5 site=src/lib.rs:190:53 Self::with_capacity_in(capacity, Global)","direct split_off @src/lib.rs:1335:5 site=src/lib.rs:1340:25 Self::with_capacity_in(other_len, self.allocator.clone())","direct leak_into_a_borrowed_allocator @tests/allocator.rs:107:1 site=tests/allocator.rs:109:46 SmallVec::with_capacity_in(5, &alloc)","direct shrink_to_fit_keeps_a_spilled_heap_spilled @tests/allocator.rs:344:1 site=tests/allocator.rs:346:46 SmallVec::with_capacity_in(16, &alloc)","direct shrink_to_fit_unspills_when_the_items_fit_inline @tests/allocator.rs:365:1 site=tests/allocator.rs:367:46 SmallVec::with_capacity_in(16, &alloc)","direct shrink_to_branches @tests/allocator.rs:379:1 site=tests/allocator.rs:389:46 SmallVec::with_capacity_in(16, &alloc)","direct shrink_to_fit_on_a_spilled_empty_vec_without_inline_capacity @tests/allocator.rs:421:1 site=tests/allocator.rs:423:46 SmallVec::with_capacity_in(8, &alloc)","direct grow_reallocates_down_to_exactly_n @tests/allocator.rs:432:1 site=tests/allocator.rs:434:46 SmallVec::with_capacity_in(16, &alloc)","direct round_trip_with_allocator @tests/parts.rs:104:1 site=tests/parts.rs:107:50 SmallVec::with_capacity_in(0, Global)"],"ms":3}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:615 grow","node":"src/lib.rs:615:12 <identifier>","fn":"src/lib.rs:615:5 grow","count":8,"ans":["method grow_reallocates_down_to_exactly_n @tests/allocator.rs:432:1 site=tests/allocator.rs:438:5 v.grow(10)","method grow_reallocates_down_to_exactly_n @tests/allocator.rs:432:1 site=tests/allocator.rs:444:5 v.grow(6)","method grow_reallocates_down_to_exactly_n @tests/allocator.rs:432:1 site=tests/allocator.rs:445:5 v.grow(0)","method grow_reallocates_down_to_exactly_n @tests/allocator.rs:432:1 site=tests/allocator.rs:451:5 v.grow(4)","method invalid_grow @tests/main.rs:460:1 site=tests/main.rs:463:5 v.grow(5)","method grow_to_shrink @tests/main.rs:983:1 site=tests/main.rs:991:5 v.grow(2)","method grow_spilled_same_size @tests/main.rs:1019:1 site=tests/main.rs:1027:5 v.grow(4)","method panics_point_to_caller @tests/main.rs:1221:1 site=tests/main.rs:1235:27 grow"],"ms":9}
+Q {"id":"q3","api":"callers","at":"src/rawsmallvec.rs:143 try_grow_raw","node":"src/rawsmallvec.rs:143:19 <identifier>","fn":"src/rawsmallvec.rs:143:5 try_grow_raw","count":4,"ans":["method try_grow @src/lib.rs:621:5 site=src/lib.rs:634:17 self.raw .try_grow_raw(self.length, new_capacity, &self.allocator)","method shrink_to_fit @src/lib.rs:724:5 site=src/lib.rs:754:17 self.raw .try_grow_raw(self.length, length, &self.allocator)","method shrink_to @src/lib.rs:762:5 site=src/lib.rs:796:21 self.raw .try_grow_raw(self.length, target, &self.allocator)","method try_with_capacity_in @src/lib.rs:1230:5 site=src/lib.rs:1235:17 this.raw .try_grow_raw(LocatedLength::new(0, false), capacity, &this.a"],"ms":66802}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:1385 from_elem","node":"src/lib.rs:1385:8 <identifier>","fn":"src/lib.rs:1385:1 from_elem","count":7,"ans":["direct bench_smallvec_insert_from_slice_inline @benches/callgrind.rs:184:1 site=benches/callgrind.rs:185:44 smallvec::from_elem(0, INLINE_CAP / 2)","direct bench_smallvec_insert_from_slice_spilled @benches/callgrind.rs:192:1 site=benches/callgrind.rs:193:44 smallvec::from_elem(0, SPILLED_COUNT / 2)","direct bench_smallvec_from_elem_spilled @benches/callgrind.rs:231:1 site=benches/callgrind.rs:232:5 smallvec::from_elem(black_box(1u64), black_box(SPILLED_COUNT))","direct smallvec @tests/macro.rs:13:1 site=tests/macro.rs:23:5 check","direct smallvec @tests/macro.rs:13:1 site=tests/macro.rs:24:5 check","direct smallvec @tests/macro.rs:13:1 site=tests/macro.rs:25:5 check","direct smallvec @tests/macro.rs:13:1 site=tests/macro.rs:26:5 check"],"ms":4}
+Q {"id":"q5","api":"callees","at":"src/lib.rs:1000 retain_mut","node":"src/lib.rs:1000:12 <identifier>","fn":"src/lib.rs:1000:5 retain_mut","count":4,"ans":["method len @src/lib.rs:364:5 site=src/lib.rs:1001:28 self.len()","method as_mut_ptr @src/lib.rs:960:5 site=src/lib.rs:1033:32 g.v.as_mut_ptr()","method as_mut_ptr @src/lib.rs:960:5 site=src/lib.rs:1035:23 g.v.as_mut_ptr()","method set_len @src/lib.rs:350:5 site=src/lib.rs:1061:18 g.v.set_len(g.write)"],"ms":2}
+Q {"id":"q6","api":"callers","at":"src/lib.rs:1486 extend_fallback","node":"src/lib.rs:1486:8 <identifier>","fn":"src/lib.rs:1486:5 extend_fallback","count":3,"ans":["method from_iter_fallback @src/lib.rs:1439:5 site=src/lib.rs:1443:9 v.extend_fallback(iter)","method extend @src/lib.rs:1587:5 site=src/lib.rs:1587:67 self.extend_fallback(iter)","method extend @src/lib.rs:1594:5 site=src/lib.rs:1595:9 self.extend_fallback(iter.into_iter().cloned())"],"ms":2}
+Q {"id":"q7","api":"callers","at":"src/lib.rs:891 insert_mut","node":"src/lib.rs:891:12 <identifier>","fn":"src/lib.rs:891:5 insert_mut","count":3,"ans":["method insert @src/lib.rs:886:5 site=src/lib.rs:886:63 self.insert_mut(index, value)","method insert_mut @tests/main.rs:62:1 site=tests/main.rs:67:23 v.insert_mut(1, \",\".to_owned())","method panics_point_to_caller @tests/main.rs:1221:1 site=tests/main.rs:1227:27 insert_mut"],"ms":2}
+Q {"id":"q8","api":"refs","at":"src/rawsmallvec.rs:34 RawSmallVec","node":"src/rawsmallvec.rs:34:11 <type_identifier>","count":27,"ans":["src/conversions.rs:19:22 RawSmallVec","src/conversions.rs:311:22 RawSmallVec","src/conversions.rs:339:22 RawSmallVec","src/conversions.rs:408:31 RawSmallVec","src/conversions.rs:418:31 RawSmallVec","src/iterators/intoiter.rs:12:22 RawSmallVec","src/iterators/intoiter.rs:45:10 RawSmallVec","src/iterators/intoiter.rs:188:18 RawSmallVec","src/lib.rs:155:18 RawSmallVec","src/lib.rs:161:10 RawSmallVec","src/lib.rs:221:18 RawSmallVec","src/lib.rs:235:18 RawSmallVec","src/lib.rs:284:18 RawSmallVec","src/lib.rs:314:54 RawSmallVec","src/lib.rs:331:59 RawSmallVec","src/lib.rs:1225:18 RawSmallVec","src/lib.rs:1260:32 RawSmallVec","src/lib.rs:1272:14 RawSmallVec","src/lib.rs:1572:18 RawSmallVec","src/rawsmallvec.rs:41:43 RawSmallVec","src/rawsmallvec.rs:48:46 RawSmallVec","src/rawsmallvec.rs:54:33 RawSmallVec","src/rawsmallvec.rs:56:27 Self","src/rawsmallvec.rs:57:9 Self","src/rawsmallvec.rs:206:45 RawSmallVec","src/rawsmallvec.rs:208:21 Self","src/rawsmallvec.rs:208:28 Self"],"ms":10}
+Q {"id":"q9","api":"def","at":"tests/main.rs:463 grow","node":"tests/main.rs:463:7 <field_identifier>","ans":["src/lib.rs:615:12 kind=external name=src/lib.rs:615:12 grow export=null | grow"],"ms":2642}
+▸ entry points
+✓ entry points (66.1s)
+ENTRY {"size":382,"byKind":{"trait-impl":88,"export":72,"test":228},"ms":65051}
+E src/comparisons.rs:104 cmp trait-impl:Ord::cmp for SmallVec
+E src/comparisons.rs:408 eq trait-impl:PartialEq::eq for VecDeque
+E src/comparisons.rs:420 eq trait-impl:PartialEq::eq for SmallVec
+E src/comparisons.rs:476 partial_cmp trait-impl:PartialOrd::partial_cmp for VecDeque
+E src/comparisons.rs:484 partial_cmp trait-impl:PartialOrd::partial_cmp for SmallVec
+E src/conversions.rs:39 from trait-impl:From::from for SmallVec
+E src/conversions.rs:52 from trait-impl:From::from for SmallVec
+E src/conversions.rs:59 from trait-impl:From::from for SmallVec
+E src/conversions.rs:66 from trait-impl:From::from for SmallVec
+E src/conversions.rs:73 from trait-impl:From::from for SmallVec
+E src/conversions.rs:98 try_from trait-impl:TryFrom::try_from
+E src/conversions.rs:291 from trait-impl:From::from for SmallVec
+E src/conversions.rs:355 from trait-impl:From::from for Vec
+E src/conversions.rs:397 from trait-impl:From::from for Box
+E src/conversions.rs:404 from trait-impl:From::from for SmallVec
+E src/conversions.rs:411 from trait-impl:From::from
+E src/conversions.rs:421 from trait-impl:From::from
+E src/conversions.rs:435 from trait-impl:From::from for SmallVec
+E src/conversions.rs:444 from trait-impl:From::from for Cow
+E src/error.rs:22 fmt trait-impl:Display::fmt for SmallVecError
+E src/error.rs:31 handle export:smallvec::SmallVecError::handle
+E src/guards/deallocate.rs:18 drop trait-impl:Drop::drop for DeallocateGuard
+E src/guards/drain.rs:15 drop trait-impl:Drop::drop for DrainGuard
+E src/guards/drop.rs:10 drop trait-impl:Drop::drop for DropGuard
+E src/guards/retain.rs:30 drop trait-impl:Drop::drop for RetainGuard
+E src/iterators/drain.rs:58 next trait-impl:Iterator::next for Drain
+E src/iterators/drain.rs:67 size_hint trait-impl:Iterator::size_hint for Drain
+E src/iterators/drain.rs:74 next_back trait-impl:DoubleEndedIterator::next_back for Drain
+E src/iterators/drain.rs:86 len trait-impl:ExactSizeIterator::len for Drain
+E src/iterators/drain.rs:95 drop trait-impl:Drop::drop for Drain
+E src/iterators/drain.rs:152 as_ref trait-impl:AsRef::as_ref for Drain
+E src/iterators/drain.rs:162 as_slice export:smallvec::Drain::as_slice
+E src/iterators/drain.rs:217 fmt trait-impl:Debug::fmt for Drain
+E src/iterators/extractif.rs:50 fmt trait-impl:Debug::fmt for ExtractIf
+E src/iterators/extractif.rs:83 next trait-impl:Iterator::next for ExtractIf
+E src/iterators/extractif.rs:108 size_hint trait-impl:Iterator::size_hint for ExtractIf
+E src/iterators/extractif.rs:115 drop trait-impl:Drop::drop for ExtractIf
+E src/iterators/intoiter.rs:65 as_ref trait-impl:AsRef::as_ref for IntoIter
+E src/iterators/intoiter.rs:79 as_mut trait-impl:AsMut::as_mut for IntoIter
+E src/iterators/intoiter.rs:95 as_slice export:smallvec::IntoIter::as_slice
+E src/iterators/intoiter.rs:102 as_mut_slice export:smallvec::IntoIter::as_mut_slice
+E src/iterators/intoiter.rs:109 next trait-impl:Iterator::next for IntoIter
+E src/iterators/intoiter.rs:125 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/iterators/intoiter.rs:135 next_back trait-impl:DoubleEndedIterator::next_back for IntoIter
+E src/iterators/intoiter.rs:159 drop trait-impl:Drop::drop for IntoIter
+E src/iterators/intoiter.rs:185 clone trait-impl:Clone::clone for IntoIter
+E src/iterators/intoiter.rs:203 into_iter trait-impl:IntoIterator::into_iter for SmallVec
+E src/iterators/intoiter.rs:215 fmt trait-impl:Debug::fmt for IntoIter
+E src/iterators/splice.rs:40 next trait-impl:Iterator::next for Splice
+E src/iterators/splice.rs:43 size_hint trait-impl:Iterator::size_hint for Splice
+E src/iterators/splice.rs:50 next_back trait-impl:DoubleEndedIterator::next_back for Splice
+E src/iterators/splice.rs:62 drop trait-impl:Drop::drop for Splice
+E src/iterators/splice.rs:95 fmt trait-impl:Debug::fmt for Splice
+E src/lib.rs:176 default trait-impl:Default::default for SmallVec
+E src/lib.rs:181 new export:smallvec::SmallVec::new
+E src/lib.rs:184 try_with_capacity export:smallvec::SmallVec::try_with_capacity
+E src/lib.rs:190 with_capacity export:smallvec::SmallVec::with_capacity
+E src/lib.rs:193 inline export:smallvec::SmallVec::inline
+E src/lib.rs:230 inline_with_length export:smallvec::SmallVec::inline_with_length
+E src/lib.rs:278 inline_with_length_unchecked export:smallvec::SmallVec::inline_with_length_unchecked
+E src/lib.rs:293 from_vec export:smallvec::SmallVec::from_vec
+E src/lib.rs:297 from_slice_copy export:smallvec::SmallVec::from_slice_copy
+E src/lib.rs:350 set_len export:smallvec::SmallVec::set_len
+E src/lib.rs:355 inline_size export:smallvec::SmallVec::inline_size
+E src/lib.rs:364 len export:smallvec::SmallVec::len
+E src/lib.rs:368 is_empty export:smallvec::SmallVec::is_empty
+E src/lib.rs:371 capacity export:smallvec::SmallVec::capacity
+E src/lib.rs:377 spilled export:smallvec::SmallVec::spilled
+E src/lib.rs:381 drain export:smallvec::SmallVec::drain
+E src/lib.rs:494 extract_if export:smallvec::SmallVec::extract_if
+E src/lib.rs:522 splice export:smallvec::SmallVec::splice
+E src/lib.rs:534 push export:smallvec::SmallVec::push
+E src/lib.rs:538 push_mut export:smallvec::SmallVec::push_mut
+E src/lib.rs:570 pop export:smallvec::SmallVec::pop
+E src/lib.rs:588 pop_if export:smallvec::SmallVec::pop_if
+E src/lib.rs:594 append export:smallvec::SmallVec::append
+E src/lib.rs:615 grow export:smallvec::SmallVec::grow
+E src/lib.rs:621 try_grow export:smallvec::SmallVec::try_grow
+E src/lib.rs:675 reserve export:smallvec::SmallVec::reserve
+E src/lib.rs:682 try_reserve export:smallvec::SmallVec::try_reserve
+E src/lib.rs:704 reserve_exact export:smallvec::SmallVec::reserve_exact
+E src/lib.rs:711 try_reserve_exact export:smallvec::SmallVec::try_reserve_exact
+E src/lib.rs:724 shrink_to_fit export:smallvec::SmallVec::shrink_to_fit
+E src/lib.rs:762 shrink_to export:smallvec::SmallVec::shrink_to
+E src/lib.rs:805 truncate export:smallvec::SmallVec::truncate
+E src/lib.rs:820 swap_remove export:smallvec::SmallVec::swap_remove
+E src/lib.rs:847 clear export:smallvec::SmallVec::clear
+E src/lib.rs:859 remove export:smallvec::SmallVec::remove
+E src/lib.rs:886 insert export:smallvec::SmallVec::insert
+E src/lib.rs:891 insert_mut export:smallvec::SmallVec::insert_mut
+E src/lib.rs:944 as_slice export:smallvec::SmallVec::as_slice
+E src/lib.rs:951 as_mut_slice export:smallvec::SmallVec::as_mut_slice
+E src/lib.rs:954 as_ptr export:smallvec::SmallVec::as_ptr
+E src/lib.rs:960 as_mut_ptr export:smallvec::SmallVec::as_mut_ptr
+E src/lib.rs:967 into_vec export:smallvec::SmallVec::into_vec
+E src/lib.rs:971 into_boxed_slice export:smallvec::SmallVec::into_boxed_slice
+E src/lib.rs:978 into_inner export:smallvec::SmallVec::into_inner
+E src/lib.rs:997 retain export:smallvec::SmallVec::retain
+E src/lib.rs:1000 retain_mut export:smallvec::SmallVec::retain_mut
+E src/lib.rs:1066 dedup export:smallvec::SmallVec::dedup
+E src/lib.rs:1072 dedup_by_key export:smallvec::SmallVec::dedup_by_key
+E src/lib.rs:1081 dedup_by export:smallvec::SmallVec::dedup_by
+E src/lib.rs:1111 resize_with export:smallvec::SmallVec::resize_with
+E src/lib.rs:1123 leak export:smallvec::SmallVec::leak
+E src/lib.rs:1142 spare_capacity_mut export:smallvec::SmallVec::spare_capacity_mut
+E src/lib.rs:1155 extend_from_slice_copy export:smallvec::SmallVec::extend_from_slice_copy
+E src/lib.rs:1174 extend_from_within_copy export:smallvec::SmallVec::extend_from_within_copy
+E src/lib.rs:1200 insert_from_slice_copy export:smallvec::SmallVec::insert_from_slice_copy
+E src/lib.rs:1222 new_in export:smallvec::SmallVec::new_in
+E src/lib.rs:1230 try_with_capacity_in export:smallvec::SmallVec::try_with_capacity_in
+E src/lib.rs:1247 with_capacity_in export:smallvec::SmallVec::with_capacity_in
+E src/lib.rs:1285 resize export:smallvec::SmallVec::resize
+E src/lib.rs:1296 extend_from_slice export:smallvec::SmallVec::extend_from_slice
+E src/lib.rs:1300 extend_from_within export:smallvec::SmallVec::extend_from_within
+E src/lib.rs:1335 split_off export:smallvec::SmallVec::split_off
+E src/lib.rs:1358 drop trait-impl:Drop::drop for SmallVec
+E src/lib.rs:1385 from_elem export:smallvec::from_elem
+E src/lib.rs:1569 clone trait-impl:Clone::clone for SmallVec
+E src/lib.rs:1582 clone_from trait-impl:Clone::clone_from for SmallVec
+E src/lib.rs:1587 extend trait-impl:Extend::extend for SmallVec
+E src/lib.rs:1594 extend trait-impl:Extend::extend for SmallVec
+E src/lib.rs:1601 from_iter trait-impl:FromIterator::from_iter for SmallVec
+E src/lib.rs:1613 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:1623 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:1627 hash trait-impl:Hash::hash for SmallVec
+E src/lib.rs:1631 fmt trait-impl:Debug::fmt for SmallVec
+E src/locatedlength.rs:32 clone trait-impl:Clone::clone for LocatedLength
+E src/locatedlength.rs:38 fmt trait-impl:Debug::fmt for LocatedLength
+E src/rawsmallvec.rs:42 fmt trait-impl:Debug::fmt for RawSmallVec
+E src/rawsmallvec.rs:208 default trait-impl:Default::default for RawSmallVec
+E src/references.rs:26 borrow trait-impl:Borrow::borrow for SmallVec
+E src/references.rs:33 borrow_mut trait-impl:BorrowMut::borrow_mut for SmallVec
+E src/references.rs:38 as_ref trait-impl:AsRef::as_ref for SmallVec
+E src/references.rs:47 as_mut trait-impl:AsMut::as_mut for SmallVec
+E src/references.rs:58 deref trait-impl:Deref::deref for SmallVec
+E src/references.rs:63 deref_mut trait-impl:DerefMut::deref_mut for SmallVec
+E tests/allocator.rs:98 layouts_are_consistent test:allocator::layouts_are_consistent
+E tests/allocator.rs:107 leak_into_a_borrowed_allocator test:allocator::leak_into_a_borrowed_allocator
+E tests/allocator.rs:166 failed_allocation_leaves_an_inline_vec_unchanged test:allocator::failed_allocation_leaves_an_inline_vec_unchanged
+E tests/allocator.rs:194 failed_allocation_leaves_a_spilled_vec_unchanged test:allocator::failed_allocation_leaves_a_spilled_vec_unchanged
+E tests/allocator.rs:223 try_with_capacity_in_reports_allocation_errors test:allocator::try_with_capacity_in_reports_allocation_errors
+E tests/allocator.rs:247 capacity_overflow_never_reaches_the_allocator test:allocator::capacity_overflow_never_reaches_the_allocator
+E tests/allocator.rs:276 allocator_moves_through_into_iter_and_into_vec test:allocator::allocator_moves_through_into_iter_and_into_vec
+E tests/allocator.rs:301 allocator_is_cloned_by_clone_and_split_off test:allocator::allocator_is_cloned_by_clone_and_split_off
+E tests/allocator.rs:344 shrink_to_fit_keeps_a_spilled_heap_spilled test:allocator::shrink_to_fit_keeps_a_spilled_heap_spilled
+E tests/allocator.rs:365 shrink_to_fit_unspills_when_the_items_fit_inline test:allocator::shrink_to_fit_unspills_when_the_items_fit_inline
+E tests/allocator.rs:379 shrink_to_branches test:allocator::shrink_to_branches
+E tests/allocator.rs:421 shrink_to_fit_on_a_spilled_empty_vec_without_inline_capacity test:allocator::shrink_to_fit_on_a_spilled_empty_vec_without_inline_capacity
+E tests/allocator.rs:432 grow_reallocates_down_to_exactly_n test:allocator::grow_reallocates_down_to_exactly_n
+E tests/allocator.rs:461 reserve_follows_the_growth_policy_exactly test:allocator::reserve_follows_the_growth_policy_exactly
+E tests/allocator.rs:501 reserve_exact_is_exact test:allocator::reserve_exact_is_exact
+E tests/allocator.rs:519 pushes_double_the_capacity test:allocator::pushes_double_the_capacity
+E tests/arbitrary.rs:18 deterministic_for_fixed_bytes test:arbitrary::deterministic_for_fixed_bytes
+E tests/arbitrary.rs:25 matches_vec test:arbitrary::matches_vec
+E tests/arbitrary.rs:34 take_rest_matches_vec test:arbitrary::take_rest_matches_vec
+E tests/arbitrary.rs:43 long_input_spills test:arbitrary::long_input_spills
+E tests/arrayvec.rs:15 drop trait-impl:Drop::drop for Tracked
+E tests/arrayvec.rs:23 from_arrayvec_stays_inline_or_spills test:arrayvec::from_arrayvec_stays_inline_or_spills
+E tests/arrayvec.rs:34 try_from_smallvec_fits_or_returns_original test:arrayvec::try_from_smallvec_fits_or_returns_original
+E tests/arrayvec.rs:53 conversions_drop_each_element_exactly_once test:arrayvec::conversions_drop_each_element_exactly_once
+E tests/arrayvec.rs:84 zero_sized_items test:arrayvec::zero_sized_items
+E tests/arrayvec.rs:94 eq_across_capacities_and_item_types test:arrayvec::eq_across_capacities_and_item_types
+E tests/arrayvec.rs:110 ordering_in_both_directions test:arrayvec::ordering_in_both_directions
+E tests/borsh.rs:13 round_trip test:borsh::round_trip
+E tests/borsh.rs:21 round_trip_zst test:borsh::round_trip_zst
+E tests/borsh.rs:32 serializing_more_than_u32_max_items_is_an_invalid_input_error test:borsh::serializing_more_than_u32_max_items_is_an_invalid_input_error
+E tests/borsh.rs:47 schema_matches_vec test:borsh::schema_matches_vec
+E tests/bytemuck.rs:7 zeroed_is_empty_and_inline test:bytemuck::zeroed_is_empty_and_inline
+E tests/bytes.rs:17 smallvec_as_mut_buf test:bytes::smallvec_as_mut_buf
+E tests/bytes.rs:39 smallvec_put_bytes test:bytes::smallvec_put_bytes
+E tests/bytes.rs:50 default_methods_go_through_put_slice test:bytes::default_methods_go_through_put_slice
+E tests/bytes.rs:83 smallvec_advance_mut test:bytes::smallvec_advance_mut
+E tests/bytes.rs:91 advance_mut_success_path test:bytes::advance_mut_success_path
+E tests/bytes.rs:106 advance_mut_up_to_the_capacity test:bytes::advance_mut_up_to_the_capacity
+E tests/bytes.rs:119 chunk_mut_grows_a_full_vec test:bytes::chunk_mut_grows_a_full_vec
+E tests/bytes.rs:134 put_a_non_contiguous_buf_across_the_spill_boundary test:bytes::put_a_non_contiguous_buf_across_the_spill_boundary
+E tests/bytes.rs:150 put_bytes_panics_instead_of_wrapping test:bytes::put_bytes_panics_instead_of_wrapping
+E tests/common/mod.rs:104 clone trait-impl:Clone::clone for Tracked
+E tests/common/mod.rs:124 drop trait-impl:Drop::drop for Tracked
+E tests/common/mod.rs:161 clone trait-impl:Clone::clone for Counting
+E tests/common/mod.rs:168 drop trait-impl:Drop::drop for Counting
+E tests/common/mod.rs:253 allocate trait-impl:Allocator::allocate for Counting
+E tests/common/mod.rs:266 deallocate trait-impl:Allocator::deallocate for Counting
+E tests/common/mod.rs:279 grow trait-impl:Allocator::grow for Counting
+E tests/common/mod.rs:299 shrink trait-impl:Allocator::shrink for Counting
+E tests/comparisons.rs:119 smallvec_against_every_right_hand_type test:comparisons::smallvec_against_every_right_hand_type
+E tests/comparisons.rs:153 ord_and_eq_between_smallvecs_of_one_type test:comparisons::ord_and_eq_between_smallvecs_of_one_type
+E tests/comparisons.rs:181 wrapped_vecdeque_against_smallvec test:comparisons::wrapped_vecdeque_against_smallvec
+E tests/comparisons.rs:207 vecdeque_equal_in_both_slice_shapes test:comparisons::vecdeque_equal_in_both_slice_shapes
+E tests/comparisons.rs:219 smallvec_into_owned_cow test:comparisons::smallvec_into_owned_cow
+E tests/edge_shapes.rs:52 drop trait-impl:Drop::drop for Zst
+E tests/edge_shapes.rs:60 zst_never_spills test:edge_shapes::zst_never_spills
+E tests/edge_shapes.rs:83 zst_with_drop_in_every_mutator test:edge_shapes::zst_with_drop_in_every_mutator
+E tests/edge_shapes.rs:121 zst_capacity_calls test:edge_shapes::zst_capacity_calls
+E tests/edge_shapes.rs:136 zst_leak_panics test:edge_shapes::zst_leak_panics
+E tests/edge_shapes.rs:142 zst_length_overflow_panics_instead_of_wrapping test:edge_shapes::zst_length_overflow_panics_instead_of_wrapping
+E tests/edge_shapes.rs:173 no_inline_capacity_shapes test:edge_shapes::no_inline_capacity_shapes
+E tests/edge_shapes.rs:263 pointers_are_aligned test:edge_shapes::pointers_are_aligned
+E tests/edge_shapes.rs:278 range_panic_messages test:edge_shapes::range_panic_messages
+E tests/edge_shapes.rs:309 from_vec_adopts_the_buffer_when_it_cannot_be_inline test:edge_shapes::from_vec_adopts_the_buffer_when_it_cannot_be_inline
+E tests/edge_shapes.rs:331 from_vec_moves_a_buffer_that_fits_inline test:edge_shapes::from_vec_moves_a_buffer_that_fits_inline
+E tests/edge_shapes.rs:346 from_vec_without_inline_capacity test:edge_shapes::from_vec_without_inline_capacity
+E tests/edge_shapes.rs:360 into_vec_hands_the_buffer_back test:edge_shapes::into_vec_hands_the_buffer_back
+E tests/edge_shapes.rs:378 box_round_trip test:edge_shapes::box_round_trip
+E tests/encase.rs:7 test_encase test:encase::test_encase
+E tests/equivalent.rs:27 equivalent_slice test:equivalent::equivalent_slice
+E tests/equivalent.rs:35 equivalent_length_mismatch test:equivalent::equivalent_length_mismatch
+E tests/equivalent.rs:118 equivalent_and_comparable_against_every_right_hand_type test:equivalent::equivalent_and_comparable_against_every_right_hand_type
+E tests/equivalent.rs:129 comparable_first_difference_beats_length test:equivalent::comparable_first_difference_beats_length
+E tests/equivalent.rs:159 equivalent_and_comparable_with_a_wrapped_vecdeque test:equivalent::equivalent_and_comparable_with_a_wrapped_vecdeque
+E tests/heapless.rs:18 drop trait-impl:Drop::drop for Tracked
+E tests/heapless.rs:43 from_vec_stays_inline_or_spills test:heapless::from_vec_stays_inline_or_spills
+E tests/heapless.rs:54 try_into_vec_fits_or_returns_original test:heapless::try_into_vec_fits_or_returns_original
+E tests/heapless.rs:72 vec_with_custom_length_type test:heapless::vec_with_custom_length_type
+E tests/heapless.rs:81 vec_conversions_drop_each_element_exactly_once test:heapless::vec_conversions_drop_each_element_exactly_once
+E tests/heapless.rs:112 vec_zero_sized_items test:heapless::vec_zero_sized_items
+E tests/heapless.rs:122 vec_eq_across_capacities_and_item_types test:heapless::vec_eq_across_capacities_and_item_types
+E tests/heapless.rs:139 vec_ordering_in_both_directions test:heapless::vec_ordering_in_both_directions
+E tests/heapless.rs:149 from_deque_keeps_order test:heapless::from_deque_keeps_order
+E tests/heapless.rs:160 try_into_deque_fits_or_returns_original test:heapless::try_into_deque_fits_or_returns_original
+E tests/heapless.rs:170 deque_conversions_drop_each_element_exactly_once test:heapless::deque_conversions_drop_each_element_exactly_once
+E tests/heapless.rs:191 deque_eq_with_wrapped_contents test:heapless::deque_eq_with_wrapped_contents
+E tests/heapless.rs:202 deque_ordering_in_both_directions test:heapless::deque_ordering_in_both_directions
+E tests/macro.rs:13 smallvec test:macro::smallvec
+E tests/main.rs:36 zero export:main::zero,test:main::zero
+E tests/main.rs:48 push_mut export:main::push_mut,test:main::push_mut
+E tests/main.rs:62 insert_mut export:main::insert_mut,test:main::insert_mut
+E tests/main.rs:80 inline export:main::inline,test:main::inline
+E tests/main.rs:88 spill export:main::spill,test:main::spill
+E tests/main.rs:108 double_spill export:main::double_spill,test:main::double_spill
+E tests/main.rs:134 with_capacity test:main::with_capacity
+E tests/main.rs:147 drain test:main::drain
+E tests/main.rs:170 drain_rev test:main::drain_rev
+E tests/main.rs:183 drain_forget test:main::drain_forget
+E tests/main.rs:190 splice test:main::splice
+E tests/main.rs:214 splice_inline_fill_then_move_tail_ub_test test:main::splice_inline_fill_then_move_tail_ub_test
+E tests/main.rs:230 splice_reserve_panic test:main::splice_reserve_panic
+E tests/main.rs:234 drop trait-impl:Drop::drop for CountDrop
+E tests/main.rs:260 splice_spill_preserves_tail test:main::splice_spill_preserves_tail
+E tests/main.rs:274 into_iter test:main::into_iter
+E tests/main.rs:288 into_iter_rev test:main::into_iter_rev
+E tests/main.rs:302 into_iter_drop test:main::into_iter_drop
+E tests/main.rs:306 drop trait-impl:Drop::drop for DropCounter
+E tests/main.rs:351 capacity test:main::capacity
+E tests/main.rs:370 truncate test:main::truncate
+E tests/main.rs:389 truncate_references test:main::truncate_references
+E tests/main.rs:410 split_off test:main::split_off
+E tests/main.rs:423 split_off_take_all test:main::split_off_take_all
+E tests/main.rs:444 append test:main::append
+E tests/main.rs:460 invalid_grow test:main::invalid_grow
+E tests/main.rs:469 drain_overflow test:main::drain_overflow
+E tests/main.rs:476 extend_from_slice test:main::extend_from_slice
+E tests/main.rs:487 extend_from_within test:main::extend_from_within
+E tests/main.rs:495 drop_panic_smallvec test:main::drop_panic_smallvec
+E tests/main.rs:501 drop trait-impl:Drop::drop for DropPanic
+E tests/main.rs:511 eq test:main::eq
+E tests/main.rs:530 ord test:main::ord
+E tests/main.rs:550 hash test:main::hash
+E tests/main.rs:573 as_ref test:main::as_ref
+E tests/main.rs:584 as_mut test:main::as_mut
+E tests/main.rs:597 borrow test:main::borrow
+E tests/main.rs:608 borrow_mut test:main::borrow_mut
+E tests/main.rs:621 index test:main::index
+E tests/main.rs:627 index_mut test:main::index_mut
+E tests/main.rs:634 from test:main::from
+E tests/main.rs:687 from_slice test:main::from_slice
+E tests/main.rs:693 exact_size_iterator test:main::exact_size_iterator
+E tests/main.rs:702 into_iter_as_slice test:main::into_iter_as_slice
+E tests/main.rs:716 into_iter_as_ref test:main::into_iter_as_ref
+E tests/main.rs:730 drain_as_ref test:main::drain_as_ref
+E tests/main.rs:737 into_iter_clone test:main::into_iter_clone
+E tests/main.rs:749 into_iter_clone_partially_consumed_iterator test:main::into_iter_clone_partially_consumed_iterator
+E tests/main.rs:761 into_iter_clone_empty_smallvec test:main::into_iter_clone_empty_smallvec
+E tests/main.rs:769 shrink_to_fit_unspill test:main::shrink_to_fit_unspill
+E tests/main.rs:778 shrink_after_from_empty_vec test:main::shrink_after_from_empty_vec
+E tests/main.rs:785 into_vec test:main::into_vec
+E tests/main.rs:794 into_inner test:main::into_inner
+E tests/main.rs:806 try_into_array test:main::try_into_array
+E tests/main.rs:827 from_cow test:main::from_cow
+E tests/main.rs:861 from_cow_drops_each_item_once test:main::from_cow_drops_each_item_once
+E tests/main.rs:885 from_vec test:main::from_vec
+E tests/main.rs:918 retain test:main::retain
+E tests/main.rs:953 dedup test:main::dedup
+E tests/main.rs:972 resize test:main::resize
+E tests/main.rs:983 grow_to_shrink test:main::grow_to_shrink
+E tests/main.rs:1000 resumable_extend test:main::resumable_extend
+E tests/main.rs:1013 uninhabited test:main::uninhabited
+E tests/main.rs:1019 grow_spilled_same_size test:main::grow_spilled_same_size
+E tests/main.rs:1033 const_generics test:main::const_generics
+E tests/main.rs:1041 const_new test:main::const_new
+E tests/main.rs:1060 zero_size_items test:main::zero_size_items
+E tests/main.rs:1063 clone_from test:main::clone_from
+E tests/main.rs:1085 extract_if test:main::extract_if
+E tests/main.rs:1102 max_dont_panic test:main::max_dont_panic
+E tests/main.rs:1110 max_remove test:main::max_remove
+E tests/main.rs:1117 max_swap_remove test:main::max_swap_remove
+E tests/main.rs:1124 max_insert test:main::max_insert
+E tests/main.rs:1130 collect_from_iter test:main::collect_from_iter
+E tests/main.rs:1137 next trait-impl:Iterator::next for IterNoHint
+E tests/main.rs:1156 collect_with_spill test:main::collect_with_spill
+E tests/main.rs:1163 spare_capacity_mut test:main::spare_capacity_mut
+E tests/main.rs:1221 panics_point_to_caller test:main::panics_point_to_caller
+E tests/mallocsizeof.rs:44 inline_vec_reports_nothing_and_never_asks test:mallocsizeof::inline_vec_reports_nothing_and_never_asks
+E tests/mallocsizeof.rs:56 spilled_vec_reports_what_the_ops_return_for_the_heap_pointer test:mallocsizeof::spilled_vec_reports_what_the_ops_return_for_the_heap_pointer
+E tests/mallocsizeof.rs:67 deep_size_sums_the_children test:mallocsizeof::deep_size_sums_the_children
+E tests/misc.rs:30 pop_if test:misc::pop_if
+E tests/misc.rs:57 resize_with_calls_the_closure_only_for_added_items_in_order test:misc::resize_with_calls_the_closure_only_for_added_items_in_order
+E tests/misc.rs:85 dedup_by_key_with_a_non_trivial_key test:misc::dedup_by_key_with_a_non_trivial_key
+E tests/misc.rs:92 dedup_by_passes_the_later_element_first test:misc::dedup_by_passes_the_later_element_first
+E tests/misc.rs:105 retain_mut_can_mutate_before_deciding test:misc::retain_mut_can_mutate_before_deciding
+E tests/misc.rs:117 extend_from_slice_copy test:misc::extend_from_slice_copy
+E tests/misc.rs:134 extend_from_within_copy test:misc::extend_from_within_copy
+E tests/misc.rs:157 insert_from_slice_copy test:misc::insert_from_slice_copy
+E tests/misc.rs:183 raw_access test:misc::raw_access
+E tests/misc.rs:219 box_conversions_drop_every_item_once test:misc::box_conversions_drop_every_item_once
+E tests/misc.rs:241 error_formatting test:misc::error_formatting
+E tests/misc.rs:260 capacity_overflow_panic_message test:misc::capacity_overflow_panic_message
+E tests/misc.rs:277 into_inner_returns_the_array_or_the_vec test:misc::into_inner_returns_the_array_or_the_vec
+E tests/misc.rs:305 debug_output test:misc::debug_output
+E tests/misc.rs:331 debug_output_of_splice test:misc::debug_output_of_splice
+E tests/misc.rs:340 debug_output_of_extract_if test:misc::debug_output_of_extract_if
+E tests/nightly.rs:10 may_dangle_allows_borrow_of_another_field test:nightly::may_dangle_allows_borrow_of_another_field
+E tests/parts.rs:17 into_from_parts_spilled test:parts::into_from_parts_spilled
+E tests/parts.rs:36 into_from_parts_inline test:parts::into_from_parts_inline
+E tests/parts.rs:50 parts_do_not_drop_or_double_drop test:parts::parts_do_not_drop_or_double_drop
+E tests/parts.rs:78 into_from_parts_empty test:parts::into_from_parts_empty
+E tests/parts.rs:91 into_from_parts_zst test:parts::into_from_parts_zst
+E tests/parts.rs:104 round_trip_with_allocator test:parts::round_trip_with_allocator
+E tests/parts.rs:125 located_length_round_trips_at_the_maximum test:parts::located_length_round_trips_at_the_maximum
+E tests/parts.rs:135 located_length_zst_stores_the_full_width_length test:parts::located_length_zst_stores_the_full_width_length
+E tests/parts.rs:142 located_length_set_location_keeps_the_length test:parts::located_length_set_location_keeps_the_length
+E tests/parts.rs:156 located_length_add_and_sub test:parts::located_length_add_and_sub
+E tests/parts.rs:168 located_length_add_panics_instead_of_wrapping_for_zsts test:parts::located_length_add_panics_instead_of_wrapping_for_zsts
+E tests/proptest_strategy.rs:15 strategy_respects_the_size_range_and_covers_inline_and_spilled test:proptest_strategy::strategy_respects_the_size_range_and_covers_inline_and_spilled
+E tests/proptest_strategy.rs:39 strategy_shrinks_within_the_range test:proptest_strategy::strategy_shrinks_within_the_range
+E tests/proptest_strategy.rs:50 default_parameters_work test:proptest_strategy::default_parameters_work
+E tests/rayon.rs:25 drop trait-impl:Drop::drop for Counted
+E tests/rayon.rs:38 rayon test:rayon::rayon
+E tests/rayon.rs:50 spilled_vec_is_a_parallel_iterator test:rayon::spilled_vec_is_a_parallel_iterator
+E tests/rayon.rs:62 every_item_is_dropped_once_when_fully_consumed test:rayon::every_item_is_dropped_once_when_fully_consumed
+E tests/rayon.rs:77 early_exit_drops_the_rest_exactly_once test:rayon::early_exit_drops_the_rest_exactly_once
+E tests/rayon.rs:98 an_unconsumed_vec_still_drops_normally test:rayon::an_unconsumed_vec_still_drops_normally
+E tests/rkyv.rs:13 roundtrip test:rkyv::roundtrip
+E tests/rkyv.rs:32 roundtrip_zst test:rkyv::roundtrip_zst
+E tests/serde.rs:20 serde test:serde::serde
+E tests/serde.rs:92 honest_size_hints_deserialize test:serde::honest_size_hints_deserialize
+E tests/serde.rs:106 size_hint_of_usize_max_is_not_trusted test:serde::size_hint_of_usize_max_is_not_trusted
+E tests/serde.rs:121 huge_size_hint_is_not_reserved test:serde::huge_size_hint_is_not_reserved
+E tests/stablederef.rs:8 implemented_without_inline_capacity test:stablederef::implemented_without_inline_capacity
+E tests/stablederef.rs:17 address_survives_move test:stablederef::address_survives_move
+E tests/stablederef.rs:29 empty_address_survives_move test:stablederef::empty_address_survives_move
+E tests/stablederef.rs:38 zero_sized_address_survives_move test:stablederef::zero_sized_address_survives_move
+E tests/stablederef.rs:50 custom_allocator_address_survives_move test:stablederef::custom_allocator_address_survives_move
+E tests/std.rs:7 write test:std::write
+E tests/tinyvec.rs:19 drop trait-impl:Drop::drop for Tracked
+E tests/tinyvec.rs:27 from_tinyvec_stays_inline_or_spills test:tinyvec::from_tinyvec_stays_inline_or_spills
+E tests/tinyvec.rs:40 from_heap_tinyvec_adopts_or_repacks test:tinyvec::from_heap_tinyvec_adopts_or_repacks
+E tests/tinyvec.rs:61 from_tinyarrayvec_stays_inline_or_spills test:tinyvec::from_tinyarrayvec_stays_inline_or_spills
+E tests/tinyvec.rs:74 try_from_smallvec_fits_or_returns_original test:tinyvec::try_from_smallvec_fits_or_returns_original
+E tests/tinyvec.rs:93 try_from_smallvec_to_tinyarrayvec_fits_or_returns_original test:tinyvec::try_from_smallvec_to_tinyarrayvec_fits_or_returns_original
+E tests/tinyvec.rs:104 conversions_drop_each_element_exactly_once test:tinyvec::conversions_drop_each_element_exactly_once
+E tests/tinyvec.rs:143 zero_sized_items test:tinyvec::zero_sized_items
+E tests/tinyvec.rs:159 eq_across_capacities_and_item_types test:tinyvec::eq_across_capacities_and_item_types
+E tests/tinyvec.rs:182 ordering_in_both_directions test:tinyvec::ordering_in_both_directions
+E tests/zerocopy.rs:17 immutable test:zerocopy::immutable
+E tests/zerocopy.rs:25 zeroed_is_empty_and_inline test:zerocopy::zeroed_is_empty_and_inline
+E tests/zerocopy.rs:37 zeroed_zst test:zerocopy::zeroed_zst
+E tests/zerocopy.rs:44 zero_method test:zerocopy::zero_method
+E tests/zerocopy.rs:57 zero_method_zst test:zerocopy::zero_method_zst
+E tests/zerocopy.rs:70 zeroed_drop_semantics test:zerocopy::zeroed_drop_semantics
+E tests/zerocopy.rs:123 try_read_from_bytes_is_always_rejected test:zerocopy::try_read_from_bytes_is_always_rejected
+E tests/zerocopy.rs:136 zero_spilled_drops_items test:zerocopy::zero_spilled_drops_items
+E tests/zerocopy.rs:159 zero_inline_drops_items test:zerocopy::zero_inline_drops_items
+E tests/zeroize.rs:22 zeroize_inline test:zeroize::zeroize_inline
+E tests/zeroize.rs:38 zeroize_spilled test:zeroize::zeroize_spilled
+E tests/zeroize.rs:55 zeroize_empty test:zeroize::zeroize_empty
+E tests/zeroize.rs:81 drop trait-impl:Drop::drop for Probe
+E tests/zeroize.rs:122 zeroize_calls_item_zeroize_inline test:zeroize::zeroize_calls_item_zeroize_inline
+E tests/zeroize.rs:141 zeroize_calls_item_zeroize_spilled test:zeroize::zeroize_calls_item_zeroize_spilled
+E tests/zeroize.rs:161 zeroize_spilled_wipes_stale_inline_items test:zeroize::zeroize_spilled_wipes_stale_inline_items
+E tests/zeroize.rs:200 zeroize_without_inline_capacity test:zeroize::zeroize_without_inline_capacity
+E tests/zeroize.rs:230 zeroize_zst_items test:zeroize::zeroize_zst_items
+TIMING {"queriesMs":67933,"entryMs":66098,"totalMs":134031}
+Done
+# WALL 134.140862299 s  EXIT 0

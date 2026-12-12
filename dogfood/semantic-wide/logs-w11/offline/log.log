@@ -1,0 +1,124 @@
+# 2026-12-12T03:38:21Z codemod 2.2.0 target=/home/user/wide/targets/log commit=38d4dd42bac93ebca745e1d5e935205275ae8861
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/log --param spec=@specs/log.json --no-interactive --allow-dirty --disable-analytics
+Run d4ee8667-175e-43a2-9227-ad1c4d7afaf5
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (10.9s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:542 from_usize","node":"src/lib.rs:542:8 <identifier>","fn":"src/lib.rs:542:5 from_usize","count":5,"ans":["direct from_str @src/lib.rs:524:5 site=src/lib.rs:528:27 Level::from_usize(idx)","direct |i| Self::from_usize(i).unwrap() @src/lib.rs:587:20 site=src/lib.rs:587:24 Self::from_usize(i)","direct increment_severity @src/lib.rs:606:5 site=src/lib.rs:608:9 Self::from_usize(current + 1)","direct decrement_severity @src/lib.rs:627:5 site=src/lib.rs:629:9 Self::from_usize(current.saturating_sub(1))","direct to_level @src/lib.rs:714:5 site=src/lib.rs:715:9 Level::from_usize(*self as usize)"],"ms":10229}
+Q {"id":"q10","api":"callers","at":"src/lib.rs:1429 max_level","node":"src/lib.rs:1429:8 <identifier>","fn":"src/lib.rs:1429:1 max_level","count":84,"ans":["direct test_filter @tests/integration.rs:62:1 site=tests/integration.rs:65:5 error","direct test_filter @tests/integration.rs:62:1 site=tests/integration.rs:67:5 warn","direct test_filter @tests/integration.rs:62:1 site=tests/integration.rs:69:5 info","direct test_filter @tests/integration.rs:62:1 site=tests/integration.rs:71:5 debug","direct test_filter @tests/integration.rs:62:1 site=tests/integration.rs:73:5 trace","direct test_line_numbers @tests/integration.rs:89:1 site=tests/integration.rs:92:5 info","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:29:9 log","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:30:9 log","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:32:9 log","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:33:9 log","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:35:9 log","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:36:9 log","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:38:9 log","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:39:9 log","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:42:5 all_log_macros","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:43:5 all_log_macros","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:45:5 all_log_macros","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:46:5 all_log_macros","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:48:5 all_log_macros","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:49:5 all_log_macros","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:51:5 all_log_macros","direct no_args @tests/macros.rs:25:1 site=tests/macros.rs:52:5 all_log_macros","direct anonymous_args @tests/macros.rs:56:1 site=tests/macros.rs:58:9 log","direct anonymous_args @tests/macros.rs:56:1 site=tests/macros.rs:59:9 log","direct anonymous_args @tests/macros.rs:56:1 site=tests/macros.rs:61:9 log","direct anonymous_args @tests/macros.rs:56:1 site=tests/macros.rs:62:9 log","direct anonymous_args @tests/macros.rs:56:1 site=tests/macros.rs:64:9 log","direct anonymous_args @tests/macros.rs:56:1 site=tests/macros.rs:65:9 log","direct anonymous_args @tests/macros.rs:56:1 site=tests/macros.rs:68:5 all_log_macros","direct anonymous_args @tests/macros.rs:56:1 site=tests/macros.rs:69:5 all_log_macros","direct anonymous_args @tests/macros.rs:56:1 site=tests/macros.rs:71:5 all_log_macros","direct anonymous_args @tests/macros.rs:56:1 site=tests/macros.rs:72:5 all_log_macros","direct anonymous_args @tests/macros.rs:56:1 site=tests/macros.rs:76:5 all_log_macros","direct anonymous_args @tests/macros.rs:56:1 site=tests/macros.rs:77:5 all_log_macros","direct anonymous_args @tests/macros.rs:56:1 site=tests/macros.rs:79:5 all_log_macros","direct anonymous_args @tests/macros.rs:56:1 site=tests/macros.rs:80:5 all_log_macros","direct named_args @tests/macros.rs:84:1 site=tests/macros.rs:86:9 log","direct named_args @tests/macros.rs:84:1 site=tests/macros.rs:87:9 log","direct named_args @tests/macros.rs:84:1 site=tests/macros.rs:89:9 log","direct named_args @tests/macros.rs:84:1 site=tests/macros.rs:90:9 log","direct named_args @tests/macros.rs:84:1 site=tests/macros.rs:92:9 log","direct named_args @tests/macros.rs:84:1 site=tests/macros.rs:93:9 log","direct named_args @tests/macros.rs:84:1 site=tests/macros.rs:96:5 all_log_macros","direct named_args @tests/macros.rs:84:1 site=tests/macros.rs:97:5 all_log_macros","direct named_args @tests/macros.rs:84:1 site=tests/macros.rs:99:5 all_log_macros","direct named_args @tests/macros.rs:84:1 site=tests/macros.rs:100:5 all_log_macros","direct named_args @tests/macros.rs:84:1 site=tests/macros.rs:104:5 all_log_macros","direct named_args @tests/macros.rs:84:1 site=tests/macros.rs:105:5 all_log_macros","direct named_args @tests/macros.rs:84:1 site=tests/macros.rs:107:5 all_log_macros","direct named_args @tests/macros.rs:84:1 site=tests/macros.rs:108:5 all_log_macros","direct inlined_args @tests/macros.rs:112:1 site=tests/macros.rs:116:9 log","direct inlined_args @tests/macros.rs:112:1 site=tests/macros.rs:117:9 log","direct inlined_args @tests/macros.rs:112:1 site=tests/macros.rs:119:9 log","direct inlined_args @tests/macros.rs:112:1 site=tests/macros.rs:120:9 log","direct inlined_args @tests/macros.rs:112:1 site=tests/macros.rs:122:9 log","direct inlined_args @tests/macros.rs:112:1 site=tests/macros.rs:123:9 log","direct inlined_args @tests/macros.rs:112:1 site=tests/macros.rs:126:5 all_log_macros","direct inlined_args @tests/macros.rs:112:1 site=tests/macros.rs:127:5 all_log_macros","direct inlined_args @tests/macros.rs:112:1 site=tests/macros.rs:129:5 all_log_macros","direct inlined_args @tests/macros.rs:112:1 site=tests/macros.rs:130:5 all_log_macros","direct inlined_args @tests/macros.rs:112:1 site=tests/macros.rs:134:5 all_log_macros","direct inlined_args @tests/macros.rs:112:1 site=tests/macros.rs:135:5 all_log_macros","direct inlined_args @tests/macros.rs:112:1 site=tests/macros.rs:137:5 all_log_macros","direct inlined_args @tests/macros.rs:112:1 site=tests/macros.rs:138:5 all_log_macros","direct enabled @tests/macros.rs:142:1 site=tests/macros.rs:146:24 log_enabled","direct enabled @tests/macros.rs:142:1 site=tests/macros.rs:147:24 log_enabled","direct enabled @tests/macros.rs:142:1 site=tests/macros.rs:148:24 log_enabled","direct enabled @tests/macros.rs:142:1 site=tests/macros.rs:149:24 log_enabled","direct expr @tests/macros.rs:154:1 site=tests/macros.rs:158:9 log","direct expr @tests/macros.rs:154:1 site=tests/macros.rs:160:9 log","direct implicit_named_args @tests/macros.rs:293:1 site=tests/macros.rs:297:9 log","direct implicit_named_args @tests/macros.rs:293:1 site=tests/macros.rs:298:9 log","direct implicit_named_args @tests/macros.rs:293:1 site=tests/macros.rs:300:9 log","direct implicit_named_args @tests/macros.rs:293:1 site=tests/macros.rs:301:9 log","direct implicit_named_args @tests/macros.rs:293:1 site=tests/macros.rs:303:9 log","direct implicit_named_args @tests/macros.rs:293:1 site=tests/macros.rs:304:9 log","direct implicit_named_args @tests/macros.rs:293:1 site=tests/macros.rs:307:5 all_log_macros","direct implicit_named_args @tests/macros.rs:293:1 site=tests/macros.rs:308:5 all_log_macros","direct implicit_named_args @tests/macros.rs:293:1 site=tests/macros.rs:310:5 all_log_macros","direct implicit_named_args @tests/macros.rs:293:1 site=tests/macros.rs:311:5 all_log_macros","direct logger_short_lived @tests/macros.rs:415:1 site=tests/macros.rs:416:5 all_log_macros","direct logger_short_lived @tests/macros.rs:415:1 site=tests/macros.rs:417:5 all_log_macros","direct logger_expr @tests/macros.rs:421:1 site=tests/macros.rs:422:5 all_log_macros","direct regression_issue_494 @tests/macros.rs:457:1 site=tests/macros.rs:459:5 all_log_macros"],"ms":9}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:692 from_usize","node":"src/lib.rs:692:8 <identifier>","fn":"src/lib.rs:692:5 from_usize","count":5,"ans":["direct to_level_filter @src/lib.rs:561:5 site=src/lib.rs:562:9 LevelFilter::from_usize(*self as usize)","direct from_str @src/lib.rs:674:5 site=src/lib.rs:678:27 LevelFilter::from_usize(idx)","direct |i| Self::from_usize(i).unwrap() @src/lib.rs:740:20 site=src/lib.rs:740:24 Self::from_usize(i)","direct increment_severity @src/lib.rs:759:5 site=src/lib.rs:761:9 Self::from_usize(current + 1)","direct decrement_severity @src/lib.rs:781:5 site=src/lib.rs:783:9 Self::from_usize(current.saturating_sub(1))"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:795 get","node":"src/lib.rs:795:8 <identifier>","fn":"src/lib.rs:795:5 get","count":13,"ans":["method as_str @src/kv/key.rs:62:5 site=src/kv/key.rs:63:9 self.key.get()","method to_borrowed_str @src/kv/key.rs:70:5 site=src/kv/key.rs:74:14 self.key.get()","method fmt @src/kv/key.rs:87:5 site=src/kv/key.rs:88:9 self.key.get()","method stream @src/kv/key.rs:137:9 site=src/kv/key.rs:141:13 self.key.get()","method stream_ref @src/kv/key.rs:146:9 site=src/kv/key.rs:147:13 self.key.get()","method serialize @src/kv/key.rs:159:9 site=src/kv/key.rs:163:13 self.key.get()","method eq @src/lib.rs:806:5 site=src/lib.rs:807:9 self.get()","method eq @src/lib.rs:806:5 site=src/lib.rs:807:23 other.get()","method cmp @src/lib.rs:812:5 site=src/lib.rs:813:9 self.get()","method cmp @src/lib.rs:812:5 site=src/lib.rs:813:24 other.get()","method hash @src/lib.rs:824:5 site=src/lib.rs:825:9 self.get()","method |s| s.get() @src/lib.rs:936:30 site=src/lib.rs:936:34 s.get()","method |s| s.get() @src/lib.rs:951:23 site=src/lib.rs:951:27 s.get()"],"ms":3}
+Q {"id":"q4","api":"callers","at":"src/kv/key.rs:45 from_str","node":"src/kv/key.rs:45:12 <identifier>","fn":"src/kv/key.rs:45:5 from_str","count":5,"ans":["direct to_key @src/kv/key.rs:29:5 site=src/kv/key.rs:30:9 Key::from_str(self)","direct from @src/kv/key.rs:105:5 site=src/kv/key.rs:106:9 Key::from_str(s)","direct to_key @src/kv/key.rs:117:9 site=src/kv/key.rs:118:13 Key::from_str(self)","direct to_key @src/kv/key.rs:123:9 site=src/kv/key.rs:124:13 Key::from_str(self)","direct key_borrowed_and_static_eq @src/kv/key.rs:196:5 site=src/kv/key.rs:199:28 Key::from_str(KEY)"],"ms":10233}
+Q {"id":"q5","api":"callees","at":"src/__private_api.rs:86 log","node":"src/__private_api.rs:86:8 <identifier>","fn":"src/__private_api.rs:86:1 log","count":3,"ans":["type into_kvs @src/__private_api.rs:32:5 site=src/__private_api.rs:101:9 kvs.into_kvs()","type into_kvs @src/__private_api.rs:25:5 site=src/__private_api.rs:101:9 kvs.into_kvs()","direct log_impl @src/__private_api.rs:58:1 site=src/__private_api.rs:96:5 log_impl( logger, args, level, target_module_path_and_loc, kvs.into_kv"],"ms":7268}
+Q {"id":"q6","api":"def","at":"src/__private_api.rs:101 into_kvs","node":"src/__private_api.rs:101:13 <field_identifier>","ans":["src/__private_api.rs:17:12 kind=local name=src/__private_api.rs:17:12 into_kvs export=null | into_kvs"],"ms":1}
+Q {"id":"q7","api":"callers","at":"src/lib.rs:1511 set_logger","node":"src/lib.rs:1511:8 <identifier>","fn":"src/lib.rs:1511:1 set_logger","count":0,"ans":[],"ms":2}
+Q {"id":"q8","api":"refs","at":"src/lib.rs:788 MaybeStaticStr","node":"src/lib.rs:788:6 <type_identifier>","count":19,"ans":["src/lib.rs:793:10 MaybeStaticStr","src/lib.rs:797:13 MaybeStaticStr","src/lib.rs:798:13 MaybeStaticStr","src/lib.rs:803:13 MaybeStaticStr","src/lib.rs:805:20 MaybeStaticStr","src/lib.rs:806:26 Self","src/lib.rs:811:14 MaybeStaticStr","src/lib.rs:812:27 Self","src/lib.rs:817:21 MaybeStaticStr","src/lib.rs:818:35 Self","src/lib.rs:823:26 MaybeStaticStr","src/lib.rs:878:25 MaybeStaticStr","src/lib.rs:879:18 MaybeStaticStr","src/lib.rs:943:18 MaybeStaticStr","src/lib.rs:958:18 MaybeStaticStr","src/lib.rs:1099:44 MaybeStaticStr","src/lib.rs:1106:44 MaybeStaticStr","src/lib.rs:1113:37 MaybeStaticStr","src/lib.rs:1120:37 MaybeStaticStr"],"ms":9}
+Q {"id":"q9","api":"def","at":"src/lib.rs:1928 builder","node":"src/lib.rs:1928:35 <identifier>","ans":["src/lib.rs:905:12 kind=local name=src/lib.rs:905:12 builder export=null | builder"],"ms":2}
+▸ entry points
+✓ entry points (11.8s)
+ENTRY {"size":101,"byKind":{"export":52,"trait-impl":16,"test":33},"ms":10931}
+E src/__private_api.rs:86 log export:log::__private_api::log
+E src/__private_api.rs:105 enabled export:log::__private_api::enabled
+E src/__private_api.rs:110 loc export:log::__private_api::loc
+E src/lib.rs:510 eq trait-impl:PartialEq::eq for Level
+E src/lib.rs:517 partial_cmp trait-impl:PartialOrd::partial_cmp for Level
+E src/lib.rs:524 from_str trait-impl:FromStr::from_str for Level
+E src/lib.rs:536 fmt trait-impl:Display::fmt for Level
+E src/lib.rs:555 max export:log::Level::max
+E src/lib.rs:561 to_level_filter export:log::Level::to_level_filter
+E src/lib.rs:568 as_str export:log::Level::as_str
+E src/lib.rs:586 iter export:log::Level::iter
+E src/lib.rs:606 increment_severity export:log::Level::increment_severity
+E src/lib.rs:627 decrement_severity export:log::Level::decrement_severity
+E src/lib.rs:660 eq trait-impl:PartialEq::eq for LevelFilter
+E src/lib.rs:667 partial_cmp trait-impl:PartialOrd::partial_cmp for LevelFilter
+E src/lib.rs:674 from_str trait-impl:FromStr::from_str for LevelFilter
+E src/lib.rs:686 fmt trait-impl:Display::fmt for LevelFilter
+E src/lib.rs:706 max export:log::LevelFilter::max
+E src/lib.rs:714 to_level export:log::LevelFilter::to_level
+E src/lib.rs:721 as_str export:log::LevelFilter::as_str
+E src/lib.rs:739 iter export:log::LevelFilter::iter
+E src/lib.rs:759 increment_severity export:log::LevelFilter::increment_severity
+E src/lib.rs:781 decrement_severity export:log::LevelFilter::decrement_severity
+E src/lib.rs:806 eq trait-impl:PartialEq::eq for MaybeStaticStr
+E src/lib.rs:812 cmp trait-impl:Ord::cmp for MaybeStaticStr
+E src/lib.rs:818 partial_cmp trait-impl:PartialOrd::partial_cmp for MaybeStaticStr
+E src/lib.rs:824 hash trait-impl:Hash::hash for MaybeStaticStr
+E src/lib.rs:905 builder export:log::Record::builder
+E src/lib.rs:911 args export:log::Record::args
+E src/lib.rs:917 metadata export:log::Record::metadata
+E src/lib.rs:923 level export:log::Record::level
+E src/lib.rs:929 target export:log::Record::target
+E src/lib.rs:935 module_path export:log::Record::module_path
+E src/lib.rs:941 module_path_static export:log::Record::module_path_static
+E src/lib.rs:950 file export:log::Record::file
+E src/lib.rs:956 file_static export:log::Record::file_static
+E src/lib.rs:965 line export:log::Record::line
+E src/lib.rs:1054 new export:log::RecordBuilder::new
+E src/lib.rs:1070 args export:log::RecordBuilder::args
+E src/lib.rs:1077 metadata export:log::RecordBuilder::metadata
+E src/lib.rs:1084 level export:log::RecordBuilder::level
+E src/lib.rs:1091 target export:log::RecordBuilder::target
+E src/lib.rs:1098 module_path export:log::RecordBuilder::module_path
+E src/lib.rs:1105 module_path_static export:log::RecordBuilder::module_path_static
+E src/lib.rs:1112 file export:log::RecordBuilder::file
+E src/lib.rs:1119 file_static export:log::RecordBuilder::file_static
+E src/lib.rs:1126 line export:log::RecordBuilder::line
+E src/lib.rs:1141 build export:log::RecordBuilder::build
+E src/lib.rs:1147 default trait-impl:Default::default for RecordBuilder
+E src/lib.rs:1199 builder export:log::Metadata::builder
+E src/lib.rs:1205 level export:log::Metadata::level
+E src/lib.rs:1211 target export:log::Metadata::target
+E src/lib.rs:1245 new export:log::MetadataBuilder::new
+E src/lib.rs:1256 level export:log::MetadataBuilder::level
+E src/lib.rs:1263 target export:log::MetadataBuilder::target
+E src/lib.rs:1270 build export:log::MetadataBuilder::build
+E src/lib.rs:1276 default trait-impl:Default::default for MetadataBuilder
+E src/lib.rs:1295 enabled export:log::Log::enabled
+E src/lib.rs:1304 log export:log::Log::log
+E src/lib.rs:1312 flush export:log::Log::flush
+E src/lib.rs:1384 set_max_level export:log::set_max_level
+E src/lib.rs:1408 set_max_level_racy export:log::set_max_level_racy
+E src/lib.rs:1429 max_level export:log::max_level
+E src/lib.rs:1511 set_logger export:log::set_logger
+E src/lib.rs:1562 set_logger_racy export:log::set_logger_racy
+E src/lib.rs:1585 fmt trait-impl:Display::fmt for SetLoggerError
+E src/lib.rs:1600 fmt trait-impl:Display::fmt for ParseLevelError
+E src/lib.rs:1610 logger export:log::logger
+E src/lib.rs:1660 test_levelfilter_from_str test:log::tests::test_levelfilter_from_str
+E src/lib.rs:1682 test_level_from_str test:log::tests::test_level_from_str
+E src/lib.rs:1703 test_level_as_str test:log::tests::test_level_as_str
+E src/lib.rs:1717 test_level_show test:log::tests::test_level_show
+E src/lib.rs:1723 test_levelfilter_show test:log::tests::test_levelfilter_show
+E src/lib.rs:1729 test_cross_cmp test:log::tests::test_cross_cmp
+E src/lib.rs:1736 test_cross_eq test:log::tests::test_cross_eq
+E src/lib.rs:1743 test_to_level test:log::tests::test_to_level
+E src/lib.rs:1750 test_to_level_filter test:log::tests::test_to_level_filter
+E src/lib.rs:1756 test_level_filter_as_str test:log::tests::test_level_filter_as_str
+E src/lib.rs:1771 test_level_up test:log::tests::test_level_up
+E src/lib.rs:1783 test_level_filter_up test:log::tests::test_level_filter_up
+E src/lib.rs:1795 test_level_down test:log::tests::test_level_down
+E src/lib.rs:1807 test_level_filter_down test:log::tests::test_level_filter_down
+E src/lib.rs:1821 test_static_max_level_debug test:log::tests::test_static_max_level_debug
+E src/lib.rs:1839 test_static_max_level_release test:log::tests::test_static_max_level_release
+E src/lib.rs:1880 test_metadata_builder test:log::tests::test_metadata_builder
+E src/lib.rs:1892 test_metadata_convenience_builder test:log::tests::test_metadata_convenience_builder
+E src/lib.rs:1904 test_record_builder test:log::tests::test_record_builder
+E src/lib.rs:1923 test_record_convenience_builder test:log::tests::test_record_convenience_builder
+E src/lib.rs:1942 test_record_complete_builder test:log::tests::test_record_complete_builder
+E src/lib.rs:2012 test_foreign_impl test:log::tests::test_foreign_impl
+E tests/integration.rs:26 test_integration test:integration::test_integration
+E tests/macros.rs:25 no_args test:macros::no_args
+E tests/macros.rs:56 anonymous_args test:macros::anonymous_args
+E tests/macros.rs:84 named_args test:macros::named_args
+E tests/macros.rs:112 inlined_args test:macros::inlined_args
+E tests/macros.rs:142 enabled test:macros::enabled
+E tests/macros.rs:154 expr test:macros::expr
+E tests/macros.rs:293 implicit_named_args test:macros::implicit_named_args
+E tests/macros.rs:415 logger_short_lived test:macros::logger_short_lived
+E tests/macros.rs:421 logger_expr test:macros::logger_expr
+E tests/macros.rs:457 regression_issue_494 test:macros::regression_issue_494
+TIMING {"queriesMs":10977,"entryMs":11813,"totalMs":22790}
+Done
+# WALL 22.891512340 s  EXIT 0

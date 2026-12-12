@@ -1,0 +1,10 @@
+# 2026-12-12T03:35:51Z codemod 2.2.0 target=/home/user/wide/targets/../fx/rs-call-in-assert commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/../fx/rs-call-in-assert --param spec=@specs/fx-rs-call-in-assert.json --no-interactive --allow-dirty --disable-analytics
+Run 6887c7f7-1d06-4100-a409-318eb08c6776
+▸ point queries
+✓ point queries (6.1s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:4 mk","node":"src/lib.rs:4:12 <identifier>","fn":"src/lib.rs:4:5 mk","count":6,"ans":["direct plain @src/lib.rs:12:1 site=src/lib.rs:13:5 K::mk(1)","direct in_assert_eq @src/lib.rs:16:1 site=src/lib.rs:17:22 mk","direct in_assert @src/lib.rs:20:1 site=src/lib.rs:21:16 mk","direct in_format @src/lib.rs:24:1 site=src/lib.rs:25:22 mk","direct t @src/lib.rs:33:5 site=src/lib.rs:34:26 mk","direct t @src/lib.rs:33:5 site=src/lib.rs:35:17 K::mk(6)"],"ms":5246}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:7 v","node":"src/lib.rs:7:12 <identifier>","fn":"src/lib.rs:7:5 v","count":6,"ans":["method plain @src/lib.rs:12:1 site=src/lib.rs:13:5 K::mk(1).v()","method in_assert_eq @src/lib.rs:16:1 site=src/lib.rs:17:28 v","method in_assert @src/lib.rs:20:1 site=src/lib.rs:21:22 v","method in_format @src/lib.rs:24:1 site=src/lib.rs:25:28 v","method t @src/lib.rs:33:5 site=src/lib.rs:34:32 v","method t @src/lib.rs:33:5 site=src/lib.rs:36:19 v"],"ms":0}
+TIMING {"queriesMs":6123,"entryMs":0,"totalMs":6123}
+Done
+# WALL 6.179196465 s  EXIT 0

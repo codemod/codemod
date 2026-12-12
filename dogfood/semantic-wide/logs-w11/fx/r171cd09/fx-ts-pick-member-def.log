@@ -1,0 +1,13 @@
+# 2026-12-12T03:32:55Z codemod 2.2.0 target=/home/user/wide/targets/../fx/ts-pick-member-def commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/../fx/ts-pick-member-def --param spec=@specs/fx-ts-pick-member-def.json --no-interactive --allow-dirty --disable-analytics
+Run d567e244-c264-4a12-83b3-3ed5ab45a88b
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"src/a.ts:8 get","node":"src/a.ts:8:14 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q2","api":"def","at":"src/a.ts:11 get","node":"src/a.ts:11:14 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q3","api":"def","at":"src/a.ts:14 get","node":"src/a.ts:14:14 <property_identifier>","ans":["src/a.ts:2:3 kind=local name=src/a.ts:2:3 get export=null | get"],"ms":1}
+Q {"id":"q4","api":"callers","at":"src/a.ts:2 get","node":"src/a.ts:2:3 <property_identifier>","error":"no enclosing function","ms":0}
+TIMING {"queriesMs":37,"entryMs":0,"totalMs":37}
+Done
+# WALL .051033690 s  EXIT 0

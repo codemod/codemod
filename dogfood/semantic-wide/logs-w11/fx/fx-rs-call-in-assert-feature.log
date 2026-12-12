@@ -1,0 +1,9 @@
+# 2026-12-12T03:36:19Z codemod 2.2.0 target=/home/user/wide/targets/../fx/rs-call-in-assert-feature commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/../fx/rs-call-in-assert-feature --param spec=@specs/fx-rs-call-in-assert-feature.json --no-interactive --allow-dirty --disable-analytics
+Run 0b3c455e-8198-4abe-a2ce-56952b10610a
+▸ point queries
+✓ point queries (5.3s)
+Q {"id":"q1","api":"callers","at":"src/m.rs:4 mk","node":"src/m.rs:4:12 <identifier>","fn":"src/m.rs:4:5 mk","count":1,"ans":["direct plain @src/m.rs:9:1 site=src/m.rs:10:5 K::mk(1)"],"ms":4660}
+TIMING {"queriesMs":5367,"entryMs":0,"totalMs":5367}
+Done
+# WALL 5.419685415 s  EXIT 0

@@ -1,0 +1,15 @@
+# 2026-12-12T03:33:43Z codemod 2.2.0 target=/home/user/wide/targets/../fx/ts-dist-src-norootdir commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/../fx/ts-dist-src-norootdir --param spec=@specs/fx-ts-dist-src-norootdir.json --no-interactive --allow-dirty --disable-analytics
+Run aae7422d-1e25-49b2-bad9-dcb1c284be4c
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"test/a.test.ts:3 hello","node":"test/a.test.ts:3:24 <identifier>","ans":["src/index/index.ts:1:17 kind=external name=src/index/index.ts:1:17 hello export=hello | hello"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/index/index.ts:1 hello","node":"src/index/index.ts:1:17 <identifier>","fn":"src/index/index.ts:1:8 hello","count":1,"ans":["direct () => hello(1) @test/a.test.ts:3:18 site=test/a.test.ts:3:24 hello(1)"],"ms":4}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":1,"byKind":{"export":1},"ms":2}
+E src/index/index.ts:1 hello export:pkg#hello
+TIMING {"queriesMs":45,"entryMs":6,"totalMs":51}
+Done
+# WALL .064909082 s  EXIT 0

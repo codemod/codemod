@@ -1,0 +1,1 @@
+{"compilerOptions":{"strict":true,"module":"NodeNext","moduleResolution":"nodenext","outDir":"./dist","rootDir":"./"},"include":["./src/**/*"]}

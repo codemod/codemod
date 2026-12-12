@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/_internal/utils/hash.ts","line":25,"name":"stableHash"},
+ {"id":"q2","api":"callers","file":"src/_internal/utils/serialize.ts","line":6,"name":"serialize"},
+ {"id":"q3","api":"callers","file":"src/_internal/utils/helper.ts","line":18,"name":"createCacheHelper"},
+ {"id":"q4","api":"def","file":"test/use-swr-infinite.test.tsx","line":20,"name":"useSWRInfinite"},
+ {"id":"q5","api":"def","file":"test/use-swr-key.test.tsx","line":14,"name":"useSWR"},
+ {"id":"q6","api":"callers","file":"src/_internal/utils/mutate.ts","line":41,"name":"internalMutate"},
+ {"id":"q7","api":"callees","file":"src/_internal/utils/serialize.ts","line":6,"name":"serialize"},
+ {"id":"q8","api":"refs","file":"src/_internal/utils/shared.ts","line":14,"name":"isFunction"},
+ {"id":"q9","api":"def","file":"test/use-swr-infinite.test.tsx","line":757,"name":"unstable_serialize"},
+ {"id":"q10","api":"callers","file":"src/_internal/utils/preload.ts","line":25,"name":"preload"}]}

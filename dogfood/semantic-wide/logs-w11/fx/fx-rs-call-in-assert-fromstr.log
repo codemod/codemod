@@ -1,0 +1,9 @@
+# 2026-12-12T03:36:06Z codemod 2.2.0 target=/home/user/wide/targets/../fx/rs-call-in-assert-fromstr commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/../fx/rs-call-in-assert-fromstr --param spec=@specs/fx-rs-call-in-assert-fromstr.json --no-interactive --allow-dirty --disable-analytics
+Run f582f8f9-cb17-4b17-8601-414b189b21db
+▸ point queries
+✓ point queries (6.3s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:4 from_str","node":"src/lib.rs:4:12 <identifier>","fn":"src/lib.rs:4:5 from_str","count":4,"ans":["direct plain @src/lib.rs:12:1 site=src/lib.rs:13:5 K::from_str(\"a\")","direct in_assert_eq @src/lib.rs:16:1 site=src/lib.rs:17:24 from_str","direct t @src/lib.rs:25:5 site=src/lib.rs:26:28 from_str","direct t @src/lib.rs:25:5 site=src/lib.rs:27:17 K::from_str(\"d\")"],"ms":5295}
+TIMING {"queriesMs":6355,"entryMs":0,"totalMs":6355}
+Done
+# WALL 6.412540674 s  EXIT 0

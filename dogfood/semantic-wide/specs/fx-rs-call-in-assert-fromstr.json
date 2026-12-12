@@ -1,0 +1,2 @@
+{"lang":"rust","entry":false,"queries":[
+ {"id":"q1","api":"callers","file":"src/lib.rs","line":4,"name":"from_str"}]}

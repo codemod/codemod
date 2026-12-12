@@ -1,0 +1,11 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/cachetools/__init__.py","line":658,"name":"expire"},
+{"id":"q2","api":"def","file":"src/cachetools/__init__.py","line":587,"name":"_Link"},
+{"id":"q3","api":"callers","file":"src/cachetools/__init__.py","line":546,"name":"unlink"},
+{"id":"q4","api":"refs","file":"src/cachetools/__init__.py","line":557,"name":"__ttl"},
+{"id":"q5","api":"uses","file":"src/cachetools/__init__.py","line":581,"name":"expires"},
+{"id":"q6","api":"callers","file":"src/cachetools/__init__.py","line":873,"name":"cached"},
+{"id":"q7","api":"def","file":"src/cachetools/__init__.py","line":873,"name":"hashkey"},
+{"id":"q8","api":"callers","file":"src/cachetools/keys.py","line":22,"name":"hashkey"},
+{"id":"q9","api":"uses","file":"src/cachetools/__init__.py","line":670,"name":"expired"},
+{"id":"q10","api":"def","file":"src/cachetools/__init__.py","line":577,"name":"__missing__"}]}

@@ -1,0 +1,76 @@
+{
+ "lang": "typescript",
+ "entry": true,
+ "queries": [
+  {
+   "id": "q1",
+   "api": "callers",
+   "file": "src/vanilla.ts",
+   "line": 60,
+   "name": "createStoreImpl"
+  },
+  {
+   "id": "q2",
+   "api": "callers",
+   "file": "src/vanilla.ts",
+   "line": 99,
+   "name": "createStore"
+  },
+  {
+   "id": "q3",
+   "api": "callers",
+   "file": "src/react.ts",
+   "line": 26,
+   "name": "useStore"
+  },
+  {
+   "id": "q4",
+   "api": "def",
+   "file": "tests/basic.test.tsx",
+   "line": 24,
+   "name": "create"
+  },
+  {
+   "id": "q5",
+   "api": "def",
+   "file": "tests/vanilla/basic.test.ts",
+   "line": 15,
+   "name": "createStore"
+  },
+  {
+   "id": "q6",
+   "api": "callees",
+   "file": "src/react.ts",
+   "line": 53,
+   "name": "createImpl"
+  },
+  {
+   "id": "q7",
+   "api": "sources",
+   "file": "src/vanilla.ts",
+   "line": 83,
+   "name": "state"
+  },
+  {
+   "id": "q8",
+   "api": "callers",
+   "file": "src/middleware/persist.ts",
+   "line": 176,
+   "name": "persistImpl"
+  },
+  {
+   "id": "q9",
+   "api": "def",
+   "file": "src/react.ts",
+   "line": 32,
+   "name": "getState"
+  },
+  {
+   "id": "q10",
+   "api": "refs",
+   "file": "src/vanilla.ts",
+   "line": 9,
+   "name": "StoreApi"
+  }
+ ]
+}

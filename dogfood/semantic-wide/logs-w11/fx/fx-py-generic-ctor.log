@@ -1,0 +1,14 @@
+# 2026-12-12T03:28:39Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-generic-ctor commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-generic-ctor --param spec=@specs/fx-py-generic-ctor.json --no-interactive --allow-dirty --disable-analytics
+Run 783b5e1c-eb53-453d-b002-53910d1e1992
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"pkg/__init__.py:11 get","node":"pkg/__init__.py:11:9 <identifier>","fn":"pkg/__init__.py:11:5 get","count":1,"ans":["method test_a @tests/test_a.py:4:1 site=tests/test_a.py:6:5 a.get()"],"ms":1}
+Q {"id":"q2","api":"def","at":"tests/test_a.py:8 get","node":"tests/test_a.py:8:7 <identifier>","ans":["pkg/__init__.py:11:9 kind=external name=pkg/__init__.py:11:9 get export=null | get"],"ms":23}
+Q {"id":"q3","api":"refs","at":"pkg/__init__.py:8 __v","node":"pkg/__init__.py:8:14 <identifier>","count":0,"ans":[],"ms":1}
+Q {"id":"q4","api":"refs","at":"pkg/__init__.py:9 plain","node":"pkg/__init__.py:9:14 <identifier>","count":0,"ans":[],"ms":0}
+TIMING {"queriesMs":54,"entryMs":0,"totalMs":54}
+Done
+# WALL .070216131 s  EXIT 0

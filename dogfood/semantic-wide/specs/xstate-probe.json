@@ -1,0 +1,6 @@
+{"lang":"typescript","queries":[
+{"id":"p1","api":"def","file":"packages/xstate-react/src/useActorRef.ts","line":131,"name":"start"},
+{"id":"p2","api":"callers","file":"packages/core/src/createActor.ts","line":1273,"name":"subscribe"},
+{"id":"p3","api":"def","file":"packages/xstate-react/src/useActor.ts","line":63,"name":"subscribe"},
+{"id":"p4","api":"def","file":"packages/xstate-react/src/useActorRef.ts","line":192,"name":"useIdleActorRef"}
+]}

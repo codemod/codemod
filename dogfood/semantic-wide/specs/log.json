@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/lib.rs","line":542,"name":"from_usize"},
+ {"id":"q2","api":"callers","file":"src/lib.rs","line":692,"name":"from_usize"},
+ {"id":"q3","api":"callers","file":"src/lib.rs","line":795,"name":"get"},
+ {"id":"q4","api":"callers","file":"src/kv/key.rs","line":45,"name":"from_str"},
+ {"id":"q5","api":"callees","file":"src/__private_api.rs","line":86,"name":"log"},
+ {"id":"q6","api":"def","file":"src/__private_api.rs","line":101,"name":"into_kvs"},
+ {"id":"q7","api":"callers","file":"src/lib.rs","line":1511,"name":"set_logger"},
+ {"id":"q8","api":"refs","file":"src/lib.rs","line":788,"name":"MaybeStaticStr"},
+ {"id":"q9","api":"def","file":"src/lib.rs","line":1928,"name":"builder"},
+ {"id":"q10","api":"callers","file":"src/lib.rs","line":1429,"name":"max_level"}]}

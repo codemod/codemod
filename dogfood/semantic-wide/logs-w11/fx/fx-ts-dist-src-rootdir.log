@@ -1,0 +1,14 @@
+# 2026-12-12T03:33:43Z codemod 2.2.0 target=/home/user/wide/targets/../fx/ts-dist-src-rootdir commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/../fx/ts-dist-src-rootdir --param spec=@specs/fx-ts-dist-src-rootdir.json --no-interactive --allow-dirty --disable-analytics
+Run dbeacd80-4113-4d17-b4ec-b748ce65583d
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"test/a.test.ts:3 hello","node":"test/a.test.ts:3:24 <identifier>","ans":["test/a.test.ts:1:10 kind=local name=test/a.test.ts:1:10 hello export=null | hello"],"ms":0}
+Q {"id":"q2","api":"callers","at":"src/index/index.ts:1 hello","node":"src/index/index.ts:1:17 <identifier>","fn":"src/index/index.ts:1:8 hello","count":0,"ans":[],"ms":4}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":2}
+TIMING {"queriesMs":27,"entryMs":8,"totalMs":35}
+Done
+# WALL .049457952 s  EXIT 0

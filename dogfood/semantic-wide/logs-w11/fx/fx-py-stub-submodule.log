@@ -1,0 +1,11 @@
+# 2026-12-12T03:28:39Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-stub-submodule commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-stub-submodule --param spec=@specs/fx-py-stub-submodule.json --no-interactive --allow-dirty --disable-analytics
+Run 46779a3f-f4be-4bab-a07f-77579318c84b
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/pkg/keys.py:1 hashkey","node":"src/pkg/keys.py:1:5 <identifier>","fn":"src/pkg/keys.py:1:1 hashkey","count":0,"ans":[],"ms":1}
+Q {"id":"q2","api":"def","at":"tests/test_k.py:6 hashkey","node":"tests/test_k.py:6:14 <identifier>","ans":["src/pkg/keys.py:1:5 kind=external name=src/pkg/keys.py:1:5 hashkey export=null | hashkey"],"ms":20}
+TIMING {"queriesMs":49,"entryMs":0,"totalMs":49}
+Done
+# WALL .062993842 s  EXIT 0

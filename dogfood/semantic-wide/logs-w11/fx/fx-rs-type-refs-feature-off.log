@@ -1,0 +1,11 @@
+# 2026-12-12T03:38:11Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-type-refs-feature-off commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-type-refs-feature-off --param spec=@specs/fx-rs-type-refs-feature-off.json --no-interactive --allow-dirty --disable-analytics
+Run 52214b1c-d291-4f1f-84ec-a84ea668c3e9
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (5.4s)
+Q {"id":"q1","api":"refs","at":"src/lib.rs:2 S","node":"src/lib.rs:2:6 <type_identifier>","count":2,"ans":["src/lib.rs:6:6 S","src/lib.rs:9:13 S"],"ms":2299}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:7 get","node":"src/lib.rs:7:8 <identifier>","fn":"src/lib.rs:7:5 get","count":1,"ans":["method val @src/m.rs:11:1 site=src/m.rs:12:5 k.s.get()"],"ms":2591}
+TIMING {"queriesMs":5449,"entryMs":0,"totalMs":5449}
+Done
+# WALL 5.505312419 s  EXIT 0
