@@ -69,5 +69,7 @@ A jssg transform's `{ edit, data }` is what `codemod jssg run` and `codemod jssg
 <Note>
 In [2.1 compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode), legacy transforms can still use `useMetricAtom` from `codemod/metrics` (also `codemod:metrics`). The first import in a run emits a deprecation notice. `codemod jssg test` checks the counts against the case's `metrics.json`, and `codemod jssg run` prints a `Metrics:` table when there are counts, or shows them in the browser report if you open it.
 
+For a [directory fixture](/community/jssg/testing#directory-snapshot-fixtures), `jssg test` also writes the generated `metrics.json` beside the transformed files in the output tree, as 1.x did. For example, if the transform counts from `input/src/`, include `expected/src/metrics.json` in the expected tree.
+
 Importing the module is an error in engine 2.2. Return `{ edit, data }` instead and add up the counts in a workflow reducer.
 </Note>
