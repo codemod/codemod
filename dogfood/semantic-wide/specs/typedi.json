@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/container-instance.class.ts","line":263,"name":"registerHandler"},
+{"id":"q2","api":"callers","file":"src/container-instance.class.ts","line":324,"name":"getServiceValue"},
+{"id":"q3","api":"callers","file":"src/container-instance.class.ts","line":474,"name":"disposeServiceInstance"},
+{"id":"q4","api":"callers","file":"src/container-instance.class.ts","line":311,"name":"throwIfDisposed"},
+{"id":"q5","api":"callees","file":"src/container-instance.class.ts","line":72,"name":"get"},
+{"id":"q6","api":"callers","file":"src/container-instance.class.ts","line":413,"name":"initializeParams"},
+{"id":"q7","api":"callers","file":"src/container-instance.class.ts","line":449,"name":"isPrimitiveParamType"},
+{"id":"q8","api":"callers","file":"src/container-instance.class.ts","line":456,"name":"applyPropertyHandlers"},
+{"id":"q9","api":"callers","file":"src/container-instance.class.ts","line":141,"name":"set"},
+{"id":"q10","api":"callers","file":"src/container-registry.class.ts","line":34,"name":"registerContainer"}
+]}

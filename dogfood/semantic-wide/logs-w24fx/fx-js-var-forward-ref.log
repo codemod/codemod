@@ -1,0 +1,16 @@
+# 2026-12-12T10:15:21Z codemod 2.2.2 target=/home/user/wide/targets/fx/js-var-forward-ref commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/js-var-forward-ref --param spec=@specs/fx-js-var-forward-ref.json --no-interactive --allow-dirty --disable-analytics
+Run b73bdca0-8f35-408f-9a12-140183113c6a
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"utils.js:7 merge","node":"utils.js:7:5 <identifier>","fn":"utils.js:7:13 merge","count":2,"ans":["direct mergeOnce @utils.js:3:17 site=utils.js:4:12 merge(target, source)","direct later @utils.js:14:1 site=utils.js:15:12 merge(a, {})"],"ms":5}
+Q {"id":"q2","api":"def","at":"utils.js:4 merge","node":"utils.js:4:12 <identifier>","ans":["utils.js:7:5 kind=local name=utils.js:7:5 merge export=null | merge"],"ms":0}
+Q {"id":"q3","api":"callees","at":"utils.js:3 mergeOnce","node":"utils.js:3:5 <identifier>","fn":"utils.js:3:17 mergeOnce","count":1,"ans":["direct merge @utils.js:7:13 site=utils.js:4:12 merge(target, source)"],"ms":0}
+Q {"id":"q4","api":"def","at":"utils.js:15 merge","node":"utils.js:15:12 <identifier>","ans":["utils.js:7:5 kind=local name=utils.js:7:5 merge export=null | merge"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":2}
+TIMING {"queriesMs":39,"entryMs":8,"totalMs":47}
+Done
+# WALL .063452484 s  EXIT 0

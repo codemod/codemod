@@ -1,0 +1,7 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"refs","file":"pkg/core.py","line":1,"name":"EventData"},
+{"id":"q2","api":"callers","file":"pkg/core.py","line":2,"name":"__init__"},
+{"id":"q3","api":"def","file":"pkg/ext.py","line":9,"name":"EventData"},
+{"id":"q4","api":"def","file":"tests/test_core.py","line":6,"name":"EventData"},
+{"id":"q5","api":"refs","file":"pkg/core.py","line":6,"name":"make"}
+]}

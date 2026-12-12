@@ -1,0 +1,23 @@
+# 2026-12-12T10:12:13Z codemod 2.2.2 target=/home/user/wide/targets/eventemitter3 commit=b0144e940ace8add8f335a8adfbed9284eb419f3
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/eventemitter3 --param spec=@specs/eventemitter3.json --no-interactive --allow-dirty --disable-analytics
+Run 7554bbae-6c8e-4f46-8f75-5fb4eb9a28ef
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"index.js:58 addListener","node":"index.js:58:10 <identifier>","fn":"index.js:58:1 addListener","count":2,"ans":["direct on @index.js:227:29 site=index.js:228:10 addListener(this, event, fn, context, false)","direct once @index.js:240:31 site=index.js:241:10 addListener(this, event, fn, context, true)"],"ms":14}
+Q {"id":"q10","api":"sources","at":"index.js:66 listener","node":"index.js:66:53 <identifier>","ans":["variable/read name=listener index.js:63:7 listener"],"ms":1}
+Q {"id":"q2","api":"callers","at":"index.js:80 clearEvent","node":"index.js:80:10 <identifier>","fn":"index.js:80:1 clearEvent","count":4,"ans":["direct removeListener @index.js:254:41 site=index.js:259:5 clearEvent(this, evt)","direct removeListener @index.js:254:41 site=index.js:271:7 clearEvent(this, evt)","direct removeListener @index.js:254:41 site=index.js:288:10 clearEvent(this, evt)","direct removeAllListeners @index.js:301:45 site=index.js:306:28 clearEvent(this, evt)"],"ms":0}
+Q {"id":"q3","api":"callers","at":"index.js:13 Events","node":"index.js:13:10 <identifier>","fn":"index.js:13:1 Events","count":4,"ans":["constructor new Events() @index.js:29:8 site=index.js:29:8 new Events()","constructor clearEvent @index.js:80:1 site=index.js:81:55 new Events()","constructor EventEmitter @index.js:92:1 site=index.js:93:18 new Events()","constructor removeAllListeners @index.js:301:45 site=index.js:308:20 new Events()"],"ms":1}
+Q {"id":"q4","api":"callers","at":"index.js:41 EE","node":"index.js:41:10 <identifier>","fn":"index.js:41:1 EE","count":1,"ans":["constructor addListener @index.js:58:1 site=index.js:63:18 new EE(fn, context || emitter, once)"],"ms":0}
+Q {"id":"q5","api":"callers","at":"index.js:166 emit","node":"index.js:166:24 <property_identifier>","fn":"index.js:166:31 emit","count":0,"ans":[],"ms":1}
+Q {"id":"q6","api":"callees","at":"index.js:254 removeListener","node":"index.js:254:24 <property_identifier>","fn":"index.js:254:41 removeListener","count":3,"ans":["direct clearEvent @index.js:80:1 site=index.js:259:5 clearEvent(this, evt)","direct clearEvent @index.js:80:1 site=index.js:271:7 clearEvent(this, evt)","direct clearEvent @index.js:80:1 site=index.js:288:10 clearEvent(this, evt)"],"ms":0}
+Q {"id":"q7","api":"callees","at":"index.js:227 on","node":"index.js:227:24 <property_identifier>","fn":"index.js:227:29 on","count":1,"ans":["direct addListener @index.js:58:1 site=index.js:228:10 addListener(this, event, fn, context, false)"],"ms":0}
+Q {"id":"q8","api":"def","at":"index.js:228 addListener","node":"index.js:228:10 <identifier>","ans":["index.js:58:10 kind=local name=index.js:58:10 addListener export=null | addListener"],"ms":1}
+Q {"id":"q9","api":"refs","at":"index.js:4 prefix","node":"index.js:4:5 <identifier>","count":15,"ans":["index.js:29:32 prefix","index.js:64:13 prefix","index.js:64:22 prefix","index.js:112:44 prefix","index.js:130:13 prefix","index.js:130:22 prefix","index.js:151:13 prefix","index.js:151:22 prefix","index.js:167:13 prefix","index.js:167:22 prefix","index.js:255:13 prefix","index.js:255:22 prefix","index.js:305:11 prefix","index.js:305:20 prefix","index.js:324:25 prefix"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":4}
+TIMING {"queriesMs":48,"entryMs":11,"totalMs":59}
+Done
+# WALL .074744391 s  EXIT 0

@@ -1,0 +1,16 @@
+# 2026-12-12T10:15:21Z codemod 2.2.2 target=/home/user/wide/targets/fx/js-cjs-exports-object commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/js-cjs-exports-object --param spec=@specs/fx-js-cjs-exports-object.json --no-interactive --allow-dirty --disable-analytics
+Run ceb84827-9de0-4328-8c21-7318b3b2ccfa
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"lib/parse.js:6 combine","node":"lib/parse.js:6:32 <property_identifier>","ans":["lib/utils.js:12:5 kind=external name=lib/utils.js:12:5 combine export=null | combine"],"ms":1}
+Q {"id":"q2","api":"def","at":"lib/parse.js:6 compact","node":"lib/parse.js:6:18 <property_identifier>","ans":["lib/utils.js:13:5 kind=external name=lib/utils.js:13:5 compact export=null | compact"],"ms":0}
+Q {"id":"q3","api":"callers","at":"lib/utils.js:3 combine","node":"lib/utils.js:3:5 <identifier>","fn":"lib/utils.js:3:15 combine","count":1,"ans":["method parse @lib/parse.js:5:18 site=lib/parse.js:6:26 utils.combine(a, b)"],"ms":5}
+Q {"id":"q4","api":"callers","at":"lib/utils.js:7 compact","node":"lib/utils.js:7:10 <identifier>","fn":"lib/utils.js:7:1 compact","count":1,"ans":["method parse @lib/parse.js:5:18 site=lib/parse.js:6:12 utils.compact(utils.combine(a, b))"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":2}
+TIMING {"queriesMs":51,"entryMs":7,"totalMs":58}
+Done
+# WALL .074037607 s  EXIT 0

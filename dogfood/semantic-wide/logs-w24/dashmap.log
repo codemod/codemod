@@ -1,0 +1,259 @@
+# 2026-12-12T10:12:13Z codemod 2.2.2 target=/home/user/wide/targets/dashmap commit=366ce7e7872866a06de66eb95002fa6cf2c117a7
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/dashmap --param spec=@specs/dashmap.json --no-interactive --allow-dirty --disable-analytics
+Run ea1d0e3d-0ee2-431b-8e7f-dcd96aee37b9
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (7.5s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:294 hash_u64","node":"src/lib.rs:294:8 <identifier>","fn":"src/lib.rs:294:5 hash_u64","count":13,"ans":["method hash_usize @src/lib.rs:290:5 site=src/lib.rs:291:9 self.hash_u64(item)","method _remove @src/lib.rs:941:5 site=src/lib.rs:945:20 self.hash_u64(&key)","method _remove_if @src/lib.rs:959:5 site=src/lib.rs:963:20 self.hash_u64(&key)","method _remove_if_mut @src/lib.rs:982:5 site=src/lib.rs:986:20 self.hash_u64(&key)","method _get @src/lib.rs:1013:5 site=src/lib.rs:1017:20 self.hash_u64(&key)","method _get_mut @src/lib.rs:1032:5 site=src/lib.rs:1036:20 self.hash_u64(&key)","method _try_get @src/lib.rs:1051:5 site=src/lib.rs:1055:20 self.hash_u64(&key)","method _try_get_mut @src/lib.rs:1073:5 site=src/lib.rs:1077:20 self.hash_u64(&key)","method _entry @src/lib.rs:1145:5 site=src/lib.rs:1146:20 self.hash_u64(&key)","method _try_entry @src/lib.rs:1170:5 site=src/lib.rs:1171:20 self.hash_u64(&key)","method _entry_ref @src/lib.rs:1200:5 site=src/lib.rs:1204:20 self.hash_u64(&key)","method _try_entry_ref @src/lib.rs:1230:5 site=src/lib.rs:1234:20 self.hash_u64(&key)","method get_key_value @src/read_only.rs:75:5 site=src/read_only.rs:79:20 self.map.hash_u64(&key)"],"ms":6443}
+Q {"id":"q10","api":"callers","at":"src/lib.rs:1107 _retain","node":"src/lib.rs:1107:8 <identifier>","fn":"src/lib.rs:1107:5 _retain","count":2,"ans":["method retain @src/lib.rs:720:5 site=src/lib.rs:721:9 self._retain(f)","method _clear @src/lib.rs:1263:5 site=src/lib.rs:1264:9 self._retain(|_, _| false)"],"ms":2}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:441 determine_shard","node":"src/lib.rs:441:27 <identifier>","error":"no enclosing function","ms":2}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:1013 _get","node":"src/lib.rs:1013:8 <identifier>","fn":"src/lib.rs:1013:5 _get","count":2,"ans":["method get @src/lib.rs:602:5 site=src/lib.rs:606:9 self._get(key)","method _contains_key @src/lib.rs:1267:5 site=src/lib.rs:1271:9 self._get(key)"],"ms":2}
+Q {"id":"q4","api":"callees","at":"src/lib.rs:602 get","node":"src/lib.rs:602:12 <identifier>","fn":"src/lib.rs:602:5 get","count":1,"ans":["method _get @src/lib.rs:1013:5 site=src/lib.rs:606:9 self._get(key)"],"ms":1}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:941 _remove","node":"src/lib.rs:941:8 <identifier>","fn":"src/lib.rs:941:5 _remove","count":1,"ans":["method remove @src/lib.rs:512:5 site=src/lib.rs:516:9 self._remove(key)"],"ms":2}
+Q {"id":"q6","api":"callees","at":"src/set.rs:378 contains","node":"src/set.rs:378:12 <identifier>","fn":"src/set.rs:378:5 contains","count":1,"ans":["method contains_key @src/lib.rs:873:5 site=src/set.rs:382:9 self.inner.contains_key(key)"],"ms":3761}
+Q {"id":"q7","api":"def","at":"src/set.rs:382 contains_key","node":"src/set.rs:382:20 <field_identifier>","ans":["src/lib.rs:873:12 kind=external name=src/lib.rs:873:12 contains_key export=null | contains_key"],"ms":6}
+Q {"id":"q8","api":"callers","at":"src/lib.rs:290 hash_usize","node":"src/lib.rs:290:12 <identifier>","fn":"src/lib.rs:290:5 hash_usize","count":1,"ans":["method hash_usize @src/set.rs:122:5 site=src/set.rs:123:9 self.inner.hash_usize(item)"],"ms":3}
+Q {"id":"q9","api":"sources","at":"src/lib.rs:947 hash","node":"src/lib.rs:947:40 <identifier>","ans":["variable/read name=hash src/lib.rs:945:13 hash"],"ms":1}
+▸ entry points
+✓ entry points (0.3s)
+ENTRY {"size":237,"byKind":{"trait-impl":58,"test":33,"export":146},"ms":245}
+E src/iter.rs:42 next trait-impl:Iterator::next for OwningIter
+E src/iter.rs:83 clone trait-impl:Clone::clone for Iter
+E src/iter.rs:103 next trait-impl:Iterator::next for Iter
+E src/iter.rs:153 next trait-impl:Iterator::next for IterMut
+E src/iter.rs:180 iter_mut_manual_count test:dashmap::iter::tests::iter_mut_manual_count
+E src/iter.rs:197 iter_mut_count test:dashmap::iter::tests::iter_mut_count
+E src/iter.rs:208 iter_count test:dashmap::iter::tests::iter_count
+E src/iter_set.rs:17 next trait-impl:Iterator::next for OwningIter
+E src/iter_set.rs:35 next trait-impl:Iterator::next for Iter
+E src/lib.rs:92 clone trait-impl:Clone::clone for DashMap
+E src/lib.rs:110 default trait-impl:Default::default for DashMap
+E src/lib.rs:126 new export:dashmap::DashMap::new
+E src/lib.rs:141 with_capacity export:dashmap::DashMap::with_capacity
+E src/lib.rs:159 with_shard_amount export:dashmap::DashMap::with_shard_amount
+E src/lib.rs:177 with_capacity_and_shard_amount export:dashmap::DashMap::with_capacity_and_shard_amount
+E src/lib.rs:188 into_read_only export:dashmap::DashMap::into_read_only
+E src/lib.rs:204 with_hasher export:dashmap::DashMap::with_hasher
+E src/lib.rs:221 with_capacity_and_hasher export:dashmap::DashMap::with_capacity_and_hasher
+E src/lib.rs:241 with_hasher_and_shard_amount export:dashmap::DashMap::with_hasher_and_shard_amount
+E src/lib.rs:261 with_capacity_and_hasher_and_shard_amount export:dashmap::DashMap::with_capacity_and_hasher_and_shard_amount
+E src/lib.rs:290 hash_usize export:dashmap::DashMap::hash_usize
+E src/lib.rs:478 hasher export:dashmap::DashMap::hasher
+E src/lib.rs:495 insert export:dashmap::DashMap::insert
+E src/lib.rs:512 remove export:dashmap::DashMap::remove
+E src/lib.rs:540 remove_if export:dashmap::DashMap::remove_if
+E src/lib.rs:547 remove_if_mut export:dashmap::DashMap::remove_if_mut
+E src/lib.rs:567 iter export:dashmap::DashMap::iter
+E src/lib.rs:585 iter_mut export:dashmap::DashMap::iter_mut
+E src/lib.rs:602 get export:dashmap::DashMap::get
+E src/lib.rs:623 get_mut export:dashmap::DashMap::get_mut
+E src/lib.rs:649 try_get export:dashmap::DashMap::try_get
+E src/lib.rs:676 try_get_mut export:dashmap::DashMap::try_get_mut
+E src/lib.rs:699 shrink_to_fit export:dashmap::DashMap::shrink_to_fit
+E src/lib.rs:720 retain export:dashmap::DashMap::retain
+E src/lib.rs:739 len export:dashmap::DashMap::len
+E src/lib.rs:755 is_empty export:dashmap::DashMap::is_empty
+E src/lib.rs:774 clear export:dashmap::DashMap::clear
+E src/lib.rs:781 capacity export:dashmap::DashMap::capacity
+E src/lib.rs:803 alter export:dashmap::DashMap::alter
+E src/lib.rs:830 alter_all export:dashmap::DashMap::alter_all
+E src/lib.rs:853 view export:dashmap::DashMap::view
+E src/lib.rs:873 contains_key export:dashmap::DashMap::contains_key
+E src/lib.rs:884 entry export:dashmap::DashMap::entry
+E src/lib.rs:892 try_entry export:dashmap::DashMap::try_entry
+E src/lib.rs:900 entry_ref export:dashmap::DashMap::entry_ref
+E src/lib.rs:915 try_reserve export:dashmap::DashMap::try_reserve
+E src/lib.rs:1282 fmt trait-impl:Debug::fmt for DashMap
+E src/lib.rs:1298 shl trait-impl:Shl::shl
+E src/lib.rs:1309 shr trait-impl:Shr::shr
+E src/lib.rs:1320 bitor trait-impl:BitOr::bitor
+E src/lib.rs:1331 sub trait-impl:Sub::sub
+E src/lib.rs:1342 bitand trait-impl:BitAnd::bitand
+E src/lib.rs:1350 eq trait-impl:PartialEq::eq for DashMap
+E src/lib.rs:1367 into_iter trait-impl:IntoIterator::into_iter for DashMap
+E src/lib.rs:1377 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:1383 extend trait-impl:Extend::extend for DashMap
+E src/lib.rs:1391 from_iter trait-impl:FromIterator::from_iter for DashMap
+E src/lib.rs:1433 test_basic test:dashmap::tests::test_basic
+E src/lib.rs:1442 test_default test:dashmap::tests::test_default
+E src/lib.rs:1451 test_equal test:dashmap::tests::test_equal
+E src/lib.rs:1470 test_multiple_hashes test:dashmap::tests::test_multiple_hashes
+E src/lib.rs:1493 test_more_complex_values test:dashmap::tests::test_more_complex_values
+E src/lib.rs:1518 test_different_hashers_randomstate test:dashmap::tests::test_different_hashers_randomstate
+E src/lib.rs:1530 test_map_view test:dashmap::tests::test_map_view
+E src/lib.rs:1557 test_try_get test:dashmap::tests::test_try_get
+E src/lib.rs:1585 test_try_reserve test:dashmap::tests::test_try_reserve
+E src/lib.rs:1597 test_try_reserve_errors test:dashmap::tests::test_try_reserve_errors
+E src/lock.rs:26 try_lock_exclusive trait-impl:RawRwLock::try_lock_exclusive for RawRwLock
+E src/lock.rs:33 lock_exclusive trait-impl:RawRwLock::lock_exclusive for RawRwLock
+E src/lock.rs:44 unlock_exclusive trait-impl:RawRwLock::unlock_exclusive for RawRwLock
+E src/lock.rs:55 try_lock_shared trait-impl:RawRwLock::try_lock_shared for RawRwLock
+E src/lock.rs:60 lock_shared trait-impl:RawRwLock::lock_shared for RawRwLock
+E src/lock.rs:67 unlock_shared trait-impl:RawRwLock::unlock_shared for RawRwLock
+E src/lock.rs:78 downgrade trait-impl:RawRwLockDowngrade::downgrade for RawRwLock
+E src/mapref/entry.rs:15 and_modify export:dashmap::mapref::entry::Entry::and_modify
+E src/mapref/entry.rs:28 key export:dashmap::mapref::entry::Entry::key
+E src/mapref/entry.rs:36 into_key export:dashmap::mapref::entry::Entry::into_key
+E src/mapref/entry.rs:45 or_default export:dashmap::mapref::entry::Entry::or_default
+E src/mapref/entry.rs:57 or_insert export:dashmap::mapref::entry::Entry::or_insert
+E src/mapref/entry.rs:66 or_insert_with export:dashmap::mapref::entry::Entry::or_insert_with
+E src/mapref/entry.rs:73 or_try_insert_with export:dashmap::mapref::entry::Entry::or_try_insert_with
+E src/mapref/entry.rs:84 insert export:dashmap::mapref::entry::Entry::insert
+E src/mapref/entry.rs:100 insert_entry export:dashmap::mapref::entry::Entry::insert_entry
+E src/mapref/entry.rs:129 insert export:dashmap::mapref::entry::VacantEntry::insert
+E src/mapref/entry.rs:138 insert_entry export:dashmap::mapref::entry::VacantEntry::insert_entry
+E src/mapref/entry.rs:146 into_key export:dashmap::mapref::entry::VacantEntry::into_key
+E src/mapref/entry.rs:150 key export:dashmap::mapref::entry::VacantEntry::key
+E src/mapref/entry.rs:170 get export:dashmap::mapref::entry::OccupiedEntry::get
+E src/mapref/entry.rs:174 get_mut export:dashmap::mapref::entry::OccupiedEntry::get_mut
+E src/mapref/entry.rs:178 insert export:dashmap::mapref::entry::OccupiedEntry::insert
+E src/mapref/entry.rs:182 into_ref export:dashmap::mapref::entry::OccupiedEntry::into_ref
+E src/mapref/entry.rs:187 into_key export:dashmap::mapref::entry::OccupiedEntry::into_key
+E src/mapref/entry.rs:191 key export:dashmap::mapref::entry::OccupiedEntry::key
+E src/mapref/entry.rs:195 remove export:dashmap::mapref::entry::OccupiedEntry::remove
+E src/mapref/entry.rs:200 remove_entry export:dashmap::mapref::entry::OccupiedEntry::remove_entry
+E src/mapref/entry.rs:205 replace_entry export:dashmap::mapref::entry::OccupiedEntry::replace_entry
+E src/mapref/entry.rs:218 test_insert_into_vacant test:dashmap::mapref::entry::tests::test_insert_into_vacant
+E src/mapref/entry.rs:235 test_insert_into_occupied test:dashmap::mapref::entry::tests::test_insert_into_occupied
+E src/mapref/entry.rs:254 test_insert_entry_into_vacant test:dashmap::mapref::entry::tests::test_insert_entry_into_vacant
+E src/mapref/entry.rs:271 test_insert_entry_into_occupied test:dashmap::mapref::entry::tests::test_insert_entry_into_occupied
+E src/mapref/entry_ref.rs:16 and_modify export:dashmap::mapref::entry_ref::EntryRef::and_modify
+E src/mapref/entry_ref.rs:31 key export:dashmap::mapref::entry_ref::EntryRef::key
+E src/mapref/entry_ref.rs:39 into_key export:dashmap::mapref::entry_ref::EntryRef::into_key
+E src/mapref/entry_ref.rs:48 or_default export:dashmap::mapref::entry_ref::EntryRef::or_default
+E src/mapref/entry_ref.rs:60 or_insert export:dashmap::mapref::entry_ref::EntryRef::or_insert
+E src/mapref/entry_ref.rs:69 or_insert_with export:dashmap::mapref::entry_ref::EntryRef::or_insert_with
+E src/mapref/entry_ref.rs:76 or_try_insert_with export:dashmap::mapref::entry_ref::EntryRef::or_try_insert_with
+E src/mapref/entry_ref.rs:87 insert export:dashmap::mapref::entry_ref::EntryRef::insert
+E src/mapref/entry_ref.rs:103 insert_entry export:dashmap::mapref::entry_ref::EntryRef::insert_entry
+E src/mapref/entry_ref.rs:132 insert export:dashmap::mapref::entry_ref::VacantEntryRef::insert
+E src/mapref/entry_ref.rs:144 insert_entry export:dashmap::mapref::entry_ref::VacantEntryRef::insert_entry
+E src/mapref/entry_ref.rs:153 into_key export:dashmap::mapref::entry_ref::VacantEntryRef::into_key
+E src/mapref/entry_ref.rs:160 key export:dashmap::mapref::entry_ref::VacantEntryRef::key
+E src/mapref/entry_ref.rs:180 get export:dashmap::mapref::entry_ref::OccupiedEntryRef::get
+E src/mapref/entry_ref.rs:184 get_mut export:dashmap::mapref::entry_ref::OccupiedEntryRef::get_mut
+E src/mapref/entry_ref.rs:188 insert export:dashmap::mapref::entry_ref::OccupiedEntryRef::insert
+E src/mapref/entry_ref.rs:192 into_ref export:dashmap::mapref::entry_ref::OccupiedEntryRef::into_ref
+E src/mapref/entry_ref.rs:197 into_key export:dashmap::mapref::entry_ref::OccupiedEntryRef::into_key
+E src/mapref/entry_ref.rs:204 key export:dashmap::mapref::entry_ref::OccupiedEntryRef::key
+E src/mapref/entry_ref.rs:208 remove export:dashmap::mapref::entry_ref::OccupiedEntryRef::remove
+E src/mapref/entry_ref.rs:213 remove_entry export:dashmap::mapref::entry_ref::OccupiedEntryRef::remove_entry
+E src/mapref/entry_ref.rs:218 replace_entry export:dashmap::mapref::entry_ref::OccupiedEntryRef::replace_entry
+E src/mapref/entry_ref.rs:238 from trait-impl:From::from
+E src/mapref/entry_ref.rs:243 equivalent trait-impl:Equivalent::equivalent for K
+E src/mapref/entry_ref.rs:249 test_insert_into_vacant test:dashmap::mapref::entry_ref::tests::test_insert_into_vacant
+E src/mapref/entry_ref.rs:266 test_insert_into_occupied test:dashmap::mapref::entry_ref::tests::test_insert_into_occupied
+E src/mapref/entry_ref.rs:285 test_insert_entry_into_vacant test:dashmap::mapref::entry_ref::tests::test_insert_entry_into_vacant
+E src/mapref/entry_ref.rs:302 test_insert_entry_into_occupied test:dashmap::mapref::entry_ref::tests::test_insert_entry_into_occupied
+E src/mapref/multiple.rs:21 key export:dashmap::mapref::multiple::RefMulti::key
+E src/mapref/multiple.rs:25 value export:dashmap::mapref::multiple::RefMulti::value
+E src/mapref/multiple.rs:29 pair export:dashmap::mapref::multiple::RefMulti::pair
+E src/mapref/multiple.rs:37 deref trait-impl:Deref::deref for RefMulti
+E src/mapref/multiple.rs:57 key export:dashmap::mapref::multiple::RefMutMulti::key
+E src/mapref/multiple.rs:61 value export:dashmap::mapref::multiple::RefMutMulti::value
+E src/mapref/multiple.rs:65 value_mut export:dashmap::mapref::multiple::RefMutMulti::value_mut
+E src/mapref/multiple.rs:69 pair export:dashmap::mapref::multiple::RefMutMulti::pair
+E src/mapref/multiple.rs:73 pair_mut export:dashmap::mapref::multiple::RefMutMulti::pair_mut
+E src/mapref/multiple.rs:81 deref trait-impl:Deref::deref for RefMutMulti
+E src/mapref/multiple.rs:87 deref_mut trait-impl:DerefMut::deref_mut for RefMutMulti
+E src/mapref/one.rs:21 key export:dashmap::mapref::one::Ref::key
+E src/mapref/one.rs:25 value export:dashmap::mapref::one::Ref::value
+E src/mapref/one.rs:29 pair export:dashmap::mapref::one::Ref::pair
+E src/mapref/one.rs:33 map export:dashmap::mapref::one::Ref::map
+E src/mapref/one.rs:44 try_map export:dashmap::mapref::one::Ref::try_map
+E src/mapref/one.rs:61 fmt trait-impl:Debug::fmt for Ref
+E src/mapref/one.rs:72 deref trait-impl:Deref::deref for Ref
+E src/mapref/one.rs:88 key export:dashmap::mapref::one::RefMut::key
+E src/mapref/one.rs:92 value export:dashmap::mapref::one::RefMut::value
+E src/mapref/one.rs:96 value_mut export:dashmap::mapref::one::RefMut::value_mut
+E src/mapref/one.rs:100 pair export:dashmap::mapref::one::RefMut::pair
+E src/mapref/one.rs:104 pair_mut export:dashmap::mapref::one::RefMut::pair_mut
+E src/mapref/one.rs:108 downgrade export:dashmap::mapref::one::RefMut::downgrade
+E src/mapref/one.rs:116 map export:dashmap::mapref::one::RefMut::map
+E src/mapref/one.rs:127 try_map export:dashmap::mapref::one::RefMut::try_map
+E src/mapref/one.rs:146 fmt trait-impl:Debug::fmt for RefMut
+E src/mapref/one.rs:157 deref trait-impl:Deref::deref for RefMut
+E src/mapref/one.rs:163 deref_mut trait-impl:DerefMut::deref_mut for RefMut
+E src/mapref/one.rs:175 key export:dashmap::mapref::one::MappedRef::key
+E src/mapref/one.rs:179 value export:dashmap::mapref::one::MappedRef::value
+E src/mapref/one.rs:183 pair export:dashmap::mapref::one::MappedRef::pair
+E src/mapref/one.rs:187 map export:dashmap::mapref::one::MappedRef::map
+E src/mapref/one.rs:198 try_map export:dashmap::mapref::one::MappedRef::try_map
+E src/mapref/one.rs:216 fmt trait-impl:Debug::fmt for MappedRef
+E src/mapref/one.rs:227 deref trait-impl:Deref::deref for MappedRef
+E src/mapref/one.rs:233 fmt trait-impl:Display::fmt for MappedRef
+E src/mapref/one.rs:241 as_ref trait-impl:AsRef::as_ref for MappedRef
+E src/mapref/one.rs:253 key export:dashmap::mapref::one::MappedRefMut::key
+E src/mapref/one.rs:257 value export:dashmap::mapref::one::MappedRefMut::value
+E src/mapref/one.rs:261 value_mut export:dashmap::mapref::one::MappedRefMut::value_mut
+E src/mapref/one.rs:265 pair export:dashmap::mapref::one::MappedRefMut::pair
+E src/mapref/one.rs:269 pair_mut export:dashmap::mapref::one::MappedRefMut::pair_mut
+E src/mapref/one.rs:273 map export:dashmap::mapref::one::MappedRefMut::map
+E src/mapref/one.rs:284 try_map export:dashmap::mapref::one::MappedRefMut::try_map
+E src/mapref/one.rs:303 fmt trait-impl:Debug::fmt for MappedRefMut
+E src/mapref/one.rs:314 deref trait-impl:Deref::deref for MappedRefMut
+E src/mapref/one.rs:320 deref_mut trait-impl:DerefMut::deref_mut for MappedRefMut
+E src/mapref/one.rs:330 downgrade test:dashmap::mapref::one::tests::downgrade
+E src/mapref/one.rs:341 mapped_mut test:dashmap::mapref::one::tests::mapped_mut
+E src/mapref/one.rs:353 mapped_mut_again test:dashmap::mapref::one::tests::mapped_mut_again
+E src/mapref/one.rs:366 mapped_ref test:dashmap::mapref::one::tests::mapped_ref
+E src/mapref/one.rs:377 mapped_ref_again test:dashmap::mapref::one::tests::mapped_ref_again
+E src/read_only.rs:16 clone trait-impl:Clone::clone for ReadOnlyView
+E src/read_only.rs:26 fmt trait-impl:Debug::fmt for ReadOnlyView
+E src/read_only.rs:37 into_inner export:dashmap::ReadOnlyView::into_inner
+E src/read_only.rs:44 len export:dashmap::ReadOnlyView::len
+E src/read_only.rs:49 is_empty export:dashmap::ReadOnlyView::is_empty
+E src/read_only.rs:54 capacity export:dashmap::ReadOnlyView::capacity
+E src/read_only.rs:59 contains_key export:dashmap::ReadOnlyView::contains_key
+E src/read_only.rs:67 get export:dashmap::ReadOnlyView::get
+E src/read_only.rs:75 get_key_value export:dashmap::ReadOnlyView::get_key_value
+E src/read_only.rs:92 iter export:dashmap::ReadOnlyView::iter
+E src/read_only.rs:102 keys export:dashmap::ReadOnlyView::keys
+E src/read_only.rs:107 values export:dashmap::ReadOnlyView::values
+E src/read_only.rs:160 test_properties test:dashmap::read_only::tests::test_properties
+E src/read_only.rs:182 test_get test:dashmap::read_only::tests::test_get
+E src/read_only.rs:204 test_iters test:dashmap::read_only::tests::test_iters
+E src/set.rs:26 fmt trait-impl:Debug::fmt for DashSet
+E src/set.rs:32 clone trait-impl:Clone::clone for DashSet
+E src/set.rs:38 clone_from trait-impl:Clone::clone_from for DashSet
+E src/set.rs:48 default trait-impl:Default::default for DashSet
+E src/set.rs:64 new export:dashmap::DashSet::new
+E src/set.rs:79 with_capacity export:dashmap::DashSet::with_capacity
+E src/set.rs:97 with_hasher export:dashmap::DashSet::with_hasher
+E src/set.rs:114 with_capacity_and_hasher export:dashmap::DashSet::with_capacity_and_hasher
+E src/set.rs:122 hash_usize export:dashmap::DashSet::hash_usize
+E src/set.rs:206 insert export:dashmap::DashSet::insert
+E src/set.rs:221 remove export:dashmap::DashSet::remove
+E src/set.rs:247 remove_if export:dashmap::DashSet::remove_if
+E src/set.rs:266 iter export:dashmap::DashSet::iter
+E src/set.rs:283 get export:dashmap::DashSet::get
+E src/set.rs:291 shrink_to_fit export:dashmap::DashSet::shrink_to_fit
+E src/set.rs:310 retain export:dashmap::DashSet::retain
+E src/set.rs:327 len export:dashmap::DashSet::len
+E src/set.rs:341 is_empty export:dashmap::DashSet::is_empty
+E src/set.rs:358 clear export:dashmap::DashSet::clear
+E src/set.rs:363 capacity export:dashmap::DashSet::capacity
+E src/set.rs:378 contains export:dashmap::DashSet::contains
+E src/set.rs:387 eq trait-impl:PartialEq::eq for DashSet
+E src/set.rs:399 into_iter trait-impl:IntoIterator::into_iter for DashSet
+E src/set.rs:405 extend trait-impl:Extend::extend for DashSet
+E src/set.rs:413 from_iter trait-impl:FromIterator::from_iter for DashSet
+E src/set.rs:444 test_basic test:dashmap::set::tests::test_basic
+E src/set.rs:453 test_default test:dashmap::set::tests::test_default
+E src/set.rs:462 test_equal test:dashmap::set::tests::test_equal
+E src/set.rs:481 test_multiple_hashes test:dashmap::set::tests::test_multiple_hashes
+E src/setref/multiple.rs:14 key export:dashmap::setref::multiple::RefMulti::key
+E src/setref/multiple.rs:22 deref trait-impl:Deref::deref for RefMulti
+E src/setref/one.rs:14 key export:dashmap::setref::one::Ref::key
+E src/setref/one.rs:22 deref trait-impl:Deref::deref for Ref
+E src/try_result.rs:14 is_present export:dashmap::try_result::TryResult::is_present
+E src/try_result.rs:19 is_absent export:dashmap::try_result::TryResult::is_absent
+E src/try_result.rs:24 is_locked export:dashmap::try_result::TryResult::is_locked
+E src/try_result.rs:30 unwrap export:dashmap::try_result::TryResult::unwrap
+E src/try_result.rs:40 try_unwrap export:dashmap::try_result::TryResult::try_unwrap
+E src/util.rs:28 drop trait-impl:Drop::drop for AbortOnPanic
+E src/util.rs:42 drop trait-impl:Drop::drop for RwLockReadGuardDetached
+E src/util.rs:57 drop trait-impl:Drop::drop for RwLockWriteGuardDetached
+TIMING {"queriesMs":7553,"entryMs":302,"totalMs":7855}
+Done
+# WALL 7.886877424 s  EXIT 0

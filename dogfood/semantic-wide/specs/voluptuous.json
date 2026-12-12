@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"voluptuous/schema_builder.py","line":210,"name":"_compile"},
+{"id":"q2","api":"callees","file":"voluptuous/schema_builder.py","line":210,"name":"_compile"},
+{"id":"q3","api":"callers","file":"voluptuous/schema_builder.py","line":836,"name":"_compile_scalar"},
+{"id":"q4","api":"callers","file":"voluptuous/schema_builder.py","line":597,"name":"_compile_sequence"},
+{"id":"q5","api":"callers","file":"voluptuous/schema_builder.py","line":735,"name":"extend"},
+{"id":"q6","api":"callers","file":"voluptuous/schema_builder.py","line":238,"name":"_compile_mapping"},
+{"id":"q7","api":"def","file":"voluptuous/schema_builder.py","line":937,"name":"_sort_item"},
+{"id":"q8","api":"callers","file":"voluptuous/schema_builder.py","line":940,"name":"_iterate_object"},
+{"id":"q9","api":"callers","file":"voluptuous/schema_builder.py","line":23,"name":"_isnamedtuple"},
+{"id":"q10","api":"sources","file":"voluptuous/schema_builder.py","line":232,"name":"type_"}
+]}

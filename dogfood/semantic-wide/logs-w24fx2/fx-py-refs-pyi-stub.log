@@ -1,0 +1,18 @@
+# 2026-12-12T10:15:37Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-refs-pyi-stub commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-refs-pyi-stub --param spec=@specs/fx-py-refs-pyi-stub.json --no-interactive --allow-dirty --disable-analytics
+Run f4c30723-c3b1-43ea-b78a-8c752640d80c
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"refs","at":"pkg/core.py:1 EventData","node":"pkg/core.py:1:7 <identifier>","count":5,"ans":["pkg/core.py:1:7 EventData","pkg/core.py:7:12 EventData","tests/test_core.py:1:17 EventData","pkg/__init__.py:1:19 EventData","pkg/ext.py:1:19 EventData"],"ms":24}
+Q {"id":"q2","api":"callers","at":"pkg/core.py:2 __init__","node":"pkg/core.py:2:9 <identifier>","fn":"pkg/core.py:2:5 __init__","count":2,"ans":["constructor make @pkg/core.py:6:1 site=pkg/core.py:7:12 EventData(state)","constructor build @pkg/ext.py:8:1 site=pkg/ext.py:9:12 EventData(state)"],"ms":1}
+Q {"id":"q3","api":"def","at":"pkg/ext.py:9 EventData","node":"pkg/ext.py:9:12 <identifier>","ans":["pkg/core.py:1:7 kind=external name=pkg/core.py:1:7 EventData export=null | EventData"],"ms":22}
+Q {"id":"q4","api":"def","at":"tests/test_core.py:6 EventData","node":"tests/test_core.py:6:32 <identifier>","ans":["pkg/core.py:1:7 kind=external name=pkg/core.py:1:7 EventData export=null | EventData"],"ms":2}
+Q {"id":"q5","api":"refs","at":"pkg/core.py:6 make","node":"pkg/core.py:6:5 <identifier>","count":3,"ans":["tests/test_core.py:2:22 make","pkg/core.py:6:5 make","pkg/__init__.py:1:30 make"],"ms":2}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":0}
+TIMING {"queriesMs":75,"entryMs":5,"totalMs":80}
+Done
+# WALL .096762378 s  EXIT 0

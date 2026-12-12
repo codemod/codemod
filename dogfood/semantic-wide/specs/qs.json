@@ -1,0 +1,12 @@
+{"lang":"javascript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"lib/utils.js","line":644,"name":"combine"},
+{"id":"q2","api":"callers","file":"lib/utils.js","line":682,"name":"maybeMap"},
+{"id":"q3","api":"callers","file":"lib/parse.js","line":352,"name":"parseObject"},
+{"id":"q4","api":"callers","file":"lib/parse.js","line":420,"name":"splitKeyIntoSegments"},
+{"id":"q5","api":"callers","file":"lib/utils.js","line":226,"name":"merge"},
+{"id":"q6","api":"callees","file":"lib/parse.js","line":515,"name":"parseKeys"},
+{"id":"q7","api":"def","file":"lib/parse.js","line":162,"name":"combine"},
+{"id":"q8","api":"callers","file":"lib/parse.js","line":529,"name":"normalizeParseOptions"},
+{"id":"q9","api":"callers","file":"lib/parse.js","line":506,"name":"isFlatKey"},
+{"id":"q10","api":"callers","file":"lib/parse.js","line":212,"name":"parseValues"}
+]}

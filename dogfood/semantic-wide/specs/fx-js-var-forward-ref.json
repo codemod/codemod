@@ -1,0 +1,6 @@
+{"lang":"javascript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"utils.js","line":7,"name":"merge"},
+{"id":"q2","api":"def","file":"utils.js","line":4,"name":"merge"},
+{"id":"q3","api":"callees","file":"utils.js","line":3,"name":"mergeOnce"},
+{"id":"q4","api":"def","file":"utils.js","line":15,"name":"merge"}
+]}

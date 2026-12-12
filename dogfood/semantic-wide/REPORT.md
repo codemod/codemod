@@ -1,13 +1,14 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 24 (6 more, on 06c07e503) is **53 right of 60**, with 2 new findings (P45: Python `refs` lose uses in other modules when a `.pyi` stub sits beside the module; T34: JavaScript `def` of a CommonJS export stops at the `module.exports = { name: name }` property). The other misses are P21 (wider), T32 and R9.
 > **On 06c07e503 (Dec 12, integration after the recursive-dataflow fix):** every answer of waves 3 to 10, 19 and 20 and the 24 Rust repos as cloned is the same as on 666ca9d44 (153 runs, nothing regressed); memchr peaks at 6.4 GB and takes 313s, as before. See "Reruns on 06c07e503".
 > **On 666ca9d44 (Dec 12):** waves 3 to 10 give the same answers as on 24b7326 (482 of 550, nothing regressed, no new
 > wrong answers), and regex's peak memory (M1) drops from 11.3 GB to 3.5 GB. See "Reruns of waves 3 to 10 on 666ca9d44".
@@ -2779,3 +2780,64 @@ only calls through it (`this.parent.get()`) are lost. Wave 22's text is updated 
 |---|---|
 | P44 | `fixtures/py-typevar-bound-plain`: `callers m.py:5 validate` lists only m.py:17, expected m.py:13 too |
 | T32 (object literal) | `fixtures/js-object-literal-this`: `callers response.js:3 remove` is 0, expected response.js:8 |
+
+# Twenty-fourth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w24/`, fixture runs in `logs-w24fx/` and
+`logs-w24fx2/`. Specs in `specs/{transitions,voluptuous,qs,eventemitter3,typedi,dashmap}.json`.
+
+**Result: 53 right of 60**, with 2 new findings (P45, T34). The other misses are P21 (wider, seen again), T32 and R9.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| transitions | py (with .pyi stubs) | bd42b38 | 9/10 | **P45** | 0.6s |
+| voluptuous | py | 92c6baf | 8/10 | P21 x2 | 0.2s |
+| qs | js (CommonJS) | 40fd4f9 | 9/10 | **T34** | 0.3s |
+| eventemitter3 | js (CommonJS, prototype) | b0144e9 | 9/10 | T32 | 0.1s |
+| typedi | ts | 7c6ac12 | 10/10 | | 0.1s |
+| dashmap | rust | 366ce7e | 8/10 | R9 x2 | 8s |
+
+## New findings
+
+- **P45 medium. Python `refs` lose every use in other modules when a `.pyi` stub sits beside the module.** Only the
+  import lines are left. transitions ships `core.pyi` next to `core.py`; `refs` of `EventData` at core.py:308 lists
+  15 places, all imports, and misses `EventData(...)` at nesting.py:775 and asyncio.py:189, the base class
+  `AsyncEventData(EventData)` at asyncio.py:172, and both `assertIsInstance(event_data, EventData)` in tests.
+  `def` and `callers` are unaffected (callers of `__init__` finds both constructor calls). Repro: the same package as
+  fixture `py-refs-after-import` (refs = 8, right) plus a `core.pyi`, fixture `py-refs-pyi-stub` (refs = 5;
+  `pkg/ext.py:4`, `pkg/ext.py:9` and `tests/test_core.py:6` are gone; refs of `make` loses `tests/test_core.py:6`).
+- **T34 medium. JavaScript `def` of a CommonJS export stops at the `module.exports = { name: name }` property.**
+  qs `def` of `utils.combine` at parse.js:162 answers utils.js:696 (`combine: combine` in the exports object), not
+  the function at utils.js:644. `callers` of the function does follow the same path (49 callers, right). This is
+  the step after T31: `def` now goes through `require`, then stops one link short. Repro: fixture
+  `js-cjs-exports-object` (`def` of `utils.combine` and `utils.compact` land on lines 12 and 13 of the exports
+  object; callers of both are right).
+
+## Known findings seen again
+
+- **P21 wider.** voluptuous `callers` of `Schema.extend` (1 of 15) and `Schema._compile_mapping` (2 of 3) miss every
+  call in `voluptuous/tests/tests.py`, which imports `Schema` from `voluptuous`, whose `__init__.py` does
+  `from voluptuous.schema_builder import *` (no `__all__`).
+- **T32.** eventemitter3 `callers` of `EventEmitter.prototype.emit` is 0; the tests call `e.emit(...)` on
+  `new EventEmitter()` from `require('../')`.
+- **R9.** dashmap defines `determine_shard`, `determine_map` and `shards` inside `cfg_if! { ... }`: `callers` of
+  `determine_shard` at lib.rs:441 gives "no enclosing function", and `callers` of `hash_usize` misses lib.rs:397
+  (`self.hash_usize(&key)` inside `determine_map`).
+
+## Cases that worked
+
+- transitions: callers through `super(TransitionGraphSupport, self)._change_state(...)`, 54 callers of `listify`
+  across the package and its extensions, `def` from `.py` (not the `.pyi`) for a local function, and `sources` of a
+  loop iterator.
+- qs: callers of `merge` include the two places it is passed as a callback (`mergeOnce(merge, ...)`); calls through
+  the callback parameter named `merge` (utils.js:179, 221) are not counted as missing, by our convention.
+- typedi: 38 callers of `ContainerInstance.set` through the `Container` constant (`ContainerRegistry.defaultContainer`,
+  a `static readonly` field) in src and tests, callers inside arrow callbacks of `forEach`, and decorator files.
+- dashmap: 13 callers of `hash_u64` including `self.map.hash_u64` through a struct field, `self.inner.contains_key`
+  through `DashSet.inner: DashMap<K, (), S>`.
+
+## Not counted
+
+- The probe cannot ask `callers` from a `class` line (it needs a function); `fx-py-refs-*` q2 asks from `__init__`.
+- `js-var-forward-ref` (a function calls `var merge` declared below it) is right: both callers found. It was a
+  first guess for qs utils.js:179 before that turned out to be a callback parameter.

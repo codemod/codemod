@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"transitions/core.py","line":60,"name":"_prep_ordered_arg"},
+{"id":"q2","api":"callers","file":"transitions/core.py","line":284,"name":"_change_state"},
+{"id":"q3","api":"callers","file":"transitions/core.py","line":653,"name":"_create_transition"},
+{"id":"q4","api":"callers","file":"transitions/core.py","line":782,"name":"get_model_state"},
+{"id":"q5","api":"callers","file":"transitions/core.py","line":890,"name":"_checked_assignment"},
+{"id":"q6","api":"callees","file":"transitions/core.py","line":897,"name":"_can_trigger"},
+{"id":"q7","api":"def","file":"transitions/core.py","line":71,"name":"listify"},
+{"id":"q8","api":"callers","file":"transitions/core.py","line":42,"name":"listify"},
+{"id":"q9","api":"sources","file":"transitions/core.py","line":901,"name":"state"},
+{"id":"q10","api":"refs","file":"transitions/core.py","line":308,"name":"EventData"}
+]}

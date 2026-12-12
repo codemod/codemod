@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/lib.rs","line":294,"name":"hash_u64"},
+{"id":"q2","api":"callers","file":"src/lib.rs","line":441,"name":"determine_shard"},
+{"id":"q3","api":"callers","file":"src/lib.rs","line":1013,"name":"_get"},
+{"id":"q4","api":"callees","file":"src/lib.rs","line":602,"name":"get"},
+{"id":"q5","api":"callers","file":"src/lib.rs","line":941,"name":"_remove"},
+{"id":"q6","api":"callees","file":"src/set.rs","line":378,"name":"contains"},
+{"id":"q7","api":"def","file":"src/set.rs","line":382,"name":"contains_key"},
+{"id":"q8","api":"callers","file":"src/lib.rs","line":290,"name":"hash_usize"},
+{"id":"q9","api":"sources","file":"src/lib.rs","line":947,"name":"hash"},
+{"id":"q10","api":"callers","file":"src/lib.rs","line":1107,"name":"_retain"}
+]}
