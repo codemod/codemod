@@ -2198,6 +2198,11 @@ impl FlowHost for AccurateAnalyzer {
     }
 
     fn flow(&self, path: &Path) -> Option<Arc<FileFlow>> {
+        // A query reaches every file through here: when the process is
+        // stopping, it ends at the next file instead of finishing.
+        if language_core::analyses_stopping() {
+            return None;
+        }
         let _ = self.ensure_indexed_with(path, true);
         let hash = self.cache.content_hash(path)?;
         self.flows

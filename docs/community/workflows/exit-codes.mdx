@@ -8,10 +8,11 @@ description: "What each exit code of codemod workflow run, workflow resume and c
 | Code | Run status | Meaning | What to do |
 | --- | --- | --- | --- |
 | `0` | `succeeded` | The run finished. | Nothing. |
-| `1` | `failed`, `paused`, `canceled`, `rejected` | A step failed, the run was stopped (Ctrl-C, `stop` over `--control stdio`), canceled with `workflow cancel`, or an approval was rejected. Also: an error before the run started, such as a workflow that doesn't build. | Read the error. Resume a failed or paused run with `workflow resume --id <id>`. |
+| `1` | `failed`, `paused`, `canceled`, `rejected` | A step failed, the run was stopped (`stop` over `--control stdio`), canceled with `workflow cancel`, or an approval was rejected. Also: an error before the run started, such as a workflow that doesn't build. | Read the error. Resume a failed or paused run with `workflow resume --id <id>`. |
 | `2` | `succeeded` or `failed` | The run finished, but some files failed (`succeeded`), or the workflow called [`fail()`](/community/workflows/reference#failing-a-run-with-a-report) (`failed`). The run keeps its output. | Read the output: `Output: …`, or `output` in `workflow status --format json`. |
 | `3` | `awaiting-approval` | The run stopped at an approval nobody could answer (`--no-interactive`, CI) and is waiting. Nothing after the approval ran. | Approve with `workflow resume --id <id> --approve <question-id>`, or end the run with `workflow cancel --id <id>`. |
 | `3` | Unchanged | Resume needs a decision about a step that may already have taken effect. The workflow body does not run. | Check what the step did, then resume with `--rerun-step <step-id>` or `--skip-step <step-id>`. |
+| `130` | `paused` | Ctrl-C (or SIGTERM or SIGHUP) stopped the run. While the run is stopping, a second Ctrl-C quits at once and ends the commands the run started; the run may then still show as `interrupted`. | Resume with `workflow resume --id <id>`. |
 | other | `failed` | The workflow called `fail(message, { exitCode })` with that code (1 to 125). | Depends on the workflow. |
 
 <Note>

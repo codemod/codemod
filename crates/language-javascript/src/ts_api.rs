@@ -188,10 +188,14 @@ impl TsTypes {
     }
 
     fn with_session<T: Default>(&self, f: impl FnOnce(&mut Session) -> Result<T, String>) -> T {
-        if self.dead.load(Ordering::Relaxed) {
+        if self.dead.load(Ordering::Relaxed) || language_core::analyses_stopping() {
             return T::default();
         }
         let mut guard = self.session.lock();
+        // Waited for the session while the process was asked to stop.
+        if language_core::analyses_stopping() {
+            return T::default();
+        }
         if guard.is_none() {
             match Session::start(&self.exe, &self.cwd, Arc::clone(&self.texts)) {
                 Ok(session) => *guard = Some(session),

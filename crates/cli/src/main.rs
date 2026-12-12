@@ -500,6 +500,13 @@ async fn main() {
         if let Some(failed) = error.downcast_ref::<workflow_exec::FailedByWorkflow>() {
             exit_with_code(failed.exit_code);
         }
+        if workflow_exec::interrupted()
+            && error
+                .downcast_ref::<workflow_exec::WorkflowFailureAlreadyReported>()
+                .is_some()
+        {
+            exit_with_code(workflow_exec::EXIT_INTERRUPTED);
+        }
         if error
             .downcast_ref::<workflow_exec::WorkflowFailureAlreadyReported>()
             .is_none()

@@ -177,6 +177,67 @@ impl Controlled {
     }
 }
 
+/// Ctrl-C stops the run and exits 130; while the run is still stopping (a
+/// command that ignores SIGTERM gets a grace period), a second one quits.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_stops_the_run_and_a_second_one_quits() {
+    for presses in [1, 2] {
+        let fixture = Fixture::new(
+            r#"
+import { step, shell } from "codemod/workflow";
+export default async function main() {
+  await step("Stubborn", shell("trap '' TERM; echo $$ > shell.pid; while true; do sleep 0.1; done"));
+}
+"#,
+        );
+        let args = fixture.run_args(&["--format", "jsonl"]);
+        let args: Vec<_> = args.iter().map(String::as_str).collect();
+        let mut run = Controlled::spawn(fixture.command(&args));
+        let id = run.event("run_started")["run_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while !fixture.target.path().join("shell.pid").exists() {
+            assert!(std::time::Instant::now() < deadline, "shell never started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let pid = run.child.id() as libc::pid_t;
+        let started = std::time::Instant::now();
+        // SAFETY: signalling the child this test spawned.
+        unsafe { libc::kill(pid, libc::SIGINT) };
+        if presses == 2 {
+            std::thread::sleep(Duration::from_secs(1));
+            unsafe { libc::kill(pid, libc::SIGINT) };
+        }
+        let (code, events, stderr) = run.finish();
+        let took = started.elapsed();
+        assert_eq!(code, Some(130), "{events:?}\n{stderr}");
+        if presses == 1 {
+            assert_eq!(fixture.status(&id)["status"], "paused");
+        } else {
+            // Before the command's grace period ran out, taking it along.
+            assert!(took < Duration::from_millis(2500), "took {took:?}");
+            let shell: libc::pid_t = fixture.read("shell.pid").trim().parse().unwrap();
+            // SAFETY: probing (signal 0) the shell this test's run started;
+            // once killed, it is gone when init has reaped it.
+            let gone = std::time::Instant::now() + Duration::from_secs(2);
+            let alive = loop {
+                let alive = unsafe { libc::kill(shell, 0) } == 0;
+                if !alive || std::time::Instant::now() >= gone {
+                    break alive;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            };
+            if alive {
+                unsafe { libc::kill(shell, libc::SIGKILL) };
+            }
+            assert!(!alive, "the command outlived the run");
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn killed_shell_requires_a_resume_choice() {
