@@ -15,6 +15,7 @@ use ast_grep_core::{
 ))]
 use ast_grep_language::SupportLang;
 use rquickjs::{Ctx, Exception, FromJs, Result as QResult, Value};
+use bit_set::BitSet;
 use std::borrow::Cow;
 use std::str::FromStr;
 
@@ -37,6 +38,14 @@ impl Matcher for JsMatcherRjs {
             JsMatcherRjs::Pattern(p) => p.match_node_with_env(node, env),
             JsMatcherRjs::Kind(k) => k.match_node_with_env(node, env),
             JsMatcherRjs::Config(c) => c.match_node_with_env(node, env),
+        }
+    }
+
+    fn potential_kinds(&self) -> Option<BitSet> {
+        match self {
+            JsMatcherRjs::Pattern(p) => p.potential_kinds(),
+            JsMatcherRjs::Kind(k) => k.potential_kinds(),
+            JsMatcherRjs::Config(c) => c.potential_kinds(),
         }
     }
 }
