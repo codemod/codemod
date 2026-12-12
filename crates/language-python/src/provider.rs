@@ -143,13 +143,24 @@ impl RuffSemanticProvider {
         self
     }
 
-    /// Keep whole-workspace lookups (callers, importers, references
-    /// through imports) to the files read so far: the files the provider
-    /// was told about and those lookups resolved to, instead of every
-    /// `.py` under the root. Workspace scope only.
-    pub fn with_selection_walk(mut self, enabled: bool) -> Self {
-        if self.flow.selection_walk != enabled {
-            self.flow.selection_walk = enabled;
+    /// Keep the flow host's whole-workspace lookups (callers, importers,
+    /// entry points) to the `.py` files of `files` (a step's selection)
+    /// instead of every `.py` under the root; `None` keeps the walk. A
+    /// file outside the set is read only to resolve to it. `references()`
+    /// goes through ty, which still searches the whole root.
+    pub fn with_selection(mut self, files: Option<&[PathBuf]>) -> Self {
+        let selection = files.map(|files| {
+            let mut files: Vec<PathBuf> = files
+                .iter()
+                .filter(|file| file.extension().is_some_and(|ext| ext == "py"))
+                .map(|file| file.canonicalize().unwrap_or_else(|_| file.clone()))
+                .collect();
+            files.sort();
+            files.dedup();
+            files
+        });
+        if self.flow.selection != selection {
+            self.flow.selection = selection;
             self.flow.clear();
         }
         self

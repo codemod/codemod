@@ -148,22 +148,66 @@ pub fn semantic_provider_for(
     target: &Path,
     resolution_2_1: bool,
 ) -> Option<Arc<dyn SemanticProvider>> {
+    let selection: Vec<(PathBuf, String)> = match mode {
+        SemanticMode::Workspace(..) => {
+            // Only files inside the target are read.
+            let root = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+            files
+                .iter()
+                .filter(|file| ConfinedProvider::contains_path(&root, file))
+                .filter_map(|file| Some((file.clone(), std::fs::read_to_string(file).ok()?)))
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    semantic_provider_seeded(mode, &selection, &[], target, resolution_2_1)
+}
+
+/// [`semantic_provider_for`] with the texts given rather than read:
+/// `selection`, a step's files with their current text, is told about up
+/// front (in workspace mode), after `others`, texts a lookup reads if it
+/// resolves into them (a dry run's pending edits; `None`: removed). With
+/// `SemanticWalk::Selection`, `selection` is also the only set of files
+/// whole-workspace lookups search: `others` are never searched.
+pub fn semantic_provider_seeded(
+    mode: &SemanticMode,
+    selection: &[(PathBuf, String)],
+    others: &[(PathBuf, Option<String>)],
+    target: &Path,
+    resolution_2_1: bool,
+) -> Option<Arc<dyn SemanticProvider>> {
+    let root = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    let selection: Vec<&(PathBuf, String)> = selection
+        .iter()
+        .filter(|(file, _)| ConfinedProvider::contains_path(&root, file))
+        .collect();
     let inner: Arc<dyn SemanticProvider> = match mode {
         SemanticMode::None => return None,
         SemanticMode::File => Arc::new(LazySemanticProvider::file_scope()),
-        SemanticMode::Workspace(root, types, walk) => Arc::new(LazySemanticProvider::new(
-            SemanticConfig::workspace_scope(root.clone())
-                .with_types(*types)
-                .with_walk(*walk)
-                .with_2_1_resolution(resolution_2_1),
-        )),
+        SemanticMode::Workspace(root, types, walk) => {
+            let universe = (*walk == SemanticWalk::Selection).then(|| {
+                Arc::new(
+                    selection
+                        .iter()
+                        .map(|(file, _)| file.clone())
+                        .collect::<Vec<_>>(),
+                )
+            });
+            Arc::new(LazySemanticProvider::new(
+                SemanticConfig::workspace_scope(root.clone())
+                    .with_types(*types)
+                    .with_selection(universe)
+                    .with_2_1_resolution(resolution_2_1),
+            ))
+        }
     };
     let provider = Arc::new(ConfinedProvider::new(inner, target));
     if matches!(mode, SemanticMode::Workspace(..)) {
-        for file in files.iter().filter(|file| provider.contains(file)) {
-            if let Ok(content) = std::fs::read_to_string(file) {
-                let _ = provider.notify_file_processed(file, &content);
-            }
+        for (file, text) in others.iter().filter(|(file, _)| provider.contains(file)) {
+            let _ = provider.notify_file_processed(file, text.as_deref().unwrap_or(""));
+        }
+        for (file, text) in selection {
+            let _ = provider.notify_file_processed(file, text);
         }
     }
     Some(provider)

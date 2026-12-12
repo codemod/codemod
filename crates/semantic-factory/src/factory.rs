@@ -7,7 +7,7 @@ use language_javascript::OxcSemanticProvider;
 use language_python::RuffSemanticProvider;
 use language_rust::RaSemanticProvider;
 
-use crate::config::{SemanticConfig, SemanticScope, SemanticTypes, SemanticWalk, WorkspaceWalker};
+use crate::config::{SemanticConfig, SemanticScope, SemanticTypes, WorkspaceWalker};
 
 /// Factory for creating semantic providers based on language and configuration.
 pub struct SemanticFactory;
@@ -42,7 +42,8 @@ impl SemanticFactory {
         let walker = config.walker;
         let types = config.types == SemanticTypes::Ts7;
         let resolution_2_1 = config.resolution_2_1;
-        let selection = config.walk == SemanticWalk::Selection;
+        let selection = config.selection.clone();
+        let selection = selection.as_deref().map(Vec::as_slice);
         match language.to_lowercase().as_str() {
             // JavaScript/TypeScript family
             "javascript" | "typescript" | "js" | "ts" | "jsx" | "tsx" | "mjs" | "cjs" => {
@@ -78,7 +79,7 @@ impl SemanticFactory {
                     }
                     .with_types(types)
                     .with_2_1_resolution(resolution_2_1)
-                    .with_selection_walk(selection),
+                    .with_selection(selection),
                 ))
             }
             // Python
@@ -96,7 +97,7 @@ impl SemanticFactory {
                     }
                 }
                 .with_2_1_resolution(resolution_2_1)
-                .with_selection_walk(selection),
+                .with_selection(selection),
             )),
             // Rust: rust-analyzer reads the Cargo project from disk, so a
             // virtual filesystem has no Rust analysis.

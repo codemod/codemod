@@ -124,12 +124,12 @@ export default async function main() {
 }
 ```
 
-In a workflow, every lookup sees the whole target, and is built the first time a step asks. Roots
-that the callback parses with `parse(file)` get the analysis. `symbols(lang, { root })` narrows
-`symbols` answers to files under a directory of the target. On a large repository,
-`forEachFile({ include, semanticScope: "selection" })` keeps a step's lookups to its selected files
-and what they import (see the [`forEachFile` options](/community/workflows/reference)), so a step
-over a few files doesn't read all of them. With `codemod jssg run`, lookups answer
+In a workflow, every lookup sees the whole target by default, and is built the first time a step
+asks. Roots that the callback parses with `parse(file)` get the analysis. `symbols(lang, { root })`
+narrows `symbols` answers to files under a directory of the target. On a large repository,
+`forEachFile({ include, semanticScope: "selection" })` makes references, callers and importers
+search only the step's own files (see the [`forEachFile` options](/community/workflows/reference)),
+so a step over a few files doesn't read all of them. With `codemod jssg run`, lookups answer
 inside one file unless you pass `--semantic-workspace <dir>`.
 
 <Note>
