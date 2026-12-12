@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "iteritems",
+        "skipped": "unknown-receiver"
+      }
+    ],
+    "file": "example.py"
+  }
+]

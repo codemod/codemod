@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "is_monotonic"
+      },
+      {
+        "line": 4,
+        "rule": "is_monotonic"
+      }
+    ],
+    "file": "example.py"
+  }
+]

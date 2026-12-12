@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "append",
+        "skipped": "dict-row-dtypes"
+      }
+    ],
+    "file": "example.py"
+  }
+]

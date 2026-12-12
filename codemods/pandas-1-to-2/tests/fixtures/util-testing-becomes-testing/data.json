@@ -1,0 +1,19 @@
+[
+  {
+    "data": [
+      {
+        "line": 2,
+        "rule": "pandas.util.testing"
+      },
+      {
+        "line": 3,
+        "rule": "pandas.util.testing"
+      },
+      {
+        "line": 9,
+        "rule": "pandas.util.testing"
+      }
+    ],
+    "file": "example.py"
+  }
+]

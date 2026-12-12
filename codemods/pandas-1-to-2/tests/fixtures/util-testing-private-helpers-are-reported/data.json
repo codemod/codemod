@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 1,
+        "rule": "pandas.util.testing",
+        "skipped": "private-helpers"
+      }
+    ],
+    "file": "example.py"
+  }
+]

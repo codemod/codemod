@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "str.replace"
+      },
+      {
+        "line": 5,
+        "rule": "str.replace"
+      }
+    ],
+    "file": "example.py"
+  }
+]

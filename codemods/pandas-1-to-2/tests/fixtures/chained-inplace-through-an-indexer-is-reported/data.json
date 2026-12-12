@@ -1,0 +1,22 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "inplace",
+        "skipped": "chained-indexer"
+      },
+      {
+        "line": 5,
+        "rule": "inplace",
+        "skipped": "attribute-column"
+      },
+      {
+        "line": 6,
+        "rule": "inplace",
+        "skipped": "changes-shape"
+      }
+    ],
+    "file": "example.py"
+  }
+]

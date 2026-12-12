@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "append"
+      },
+      {
+        "line": 5,
+        "rule": "append"
+      }
+    ],
+    "file": "example.py"
+  }
+]

@@ -1,0 +1,16 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "append"
+      },
+      {
+        "line": 5,
+        "rule": "append",
+        "skipped": "result-discarded"
+      }
+    ],
+    "file": "example.py"
+  }
+]

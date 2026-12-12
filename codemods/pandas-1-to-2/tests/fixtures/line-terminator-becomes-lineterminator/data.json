@@ -1,0 +1,11 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "line_terminator"
+      }
+    ],
+    "file": "example.py"
+  }
+]

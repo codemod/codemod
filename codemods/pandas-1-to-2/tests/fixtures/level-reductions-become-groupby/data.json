@@ -1,0 +1,20 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "level"
+      },
+      {
+        "line": 5,
+        "rule": "level"
+      },
+      {
+        "line": 6,
+        "rule": "level",
+        "skipped": "no-groupby-count"
+      }
+    ],
+    "file": "example.py"
+  }
+]

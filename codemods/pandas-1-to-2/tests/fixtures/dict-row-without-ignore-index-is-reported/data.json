@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "append",
+        "skipped": "dict-without-ignore-index"
+      }
+    ],
+    "file": "example.py"
+  }
+]

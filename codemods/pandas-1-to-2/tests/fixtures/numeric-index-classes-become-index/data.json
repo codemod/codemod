@@ -1,0 +1,20 @@
+[
+  {
+    "data": [
+      {
+        "line": 3,
+        "rule": "Int64Index"
+      },
+      {
+        "line": 4,
+        "rule": "Float64Index"
+      },
+      {
+        "line": 5,
+        "rule": "Int64Index",
+        "skipped": "type-check"
+      }
+    ],
+    "file": "example.py"
+  }
+]

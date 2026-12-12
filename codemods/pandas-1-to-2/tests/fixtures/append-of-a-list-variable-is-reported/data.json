@@ -1,0 +1,12 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "append",
+        "skipped": "unknown-argument"
+      }
+    ],
+    "file": "example.py"
+  }
+]

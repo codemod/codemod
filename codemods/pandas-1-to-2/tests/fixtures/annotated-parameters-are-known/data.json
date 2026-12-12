@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "iteritems"
+      },
+      {
+        "line": 10,
+        "rule": "iteritems"
+      }
+    ],
+    "file": "example.py"
+  }
+]

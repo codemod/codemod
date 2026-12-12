@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "inplace"
+      },
+      {
+        "line": 5,
+        "rule": "inplace"
+      }
+    ],
+    "file": "example.py"
+  }
+]

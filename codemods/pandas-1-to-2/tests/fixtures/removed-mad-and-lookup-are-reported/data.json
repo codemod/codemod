@@ -1,0 +1,17 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "mad",
+        "skipped": "removed"
+      },
+      {
+        "line": 5,
+        "rule": "lookup",
+        "skipped": "removed"
+      }
+    ],
+    "file": "example.py"
+  }
+]
