@@ -117,6 +117,9 @@ fn note_deprecated_imports(context: &RunContext, workflow: &Path) {
 
 impl HostedRun {
     fn new(execution: Execution, history: Vec<StepRecord>) -> Self {
+        // The body and callbacks run on Node.js and may change the target
+        // directly: no walk is reused.
+        execution.context.walks.turn_off();
         Self {
             context: Arc::clone(&execution.context),
             execution: Mutex::new(Some(execution)),

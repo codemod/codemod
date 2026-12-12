@@ -164,6 +164,8 @@ An `astGrep` step also rejects a `basePath` that resolves outside the target.
 - A callback that throws fails only that file; the error appears in `result.failures`, and the file and its error are logged under the step.
 - When some files fail, the step finishes as **partial**: the other files' changes are applied, the run goes on, and the step's status says how many failed (`1 of 12 files failed`). A resume keeps its result instead of running it again. A run with a partial step exits with code 2 when it finishes (see [exit codes](/community/cli/reference#exit-codes)); a `codemod(...)` step is partial when files failed in the codemod it ran.
 - When the callback fails on every file it ran on, the step fails, with the first file's error.
+- When the step runs out of time or memory, or its semantic analysis stops part-way (the TypeScript checker crashes), the step fails and writes nothing, not even the files that finished, also when the callback caught the error. Memory is out when the run is under a hard limit (a cgroup or `ulimit -v`) and the step's JavaScript needs more than the limit leaves.
+- Callbacks run on one worker per core, or fewer when memory is short: a step on a small machine runs fewer files at a time instead of running out of memory. Which worker runs a file doesn't change the result.
 - To count what a callback found, return it: outputs are values, so add them up after the step, or give a [reducer](#reducing-outputs) that adds them up as files finish.
 
 ```ts

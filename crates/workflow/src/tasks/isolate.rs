@@ -71,6 +71,9 @@ pub(crate) struct StepIsolates {
     /// The run's package is in 2.1 compatibility mode; set `workspace` for
     /// a `forEachFile` that asked for workspace analysis.
     pub compat: Option<codemod_sandbox::ApiCompat>,
+    /// What the step's JavaScript heaps may take together: what a hard
+    /// memory limit leaves (see [`super::memory::heap_budget`]).
+    pub heap_budget: Option<Arc<codemod_sandbox::HeapBudget>>,
 }
 
 impl StepIsolates {
@@ -85,7 +88,23 @@ impl StepIsolates {
             v1: task.run.v1_compat(),
             legacy_fs: task.run.v1_compat() || crate::compat::is_upgraded(&task.run.workflow_path),
             compat: task.run.compat.then(Default::default),
+            heap_budget: super::memory::heap_budget(),
         })
+    }
+
+    /// Why what the step's code did can't be kept, whatever it returned:
+    /// its JavaScript ran out of the memory the run had left, or its
+    /// semantic analysis failed part-way, so answers after that were
+    /// incomplete. The code may have caught the error; the step fails
+    /// anyway, before anything is committed.
+    pub fn resource_failure(&self) -> Option<String> {
+        if let Some(budget) = self.heap_budget.as_ref().filter(|budget| budget.exceeded()) {
+            return Some(format!(
+                "the step ran out of memory: its JavaScript needed more than the {} MiB the run had left",
+                budget.limit() / (1024 * 1024)
+            ));
+        }
+        self.semantic_provider.as_ref()?.failure()
     }
 
     /// Options for one worker. `console` output and `codemod/runtime`
@@ -137,6 +156,7 @@ impl StepIsolates {
             // `jssgFile` runs (build.rs).
             compat_entry: Some(crate::build::compat_entry().to_string()),
             compat: self.compat.clone(),
+            heap_budget: self.heap_budget.clone(),
         }
     }
 }

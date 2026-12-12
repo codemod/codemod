@@ -58,6 +58,12 @@ pub use hosted::{HostedRun, HostedSemantic, OpenRequest, SelectedFiles, Semantic
 pub use js::orchestrator_version;
 pub use run::{Ending, RunError, TestPlan};
 
+/// Hooks for tests of the engine; not an API.
+#[doc(hidden)]
+pub mod __testing {
+    pub use crate::tasks::memory::pretend_hard_headroom;
+}
+
 /// Whether `code` imports `types` from `codemod/semantic`, which turns the
 /// TypeScript 7 checker on for a `forEachFile` step. Tools that run a
 /// callback outside a step (`codemod/testing`) use it to match.

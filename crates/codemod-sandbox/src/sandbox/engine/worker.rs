@@ -23,6 +23,7 @@ use super::execution_engine::{
     install_console_bridge, CallbackIsolate, DryRunExecutionFlag, ExecutionModeFlag, FileChange,
     JssgExecutionContext, JssgFileChanges, TargetDirectory,
 };
+use super::heap::{BudgetedAllocator, HeapBudget};
 use super::pending_files::PendingFiles;
 use super::quickjs_adapters::{
     CompatGraphLoader, CompatGraphResolver, QuickJSLoader, QuickJSResolver,
@@ -114,6 +115,9 @@ pub struct WorkerOptions<R> {
     /// Run callbacks in 2.1 compatibility mode (see
     /// [`crate::ast_grep::compat`]).
     pub compat: Option<crate::ast_grep::compat::ApiCompat>,
+    /// The memory budget the JavaScript heap allocates from, shared with
+    /// the step's other workers; unbounded without one (see [`HeapBudget`]).
+    pub heap_budget: Option<Arc<HeapBudget>>,
 }
 
 /// A JSSG runtime kept alive across calls. Run code in it with
@@ -154,8 +158,11 @@ impl Worker {
         options: WorkerOptions<R>,
         enable_test_timers: bool,
     ) -> Result<Self, ExecutionError> {
-        let runtime = AsyncRuntime::new()
-            .map_err(|e| init_error(format!("Failed to create AsyncRuntime: {e}")))?;
+        let runtime = match &options.heap_budget {
+            Some(budget) => AsyncRuntime::new_with_alloc(BudgetedAllocator(Arc::clone(budget))),
+            None => AsyncRuntime::new(),
+        }
+        .map_err(|e| init_error(format!("Failed to create AsyncRuntime: {e}")))?;
         let interrupt = Arc::clone(&options.cancel);
         runtime
             .set_interrupt_handler(Some(Box::new(move || interrupt.load(Ordering::SeqCst))))
@@ -442,6 +449,7 @@ mod tests {
             legacy_fs: false,
             compat_entry: None,
             compat: None,
+            heap_budget: None,
         };
         // Only this test harness installs LLRT timers to exercise shutdown.
         Worker::new_inner(options, true).await.unwrap()
@@ -499,6 +507,44 @@ mod tests {
             started.elapsed()
         );
         assert!(runtime.try_ref().is_none(), "the runtime was kept");
+    }
+
+    /// A worker over its heap budget fails the allocation, and the budget
+    /// remembers it even when the code catches the error.
+    #[tokio::test]
+    async fn running_out_of_the_heap_budget_sticks_when_caught() {
+        let budget = HeapBudget::new(64 * 1024 * 1024);
+        let options = WorkerOptions {
+            capabilities: HashSet::new(),
+            resolver: Arc::new(InMemoryResolver::new()),
+            modules: Vec::new(),
+            codemod_modules: Vec::new(),
+            llm_request_handler: None,
+            runtime_event_callback: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+            dry_run: true,
+            target_directory: std::env::temp_dir(),
+            default_language: None,
+            semantic_provider: None,
+            pending_files: None,
+            legacy_fs: false,
+            compat_entry: None,
+            compat: None,
+            heap_budget: Some(Arc::clone(&budget)),
+        };
+        let worker = Worker::new(options).await.unwrap();
+        let small: i32 = eval(&worker, "[1, 2, 3].reduce((a, b) => a + b)").await;
+        assert_eq!(small, 6);
+        assert!(!budget.exceeded());
+        assert!(budget.used() > 0);
+        let caught: String = eval(
+            &worker,
+            "(() => { try { const parts = []; for (;;) parts.push('x'.repeat(1 << 20) + parts.length); } catch (e) { return String(e); } })()",
+        )
+        .await;
+        assert!(caught.contains("out of memory"), "{caught}");
+        assert!(budget.exceeded());
+        worker.shutdown(Duration::from_secs(1)).await;
     }
 
     /// The tracking keeps timers working as before.

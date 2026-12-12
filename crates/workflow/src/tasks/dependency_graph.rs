@@ -104,6 +104,10 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> Result<TaskOutcome,
         }
         Ok::<_, String>((json?, failure, changes))
     })?;
+    // Out of memory, even if the code caught it: nothing it did is kept.
+    if let Some(reason) = isolates.resource_failure() {
+        return Err(format!("{reason}; nothing was written"));
+    }
 
     let outcome: Outcome = serde_json::from_str(&json).map_err(|e| e.to_string())?;
     if let Some(message) = failure {

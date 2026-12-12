@@ -109,6 +109,15 @@ pub trait SemanticProvider: Send + Sync {
         None
     }
 
+    /// A failure part-way through that left answers since incomplete: a
+    /// checker process that stopped answering (crashed, killed for memory).
+    /// Distinct from [`Self::types_unavailable`], which is known before
+    /// any answer. A host that keeps results only when every answer was
+    /// complete fails instead. `None` while nothing failed.
+    fn failure(&self) -> Option<String> {
+        None
+    }
+
     /// Follow the value at the given byte range through the value-flow graph:
     /// backward to what it depends on, or forward to where it goes.
     ///

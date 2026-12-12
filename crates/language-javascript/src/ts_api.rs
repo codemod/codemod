@@ -138,6 +138,9 @@ pub(crate) struct TsTypes {
     texts: Arc<FileTexts>,
     session: Mutex<Option<Session>>,
     dead: AtomicBool,
+    /// Why the checker stopped answering after it started: answers since
+    /// leave out what it would have said.
+    failed: std::sync::OnceLock<String>,
 }
 
 impl std::fmt::Debug for TsTypes {
@@ -184,6 +187,7 @@ impl TsTypes {
             texts,
             session: Mutex::new(None),
             dead: AtomicBool::new(false),
+            failed: std::sync::OnceLock::new(),
         })
     }
 
@@ -213,12 +217,20 @@ impl TsTypes {
                 log::debug!("TypeScript checker: {error}");
                 if session.broken {
                     log::warn!("TypeScript checker stopped answering: {error}");
+                    let _ = self
+                        .failed
+                        .set(format!("the TypeScript checker stopped answering: {error}"));
                     *guard = None;
                     self.dead.store(true, Ordering::Relaxed);
                 }
                 T::default()
             }
         }
+    }
+
+    /// Why the checker stopped answering part-way, if it did.
+    pub(crate) fn failure(&self) -> Option<String> {
+        self.failed.get().cloned()
     }
 
     /// Open, in one round trip, those of `files` no loaded project lists
@@ -1073,6 +1085,44 @@ mod tests {
     fn trivia_is_skipped() {
         let text = "a  /* c */ // d\n  b";
         assert_eq!(skip_trivia(text, 1), text.find('b').unwrap() as u32);
+    }
+
+    /// A checker that dies after it started (crashed, killed for memory)
+    /// is a failure the host sees; one that never started is not.
+    #[cfg(unix)]
+    #[test]
+    fn a_checker_that_stops_answering_part_way_is_a_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let checker = |name: &str, script: &str| {
+            let exe = dir.path().join(name);
+            std::fs::write(&exe, script).unwrap();
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+            TsTypes {
+                exe,
+                cwd: dir.path().to_path_buf(),
+                texts: Arc::default(),
+                session: Mutex::new(None),
+                dead: AtomicBool::new(false),
+                failed: std::sync::OnceLock::new(),
+            }
+        };
+        let files = [dir.path().join("a.ts"), dir.path().join("b.ts")];
+
+        // Answers `initialize`, then exits.
+        let dies = checker(
+            "dies",
+            "#!/bin/sh\nprintf '\\223\\004\\304\\012initialize\\304\\002{}'\nexit 0\n",
+        );
+        assert_eq!(dies.failure(), None);
+        dies.open_ahead(&files);
+        let failure = dies.failure().expect("a failure");
+        assert!(failure.contains("stopped answering"), "{failure}");
+
+        // Never answers `initialize`: types were never there.
+        let never = checker("never", "#!/bin/sh\nexit 1\n");
+        never.open_ahead(&files);
+        assert_eq!(never.failure(), None);
     }
 
     #[test]

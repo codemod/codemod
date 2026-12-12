@@ -26,6 +26,7 @@ mod git;
 mod http;
 mod install_skill;
 pub(crate) mod isolate;
+pub(crate) mod memory;
 pub(crate) mod merge;
 pub(crate) mod overlay;
 mod reduce;
@@ -33,6 +34,7 @@ mod shard;
 mod shell;
 mod v1_host;
 mod wait;
+pub(crate) mod walks;
 
 pub(crate) use wait::describe as describe_duration;
 
@@ -250,6 +252,9 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
     {
         task.run.before_write(None).map_err(TaskError::Failed)?;
     }
+    // Walks of the target made before or while this step runs are not
+    // reused after it.
+    let _changing = walks::changes_target(&kind).then(|| task.run.walks.changing());
     let result = match kind.as_str() {
         "forEachFile" => for_each_file::run(task, content),
         "function" => function::run(task, content).map_err(TaskError::from),

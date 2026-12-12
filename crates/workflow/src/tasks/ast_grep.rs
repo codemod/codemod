@@ -302,7 +302,7 @@ fn fold_counts(
     let fold = Fold::new(task, reduce, &isolates)?;
     let (sender, receiver) = std::sync::mpsc::sync_channel::<reduce::Entry>(64);
     let cancel = &*task.cancel;
-    std::thread::scope(|scope| {
+    let reduced = std::thread::scope(|scope| {
         let folding = scope.spawn(move || fold.run(receiver, cancel));
         for entry in entries {
             let path = entry["path"].as_str().unwrap_or_default().to_string();
@@ -315,7 +315,12 @@ fn fold_counts(
         folding
             .join()
             .unwrap_or_else(|_| Err("the reducer panicked".to_string()))
-    })
+    });
+    // Out of memory, even if the reducer caught it: its value is incomplete.
+    match isolates.resource_failure() {
+        Some(reason) => Err(format!("{reason}; nothing was written")),
+        None => reduced,
+    }
 }
 
 /// How a step scans each file.

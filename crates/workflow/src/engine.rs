@@ -1050,6 +1050,7 @@ impl Engine {
             services: Arc::clone(&self.services),
             cancel,
             commit_lock: Arc::new(Mutex::new(())),
+            walks: Default::default(),
             overlay: dry_run.then(|| Arc::new(crate::tasks::overlay::Overlay::new(&record.target))),
             alongside: false,
             test,

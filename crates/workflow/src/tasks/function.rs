@@ -140,6 +140,11 @@ fn call_with(
     if let Some(line) = isolate::syntax_errors_line(&syntax_errors) {
         task.log(line);
     }
+    // Out of memory, or the analysis failed part-way, even if the code
+    // caught it: nothing it did is kept.
+    if let Some(reason) = isolates.resource_failure() {
+        return Err(format!("{reason}; nothing was written"));
+    }
 
     let outcome: Outcome = serde_json::from_str(&json).map_err(|e| e.to_string())?;
     if let Some(message) = failure {

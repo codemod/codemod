@@ -251,6 +251,8 @@ pub(crate) fn commit(
                     .collect();
                 run.before_write(Some(&files))?;
             }
+            // Walks of the target made before this are out of date.
+            let _changing = run.walks.changing();
             apply(target, &planned)?
         }
         None => {}

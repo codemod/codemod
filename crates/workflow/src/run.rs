@@ -169,6 +169,9 @@ pub(crate) struct RunContext {
     /// Serializes file commits from steps running at the same time, in this
     /// run and in the codemods nested in it.
     pub commit_lock: Arc<Mutex<()>>,
+    /// The walks steps selected files with, kept while the target stays
+    /// the same. Shared with nested codemods, which change the same target.
+    pub walks: Arc<crate::tasks::walks::Walks>,
     /// In a dry run, what its steps would have changed so far, which later
     /// steps read instead of the disk; `None` otherwise. Shared with nested
     /// codemods.
@@ -439,6 +442,7 @@ impl RunContext {
             services: Arc::clone(&self.services),
             cancel,
             commit_lock: Arc::clone(&self.commit_lock),
+            walks: Arc::clone(&self.walks),
             overlay: self.overlay.clone(),
             alongside: self.alongside || alongside,
             chain,

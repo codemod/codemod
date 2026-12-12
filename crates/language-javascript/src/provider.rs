@@ -356,6 +356,13 @@ impl SemanticProvider for OxcSemanticProvider {
         }
     }
 
+    fn failure(&self) -> Option<String> {
+        match &self.analyzer {
+            AnalyzerKind::FileScope(_) => None,
+            AnalyzerKind::WorkspaceScope(analyzer) => analyzer.failure(),
+        }
+    }
+
     fn get_type(&self, file_path: &Path, range: ByteRange) -> SemanticResult<Option<String>> {
         match &self.analyzer {
             AnalyzerKind::FileScope(_) => Ok(None),

@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(workflow)* A `forEachFile` or function step that runs out of time, out of memory under a hard limit (cgroup, `ulimit -v`; the steps' JavaScript heaps share what it leaves), or whose TypeScript checker stops answering part-way fails and writes nothing, even if the callback caught the error. `forEachFile` sizes its workers by free memory as well as cores and stops workers while memory runs low. Steps with the same globs share one walk of the target until a write or a command.
 - *(semantic)* Less memory on Rust workspaces: cfg-gated variants are analyzed one at a time when a workflow asks about most files; on Linux a finished step's freed memory goes back to the system and the allocator keeps one arena per CPU (`@codemod/pqc-audit` on a 660-file Rust repo: 6.3 GB peak to 2.7 GB).
 - *(cli)* Ctrl-C pauses a run and exits `130`. If the run is still stopping, press it again at least 750 ms later to quit immediately; on Unix, this also kills the run's child processes.
 - *(workflow)* `files.list(glob)` leaves out ignored files, as `forEachFile` does; `files.list(glob, { includeIgnored: true })` lists them, and tracked files in ignored folders are listed.

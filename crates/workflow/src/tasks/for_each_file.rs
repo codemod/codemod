@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use butterflow_core::execution::{self, language_globs};
+use butterflow_core::execution::language_globs;
 use butterflow_core::jssg_runner::{JssgFileChange, SemanticMode};
 use butterflow_state::run_store::FileCount;
 use codemod_deps::Registry;
@@ -32,10 +32,12 @@ use serde_json::{json, Value};
 
 use super::changes::{self, Change, PlannedChange};
 use super::isolate::{self, module_name, StepIsolates};
+use super::memory;
 use super::merge;
 use super::overlay::Overlay;
 use super::reduce::{self, FinishOnDrop, Fold, InOrder, Reduce, Reduction};
 use super::v1_host::{self, V1Host};
+use super::walks::Walks;
 use super::{block_on, parallel_map, TaskContext, TaskError, TaskOutcome, TaskResult};
 use crate::run::RunContext;
 
@@ -117,6 +119,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         reduced,
         v1,
         mut syntax_errors,
+        resource_failure,
     } = run_callback(
         task,
         &request.callback,
@@ -217,6 +220,12 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
 
     if task.canceled() {
         return Err(TaskError::Canceled);
+    }
+    // Out of memory, or the semantic analysis failed part-way: what the
+    // callbacks did is incomplete even where they caught the error, so none
+    // of it is kept. A callback's own error fails only its file.
+    if let Some(reason) = resource_failure {
+        return Err(TaskError::Failed(format!("{reason}; nothing was written")));
     }
     // A reducer that failed fails the step before anything is written; the
     // files left when it stopped are not failures of their own.
@@ -457,6 +466,9 @@ struct Ran {
     v1: Option<Value>,
     /// The files parsed with syntax errors (see [`OtherFiles::syntax_errors`]).
     syntax_errors: BTreeSet<String>,
+    /// Why nothing the callbacks did can be kept (see
+    /// [`StepIsolates::resource_failure`]).
+    resource_failure: Option<String>,
 }
 
 /// The semantic analysis of a `forEachFile` step over `files` (as the walk
@@ -566,11 +578,17 @@ fn run_callback(
     let v1_host = isolates.v1.then(V1Host::new);
     let next = AtomicUsize::new(0);
     let concurrency = selector.concurrency.unwrap_or(1).max(1);
-    let workers = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1)
-        .min(files.len().div_ceil(concurrency))
-        .max(1);
+    // As many workers as the memory left pays for, up to one per core; they
+    // retire while the step runs if it runs low.
+    let workers = memory::pool_size(
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1),
+        files.len(),
+        concurrency,
+        memory::headroom().map(|headroom| headroom.available),
+    );
+    let pool = memory::Pool::new(workers, memory::worker_cost(concurrency));
     let mut outcomes: Vec<Option<Result<Done, String>>> = (0..files.len()).map(|_| None).collect();
     let other_files = OtherFiles {
         pending: run
@@ -621,6 +639,7 @@ fn run_callback(
                         overlay: run.overlay.as_deref(),
                         in_order,
                         v1: v1_host.clone(),
+                        pool: &pool,
                     };
                     let progress = &progress;
                     scope.spawn(move || {
@@ -670,6 +689,7 @@ fn run_callback(
         reduced,
         v1: v1_host.and_then(|host| host.finish()),
         syntax_errors,
+        resource_failure: isolates.resource_failure(),
     })
 }
 
@@ -687,8 +707,14 @@ pub(crate) fn callback_outputs(
     files: &[Selected],
 ) -> Result<Vec<FileOutput>, String> {
     // A filter changes nothing: what transforms changed is dropped.
-    let Ran { outcomes, .. } =
-        run_callback(task, callback, captures, selector, files, None, false)?;
+    let Ran {
+        outcomes,
+        resource_failure,
+        ..
+    } = run_callback(task, callback, captures, selector, files, None, false)?;
+    if let Some(reason) = resource_failure {
+        return Err(reason);
+    }
     Ok(files
         .iter()
         .zip(outcomes)
@@ -746,7 +772,7 @@ pub(crate) fn select_paths(
     if selector.language.is_none() && default_languages.len() == 1 {
         selector.language = default_languages.first().cloned();
     }
-    let mut paths = select(&run.target, &selector, &default_languages)?;
+    let mut paths = select(&run.walks, &run.target, &selector, &default_languages)?;
     // In a dry run, the files earlier steps would have removed are gone, and
     // the ones they would have renamed into place are there.
     if let Some(overlay) = &run.overlay {
@@ -835,22 +861,28 @@ pub(crate) struct Selected {
 
 /// Select files by globs and `.gitignore` (as `astGrep` selects its),
 /// without reading them. Sorted by path. The selector's text filter is
-/// [`read_selected`]'s.
+/// [`read_selected`]'s. The walk is the run's last one with these globs
+/// while the target stays the same (see [`Walks`]).
 pub(crate) fn select(
+    walks: &Walks,
     target: &Path,
     selector: &Selector,
     default_languages: &[String],
 ) -> Result<Vec<Selected>, String> {
     let include = literal_paths(target, None, include_globs(selector, default_languages)?);
-    execution::select_files(target, &include, &selector.exclude)?
-        .into_iter()
+    walks
+        .select(target, &include, &selector.exclude)?
+        .iter()
         .map(|file| {
             let path = file
                 .strip_prefix(target)
                 .map_err(|e| e.to_string())?
                 .to_string_lossy()
                 .replace('\\', "/");
-            Ok(Selected { path, file })
+            Ok(Selected {
+                path,
+                file: file.clone(),
+            })
         })
         .collect()
 }
@@ -881,7 +913,7 @@ fn literal_paths(target: &Path, overlay: Option<&Overlay>, globs: Vec<String>) -
 
 /// The order files are processed and folded in, on both hosts and in dry
 /// runs: by path, a component at a time, as the walk sorts them
-/// ([`execution::select_files`]), so `a/x` comes before `a-b/x`.
+/// ([`butterflow_core::execution::select_files`]), so `a/x` comes before `a-b/x`.
 pub(crate) fn path_order(a: &str, b: &str) -> std::cmp::Ordering {
     Path::new(a).cmp(Path::new(b))
 }
@@ -1010,6 +1042,8 @@ struct Job<'a> {
     /// In a run of a workflow.yaml: the 1.x state and metrics the step's
     /// workers share.
     v1: Option<Arc<V1Host>>,
+    /// Tells a worker to stop taking files when memory runs low.
+    pool: &'a memory::Pool,
 }
 
 fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
@@ -1032,6 +1066,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
         overlay,
         in_order,
         v1,
+        pool,
     } = job;
     block_on(async move {
         let worker = isolate::start(options, registry, assess).await?;
@@ -1069,6 +1104,10 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
             let mut results = Vec::new();
             loop {
                 if cancel.load(Ordering::SeqCst) {
+                    break;
+                }
+                // Memory runs low: the others take the files left.
+                if pool.retire() {
                     break;
                 }
                 let start = next.fetch_add(concurrency, Ordering::SeqCst);

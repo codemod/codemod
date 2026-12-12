@@ -208,7 +208,7 @@ fn eligible(task: &TaskContext<'_>, request: &Request) -> Result<Option<Vec<Stri
         Some(dir) => format!("{dir}/{path}"),
         None => path,
     };
-    let selected = for_each_file::select(&base, &selector, &default_languages)?;
+    let selected = for_each_file::select(&run.walks, &base, &selector, &default_languages)?;
     let mut selected: Vec<Selected> = selected
         .into_iter()
         .map(|selected| Selected {

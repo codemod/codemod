@@ -54,6 +54,8 @@ pub use sandbox::engine::codemod_lang::CodemodLang;
 #[cfg(feature = "jssg-in-memory")]
 pub use sandbox::engine::curated_fs::FileFetcher;
 #[cfg(feature = "native")]
+pub use sandbox::engine::heap::HeapBudget;
+#[cfg(feature = "native")]
 pub use sandbox::engine::worker::{Worker, WorkerOptions};
 #[cfg(feature = "jssg-in-memory")]
 pub use sandbox::engine::{

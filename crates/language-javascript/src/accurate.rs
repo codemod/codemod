@@ -2161,6 +2161,12 @@ impl AccurateAnalyzer {
         self.types_enabled.store(true, Ordering::Relaxed);
     }
 
+    /// Why the checker stopped answering part-way, if it did (see
+    /// [`language_core::SemanticProvider::failure`]).
+    pub fn failure(&self) -> Option<String> {
+        self.types.get()?.as_ref()?.failure()
+    }
+
     pub(crate) fn types(&self) -> Option<&TsTypes> {
         self.types
             .get_or_init(|| {
