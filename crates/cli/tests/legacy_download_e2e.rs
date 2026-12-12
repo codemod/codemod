@@ -87,6 +87,13 @@ async fn run(faults: Faults) -> (Output, String, [usize; 2], bool) {
                                 body.to_string(),
                             ))));
                         }
+                        // A bare name is looked up in the official scope
+                        // first; there is no `@codemod` package here.
+                        "/api/v1/registry/packages/@codemod/next/13/new-link" => {
+                            let mut response = Response::new(Body::from("{}"));
+                            *response.status_mut() = StatusCode::NOT_FOUND;
+                            return std::future::ready(Ok(response));
+                        }
                         path => panic!("unexpected request: {path}"),
                     };
                     let attempt = requests[count].fetch_add(1, Ordering::Relaxed);
