@@ -753,25 +753,25 @@ impl AccurateAnalyzer {
     /// notification is authoritative" contract for callers that
     /// legitimately hand new content in (e.g. editor-driven LSP use).
     pub fn process_file(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
-        self.type_texts
-            .set(&self.canonical_path(file_path), content);
-        self.process_file_with(file_path, content, false)
+        self.process_file_with(file_path, content, false).map(drop)
     }
 
-    /// [`Self::process_file`] for a data-flow or call-graph query: new
-    /// content gets its value-flow facts from the same parse.
+    /// Index the input and return the canonical path used as its cache key.
+    /// A flow query builds new value-flow facts in the same parse.
     fn process_file_with(
         &self,
         file_path: &Path,
         content: &str,
         with_flow: bool,
-    ) -> SemanticResult<()> {
+    ) -> SemanticResult<PathBuf> {
         let canonical = self.canonical_path(file_path);
-
+        if !with_flow {
+            self.type_texts.set(&canonical, content);
+        }
         if self.indexed_files.read().contains(&canonical)
             && self.cache.content_matches(&canonical, content)
         {
-            return Ok(());
+            return Ok(canonical);
         }
 
         let (file_symbols, flow) = analyze(
@@ -787,10 +787,10 @@ impl AccurateAnalyzer {
         }
         self.cache
             .insert(canonical.clone(), file_symbols, content.to_string());
-        self.indexed_files.write().insert(canonical);
+        self.indexed_files.write().insert(canonical.clone());
         // New content may move exports.
         self.import_targets.write().clear();
-        Ok(())
+        Ok(canonical)
     }
 
     /// Get the definition of a symbol at the given range.
@@ -801,10 +801,7 @@ impl AccurateAnalyzer {
         range: ByteRange,
         options: DefinitionOptions,
     ) -> SemanticResult<Option<DefinitionResult>> {
-        // Ensure the file is indexed
-        self.process_file(file_path, content)?;
-
-        let canonical = self.canonical_path(file_path);
+        let canonical = self.process_file_with(file_path, content, false)?;
         let (file_symbols, _) =
             self.cache
                 .get(&canonical)
@@ -959,10 +956,7 @@ impl AccurateAnalyzer {
         content: &str,
         range: ByteRange,
     ) -> SemanticResult<ReferencesResult> {
-        // Ensure the file is indexed
-        self.process_file(file_path, content)?;
-
-        let canonical = self.canonical_path(file_path);
+        let canonical = self.process_file_with(file_path, content, false)?;
         let (file_symbols, _) =
             self.cache
                 .get(&canonical)
@@ -5988,6 +5982,44 @@ ordinary.apply(normalFirst, [normalElement]);
                 .map(|f| &f.file_path)
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn definition_and_references_keep_the_canonical_file_on_a_content_change() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("real.ts");
+        let alias = dir.path().join("alias.ts");
+        let old = "const named = 1;\nnamed;\n";
+        let new = "// the declaration moved\nconst named = 1;\nnamed;\n";
+        fs::write(&path, old).unwrap();
+        std::os::unix::fs::symlink(&path, &alias).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        for source in [old, old, new] {
+            let use_start = source.rfind("named").unwrap() as u32;
+            let use_range = ByteRange::new(use_start, use_start + 5);
+            let canonical = path.canonicalize().unwrap();
+            let definition = analyzer
+                .get_definition(&alias, source, use_range, DefinitionOptions::default())
+                .unwrap()
+                .unwrap();
+            assert_eq!(definition.location.file_path, canonical);
+            assert_eq!(
+                definition.location.range.start as usize,
+                source.find("named").unwrap()
+            );
+            let references = analyzer
+                .find_references(&alias, source, definition.location.range)
+                .unwrap();
+            assert!(references
+                .files
+                .iter()
+                .any(|file| file.file_path == canonical
+                    && file
+                        .locations
+                        .iter()
+                        .any(|location| location.range == use_range)));
+        }
     }
 
     /// Class members are found through `this.x` / `this.#x` / `this.m()`,
