@@ -1,0 +1,13 @@
+# 2026-12-12T12:08:13Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-nested-class commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-nested-class --param spec=@specs/fx-py-nested-class.json --no-interactive --allow-dirty --disable-analytics
+Run 6ede628d-2f21-4447-a0a8-af4ae6cae7b1
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callees","at":"n.py:15 use","node":"n.py:15:9 <identifier>","fn":"n.py:15:5 use","count":3,"ans":["method via_self @n.py:9:5 site=n.py:16:13 self.via_self()","method via_class @n.py:12:5 site=n.py:18:13 self.via_class()","method via_self @n.py:9:5 site=n.py:24:9 self.via_self()"],"ms":2}
+Q {"id":"q2","api":"callers","at":"n.py:6 poke","node":"n.py:6:13 <identifier>","fn":"n.py:6:9 poke","count":0,"ans":[],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":0}
+TIMING {"queriesMs":55,"entryMs":6,"totalMs":61}
+Done
+# WALL .095519501 s  EXIT 0

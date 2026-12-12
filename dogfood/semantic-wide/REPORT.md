@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 46 (6 more, on 06c07e503) is **56 right of 60**, with one new finding: P54 (Python instance of a nested class has no type). See `wave46.md`.
+
 > Wave 45 (6 more, on 06c07e503) is **49 right of 60**, with three new Python findings: P51 (a subscripted annotation like `Registry[D]` is not read as `Registry`), P52 (`sources` skips assignments inside a `try` body) and P53 (`def` of a call to an imported class with an `__init__` is empty). See `wave45.md`.
 
 > Wave 44 (6 more, on 06c07e503) is **59 right of 60**, with no new finding; the one miss is T7 in serve-static (magicast, serve-static, finalhandler, h11, tinycss2, http). See `wave44.md`.
@@ -4123,3 +4125,55 @@ referencing, whose types are all generic (`Registry[D]`).
   `it("normalizePath() ...")` title and the unrelated `normalizePathHelper`.
 - parsimonious q2: `callers` of `is_callable` includes `is_callable(v)` inside a dict comprehension in
   `Grammar.__init__`.
+
+# Forty-sixth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w46/` (fixtures in
+`logs-w46fx*/`). Specs in `specs/{unplugin,type-is,on-finished,dataclasses-json,pyrsistent,bstr}.json`.
+
+**Result: 56 right of 60**, with one new Python finding (P54): an instance of a class defined inside another
+class has no type, so no method call on it gets an edge.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| unplugin | ts | 8b76beb | 10/10 | | 0.2s |
+| type-is | ts | 74fc347 | 10/10 | | 0.1s |
+| on-finished | js (CJS) | 00ed69c | 9/10 | T7 | 0.1s |
+| dataclasses-json | py | dc63902 | 10/10 | | 0.2s |
+| pyrsistent | py | 0c0b7ae | 7/10 | P54 x3 | 0.3s |
+| bstr | rust | cb7e1d4 | 10/10 | | 18s |
+
+## New findings
+
+| ID | Repro |
+|---|---|
+| P54 | `fixtures/py-nested-class/k.py`: `class Outer3:` with a nested `class Inner3: def poke(self)`, then in a free function `d = Outer3.Inner3(); d.poke()` and `Outer3.Inner3().poke()`: `callees` of `f` is empty and `callers` of `poke` is empty. `n.py` shows the same for `self.Inner(self)`, `Outer.Inner(self)` and a method that returns either. `m.py` is the control: the same code with a module-level class gets every edge, including `self.via_self().poke()`. |
+
+- **P54** hits the "evolver" or "builder" pattern, where a class keeps its helper class nested inside it.
+  In pyrsistent, `PMap.evolver()` returns `self._Evolver(self)`, so `self.evolver().set(...)`,
+  `evolver.set(...)` and `.persistent()` have no edges (q4, q5, q8). The same shape is common for `Meta`,
+  `Config` and builder classes.
+
+## Known findings seen again
+
+- **T7 (on-finished q9).** `sources` of `attached` at index.js:151 answers `var attached = msg.__onFinished`
+  (:143) and misses `attached = msg.__onFinished = createListener(msg)` (:147).
+
+## Notes on judging
+
+- pyrsistent q4 (`callees` of `update_with`) lists only `self.evolver()`; it misses `evolver.set(...)` (:350) and
+  `evolver.persistent()` (:352). `evolver[key]` is a dunder and not required. q5 (`callees` of `PMap.set`) misses
+  the chained `.set(key, val).persistent()` on the evolver. q8 (`callers` of `_Evolver.set`) finds only the
+  three calls inside `_Evolver` and misses :291 and :350.
+- pyrsistent q1 (`callers` of `_get_bucket`) adds the `@staticmethod` decorator edge, which is fine.
+- unplugin q8 is `callees` of the nested `apply` function, and its answer stays inside that function.
+
+## Cases that worked (no fixture)
+
+- unplugin: the same-named `createBuildContext`, `normalizeMessage`, `guessLoader` and `unwrapLoader` in
+  `bun/`, `esbuild/`, `rspack/` and `webpack/` are kept apart in every answer.
+- type-is: counts checked against grep (`normalize` 13, `match` 19, `hasBody` 8, `is` 47, `contentType` 10).
+- on-finished q1: `callers` of `isFinished` follows `module.exports.isFinished = isFinished` and finds all 19
+  `onFinished.isFinished(...)` test calls.
+- dataclasses-json q8: `sources` of `xs` gives all five assignments in an `if`/`elif` chain (:305 to :315).
+- bstr q8: `def` follows the `crate::unicode` re-export; q7 resolves `scalar::inv_memrchr` to scalar.rs:61.

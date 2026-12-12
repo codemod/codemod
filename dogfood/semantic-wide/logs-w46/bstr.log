@@ -1,0 +1,353 @@
+# 2026-12-12T12:06:11Z codemod 2.2.2 target=/home/user/wide/targets/bstr commit=cb7e1d40741ce6415233d1cd4e211c0cae179165
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/bstr --param spec=@specs/bstr.json --no-interactive --allow-dirty --disable-analytics
+Run e17f4d98-7bf4-4dcd-928d-1884a127bcd7
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (18.1s)
+Q {"id":"q1","api":"callers","at":"src/byteset/mod.rs:6 build_table","node":"src/byteset/mod.rs:6:4 <identifier>","fn":"src/byteset/mod.rs:6:1 build_table","count":4,"ans":["direct find @src/byteset/mod.rs:15:1 site=src/byteset/mod.rs:22:25 build_table(byteset)","direct rfind @src/byteset/mod.rs:29:1 site=src/byteset/mod.rs:36:25 build_table(byteset)","direct find_not @src/byteset/mod.rs:43:1 site=src/byteset/mod.rs:57:25 build_table(byteset)","direct rfind_not @src/byteset/mod.rs:63:1 site=src/byteset/mod.rs:77:25 build_table(byteset)"],"ms":17416}
+Q {"id":"q10","api":"callers","at":"src/ext_slice.rs:2296 trim_end","node":"src/ext_slice.rs:2296:8 <identifier>","fn":"src/ext_slice.rs:2296:5 trim_end","count":2,"ans":["method |line| { let end = line .grapheme_indices() .map(|(_, end, _)| end) .t @examples/graphemes.rs:10:48 site=examples/graphemes.rs:17:26 line[..end].trim_end()","method trim @src/ext_slice.rs:2253:5 site=src/ext_slice.rs:2254:9 self.trim_start().trim_end()"],"ms":14630}
+Q {"id":"q2","api":"callers","at":"src/unicode/grapheme.rs:229 decode_last_grapheme","node":"src/unicode/grapheme.rs:229:4 <identifier>","fn":"src/unicode/grapheme.rs:229:1 decode_last_grapheme","count":2,"ans":["direct next_back @src/unicode/grapheme.rs:84:5 site=src/unicode/grapheme.rs:85:32 decode_last_grapheme(self.bs)","direct next_back @src/unicode/grapheme.rs:178:5 site=src/unicode/grapheme.rs:179:32 decode_last_grapheme(self.bs)"],"ms":5}
+Q {"id":"q3","api":"callers","at":"src/ascii.rs:224 first_non_ascii_byte_mask","node":"src/ascii.rs:224:4 <identifier>","fn":"src/ascii.rs:224:1 first_non_ascii_byte_mask","count":3,"ans":["direct first_non_ascii_byte_fallback @src/ascii.rs:57:1 site=src/ascii.rs:70:20 first_non_ascii_byte_mask(mask)","direct findpos @src/ascii.rs:90:21 site=src/ascii.rs:100:41 first_non_ascii_byte_mask(maska)","direct findpos @src/ascii.rs:90:21 site=src/ascii.rs:106:37 first_non_ascii_byte_mask(maskb)"],"ms":17415}
+Q {"id":"q4","api":"callers","at":"src/utf8.rs:853 is_leading_or_invalid_utf8_byte","node":"src/utf8.rs:853:4 <identifier>","fn":"src/utf8.rs:853:1 is_leading_or_invalid_utf8_byte","count":2,"ans":["direct find_valid_up_to @src/utf8.rs:527:5 site=src/utf8.rs:533:30 is_leading_or_invalid_utf8_byte(slice[backup])","direct decode_last @src/utf8.rs:758:1 site=src/utf8.rs:768:29 is_leading_or_invalid_utf8_byte(slice[start])"],"ms":3}
+Q {"id":"q5","api":"callees","at":"src/unicode/grapheme.rs:229 decode_last_grapheme","node":"src/unicode/grapheme.rs:229:4 <identifier>","fn":"src/unicode/grapheme.rs:229:1 decode_last_grapheme","count":3,"ans":["direct adjust_rev_for_regional_indicator @src/unicode/grapheme.rs:261:1 site=src/unicode/grapheme.rs:236:21 adjust_rev_for_regional_indicator(bs, hm.offset())","method to_str_unchecked @src/ext_slice.rs:308:5 site=src/unicode/grapheme.rs:238:33 bs[start..].to_str_unchecked()","direct decode_last_lossy @src/utf8.rs:829:1 site=src/unicode/grapheme.rs:243:25 utf8::decode_last_lossy(bs)"],"ms":15}
+Q {"id":"q6","api":"def","at":"src/ext_slice.rs:3679 trim_last_terminator","node":"src/ext_slice.rs:3679:14 <identifier>","ans":["src/ext_slice.rs:3780:4 kind=local name=src/ext_slice.rs:3780:4 trim_last_terminator export=null | trim_last_terminator"],"ms":2760}
+Q {"id":"q7","api":"def","at":"src/byteset/mod.rs:69 inv_memrchr","node":"src/byteset/mod.rs:69:22 <identifier>","ans":["src/byteset/scalar.rs:61:8 kind=external name=src/byteset/scalar.rs:61:8 inv_memrchr export=null | inv_memrchr"],"ms":3}
+Q {"id":"q8","api":"def","at":"src/ext_slice.rs:2297 whitespace_len_rev","node":"src/ext_slice.rs:2297:19 <identifier>","ans":["src/unicode/whitespace.rs:18:8 kind=external name=src/unicode/whitespace.rs:18:8 whitespace_len_rev export=null | whitespace_len_rev"],"ms":24}
+Q {"id":"q9","api":"callers","at":"src/io.rs:437 trim_record_slice","node":"src/io.rs:437:4 <identifier>","fn":"src/io.rs:437:1 trim_record_slice","count":1,"ans":["direct |chunk| { for_each_record(trim_record_slice(chunk, terminator)) } @src/io.rs:195:58 site=src/io.rs:196:29 trim_record_slice(chunk, terminator)"],"ms":17415}
+▸ entry points
+✓ entry points (0.2s)
+ENTRY {"size":331,"byKind":{"main":8,"test":43,"export":149,"trait-impl":131},"ms":175}
+E examples/graphemes-std.rs:6 main main:graphemes_std main
+E examples/graphemes.rs:6 main main:graphemes main
+E examples/lines-std.rs:4 main main:lines_std main
+E examples/lines.rs:6 main main:lines main
+E examples/uppercase-std.rs:4 main main:uppercase_std main
+E examples/uppercase.rs:6 main main:uppercase main
+E examples/words-std.rs:6 main main:words_std main
+E examples/words.rs:6 main main:words main
+E src/ascii.rs:270 positive_fallback_forward test:bstr::ascii::tests::positive_fallback_forward
+E src/ascii.rs:287 positive_sse2_forward test:bstr::ascii::tests::positive_sse2_forward
+E src/ascii.rs:296 negative_fallback_forward test:bstr::ascii::tests::negative_fallback_forward
+E src/ascii.rs:318 negative_sse2_forward test:bstr::ascii::tests::negative_sse2_forward
+E src/bstr.rs:60 new export:bstr::BStr::new
+E src/bstring.rs:66 new export:bstr::BString::new
+E src/byteset/scalar.rs:244 test_inv_memchr test:bstr::byteset::scalar::tests::test_inv_memchr
+E src/escape_bytes.rs:24 next trait-impl:Iterator::next for EscapeBytes
+E src/escape_bytes.rs:83 fmt trait-impl:Display::fmt for EscapeBytes
+E src/escape_bytes.rs:151 next trait-impl:Iterator::next for UnescapeBytes
+E src/escape_bytes.rs:381 escape test:bstr::escape_bytes::tests::escape
+E src/escape_bytes.rs:411 unescape test:bstr::escape_bytes::tests::unescape
+E src/escape_bytes.rs:441 unescape_weird test:bstr::escape_bytes::tests::unescape_weird
+E src/ext_slice.rs:75 B export:bstr::B
+E src/ext_slice.rs:119 as_bytes export:bstr::ByteSlice::as_bytes
+E src/ext_slice.rs:125 as_bytes_mut export:bstr::ByteSlice::as_bytes_mut
+E src/ext_slice.rs:145 as_bstr export:bstr::ByteSlice::as_bstr
+E src/ext_slice.rs:168 as_bstr_mut export:bstr::ByteSlice::as_bstr_mut
+E src/ext_slice.rs:196 from_os_str export:bstr::ByteSlice::from_os_str
+E src/ext_slice.rs:238 from_path export:bstr::ByteSlice::from_path
+E src/ext_slice.rs:273 to_str export:bstr::ByteSlice::to_str
+E src/ext_slice.rs:308 to_str_unchecked export:bstr::ByteSlice::to_str_unchecked
+E src/ext_slice.rs:373 to_str_lossy export:bstr::ByteSlice::to_str_lossy
+E src/ext_slice.rs:430 to_str_lossy_into export:bstr::ByteSlice::to_str_lossy_into
+E src/ext_slice.rs:480 to_os_str export:bstr::ByteSlice::to_os_str
+E src/ext_slice.rs:520 to_os_str_lossy export:bstr::ByteSlice::to_os_str_lossy
+E src/ext_slice.rs:567 to_path export:bstr::ByteSlice::to_path
+E src/ext_slice.rs:594 to_path_lossy export:bstr::ByteSlice::to_path_lossy
+E src/ext_slice.rs:622 repeatn export:bstr::ByteSlice::repeatn
+E src/ext_slice.rs:640 contains_str export:bstr::ByteSlice::contains_str
+E src/ext_slice.rs:658 starts_with_str export:bstr::ByteSlice::starts_with_str
+E src/ext_slice.rs:676 ends_with_str export:bstr::ByteSlice::ends_with_str
+E src/ext_slice.rs:711 find export:bstr::ByteSlice::find
+E src/ext_slice.rs:748 rfind export:bstr::ByteSlice::rfind
+E src/ext_slice.rs:790 find_iter export:bstr::ByteSlice::find_iter
+E src/ext_slice.rs:835 rfind_iter export:bstr::ByteSlice::rfind_iter
+E src/ext_slice.rs:856 find_byte export:bstr::ByteSlice::find_byte
+E src/ext_slice.rs:874 rfind_byte export:bstr::ByteSlice::rfind_byte
+E src/ext_slice.rs:898 find_char export:bstr::ByteSlice::find_char
+E src/ext_slice.rs:922 rfind_char export:bstr::ByteSlice::rfind_char
+E src/ext_slice.rs:962 find_byteset export:bstr::ByteSlice::find_byteset
+E src/ext_slice.rs:1003 find_not_byteset export:bstr::ByteSlice::find_not_byteset
+E src/ext_slice.rs:1040 rfind_byteset export:bstr::ByteSlice::rfind_byteset
+E src/ext_slice.rs:1077 rfind_not_byteset export:bstr::ByteSlice::rfind_not_byteset
+E src/ext_slice.rs:1107 fields export:bstr::ByteSlice::fields
+E src/ext_slice.rs:1139 fields_with export:bstr::ByteSlice::fields_with
+E src/ext_slice.rs:1232 split_str export:bstr::ByteSlice::split_str
+E src/ext_slice.rs:1326 rsplit_str export:bstr::ByteSlice::rsplit_str
+E src/ext_slice.rs:1366 split_once_str export:bstr::ByteSlice::split_once_str
+E src/ext_slice.rs:1410 rsplit_once_str export:bstr::ByteSlice::rsplit_once_str
+E src/ext_slice.rs:1457 splitn_str export:bstr::ByteSlice::splitn_str
+E src/ext_slice.rs:1503 rsplitn_str export:bstr::ByteSlice::rsplitn_str
+E src/ext_slice.rs:1548 replace export:bstr::ByteSlice::replace
+E src/ext_slice.rs:1595 replacen export:bstr::ByteSlice::replacen
+E src/ext_slice.rs:1653 replace_into export:bstr::ByteSlice::replace_into
+E src/ext_slice.rs:1717 replacen_into export:bstr::ByteSlice::replacen_into
+E src/ext_slice.rs:1749 bytes export:bstr::ByteSlice::bytes
+E src/ext_slice.rs:1779 chars export:bstr::ByteSlice::chars
+E src/ext_slice.rs:1834 char_indices export:bstr::ByteSlice::char_indices
+E src/ext_slice.rs:1871 utf8_chunks export:bstr::ByteSlice::utf8_chunks
+E src/ext_slice.rs:1903 graphemes export:bstr::ByteSlice::graphemes
+E src/ext_slice.rs:1949 grapheme_indices export:bstr::ByteSlice::grapheme_indices
+E src/ext_slice.rs:1985 words export:bstr::ByteSlice::words
+E src/ext_slice.rs:2023 word_indices export:bstr::ByteSlice::word_indices
+E src/ext_slice.rs:2053 words_with_breaks export:bstr::ByteSlice::words_with_breaks
+E src/ext_slice.rs:2090 words_with_break_indices export:bstr::ByteSlice::words_with_break_indices
+E src/ext_slice.rs:2122 sentences export:bstr::ByteSlice::sentences
+E src/ext_slice.rs:2156 sentence_indices export:bstr::ByteSlice::sentence_indices
+E src/ext_slice.rs:2187 lines export:bstr::ByteSlice::lines
+E src/ext_slice.rs:2231 lines_with_terminator export:bstr::ByteSlice::lines_with_terminator
+E src/ext_slice.rs:2253 trim export:bstr::ByteSlice::trim
+E src/ext_slice.rs:2274 trim_start export:bstr::ByteSlice::trim_start
+E src/ext_slice.rs:2296 trim_end export:bstr::ByteSlice::trim_end
+E src/ext_slice.rs:2315 trim_with export:bstr::ByteSlice::trim_with
+E src/ext_slice.rs:2333 trim_start_with export:bstr::ByteSlice::trim_start_with
+E src/ext_slice.rs:2356 trim_end_with export:bstr::ByteSlice::trim_end_with
+E src/ext_slice.rs:2412 to_lowercase export:bstr::ByteSlice::to_lowercase
+E src/ext_slice.rs:2474 to_lowercase_into export:bstr::ByteSlice::to_lowercase_into
+E src/ext_slice.rs:2529 to_ascii_lowercase export:bstr::ByteSlice::to_ascii_lowercase
+E src/ext_slice.rs:2566 make_ascii_lowercase export:bstr::ByteSlice::make_ascii_lowercase
+E src/ext_slice.rs:2617 to_uppercase export:bstr::ByteSlice::to_uppercase
+E src/ext_slice.rs:2679 to_uppercase_into export:bstr::ByteSlice::to_uppercase_into
+E src/ext_slice.rs:2731 to_ascii_uppercase export:bstr::ByteSlice::to_ascii_uppercase
+E src/ext_slice.rs:2768 make_ascii_uppercase export:bstr::ByteSlice::make_ascii_uppercase
+E src/ext_slice.rs:2809 escape_bytes export:bstr::ByteSlice::escape_bytes
+E src/ext_slice.rs:2836 reverse_bytes export:bstr::ByteSlice::reverse_bytes
+E src/ext_slice.rs:2907 reverse_chars export:bstr::ByteSlice::reverse_chars
+E src/ext_slice.rs:2965 reverse_graphemes export:bstr::ByteSlice::reverse_graphemes
+E src/ext_slice.rs:3000 is_ascii export:bstr::ByteSlice::is_ascii
+E src/ext_slice.rs:3028 is_utf8 export:bstr::ByteSlice::is_utf8
+E src/ext_slice.rs:3049 last_byte export:bstr::ByteSlice::last_byte
+E src/ext_slice.rs:3070 find_non_ascii_byte export:bstr::ByteSlice::find_non_ascii_byte
+E src/ext_slice.rs:3102 new export:bstr::Finder::new
+E src/ext_slice.rs:3115 into_owned export:bstr::Finder::into_owned
+E src/ext_slice.rs:3126 needle export:bstr::Finder::needle
+E src/ext_slice.rs:3158 find export:bstr::Finder::find
+E src/ext_slice.rs:3185 new export:bstr::FinderReverse::new
+E src/ext_slice.rs:3198 into_owned export:bstr::FinderReverse::into_owned
+E src/ext_slice.rs:3209 needle export:bstr::FinderReverse::needle
+E src/ext_slice.rs:3241 rfind export:bstr::FinderReverse::rfind
+E src/ext_slice.rs:3269 next trait-impl:Iterator::next for Find
+E src/ext_slice.rs:3309 next trait-impl:Iterator::next for FindReverse
+E src/ext_slice.rs:3327 as_bytes export:bstr::Bytes::as_bytes
+E src/ext_slice.rs:3336 next trait-impl:Iterator::next for Bytes
+E src/ext_slice.rs:3341 size_hint trait-impl:Iterator::size_hint for Bytes
+E src/ext_slice.rs:3348 next_back trait-impl:DoubleEndedIterator::next_back for Bytes
+E src/ext_slice.rs:3355 len trait-impl:ExactSizeIterator::len for Bytes
+E src/ext_slice.rs:3390 next trait-impl:Iterator::next for Fields
+E src/ext_slice.rs:3421 next trait-impl:Iterator::next for FieldsWith
+E src/ext_slice.rs:3473 next trait-impl:Iterator::next for Split
+E src/ext_slice.rs:3529 next trait-impl:Iterator::next for SplitReverse
+E src/ext_slice.rs:3584 next trait-impl:Iterator::next for SplitN
+E src/ext_slice.rs:3623 next trait-impl:Iterator::next for SplitNReverse
+E src/ext_slice.rs:3669 as_bytes export:bstr::Lines::as_bytes
+E src/ext_slice.rs:3678 next trait-impl:Iterator::next for Lines
+E src/ext_slice.rs:3685 next_back trait-impl:DoubleEndedIterator::next_back for Lines
+E src/ext_slice.rs:3733 as_bytes export:bstr::LinesWithTerminator::as_bytes
+E src/ext_slice.rs:3742 next trait-impl:Iterator::next for LinesWithTerminator
+E src/ext_slice.rs:3761 next_back trait-impl:DoubleEndedIterator::next_back for LinesWithTerminator
+E src/ext_slice.rs:3800 to_str_lossy test:bstr::ext_slice::tests::to_str_lossy
+E src/ext_slice.rs:3825 lines_iteration test:bstr::ext_slice::tests::lines_iteration
+E src/ext_vec.rs:35 concat export:bstr::concat
+E src/ext_vec.rs:65 join export:bstr::join
+E src/ext_vec.rs:129 as_vec export:bstr::ByteVec::as_vec
+E src/ext_vec.rs:135 as_vec_mut export:bstr::ByteVec::as_vec_mut
+E src/ext_vec.rs:141 into_vec export:bstr::ByteVec::into_vec
+E src/ext_vec.rs:167 to_bstring export:bstr::ByteVec::to_bstring
+E src/ext_vec.rs:197 as_bstring export:bstr::ByteVec::as_bstring
+E src/ext_vec.rs:223 as_bstring_mut export:bstr::ByteVec::as_bstring_mut
+E src/ext_vec.rs:240 from_slice export:bstr::ByteVec::from_slice
+E src/ext_vec.rs:265 from_os_string export:bstr::ByteVec::from_os_string
+E src/ext_vec.rs:306 from_os_str_lossy export:bstr::ByteVec::from_os_str_lossy
+E src/ext_vec.rs:348 from_path_buf export:bstr::ByteVec::from_path_buf
+E src/ext_vec.rs:375 from_path_lossy export:bstr::ByteVec::from_path_lossy
+E src/ext_vec.rs:475 unescape_bytes export:bstr::ByteVec::unescape_bytes
+E src/ext_vec.rs:500 push_byte export:bstr::ByteVec::push_byte
+E src/ext_vec.rs:520 push_char export:bstr::ByteVec::push_char
+E src/ext_vec.rs:545 push_str export:bstr::ByteVec::push_str
+E src/ext_vec.rs:588 into_string export:bstr::ByteVec::into_string
+E src/ext_vec.rs:618 into_string_lossy export:bstr::ByteVec::into_string_lossy
+E src/ext_vec.rs:659 into_string_unchecked export:bstr::ByteVec::into_string_unchecked
+E src/ext_vec.rs:687 into_os_string export:bstr::ByteVec::into_os_string
+E src/ext_vec.rs:731 into_os_string_lossy export:bstr::ByteVec::into_os_string_lossy
+E src/ext_vec.rs:771 into_path_buf export:bstr::ByteVec::into_path_buf
+E src/ext_vec.rs:801 into_path_buf_lossy export:bstr::ByteVec::into_path_buf_lossy
+E src/ext_vec.rs:833 pop_byte export:bstr::ByteVec::pop_byte
+E src/ext_vec.rs:879 pop_char export:bstr::ByteVec::pop_char
+E src/ext_vec.rs:923 remove_char export:bstr::ByteVec::remove_char
+E src/ext_vec.rs:957 insert_char export:bstr::ByteVec::insert_char
+E src/ext_vec.rs:987 insert_str export:bstr::ByteVec::insert_str
+E src/ext_vec.rs:1039 replace_range export:bstr::ByteVec::replace_range
+E src/ext_vec.rs:1077 drain_bytes export:bstr::ByteVec::drain_bytes
+E src/ext_vec.rs:1117 next trait-impl:Iterator::next for DrainBytes
+E src/ext_vec.rs:1124 next_back trait-impl:DoubleEndedIterator::next_back for DrainBytes
+E src/ext_vec.rs:1131 len trait-impl:ExactSizeIterator::len for DrainBytes
+E src/ext_vec.rs:1183 as_bytes export:bstr::FromUtf8Error::as_bytes
+E src/ext_vec.rs:1205 into_vec export:bstr::FromUtf8Error::into_vec
+E src/ext_vec.rs:1226 utf8_error export:bstr::FromUtf8Error::utf8_error
+E src/ext_vec.rs:1234 description trait-impl:Error::description for FromUtf8Error
+E src/ext_vec.rs:1241 fmt trait-impl:Display::fmt for FromUtf8Error
+E src/ext_vec.rs:1253 insert test:bstr::ext_vec::tests::insert
+E src/ext_vec.rs:1289 insert_fail1 test:bstr::ext_vec::tests::insert_fail1
+E src/ext_vec.rs:1296 insert_fail2 test:bstr::ext_vec::tests::insert_fail2
+E src/ext_vec.rs:1303 insert_fail3 test:bstr::ext_vec::tests::insert_fail3
+E src/impls.rs:119 fmt trait-impl:Display::fmt for BString
+E src/impls.rs:126 fmt trait-impl:Debug::fmt for BString
+E src/impls.rs:135 from_str trait-impl:FromStr::from_str for BString
+E src/impls.rs:144 deref trait-impl:Deref::deref for BString
+E src/impls.rs:151 deref_mut trait-impl:DerefMut::deref_mut for BString
+E src/impls.rs:158 as_ref trait-impl:AsRef::as_ref for BString
+E src/impls.rs:165 as_ref trait-impl:AsRef::as_ref for BString
+E src/impls.rs:172 as_mut trait-impl:AsMut::as_mut for BString
+E src/impls.rs:179 as_mut trait-impl:AsMut::as_mut for BString
+E src/impls.rs:186 borrow trait-impl:Borrow::borrow for BString
+E src/impls.rs:193 borrow trait-impl:Borrow::borrow for BString
+E src/impls.rs:200 borrow trait-impl:Borrow::borrow for Vec
+E src/impls.rs:207 borrow trait-impl:Borrow::borrow for String
+E src/impls.rs:214 borrow_mut trait-impl:BorrowMut::borrow_mut for BString
+E src/impls.rs:221 borrow_mut trait-impl:BorrowMut::borrow_mut for BString
+E src/impls.rs:228 borrow_mut trait-impl:BorrowMut::borrow_mut for Vec
+E src/impls.rs:237 to_owned trait-impl:ToOwned::to_owned for BStr
+E src/impls.rs:243 default trait-impl:Default::default for BString
+E src/impls.rs:250 from trait-impl:From::from for BString
+E src/impls.rs:257 from trait-impl:From::from for BString
+E src/impls.rs:264 from trait-impl:From::from for BString
+E src/impls.rs:271 from trait-impl:From::from for BString
+E src/impls.rs:278 from trait-impl:From::from for Vec
+E src/impls.rs:285 from trait-impl:From::from for BString
+E src/impls.rs:292 from trait-impl:From::from for BString
+E src/impls.rs:299 from trait-impl:From::from for BString
+E src/impls.rs:306 from trait-impl:From::from for Cow
+E src/impls.rs:313 from trait-impl:From::from for Cow
+E src/impls.rs:322 try_from trait-impl:TryFrom::try_from for String
+E src/impls.rs:331 try_from trait-impl:TryFrom::try_from
+E src/impls.rs:338 from_iter trait-impl:FromIterator::from_iter for BString
+E src/impls.rs:345 from_iter trait-impl:FromIterator::from_iter for BString
+E src/impls.rs:352 from_iter trait-impl:FromIterator::from_iter for BString
+E src/impls.rs:363 from_iter trait-impl:FromIterator::from_iter for BString
+E src/impls.rs:374 from_iter trait-impl:FromIterator::from_iter for BString
+E src/impls.rs:385 from_iter trait-impl:FromIterator::from_iter for BString
+E src/impls.rs:398 eq trait-impl:PartialEq::eq for BString
+E src/impls.rs:416 hash trait-impl:Hash::hash for BString
+E src/impls.rs:423 partial_cmp trait-impl:PartialOrd::partial_cmp for BString
+E src/impls.rs:430 cmp trait-impl:Ord::cmp for BString
+E src/impls.rs:461 fmt trait-impl:Display::fmt for BStr
+E src/impls.rs:523 fmt trait-impl:Debug::fmt for BStr
+E src/impls.rs:555 deref trait-impl:Deref::deref for BStr
+E src/impls.rs:562 deref_mut trait-impl:DerefMut::deref_mut for BStr
+E src/impls.rs:571 index trait-impl:Index::index for BStr
+E src/impls.rs:580 index trait-impl:Index::index for BStr
+E src/impls.rs:589 index trait-impl:Index::index for BStr
+E src/impls.rs:598 index trait-impl:Index::index for BStr
+E src/impls.rs:607 index trait-impl:Index::index for BStr
+E src/impls.rs:616 index trait-impl:Index::index for BStr
+E src/impls.rs:625 index trait-impl:Index::index for BStr
+E src/impls.rs:632 index_mut trait-impl:IndexMut::index_mut for BStr
+E src/impls.rs:639 index_mut trait-impl:IndexMut::index_mut for BStr
+E src/impls.rs:646 index_mut trait-impl:IndexMut::index_mut for BStr
+E src/impls.rs:653 index_mut trait-impl:IndexMut::index_mut for BStr
+E src/impls.rs:660 index_mut trait-impl:IndexMut::index_mut for BStr
+E src/impls.rs:667 index_mut trait-impl:IndexMut::index_mut for BStr
+E src/impls.rs:674 index_mut trait-impl:IndexMut::index_mut for BStr
+E src/impls.rs:681 as_ref trait-impl:AsRef::as_ref for BStr
+E src/impls.rs:688 as_ref trait-impl:AsRef::as_ref for BStr
+E src/impls.rs:695 as_ref trait-impl:AsRef::as_ref
+E src/impls.rs:702 as_ref trait-impl:AsRef::as_ref
+E src/impls.rs:709 as_mut trait-impl:AsMut::as_mut for BStr
+E src/impls.rs:716 as_mut trait-impl:AsMut::as_mut
+E src/impls.rs:723 borrow trait-impl:Borrow::borrow
+E src/impls.rs:730 borrow trait-impl:Borrow::borrow
+E src/impls.rs:737 borrow trait-impl:Borrow::borrow for BStr
+E src/impls.rs:744 borrow_mut trait-impl:BorrowMut::borrow_mut
+E src/impls.rs:751 borrow_mut trait-impl:BorrowMut::borrow_mut for BStr
+E src/impls.rs:757 default trait-impl:Default::default
+E src/impls.rs:763 default trait-impl:Default::default
+E src/impls.rs:771 default trait-impl:Default::default for Box
+E src/impls.rs:778 from trait-impl:From::from
+E src/impls.rs:785 from trait-impl:From::from
+E src/impls.rs:792 from trait-impl:From::from
+E src/impls.rs:799 from trait-impl:From::from
+E src/impls.rs:807 from trait-impl:From::from for Cow
+E src/impls.rs:815 from trait-impl:From::from for Box
+E src/impls.rs:823 from trait-impl:From::from for Box
+E src/impls.rs:832 try_from trait-impl:TryFrom::try_from
+E src/impls.rs:842 try_from trait-impl:TryFrom::try_from for String
+E src/impls.rs:850 clone trait-impl:Clone::clone for Box
+E src/impls.rs:859 eq trait-impl:PartialEq::eq for BStr
+E src/impls.rs:888 hash trait-impl:Hash::hash for BStr
+E src/impls.rs:895 partial_cmp trait-impl:PartialOrd::partial_cmp for BStr
+E src/impls.rs:902 cmp trait-impl:Ord::cmp for BStr
+E src/impls.rs:1151 clean test:bstr::impls::display::clean
+E src/impls.rs:1157 from_str test:bstr::impls::display::from_str
+E src/impls.rs:1163 width_bigger_than_bstr test:bstr::impls::display::width_bigger_than_bstr
+E src/impls.rs:1209 width_lesser_than_bstr test:bstr::impls::display::width_lesser_than_bstr
+E src/impls.rs:1282 test_debug test:bstr::impls::test_debug
+E src/impls.rs:1319 test_cows_regression test:bstr::impls::test_cows_regression
+E src/impls.rs:1335 test_eq_ord test:bstr::impls::test_eq_ord
+E src/io.rs:53 byte_lines export:bstr::io::BufReadExt::byte_lines
+E src/io.rs:96 byte_records export:bstr::io::BufReadExt::byte_records
+E src/io.rs:139 for_byte_line export:bstr::io::BufReadExt::for_byte_line
+E src/io.rs:186 for_byte_record export:bstr::io::BufReadExt::for_byte_record
+E src/io.rs:240 for_byte_line_with_terminator export:bstr::io::BufReadExt::for_byte_line_with_terminator
+E src/io.rs:289 for_byte_record_with_terminator export:bstr::io::BufReadExt::for_byte_record_with_terminator
+E src/io.rs:383 next trait-impl:Iterator::next for ByteLines
+E src/io.rs:399 next trait-impl:Iterator::next for ByteRecords
+E src/io.rs:477 lines_without_terminator test:bstr::io::tests::lines_without_terminator
+E src/io.rs:498 lines_with_terminator test:bstr::io::tests::lines_with_terminator
+E src/lib.rs:453 oibits test:bstr::apitests::oibits
+E src/unicode/grapheme.rs:63 as_bytes export:bstr::Graphemes::as_bytes
+E src/unicode/grapheme.rs:72 next trait-impl:Iterator::next for Graphemes
+E src/unicode/grapheme.rs:84 next_back trait-impl:DoubleEndedIterator::next_back for Graphemes
+E src/unicode/grapheme.rs:155 as_bytes export:bstr::GraphemeIndices::as_bytes
+E src/unicode/grapheme.rs:164 next trait-impl:Iterator::next for GraphemeIndices
+E src/unicode/grapheme.rs:178 next_back trait-impl:DoubleEndedIterator::next_back for GraphemeIndices
+E src/unicode/grapheme.rs:306 forward_ucd test:bstr::unicode::grapheme::tests::forward_ucd
+E src/unicode/grapheme.rs:329 reverse_ucd test:bstr::unicode::grapheme::tests::reverse_ucd
+E src/unicode/grapheme.rs:353 forward_lossy test:bstr::unicode::grapheme::tests::forward_lossy
+E src/unicode/grapheme.rs:361 reverse_lossy test:bstr::unicode::grapheme::tests::reverse_lossy
+E src/unicode/sentence.rs:52 as_bytes export:bstr::Sentences::as_bytes
+E src/unicode/sentence.rs:61 next trait-impl:Iterator::next for Sentences
+E src/unicode/sentence.rs:124 as_bytes export:bstr::SentenceIndices::as_bytes
+E src/unicode/sentence.rs:133 next trait-impl:Iterator::next for SentenceIndices
+E src/unicode/sentence.rs:174 forward_ucd test:bstr::unicode::sentence::tests::forward_ucd
+E src/unicode/sentence.rs:195 forward_additional test:bstr::unicode::sentence::tests::forward_additional
+E src/unicode/word.rs:59 as_bytes export:bstr::Words::as_bytes
+E src/unicode/word.rs:68 next trait-impl:Iterator::next for Words
+E src/unicode/word.rs:137 as_bytes export:bstr::WordIndices::as_bytes
+E src/unicode/word.rs:146 next trait-impl:Iterator::next for WordIndices
+E src/unicode/word.rs:210 as_bytes export:bstr::WordsWithBreaks::as_bytes
+E src/unicode/word.rs:219 next trait-impl:Iterator::next for WordsWithBreaks
+E src/unicode/word.rs:290 as_bytes export:bstr::WordsWithBreakIndices::as_bytes
+E src/unicode/word.rs:299 next trait-impl:Iterator::next for WordsWithBreakIndices
+E src/unicode/word.rs:340 forward_ucd test:bstr::unicode::word::tests::forward_ucd
+E src/unicode/word.rs:365 forward_additional test:bstr::unicode::word::tests::forward_additional
+E src/utf8.rs:106 as_bytes export:bstr::Chars::as_bytes
+E src/utf8.rs:115 next trait-impl:Iterator::next for Chars
+E src/utf8.rs:125 count trait-impl:Iterator::count for Chars
+E src/utf8.rs:151 next_back trait-impl:DoubleEndedIterator::next_back for Chars
+E src/utf8.rs:211 as_bytes export:bstr::CharIndices::as_bytes
+E src/utf8.rs:220 next trait-impl:Iterator::next for CharIndices
+E src/utf8.rs:234 next_back trait-impl:DoubleEndedIterator::next_back for CharIndices
+E src/utf8.rs:291 valid export:bstr::Utf8Chunk::valid
+E src/utf8.rs:309 invalid export:bstr::Utf8Chunk::invalid
+E src/utf8.rs:321 incomplete export:bstr::Utf8Chunk::incomplete
+E src/utf8.rs:330 next trait-impl:Iterator::next for Utf8Chunks
+E src/utf8.rs:367 size_hint trait-impl:Iterator::size_hint for Utf8Chunks
+E src/utf8.rs:452 valid_up_to export:bstr::Utf8Error::valid_up_to
+E src/utf8.rs:466 error_len export:bstr::Utf8Error::error_len
+E src/utf8.rs:473 description trait-impl:Error::description for Utf8Error
+E src/utf8.rs:479 fmt trait-impl:Display::fmt for Utf8Error
+E src/utf8.rs:631 decode export:bstr::decode_utf8
+E src/utf8.rs:758 decode_last export:bstr::decode_last_utf8
+E src/utf8.rs:898 validate_all_codepoints test:bstr::utf8::tests::validate_all_codepoints
+E src/utf8.rs:911 validate_multiple_codepoints test:bstr::utf8::tests::validate_multiple_codepoints
+E src/utf8.rs:927 validate_errors test:bstr::utf8::tests::validate_errors
+E src/utf8.rs:1016 decode_valid test:bstr::utf8::tests::decode_valid
+E src/utf8.rs:1035 decode_invalid test:bstr::utf8::tests::decode_invalid
+E src/utf8.rs:1082 decode_lossy test:bstr::utf8::tests::decode_lossy
+E src/utf8.rs:1125 decode_last_valid test:bstr::utf8::tests::decode_last_valid
+E src/utf8.rs:1144 decode_last_invalid test:bstr::utf8::tests::decode_last_invalid
+E src/utf8.rs:1207 decode_last_lossy test:bstr::utf8::tests::decode_last_lossy
+E src/utf8.rs:1270 chars test:bstr::utf8::tests::chars
+E src/utf8.rs:1313 utf8_chunks test:bstr::utf8::tests::utf8_chunks
+TIMING {"queriesMs":18075,"entryMs":193,"totalMs":18268}
+Done
+# WALL 18.312415883 s  EXIT 0
