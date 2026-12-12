@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"markdown/util.py","line":136,"name":"parseBoolValue"},
+{"id":"q2","api":"callers","file":"markdown/util.py","line":155,"name":"code_escape"},
+{"id":"q3","api":"callers","file":"markdown/util.py","line":177,"name":"nearing_recursion_limit"},
+{"id":"q4","api":"callers","file":"markdown/util.py","line":166,"name":"_get_stack_depth"},
+{"id":"q5","api":"callees","file":"markdown/core.py","line":88,"name":"__init__"},
+{"id":"q6","api":"callers","file":"markdown/util.py","line":402,"name":"_sort"},
+{"id":"q7","api":"callers","file":"markdown/util.py","line":351,"name":"get_index_for_name"},
+{"id":"q8","api":"callers","file":"markdown/core.py","line":315,"name":"is_block_level"},
+{"id":"q9","api":"def","file":"markdown/extensions/__init__.py","line":110,"name":"parseBoolValue"},
+{"id":"q10","api":"callers","file":"markdown/core.py","line":197,"name":"build_extension"}
+]}

@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/index.ts","line":27,"name":"splitByCase"},
+{"id":"q2","api":"callers","file":"src/index.ts","line":83,"name":"upperFirst"},
+{"id":"q3","api":"callers","file":"src/index.ts","line":130,"name":"kebabCase"},
+{"id":"q4","api":"callers","file":"src/index.ts","line":15,"name":"isUppercase"},
+{"id":"q5","api":"callees","file":"src/index.ts","line":96,"name":"pascalCase"},
+{"id":"q6","api":"callees","file":"src/index.ts","line":183,"name":"titleCase"},
+{"id":"q7","api":"def","file":"src/index.ts","line":101,"name":"splitByCase"},
+{"id":"q8","api":"callers","file":"src/index.ts","line":96,"name":"pascalCase"},
+{"id":"q9","api":"callers","file":"src/index.ts","line":87,"name":"lowerFirst"},
+{"id":"q10","api":"sources","file":"src/index.ts","line":78,"name":"buff"}
+]}

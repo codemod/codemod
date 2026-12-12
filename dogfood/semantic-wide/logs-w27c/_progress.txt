@@ -1,0 +1,2 @@
+scule # WALL .073798536 s  EXIT 0
+ALLDONE

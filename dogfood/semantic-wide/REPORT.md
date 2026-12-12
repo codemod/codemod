@@ -1,13 +1,14 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 27 (6 more, on 06c07e503) is **54 right of 60** with no new findings; the misses are T7 (x3, also in plain JavaScript), T28, P11 and P9, and fixtures `py-dotted-ctor` and `py-loop-elem-type` narrow P11 and P9.
 > Wave 26 (6 more, on 06c07e503) is **56 right of 60**, with 1 new finding (P46: Python `self()` inside a class is counted as a call to `__init__`, not `__call__`). The other misses are T31, P31 and R9.
 > Wave 25 (6 more, on 06c07e503) is **57 right of 60**, the best wave so far, with 1 new finding (T35: JavaScript `def` of a property assigned onto a function, `f.prop = g`, is empty though `callers` finds the call). The other misses are T7 and P33.
 > Wave 24 (6 more, on 06c07e503) is **53 right of 60**, with 2 new findings (P45: Python `refs` lose uses in other modules when a `.pyi` stub sits beside the module; T34: JavaScript `def` of a CommonJS export stops at the `module.exports = { name: name }` property). The other misses are P21 (wider), T32 and R9.
@@ -2959,3 +2960,52 @@ Specs in `specs/{node-semver,JSON-Patch,got,jsonschema,wtforms,async-channel}.js
   (`this.sender.try_send(msg)`) and through `Pin<&mut Self>` (`self.try_recv()`) all resolve.
 - Python module-attribute calls in tests (`validators.validator_for(...)`, `validators.create(...)`) and
   `from mod import (a, b)` lists resolve in full (jsonschema q1, q3, q10).
+
+# Twenty-seventh wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w27/`; reruns with corrected lines in
+`logs-w27b/` (minimist q8, q10), `logs-w27c/` (scule q10) and `logs-w27d/` (cssselect q2); fixture runs in
+`logs-w27fx/` and `logs-w27fx2/`. Specs in
+`specs/{minimist,scule,fast-glob,python-markdown,cssselect,thread_local-rs}.json`.
+
+**Result: 54 right of 60**, with no new findings. The misses are T7 (x3), T28, P11 and P9.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| minimist | js (CommonJS) | ecfdaea | 8/10 | T7 x2 | 0.1s |
+| scule | ts | 5bc6804 | 9/10 | T7 | 0.1s |
+| fast-glob | ts | bfe4a68 | 9/10 | T28 | 0.1s |
+| Python-Markdown | py | 748c156 | 9/10 | P11 | 0.3s |
+| cssselect | py | 38ee1a5 | 9/10 | P9 | 0.2s |
+| thread_local | rust | 69fb050 | 10/10 | | 9s |
+
+## Known findings seen again
+
+- **T7 (also plain JavaScript).** minimist `sources` of `args` at index.js:153 gives only the parameter (:23) and
+  misses `args = args.slice(0, args.indexOf('--'))` (:150); `sources` of `notFlags` at :265 gives only
+  `var notFlags = []` (:146) and misses `notFlags = args.slice(...)` (:149). Both assignments sit in one `if`. scule
+  `sources` of `buff` at index.ts:78 gives only `let buff = ""` (:38) and misses the four reassignments in the loop
+  (:48, :58, :66, :73).
+- **T28.** fast-glob `def` of `utils.pattern.isDynamicPattern` at index.ts:107 is empty. `utils/index.ts` does
+  `export * as pattern from './pattern.js'`. `callers` of the function finds this call and 98 more.
+- **P11.** Python-Markdown `callers` of `Registry.get_index_for_name` misses the 4 calls in tests/test_apis.py, where
+  `r = markdown.util.Registry()`. Fixture `py-dotted-ctor` shows it is the module-attribute constructor, not the
+  `Generic[_T]` base: `from pkg.util import Plain, Reg; Plain().get()` and `Reg().get()` are found;
+  `util.Plain().get()` (after `from . import util`), `pkg.util.Plain().get()` and `util.Reg().get()` are not.
+- **P9.** cssselect `callers` of `XPathExpr.add_name_test` misses xpath.py:403, `for e in (self.xpath(s) for s in
+  selector_list): e.add_name_test()`, where `xpath` returns `XPathExpr`. Fixture `py-loop-elem-type`: only
+  `e = self.make(s); e.tag()` is found; `for e in` over a generator expression, a list comprehension and a method
+  returning `list[Expr]` all lose the type.
+
+## Cases that worked (no fixture)
+
+- Calls inside nested `forEach(function (x) {...})` callbacks in one big CommonJS function (minimist q1, 15 of 15),
+  and a function passed by name to `.filter(isBooleanKey)` listed as a caller.
+- TS overloads: `def` of `splitByCase` answers the first overload signature, and callers of the implementation
+  signature find all calls (scule).
+- 99 callers through `utils.pattern.*` (`export * as`) and `import * as util from './pattern'` in the spec files
+  (fast-glob q1).
+- Python `self.md.is_block_level(...)` where `self.md` is set from an annotated `md: Markdown` parameter, in 5 files
+  (Python-Markdown q8, 9 of 9); `@staticmethod` called as `self._check_of_type_element(...)` (cssselect q2).
+- Rust `def` of `thread_id::get()` lands inside a `cfg_if!` block (thread_id.rs:172), and `callers` of
+  `ThreadLocal::get_or_try` follows `self.inner.get_or_try(...)` from the `CachedThreadLocal` wrapper.

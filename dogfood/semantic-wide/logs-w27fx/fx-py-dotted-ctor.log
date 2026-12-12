@@ -1,0 +1,13 @@
+# 2026-12-12T10:32:07Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-dotted-ctor commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-dotted-ctor --param spec=@specs/fx-py-dotted-ctor.json --no-interactive --allow-dirty --disable-analytics
+Run 31c6fff4-c2dd-4e7f-b977-3248187d0249
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"pkg/util.py:7 get","node":"pkg/util.py:7:9 <identifier>","fn":"pkg/util.py:7:5 get","count":1,"ans":["method test_plain_direct @tests/test_b.py:4:1 site=tests/test_b.py:6:5 p.get(\"x\")"],"ms":3}
+Q {"id":"q2","api":"callers","at":"pkg/util.py:12 get","node":"pkg/util.py:12:9 <identifier>","fn":"pkg/util.py:12:5 get","count":1,"ans":["method test_generic_direct @tests/test_b.py:9:1 site=tests/test_b.py:11:5 r.get(\"y\")"],"ms":0}
+Q {"id":"q3","api":"def","at":"tests/test_a.py:12 get","node":"tests/test_a.py:12:7 <identifier>","ans":[],"ms":19}
+Q {"id":"q4","api":"def","at":"tests/test_a.py:7 get","node":"tests/test_a.py:7:7 <identifier>","ans":[],"ms":0}
+TIMING {"queriesMs":51,"entryMs":0,"totalMs":51}
+Done
+# WALL .071563710 s  EXIT 0

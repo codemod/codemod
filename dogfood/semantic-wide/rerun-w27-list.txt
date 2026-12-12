@@ -1,0 +1,6 @@
+minimist minimist minimist
+scule scule scule
+fast-glob fast-glob fast-glob
+python-markdown python-markdown python-markdown
+cssselect cssselect cssselect
+thread_local-rs thread_local-rs thread_local-rs

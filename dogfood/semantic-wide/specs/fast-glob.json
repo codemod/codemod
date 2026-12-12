@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/utils/pattern.ts","line":33,"name":"isDynamicPattern"},
+{"id":"q2","api":"callers","file":"src/utils/pattern.ts","line":115,"name":"getPatternsInsideCurrentDirectory"},
+{"id":"q3","api":"callers","file":"src/utils/pattern.ts","line":146,"name":"isAffectDepthOfReadingPattern"},
+{"id":"q4","api":"callers","file":"src/utils/pattern.ts","line":207,"name":"makeRe"},
+{"id":"q5","api":"callers","file":"src/utils/errno.ts","line":3,"name":"isEnoentCodeError"},
+{"id":"q6","api":"callers","file":"src/managers/tasks.ts","line":67,"name":"convertPatternsToTasks"},
+{"id":"q7","api":"callees","file":"src/managers/tasks.ts","line":13,"name":"generate"},
+{"id":"q8","api":"def","file":"src/index.ts","line":107,"name":"isDynamicPattern"},
+{"id":"q9","api":"callers","file":"src/managers/tasks.ts","line":13,"name":"generate"},
+{"id":"q10","api":"callers","file":"src/utils/pattern.ts","line":66,"name":"hasBraceExpansion"}
+]}

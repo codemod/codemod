@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/lib.rs","line":226,"name":"get_inner"},
+{"id":"q2","api":"callers","file":"src/lib.rs","line":245,"name":"insert"},
+{"id":"q3","api":"callers","file":"src/lib.rs","line":309,"name":"get_bucket"},
+{"id":"q4","api":"callers","file":"src/lib.rs","line":214,"name":"get_or_try"},
+{"id":"q5","api":"callers","file":"src/thread_id.rs","line":70,"name":"bucket_size"},
+{"id":"q6","api":"callees","file":"src/lib.rs","line":202,"name":"get_or"},
+{"id":"q7","api":"callers","file":"src/lib.rs","line":108,"name":"get_value_cell"},
+{"id":"q8","api":"callers","file":"src/lib.rs","line":450,"name":"next_mut"},
+{"id":"q9","api":"def","file":"src/lib.rs","line":218,"name":"get"},
+{"id":"q10","api":"callers","file":"src/lib.rs","line":417,"name":"next"}
+]}

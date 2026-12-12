@@ -1,0 +1,71 @@
+# 2026-12-12T10:30:22Z codemod 2.2.2 target=/home/user/wide/targets/thread_local-rs commit=69fb0508498fc4484cf5696ed16f2c9d6c50f9d4
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/thread_local-rs --param spec=@specs/thread_local-rs.json --no-interactive --allow-dirty --disable-analytics
+Run 0d5898c7-4efd-4ffc-a8ee-3b2fff7dfe5a
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (8.9s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:226 get_inner","node":"src/lib.rs:226:8 <identifier>","fn":"src/lib.rs:226:5 get_inner","count":2,"ans":["method |id| self.get_inner(id) @src/lib.rs:197:39 site=src/lib.rs:197:44 self.get_inner(id)","method get_or_try @src/lib.rs:214:5 site=src/lib.rs:219:28 self.get_inner(thread)"],"ms":8364}
+Q {"id":"q10","api":"callers","at":"src/lib.rs:417 next","node":"src/lib.rs:417:8 <identifier>","fn":"src/lib.rs:417:5 next","count":1,"ans":["method next @src/lib.rs:526:5 site=src/lib.rs:527:9 self.raw.next(self.thread_local)"],"ms":2}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:245 insert","node":"src/lib.rs:245:8 <identifier>","fn":"src/lib.rs:245:5 insert","count":2,"ans":["method get_or_try @src/lib.rs:214:5 site=src/lib.rs:223:12 self.insert(thread, create()?)","method test_earlyreturn_buckets @src/lib.rs:776:5 site=src/lib.rs:791:9 local.insert(thread, Dropped(dropped.clone()))"],"ms":7}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:309 get_bucket","node":"src/lib.rs:309:8 <identifier>","fn":"src/lib.rs:309:5 get_bucket","count":2,"ans":["method get_inner @src/lib.rs:226:5 site=src/lib.rs:227:26 self.get_bucket(thread)","method insert @src/lib.rs:245:5 site=src/lib.rs:246:33 self.get_bucket(thread)"],"ms":2}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:214 get_or_try","node":"src/lib.rs:214:12 <identifier>","fn":"src/lib.rs:214:5 get_or_try","count":2,"ans":["method get_or_try @src/cached.rs:51:5 site=src/cached.rs:55:9 self.inner.get_or_try(create)","method get_or @src/lib.rs:202:5 site=src/lib.rs:206:22 self.get_or_try(|| Ok::<T, ()>(create()))"],"ms":3}
+Q {"id":"q5","api":"callers","at":"src/thread_id.rs:70 bucket_size","node":"src/thread_id.rs:70:19 <identifier>","fn":"src/thread_id.rs:70:5 bucket_size","count":8,"ans":["method insert @src/lib.rs:245:5 site=src/lib.rs:251:46 thread.bucket_size()","method insert @src/lib.rs:245:5 site=src/lib.rs:266:60 thread.bucket_size()","method id @src/thread_id.rs:75:5 site=src/thread_id.rs:76:23 self.bucket_size()","method test_thread @src/thread_id.rs:194:1 site=src/thread_id.rs:198:23 bucket_size","method test_thread @src/thread_id.rs:194:1 site=src/thread_id.rs:204:23 bucket_size","method test_thread @src/thread_id.rs:194:1 site=src/thread_id.rs:210:23 bucket_size","method test_thread @src/thread_id.rs:194:1 site=src/thread_id.rs:216:23 bucket_size","method test_thread @src/thread_id.rs:194:1 site=src/thread_id.rs:222:23 bucket_size"],"ms":8365}
+Q {"id":"q6","api":"callees","at":"src/lib.rs:202 get_or","node":"src/lib.rs:202:12 <identifier>","fn":"src/lib.rs:202:5 get_or","count":2,"ans":["method get_or_try @src/lib.rs:214:5 site=src/lib.rs:206:22 self.get_or_try(|| Ok::<T, ()>(create()))","callback || Ok::<T, ()>(create()) @src/lib.rs:206:38 site=src/lib.rs:206:22 self.get_or_try(|| Ok::<T, ()>(create()))"],"ms":3}
+Q {"id":"q7","api":"callers","at":"src/lib.rs:108 get_value_cell","node":"src/lib.rs:108:8 <identifier>","fn":"src/lib.rs:108:5 get_value_cell","count":1,"ans":["method as_ref @src/lib.rs:115:5 site=src/lib.rs:116:9 self.get_value_cell()"],"ms":2}
+Q {"id":"q8","api":"callers","at":"src/lib.rs:450 next_mut","node":"src/lib.rs:450:8 <identifier>","fn":"src/lib.rs:450:5 next_mut","count":2,"ans":["method next @src/lib.rs:546:5 site=src/lib.rs:547:9 self.raw .next_mut(self.thread_local)","method next @src/lib.rs:581:5 site=src/lib.rs:582:9 self.raw.next_mut(&mut self.thread_local)"],"ms":1}
+Q {"id":"q9","api":"def","at":"src/lib.rs:218 get","node":"src/lib.rs:218:33 <identifier>","ans":["src/thread_id.rs:172:23 kind=external name=src/thread_id.rs:172:23 get export=null | get"],"ms":13}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":49,"byKind":{"trait-impl":24,"export":16,"test":9},"ms":55}
+E src/cached.rs:17 default trait-impl:Default::default for CachedThreadLocal
+E src/cached.rs:25 new export:thread_local::CachedThreadLocal::new
+E src/cached.rs:33 get export:thread_local::CachedThreadLocal::get
+E src/cached.rs:40 get_or export:thread_local::CachedThreadLocal::get_or
+E src/cached.rs:51 get_or_try export:thread_local::CachedThreadLocal::get_or_try
+E src/cached.rs:64 iter_mut export:thread_local::CachedThreadLocal::iter_mut
+E src/cached.rs:77 clear export:thread_local::CachedThreadLocal::clear
+E src/cached.rs:86 into_iter trait-impl:IntoIterator::into_iter for CachedThreadLocal
+E src/cached.rs:97 into_iter trait-impl:IntoIterator::into_iter
+E src/cached.rs:105 get_or_default export:thread_local::CachedThreadLocal::get_or_default
+E src/cached.rs:111 fmt trait-impl:Debug::fmt for CachedThreadLocal
+E src/cached.rs:128 next trait-impl:Iterator::next for CachedIterMut
+E src/cached.rs:133 size_hint trait-impl:Iterator::size_hint for CachedIterMut
+E src/cached.rs:150 next trait-impl:Iterator::next for CachedIntoIter
+E src/cached.rs:155 size_hint trait-impl:Iterator::size_hint for CachedIntoIter
+E src/lib.rs:124 drop trait-impl:Drop::drop for Entry
+E src/lib.rs:143 default trait-impl:Default::default for ThreadLocal
+E src/lib.rs:149 drop trait-impl:Drop::drop for ThreadLocal
+E src/lib.rs:171 new export:thread_local::ThreadLocal::new
+E src/lib.rs:181 with_capacity export:thread_local::ThreadLocal::with_capacity
+E src/lib.rs:196 get export:thread_local::ThreadLocal::get
+E src/lib.rs:202 get_or export:thread_local::ThreadLocal::get_or
+E src/lib.rs:214 get_or_try export:thread_local::ThreadLocal::get_or_try
+E src/lib.rs:318 iter export:thread_local::ThreadLocal::iter
+E src/lib.rs:334 iter_mut export:thread_local::ThreadLocal::iter_mut
+E src/lib.rs:347 clear export:thread_local::ThreadLocal::clear
+E src/lib.rs:356 into_iter trait-impl:IntoIterator::into_iter for ThreadLocal
+E src/lib.rs:368 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:377 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:385 get_or_default export:thread_local::ThreadLocal::get_or_default
+E src/lib.rs:391 fmt trait-impl:Debug::fmt for ThreadLocal
+E src/lib.rs:526 next trait-impl:Iterator::next for Iter
+E src/lib.rs:530 size_hint trait-impl:Iterator::size_hint for Iter
+E src/lib.rs:546 next trait-impl:Iterator::next for IterMut
+E src/lib.rs:555 size_hint trait-impl:Iterator::size_hint for IterMut
+E src/lib.rs:566 fmt trait-impl:Debug::fmt for IterMut
+E src/lib.rs:581 next trait-impl:Iterator::next for IntoIter
+E src/lib.rs:594 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/lib.rs:647 same_thread test:thread_local::tests::same_thread
+E src/lib.rs:664 reentrant_get_or test:thread_local::tests::reentrant_get_or
+E src/lib.rs:681 different_thread test:thread_local::tests::different_thread
+E src/lib.rs:703 iter test:thread_local::tests::iter
+E src/lib.rs:737 miri_iter_soundness_check test:thread_local::tests::miri_iter_soundness_check
+E src/lib.rs:759 test_drop test:thread_local::tests::test_drop
+E src/lib.rs:763 drop trait-impl:Drop::drop for Dropped
+E src/lib.rs:776 test_earlyreturn_buckets test:thread_local::tests::test_earlyreturn_buckets
+E src/lib.rs:779 drop trait-impl:Drop::drop for Dropped
+E src/lib.rs:802 is_sync test:thread_local::tests::is_sync
+E src/thread_id.rs:194 test_thread test:thread_local::thread_id::test_thread
+TIMING {"queriesMs":8897,"entryMs":84,"totalMs":8981}
+Done
+# WALL 9.017860994 s  EXIT 0

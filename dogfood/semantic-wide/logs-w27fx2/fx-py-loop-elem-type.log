@@ -1,0 +1,9 @@
+# 2026-12-12T10:32:28Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-loop-elem-type commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-loop-elem-type --param spec=@specs/fx-py-loop-elem-type.json --no-interactive --allow-dirty --disable-analytics
+Run 1a6f7b2c-be2c-4195-9599-e2209de66e1f
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"pkg/m.py:5 tag","node":"pkg/m.py:5:9 <identifier>","fn":"pkg/m.py:5:5 tag","count":1,"ans":["method a_assign @pkg/m.py:16:5 site=pkg/m.py:18:9 e.tag()"],"ms":1}
+TIMING {"queriesMs":44,"entryMs":0,"totalMs":44}
+Done
+# WALL .063191809 s  EXIT 0
