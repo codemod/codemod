@@ -243,6 +243,68 @@ fn collect_targets(value: &serde_json::Value, out: &mut Vec<String>) {
     }
 }
 
+/// The selected root export of a package named exactly by its own specifier.
+/// Keep condition order as written, not the order of a serde_json map.
+pub(crate) fn self_export_target(
+    manifest: &str,
+    specifier: &str,
+    conditions: &[String],
+) -> Option<String> {
+    use jsonc_parser::ast::Value;
+
+    fn select<'a>(value: &'a Value<'_>, conditions: &[String]) -> Option<&'a str> {
+        match value {
+            Value::StringLit(target) => Some(target.value.as_ref()),
+            Value::Object(map) => map.properties.iter().find_map(|entry| {
+                let name = entry.name.as_str();
+                (name == "default" || conditions.iter().any(|condition| condition == name))
+                    .then(|| select(&entry.value, conditions))
+                    .flatten()
+            }),
+            Value::Array(array) => array
+                .elements
+                .iter()
+                .find_map(|item| select(item, conditions)),
+            _ => None,
+        }
+    }
+
+    let value = jsonc_parser::parse_to_ast(
+        manifest.trim_start_matches('\u{feff}'),
+        &Default::default(),
+        &jsonc_parser::ParseOptions {
+            allow_comments: false,
+            allow_loose_object_property_names: false,
+            allow_trailing_commas: false,
+        },
+    )
+    .ok()?
+    .value?;
+    let package = value.as_object()?;
+    if package.get_string("name")?.value != specifier {
+        return None;
+    }
+    let exports = &package.get("exports")?.value;
+    let entry = match exports.as_object() {
+        Some(map)
+            if map
+                .properties
+                .iter()
+                .any(|entry| entry.name.as_str().starts_with('.')) =>
+        {
+            &map.get(".")?.value
+        }
+        _ => exports,
+    };
+    let target = select(entry, conditions)?;
+    let relative = target.strip_prefix("./")?;
+    (!relative.contains(['\\', '%', '*', '?', '#'])
+        && relative.split('/').all(|part| {
+            !matches!(part, "" | "." | "..") && !part.eq_ignore_ascii_case("node_modules")
+        }))
+    .then(|| target.to_string())
+}
+
 fn strip_extension(path: &str) -> String {
     for extension in [
         ".d.ts", ".d.mts", ".d.cts", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx",

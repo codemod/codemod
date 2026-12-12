@@ -77,13 +77,16 @@ enum DualResolver {
 }
 
 impl DualResolver {
-    /// The existing 2.1 compatibility resolver disables extension aliases.
-    fn is_2_1_compatible(&self) -> bool {
-        let options = match self {
+    fn options(&self) -> &ResolveOptions {
+        match self {
             Self::Physical { primary, .. } => primary.options(),
             Self::Vfs { primary, .. } => primary.options(),
-        };
-        options.extension_alias.is_empty()
+        }
+    }
+
+    /// The existing 2.1 compatibility resolver disables extension aliases.
+    fn is_2_1_compatible(&self) -> bool {
+        self.options().extension_alias.is_empty()
     }
 
     fn resolve_primary(
@@ -586,16 +589,44 @@ impl AccurateAnalyzer {
                     }),
                 }
             }
-            Err(_) => match self.resolver.resolve_nearest_tsconfig(from_dir, specifier) {
+            Err(primary) => match self.resolver.resolve_nearest_tsconfig(from_dir, specifier) {
                 Ok(resolution) => Ok(resolution.into_path_buf()),
-                Err(_) => self.resolve_workspace_package(specifier).ok_or_else(|| {
-                    JsSemanticError::ModuleResolution {
+                Err(_) => self
+                    .resolve_unbuilt_self_reference(from_path, specifier, &primary)
+                    .or_else(|| self.resolve_workspace_package(specifier))
+                    .ok_or_else(|| JsSemanticError::ModuleResolution {
                         specifier: specifier.to_string(),
                         from_path: from_path.to_path_buf(),
-                    }
-                }),
+                    }),
             },
         }
+    }
+
+    /// An exact self-reference whose root export names missing build output.
+    /// Never search other export conditions or private subpaths for a source.
+    fn resolve_unbuilt_self_reference(
+        &self,
+        from: &Path,
+        specifier: &str,
+        error: &ResolveError,
+    ) -> Option<PathBuf> {
+        if self.resolver.is_2_1_compatible()
+            || !matches!(error, ResolveError::NotFound(missing) if missing == specifier)
+        {
+            return None;
+        }
+        let (dir, manifest) = self.package_manifest(&self.canonical_path(from))?;
+        let target = workspace_packages::self_export_target(
+            &manifest,
+            specifier,
+            &self.resolver.options().condition_names,
+        )?;
+        let layout = self.build_layout(&dir);
+        let source = workspace_packages::source_of_build_target(&dir, &target, layout.as_ref())?;
+        self.resolver
+            .resolve_fallback(&dir, &format!("./{source}"))
+            .ok()
+            .map(Resolution::into_path_buf)
     }
 
     /// A bare specifier naming a package of this workspace (root
@@ -1279,6 +1310,24 @@ impl AccurateAnalyzer {
     /// at or below the workspace root, read through the analyzer's
     /// filesystem. None outside any package.
     fn package_of(&self, file: &Path) -> Option<PackageInfo> {
+        let (dir, text) = self.package_manifest(file)?;
+        let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+        Some(PackageInfo {
+            dir,
+            name: json
+                .get("name")
+                .and_then(|n| n.as_str())
+                .map(str::to_string),
+            exports: json.get("exports").cloned(),
+            entries: ["main", "module", "types", "typings", "source"]
+                .iter()
+                .filter_map(|field| json.get(*field).and_then(|v| v.as_str()))
+                .map(str::to_string)
+                .collect(),
+        })
+    }
+
+    fn package_manifest(&self, file: &Path) -> Option<(PathBuf, String)> {
         // Paths here are canonical; compare with the canonical root.
         let root = self.canonical_path(&self.workspace_root);
         let mut dir = file.parent();
@@ -1287,20 +1336,7 @@ impl AccurateAnalyzer {
                 return None;
             }
             if let Ok(text) = self.read_file(&current.join("package.json")) {
-                let json: serde_json::Value = serde_json::from_str(&text).ok()?;
-                return Some(PackageInfo {
-                    dir: current.to_path_buf(),
-                    name: json
-                        .get("name")
-                        .and_then(|n| n.as_str())
-                        .map(str::to_string),
-                    exports: json.get("exports").cloned(),
-                    entries: ["main", "module", "types", "typings", "source"]
-                        .iter()
-                        .filter_map(|field| json.get(*field).and_then(|v| v.as_str()))
-                        .map(str::to_string)
-                        .collect(),
-                });
+                return Some((current.to_path_buf(), text));
             }
             if current == root.as_path() {
                 return None;
@@ -4637,6 +4673,47 @@ console.log(x);
                 d.location.name
             )
         })
+    }
+
+    #[test]
+    fn definition_follows_unbuilt_own_package_root_export() {
+        for exports in [
+            r#"{".":{"node":"./dist/_entries/node.mjs","default":"./dist/_entries/generic.mjs"},"./blocked":null}"#,
+            r#"{".":"./dist/_entries/node.mjs","./blocked":null}"#,
+        ] {
+            let dir = TempDir::new().unwrap();
+            let root = dir.path();
+            fs::create_dir_all(root.join("src/_entries")).unwrap();
+            fs::create_dir(root.join("examples")).unwrap();
+            fs::write(
+                root.join("package.json"),
+                format!(r#"{{"name":"pkg","type":"module","exports":{exports}}}"#),
+            )
+            .unwrap();
+            for name in ["_entries/node", "_entries/generic", "blocked"] {
+                fs::write(
+                    root.join(format!("src/{name}.ts")),
+                    "export function serve() {}",
+                )
+                .unwrap();
+            }
+            let consumer = root.join("examples/main.mjs");
+            let source = "import { serve } from 'pkg';\nserve();";
+            fs::write(&consumer, source).unwrap();
+            let analyzer = AccurateAnalyzer::new(root.to_path_buf());
+            let start = source.rfind("serve").unwrap() as u32;
+            let def = followed_definition(
+                &analyzer,
+                &consumer,
+                source,
+                ByteRange::new(start, start + 5),
+            );
+            assert_eq!(landed(&def).as_deref(), Some("node.ts:serve"));
+            assert!(analyzer.resolve_module("pkg/blocked", &consumer).is_err());
+            let mut compat = AccurateAnalyzer::new(root.to_path_buf());
+            compat.use_2_1_resolution();
+            assert!(compat.resolve_module("pkg", &consumer).is_err());
+        }
     }
 
     #[test]
