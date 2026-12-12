@@ -1,7 +1,7 @@
 //! Accurate mode implementation for workspace-wide lazy indexing.
 
 use crate::cache::{
-    ExportedSymbol, FileSymbols, ImportedSymbol, Symbol, SymbolCache, EXPORT_EQUALS,
+    ExportedSymbol, FileSymbols, ImportedSymbol, Symbol, SymbolCache, Text, EXPORT_EQUALS,
 };
 use crate::dataflow::{CallFact, CalleeFact, FileFlow, FlowCache};
 use crate::error::JsSemanticError;
@@ -752,10 +752,15 @@ impl AccurateAnalyzer {
     /// content still triggers a re-parse, preserving the "this
     /// notification is authoritative" contract for callers that
     /// legitimately hand new content in (e.g. editor-driven LSP use).
-    pub fn process_file(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
-        self.type_texts
-            .set(&self.canonical_path(file_path), content);
-        self.process_file_with(file_path, content, false)
+    pub fn process_file(&self, file_path: &Path, content: &(impl Text + ?Sized)) -> SemanticResult<()> {
+        let canonical = self.canonical_path(file_path);
+        let processed = self.process_file_with(file_path, content, false);
+        // The checker reads the text the cache holds, not a copy of it.
+        match self.cache.content(&canonical) {
+            Some(text) if processed.is_ok() => self.type_texts.share(&canonical, text),
+            _ => self.type_texts.share(&canonical, content.shared()),
+        }
+        processed
     }
 
     /// [`Self::process_file`] for a data-flow or call-graph query: new
@@ -763,20 +768,20 @@ impl AccurateAnalyzer {
     fn process_file_with(
         &self,
         file_path: &Path,
-        content: &str,
+        content: &(impl Text + ?Sized),
         with_flow: bool,
     ) -> SemanticResult<()> {
         let canonical = self.canonical_path(file_path);
 
         if self.indexed_files.read().contains(&canonical)
-            && self.cache.content_matches(&canonical, content)
+            && self.cache.content_matches(&canonical, content.as_str())
         {
             return Ok(());
         }
 
         let (file_symbols, flow) = analyze(
             file_path,
-            content,
+            content.as_str(),
             with_flow,
             self.resolver.is_2_1_compatible(),
         )?;
@@ -786,7 +791,7 @@ impl AccurateAnalyzer {
                 .insert(canonical.clone(), file_symbols.content_hash, flow);
         }
         self.cache
-            .insert(canonical.clone(), file_symbols, content.to_string());
+            .insert(canonical.clone(), file_symbols, content.shared());
         self.indexed_files.write().insert(canonical);
         // New content may move exports.
         self.import_targets.write().clear();
@@ -797,7 +802,7 @@ impl AccurateAnalyzer {
     pub fn get_definition(
         &self,
         file_path: &Path,
-        content: &str,
+        content: &(impl Text + ?Sized),
         range: ByteRange,
         options: DefinitionOptions,
     ) -> SemanticResult<Option<DefinitionResult>> {
@@ -805,7 +810,7 @@ impl AccurateAnalyzer {
         self.process_file(file_path, content)?;
 
         let canonical = self.canonical_path(file_path);
-        let (file_symbols, _) =
+        let (file_symbols, content) =
             self.cache
                 .get(&canonical)
                 .ok_or_else(|| JsSemanticError::FileNotCached {
@@ -827,7 +832,7 @@ impl AccurateAnalyzer {
                         symbol.kind,
                         symbol.name.clone(),
                     ),
-                    content.to_string(),
+                    Arc::clone(&content),
                     DefinitionKind::Local,
                 )));
             }
@@ -844,7 +849,7 @@ impl AccurateAnalyzer {
                         language_core::SymbolKind::Import,
                         import.local_name.clone(),
                     ),
-                    content.to_string(),
+                    Arc::clone(&content),
                     DefinitionKind::Import,
                 )));
             }
@@ -858,7 +863,7 @@ impl AccurateAnalyzer {
                         language_core::SymbolKind::Import,
                         import.local_name.clone(),
                     ),
-                    content.to_string(),
+                    Arc::clone(&content),
                     DefinitionKind::Import,
                 )
             };
@@ -885,7 +890,7 @@ impl AccurateAnalyzer {
                     language_core::SymbolKind::Export,
                     export.name.clone(),
                 ),
-                content.to_string(),
+                Arc::clone(&content),
                 DefinitionKind::Import,
             );
             if !options.resolve_external {
@@ -913,7 +918,7 @@ impl AccurateAnalyzer {
         if let Some(symbol) = find_symbol_at_range(&file_symbols, range) {
             return Ok(Some(DefinitionResult::new(
                 SymbolLocation::new(canonical, symbol.range, symbol.kind, symbol.name.clone()),
-                content.to_string(),
+                Arc::clone(&content),
                 DefinitionKind::Local,
             )));
         }
@@ -2094,7 +2099,7 @@ impl AccurateAnalyzer {
             }
         };
         let (_, content) = self.cache.get(&path)?;
-        Some(DefinitionResult::new(location, content.to_string(), kind))
+        Some(DefinitionResult::new(location, content, kind))
     }
 
     /// Get the symbol cache (for testing/debugging).

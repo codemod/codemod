@@ -126,6 +126,10 @@ pub(crate) struct SgRootInner {
     canonical_filename: std::sync::OnceLock<String>,
     /// See [`SgRootInner::text_id`].
     text_id: std::sync::OnceLock<u64>,
+    /// The step's snapshot of this file last found equal to `grep`'s text,
+    /// so a lookup that gets the same snapshot back skips comparing them.
+    #[cfg(feature = "native")]
+    matched_snapshot: Mutex<Option<Arc<str>>>,
     /// Optional semantic provider for symbol indexing (native only)
     #[cfg(feature = "native")]
     pub(crate) semantic_provider: Option<Arc<dyn SemanticProvider>>,
@@ -710,8 +714,13 @@ impl SgRootInner {
     }
 
     #[cfg(feature = "native")]
-    fn snapshot_mismatch(&self, snapshot: &str, method: &str) -> Option<String> {
-        if *snapshot == *document_source(&self.grep) {
+    fn snapshot_mismatch(&self, snapshot: &Arc<str>, method: &str) -> Option<String> {
+        let mut matched = self.matched_snapshot.lock().unwrap_or_else(|e| e.into_inner());
+        if matched.as_ref().is_some_and(|m| Arc::ptr_eq(m, snapshot)) {
+            return None;
+        }
+        if **snapshot == *document_source(&self.grep) {
+            *matched = Some(Arc::clone(snapshot));
             return None;
         }
         let name = self
@@ -792,6 +801,8 @@ impl<'js> SgRootRjs<'js> {
                     rename_to: Mutex::new(None),
                     canonical_filename: std::sync::OnceLock::new(),
                     text_id: std::sync::OnceLock::new(),
+                    #[cfg(feature = "native")]
+                    matched_snapshot: Mutex::new(None),
                 }),
                 _phantom: PhantomData,
             })
@@ -817,6 +828,8 @@ impl<'js> SgRootRjs<'js> {
                     rename_to: Mutex::new(None),
                     canonical_filename: std::sync::OnceLock::new(),
                     text_id: std::sync::OnceLock::new(),
+                    #[cfg(feature = "native")]
+                    matched_snapshot: Mutex::new(None),
                     #[cfg(feature = "native")]
                     semantic_provider: None,
                     #[cfg(feature = "native")]
@@ -846,6 +859,8 @@ impl<'js> SgRootRjs<'js> {
                     canonical_filename: std::sync::OnceLock::new(),
                     text_id: std::sync::OnceLock::new(),
                     #[cfg(feature = "native")]
+                    matched_snapshot: Mutex::new(None),
+                    #[cfg(feature = "native")]
                     semantic_provider: None,
                     #[cfg(feature = "native")]
                     current_file_path: None,
@@ -871,6 +886,8 @@ impl<'js> SgRootRjs<'js> {
                 rename_to: Mutex::new(None),
                 canonical_filename: std::sync::OnceLock::new(),
                 text_id: std::sync::OnceLock::new(),
+                #[cfg(feature = "native")]
+                matched_snapshot: Mutex::new(None),
                 #[cfg(feature = "native")]
                 semantic_provider: None,
                 #[cfg(feature = "native")]
@@ -900,6 +917,8 @@ impl<'js> SgRootRjs<'js> {
                 rename_to: Mutex::new(None),
                 canonical_filename: std::sync::OnceLock::new(),
                 text_id: std::sync::OnceLock::new(),
+                #[cfg(feature = "native")]
+                matched_snapshot: Mutex::new(None),
                 semantic_provider,
                 current_file_path,
                 transformed_file: false,
@@ -2653,7 +2672,7 @@ impl<'js> SgNodeRjs<'js> {
         let file_path = std::path::PathBuf::from(filename);
         let snapshot = provider.snapshot_content(&file_path);
         if let Some(message) = snapshot
-            .as_deref()
+            .as_ref()
             .and_then(|text| self.root.snapshot_mismatch(text, method))
         {
             return Err(message);

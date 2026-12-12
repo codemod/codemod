@@ -56,7 +56,7 @@ pub(crate) fn definition(
         return None;
     };
     let content = host.content(&location.file_path)?;
-    Some(DefinitionResult::new(location, content.to_string(), kind))
+    Some(DefinitionResult::new(location, content, kind))
 }
 
 pub(crate) fn references(host: &dyn FlowHost, path: &Path, range: ByteRange) -> ReferencesResult {

@@ -458,10 +458,10 @@ impl SemanticProvider for OxcSemanticProvider {
     }
 
     fn notify_file_processed(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
-        self.snapshot.pin(file_path, content);
+        let content = self.snapshot.pin(file_path, content);
         match &self.analyzer {
-            AnalyzerKind::FileScope(analyzer) => analyzer.process_file(file_path, content),
-            AnalyzerKind::WorkspaceScope(analyzer) => analyzer.process_file(file_path, content),
+            AnalyzerKind::FileScope(analyzer) => analyzer.process_file(file_path, &content),
+            AnalyzerKind::WorkspaceScope(analyzer) => analyzer.process_file(file_path, &content),
         }
     }
 
@@ -486,7 +486,7 @@ impl OxcSemanticProvider {
     pub fn get_definition_with_content(
         &self,
         file_path: &Path,
-        content: &str,
+        content: &std::sync::Arc<str>,
         range: ByteRange,
         options: DefinitionOptions,
     ) -> SemanticResult<Option<DefinitionResult>> {
@@ -643,7 +643,7 @@ const y = x + 2;"#;
         // Get definition at the position of 'x' in 'const x'
         let result = provider.get_definition_with_content(
             &file_path,
-            content,
+            &content.into(),
             ByteRange::new(6, 7),
             DefinitionOptions::default(),
         );
@@ -727,7 +727,7 @@ console.log(x);"#;
         // Get definition using the _with_content method (bypasses read_file)
         let def_result = provider.get_definition_with_content(
             &file_path,
-            content,
+            &content.into(),
             ByteRange::new(6, 7),
             language_core::DefinitionOptions::default(),
         );
@@ -788,7 +788,7 @@ console.log(x);"#;
         // Get definition of 'add' in utils.ts
         let def_result = provider.get_definition_with_content(
             &utils_path,
-            utils_content,
+            &utils_content.into(),
             ByteRange::new(16, 19), // position of 'add'
             language_core::DefinitionOptions::default(),
         );

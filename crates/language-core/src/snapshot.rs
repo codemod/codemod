@@ -40,11 +40,13 @@ impl FileSnapshot {
     }
 
     /// Pin `path` to `content`.
-    pub fn pin(&self, path: &Path, content: &str) {
+    pub fn pin(&self, path: &Path, content: &str) -> Arc<str> {
+        let text: Arc<str> = content.into();
         self.files
             .write()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(key(path), content.into());
+            .insert(key(path), Arc::clone(&text));
+        text
     }
 
     /// Forget every pinned text.

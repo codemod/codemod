@@ -105,8 +105,11 @@ struct Texts {
 }
 
 impl FileTexts {
-    pub(crate) fn set(&self, path: &Path, text: &str) {
-        let text: Arc<str> = text.into();
+    /// Keep `text` for `path`; nothing to do when it is already the one kept.
+    pub(crate) fn share(&self, path: &Path, text: Arc<str>) {
+        if self.0.read().by_path.get(path).is_some_and(|kept| Arc::ptr_eq(kept, &text)) {
+            return;
+        }
         let mut texts = self.0.write();
         texts.by_folded_path.insert(
             path.to_string_lossy().to_ascii_lowercase(),
@@ -1053,7 +1056,7 @@ mod tests {
     #[test]
     fn file_texts_ignore_case_only_on_a_case_insensitive_file_system() {
         let texts = FileTexts::default();
-        texts.set(Path::new("/Repo/Src/A.ts"), "a");
+        texts.share(Path::new("/Repo/Src/A.ts"), "a".into());
         assert_eq!(texts.get("/Repo/Src/A.ts", true).as_deref(), Some("a"));
         assert_eq!(texts.get("/repo/src/a.ts", false).as_deref(), Some("a"));
         assert_eq!(texts.get("/repo/src/a.ts", true), None);

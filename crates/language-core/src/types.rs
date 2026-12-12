@@ -263,7 +263,7 @@ pub struct DefinitionResult {
     /// The symbol location
     pub location: SymbolLocation,
     /// Source content of the file (needed to create SgRoot)
-    pub content: String,
+    pub content: std::sync::Arc<str>,
     /// The kind of definition (local, import, or external)
     pub kind: DefinitionKind,
     /// The name the definition is exported under from its module
@@ -275,10 +275,14 @@ pub struct DefinitionResult {
 
 impl DefinitionResult {
     /// Create a new definition result.
-    pub fn new(location: SymbolLocation, content: String, kind: DefinitionKind) -> Self {
+    pub fn new(
+        location: SymbolLocation,
+        content: impl Into<std::sync::Arc<str>>,
+        kind: DefinitionKind,
+    ) -> Self {
         Self {
             location,
-            content,
+            content: content.into(),
             kind,
             export_name: None,
         }

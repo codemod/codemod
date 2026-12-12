@@ -176,6 +176,40 @@ struct CacheEntry {
     content: Arc<str>,
 }
 
+/// A file's text as a caller holds it. Shared text is kept as it is, so
+/// later queries that hand in the same text are recognized by address.
+pub trait Text {
+    fn as_str(&self) -> &str;
+    fn shared(&self) -> Arc<str>;
+}
+
+impl Text for str {
+    fn as_str(&self) -> &str {
+        self
+    }
+    fn shared(&self) -> Arc<str> {
+        self.into()
+    }
+}
+
+impl Text for String {
+    fn as_str(&self) -> &str {
+        self
+    }
+    fn shared(&self) -> Arc<str> {
+        self.as_str().into()
+    }
+}
+
+impl Text for Arc<str> {
+    fn as_str(&self) -> &str {
+        self
+    }
+    fn shared(&self) -> Arc<str> {
+        Arc::clone(self)
+    }
+}
+
 /// Thread-safe symbol cache for multiple files.
 #[derive(Debug, Default)]
 pub struct SymbolCache {
@@ -224,12 +258,14 @@ impl SymbolCache {
         self.files.read().get(path).map(|e| Arc::clone(&e.content))
     }
 
+    /// Whether the cached text is `candidate`. The cache keeps the caller's
+    /// shared text ([`Text::shared`]), so a repeat query hands in the same
+    /// buffer and needs no byte comparison.
     pub fn content_matches(&self, path: &Path, candidate: &str) -> bool {
-        self.files
-            .read()
-            .get(path)
-            .map(|e| &*e.content == candidate)
-            .unwrap_or(false)
+        self.files.read().get(path).is_some_and(|e| {
+            std::ptr::eq(e.content.as_ptr(), candidate.as_ptr()) && e.content.len() == candidate.len()
+                || &*e.content == candidate
+        })
     }
 
     /// Check if a file is in the cache.
@@ -238,7 +274,7 @@ impl SymbolCache {
     }
 
     /// Insert or update cached symbols and content for a file.
-    pub fn insert(&self, path: PathBuf, symbols: FileSymbols, content: String) {
+    pub fn insert(&self, path: PathBuf, symbols: FileSymbols, content: impl Into<Arc<str>>) {
         self.files.write().insert(
             path,
             CacheEntry {
