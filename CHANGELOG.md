@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [2.2.2] - Unreleased
 
+- *(semantic)* JavaScript and TypeScript package self-imports resolve to source when the export points at an unbuilt file.
+- *(semantic)* TypeScript `callGraph` resolves methods on contextually typed callback parameters, preserves the instance type of constructor values that share a name with a type alias, and follows longer fluent method chains.
 - *(semantic)* Python `callGraph` resolves a generic factory's return from the class passed at the call site and finds calls inside annotations such as `Annotated`.
 - *(semantic)* Rust manifest fallback resolves local dev-dependencies from examples, benchmarks, and integration tests.
 - *(semantic)* Rust dynamic dispatch includes trait implementations declared inside a function.

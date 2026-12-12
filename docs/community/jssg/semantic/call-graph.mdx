@@ -73,6 +73,11 @@ call includes a function assigned to that property (`JWT.sign = function ...`) a
 a getter the same way `new C().Box` does. A private field is one slot: `this.#box ||= make()` is a
 source of a later `this.#box`, including when a getter returns the field.
 
+In TypeScript, a member call on an unannotated callback parameter can resolve through the
+callback type in the enclosing function's signature. A constructor value keeps its instance
+type even if a type alias shares its name. Explicit chains such as `new App().get(…).post(…)`
+can resolve through many successive method returns.
+
 For a Python receiver annotated with a class that inherits from several bases, the graph can
 follow methods on later bases. It reports possible targets rather than Python's exact method
 resolution order.
