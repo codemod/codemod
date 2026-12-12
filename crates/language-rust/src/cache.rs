@@ -34,6 +34,8 @@ const KEEP: usize = 1;
 const ABOVE: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
+    "rust-project.json",
+    ".rust-project.json",
     "rust-toolchain",
     "rust-toolchain.toml",
     ".cargo/config.toml",
@@ -180,10 +182,10 @@ impl Inputs {
 
 pub(crate) type Loaded = Arc<Result<RaWorkspace, String>>;
 
-struct Kept {
+struct Kept<W = Loaded> {
     root: PathBuf,
     inputs: Inputs,
-    workspace: Loaded,
+    workspace: W,
 }
 
 static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
@@ -197,6 +199,10 @@ pub(crate) fn take(root: &Path) -> Option<(Loaded, Inputs)> {
         let index = kept.iter().position(|k| k.root == root)?;
         kept.remove(index)
     };
+    // Kept before a clear (it can't be, see `keep`): load again.
+    if kept.inputs.epoch != EPOCH.load(Ordering::SeqCst) {
+        return None;
+    }
     if kept.inputs.reread() != kept.inputs {
         log::debug!(
             "rust-analyzer: {} changed its files or manifests (or a degraded load's downloads), loading again",
@@ -215,24 +221,47 @@ pub(crate) fn take(root: &Path) -> Option<(Loaded, Inputs)> {
 /// Keep `workspace`, loaded at `root` from `inputs`, for the next provider,
 /// unless [`clear`] ran since it was loaded.
 pub(crate) fn put(root: PathBuf, inputs: Inputs, workspace: Loaded) {
-    if workspace.is_err() || inputs.epoch != EPOCH.load(Ordering::SeqCst) {
+    if workspace.is_err() {
         return;
     }
-    let evicted: Vec<Kept> = {
-        let mut kept = KEPT.lock();
-        let mut evicted: Vec<Kept> = Vec::new();
-        if let Some(index) = kept.iter().position(|k| k.root == root) {
-            evicted.push(kept.remove(index));
-        }
-        kept.push(Kept {
+    keep(
+        &KEPT,
+        &EPOCH,
+        Kept {
             root,
             inputs,
             workspace,
-        });
-        while kept.len() > KEEP {
-            evicted.push(kept.remove(0));
+        },
+        || {},
+    );
+}
+
+/// Adds `entry` to `list`, unless `epoch` moved since its inputs were
+/// read. The epoch is compared under the lock [`clear`] bumps it under, so
+/// a clear between the caller's last look and the insert still wins.
+/// `before_lock` runs just before the lock is taken (tests clear there).
+fn keep<W>(
+    list: &Mutex<Vec<Kept<W>>>,
+    epoch: &AtomicU64,
+    entry: Kept<W>,
+    before_lock: impl FnOnce(),
+) {
+    before_lock();
+    let evicted: Vec<Kept<W>> = {
+        let mut kept = list.lock();
+        if entry.inputs.epoch != epoch.load(Ordering::SeqCst) {
+            vec![entry]
+        } else {
+            let mut evicted: Vec<Kept<W>> = Vec::new();
+            if let Some(index) = kept.iter().position(|k| k.root == entry.root) {
+                evicted.push(kept.remove(index));
+            }
+            kept.push(entry);
+            while kept.len() > KEEP {
+                evicted.push(kept.remove(0));
+            }
+            evicted
         }
-        evicted
     };
     // Databases are dropped outside the lock.
     drop(evicted);
@@ -259,4 +288,52 @@ pub fn kept_workspaces() -> usize {
 #[doc(hidden)]
 pub fn workspace_loads() -> usize {
     crate::workspace::LOADS.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clear_while_a_workspace_is_put_back_wins() {
+        let list: Mutex<Vec<Kept<u32>>> = Mutex::new(Vec::new());
+        let epoch = AtomicU64::new(0);
+        let entry = |root: &str| Kept {
+            root: PathBuf::from(root),
+            inputs: Inputs::read_dirs(Vec::new()),
+            workspace: 1,
+        };
+        // A host's clear lands after the provider looked at the epoch and
+        // before it takes the lock.
+        keep(&list, &epoch, entry("/a"), || {
+            let _kept = list.lock();
+            epoch.fetch_add(1, Ordering::SeqCst);
+        });
+        assert!(list.lock().is_empty());
+        // Loaded after the clear: kept.
+        let mut fresh = entry("/a");
+        fresh.inputs.epoch = 1;
+        keep(&list, &epoch, fresh, || {});
+        assert_eq!(list.lock().len(), 1);
+    }
+
+    #[test]
+    fn an_edited_rust_project_json_loads_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("crate");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "pub fn f() {}\n").unwrap();
+        for project in [
+            root.join("rust-project.json"),
+            dir.path().join("rust-project.json"),
+        ] {
+            std::fs::write(&project, r#"{"crates":[{"cfg":["a"]}]}"#).unwrap();
+            let inputs = Inputs::read(&root);
+            assert_eq!(inputs.reread(), inputs);
+            // Only a cfg changes; the .rs files don't.
+            std::fs::write(&project, r#"{"crates":[{"cfg":["b"]}]}"#).unwrap();
+            assert_ne!(inputs.reread(), inputs, "{}", project.display());
+            std::fs::remove_file(&project).unwrap();
+        }
+    }
 }

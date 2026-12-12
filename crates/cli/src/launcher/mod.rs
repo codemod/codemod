@@ -473,7 +473,16 @@ async fn run_on_screen(
         consent.set_prompts(Arc::new(ScreenConsent(Arc::clone(&interaction))));
     }
     let (engine, summary) = crate::workflow_exec::engine_with(settings, events, interaction);
-    let stop = engine.stop_handle();
+    let engine_stop = engine.stop_handle();
+    // Tests of a run that doesn't stop (a long native call) in debug
+    // builds only: the stop is never passed on.
+    let ignore_stop =
+        cfg!(debug_assertions) && std::env::var_os("CODEMOD_TEST_IGNORE_STOP").is_some();
+    let stop = move || {
+        if !ignore_stop {
+            engine_stop.stop();
+        }
+    };
     let options = settings.resume_options();
     let allow_dirty = options.allow_dirty;
 
@@ -517,9 +526,14 @@ async fn run_on_screen(
     let mut screen = Screen::enter()?;
     let mut keys = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(120));
-    let signal = crate::workflow_exec::stop_requested();
-    tokio::pin!(signal);
+    let mut signal = Box::pin(crate::workflow_exec::stop_requested());
     let mut signaled = false;
+    // When Ctrl-C (or a signal) asked the run to stop: another one at
+    // least `SAME_STOP_REQUEST` later quits without waiting, as in a text run.
+    let mut interrupted_at: Option<Instant> = None;
+    let escalates = |at: Option<Instant>| {
+        at.is_some_and(|at| at.elapsed() >= crate::workflow_exec::SAME_STOP_REQUEST)
+    };
     let mut report: Option<Result<RunReport>> = None;
     let mut messages_open = true;
 
@@ -563,8 +577,13 @@ async fn run_on_screen(
                 Some(Ok(TermEvent::Key(key))) if key.kind != KeyEventKind::Release => {
                     match view.key(key) {
                         Action::Stop => {
-                            stop.stop();
+                            stop();
                             view.abandon_questions();
+                            crate::workflow_exec::mark_interrupted();
+                            interrupted_at = Some(Instant::now());
+                        }
+                        Action::ForceQuit if escalates(interrupted_at) => {
+                            break Action::ForceQuit;
                         }
                         Action::Exit if report.is_some() => break Action::Exit,
                         Action::Apply if report.is_some() => break Action::Apply,
@@ -574,7 +593,7 @@ async fn run_on_screen(
                 Some(Ok(_)) => {}
                 None | Some(Err(_)) => {
                     // The terminal went away: stop, and wait for the end.
-                    stop.stop();
+                    stop();
                     view.stopping = true;
                     view.abandon_questions();
                     if report.is_some() {
@@ -582,11 +601,19 @@ async fn run_on_screen(
                     }
                 }
             },
-            _ = &mut signal, if !signaled => {
-                signaled = true;
-                stop.stop();
-                view.stopping = true;
-                view.abandon_questions();
+            _ = &mut signal => {
+                signal = Box::pin(crate::workflow_exec::stop_requested());
+                if signaled && escalates(interrupted_at) {
+                    break Action::ForceQuit;
+                }
+                if !signaled {
+                    signaled = true;
+                    stop();
+                    view.stopping = true;
+                    view.abandon_questions();
+                    crate::workflow_exec::mark_interrupted();
+                    interrupted_at.get_or_insert_with(Instant::now);
+                }
             }
             _ = tick.tick() => view.tick = view.tick.wrapping_add(1),
         }
@@ -595,6 +622,16 @@ async fn run_on_screen(
     drop(screen);
     for notice in &view.experimental_notices {
         eprintln!("{notice}");
+    }
+    if action == Action::ForceQuit {
+        // The screen is closed: the terminal is the user's again.
+        eprintln!(
+            "{}",
+            console::style("Quit without waiting for the run to stop.")
+                .yellow()
+                .bold()
+        );
+        crate::workflow_exec::quit_now();
     }
 
     // Wait for the engine if the screen closed first.

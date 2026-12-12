@@ -111,6 +111,8 @@ pub enum Action {
     Exit,
     /// Run the dry run's workflow again, for real.
     Apply,
+    /// Ctrl-C while the run is stopping: quit without waiting for it.
+    ForceQuit,
 }
 
 pub struct RunView {
@@ -603,6 +605,8 @@ impl RunView {
                     }
                     if !self.stopping {
                         self.confirm_stop(None);
+                    } else if ctrl_c {
+                        return Action::ForceQuit;
                     }
                     return Action::None;
                 }
@@ -1029,6 +1033,19 @@ mod tests {
         assert_eq!(answer.try_recv().unwrap(), Decision::Deferred);
         assert!(view.modal.is_none());
         assert!(view.stopping);
+    }
+
+    #[test]
+    fn ctrl_c_while_stopping_asks_to_quit_now() {
+        let mut view = RunView::new("demo", false);
+        started(&mut view);
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(view.key(ctrl_c), Action::None);
+        assert_eq!(view.key(ctrl_c), Action::Stop);
+        assert!(view.stopping);
+        assert_eq!(view.key(ctrl_c), Action::ForceQuit);
+        // `q` doesn't: only Ctrl-C escalates.
+        assert_eq!(view.key(key(KeyCode::Char('q'))), Action::None);
     }
 
     #[test]
