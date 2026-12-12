@@ -270,6 +270,7 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
         "pullRequest" => git::pull_request(task, parse(content)?),
         other => Err(TaskError::Failed(format!("unknown task kind '{other}'"))),
     };
+    release_freed_memory();
     // A step stopped mid-way was canceled. An approval left unanswered
     // because the run was paused still waits: the paused run keeps its
     // question, and resuming it asks again (or `--approve` gives it).
@@ -283,6 +284,19 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
         return Err(TaskError::Canceled);
     }
     result
+}
+
+/// Give the memory a finished step freed back to the system. glibc keeps
+/// freed memory in per-thread arenas: a step's semantic analysis runs on
+/// many threads, and the next step's, on others, could not reuse it, so a
+/// run's peak grew with each step that analyzed the workspace.
+fn release_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim only releases free memory; it has no
+    // preconditions.
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }
 
 fn parse<T: DeserializeOwned>(content: Value) -> Result<T, TaskError> {
