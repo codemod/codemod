@@ -169,8 +169,9 @@ impl RaWorkspace {
         root: &Path,
         scope: &Path,
         files: &[PathBuf],
-        include_dev_dependencies: bool,
+        extended: bool,
     ) -> Result<Self, String> {
+        let nested_target = (extended && root != scope).then_some(scope);
         let progress = |_: String| {};
         let manifest = abs(root)
             .ok_or_else(|| format!("{} is not an absolute UTF-8 path", root.display()))
@@ -197,7 +198,7 @@ impl RaWorkspace {
                             error: Some(error),
                             ..
                         } => {
-                            if include_dev_dependencies {
+                            if extended {
                                 log::warn!(
                                     "Rust analysis for {} is using local source because offline Cargo metadata could not resolve dependencies. Some answers may be incomplete; run `cargo fetch` in that workspace to restore full resolution. {error}",
                                     root.display()
@@ -206,7 +207,8 @@ impl RaWorkspace {
                             if let Some(project) = crate::manifest_graph::project(
                                 Path::new(cargo.manifest_path().as_str()),
                                 None,
-                                include_dev_dependencies,
+                                extended,
+                                nested_target,
                             ) {
                                 workspace.kind = ProjectWorkspaceKind::Json(project);
                                 LoadedAs::Manifests
@@ -230,7 +232,8 @@ impl RaWorkspace {
                 if let Some(project) = crate::manifest_graph::project(
                     Path::new(path.as_str()),
                     sysroot.as_ref(),
-                    include_dev_dependencies,
+                    extended,
+                    nested_target,
                 ) {
                     // The only Cargo metadata load in this JSON path is for
                     // the sysroot itself. Keep its crate dependencies so the

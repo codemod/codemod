@@ -13,7 +13,8 @@ use crate::workspace::{abs, SKIPPED_DIRS};
 pub(crate) fn project(
     manifest: &Path,
     sysroot: Option<&Sysroot>,
-    include_dev_dependencies: bool,
+    extended: bool,
+    nested_target: Option<&Path>,
 ) -> Option<ProjectJson> {
     let start = manifest.parent()?.canonicalize().ok()?;
     let (root, workspace) = workspace_for(&start)?;
@@ -30,7 +31,8 @@ pub(crate) fn project(
     let mut packages = BTreeMap::new();
     while let Some(dir) = todo.pop() {
         if dir.to_str().is_none()
-            || !dir.starts_with(&root)
+            || !(dir.starts_with(&root)
+                || nested_target.is_some_and(|scope| dir.starts_with(scope)))
             || excluded.iter().any(|path| dir.starts_with(path))
             || !seen.insert(dir.clone())
         {
@@ -40,8 +42,19 @@ pub(crate) fn project(
         let Some(mut package) = read(&path) else {
             continue;
         };
-        let owning_workspace =
-            (dir != root && workspace.workspace.is_some()).then_some((&workspace, root.as_path()));
+        // A nested workspace can refer to a sibling package by path. Read
+        // its inherited fields from its own workspace, not the nested one.
+        let other_workspace = (!dir.starts_with(&root))
+            .then(|| workspace_for(&dir))
+            .flatten();
+        let owning_workspace = if dir.starts_with(&root) {
+            (dir != root && workspace.workspace.is_some()).then_some((&workspace, root.as_path()))
+        } else {
+            other_workspace
+                .as_ref()
+                .filter(|(owner, manifest)| *owner != dir && manifest.workspace.is_some())
+                .map(|(owner, manifest)| (manifest, owner.as_path()))
+        };
         if package.package.is_none()
             || package
                 .complete_from_path_and_workspace(&path, owning_workspace)
@@ -49,13 +62,13 @@ pub(crate) fn project(
         {
             continue;
         }
-        // Cargo also includes unlisted path dependencies inside the workspace.
+        // Follow explicit local edges, not every package in the parent workspace.
         todo.extend(
             package
                 .dependencies
                 .values()
                 .chain(
-                    include_dev_dependencies
+                    extended
                         .then(|| package.dev_dependencies.values())
                         .into_iter()
                         .flatten(),
@@ -72,7 +85,7 @@ pub(crate) fn project(
     let mut targets = Vec::new();
     for (dir, manifest) in &packages {
         let pkg = manifest.package();
-        let cfg: Vec<_> = if include_dev_dependencies {
+        let cfg: Vec<_> = if extended {
             default_features(manifest)
                 .into_iter()
                 .map(|name| format!("feature={name:?}"))
@@ -119,7 +132,7 @@ pub(crate) fn project(
         // In the manifest fallback, examples, benchmarks and integration
         // tests are separate targets. Never expose their dev-deps to the
         // production library or binaries.
-        let dev_deps = (include_dev_dependencies && kind == "test")
+        let dev_deps = (extended && kind == "test")
             .then_some(&manifest.dev_dependencies)
             .into_iter()
             .flatten();

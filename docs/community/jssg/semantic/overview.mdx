@@ -357,8 +357,9 @@ the project.
   nested Cargo workspaces with `cargo metadata --offline`. Files in a nested workspace are resolved
   in that workspace's crate graph. If Cargo cannot resolve a workspace, the engine reads local
   manifests so calls and references can still cross crates through unconditional, non-optional
-  path dependencies inside the workspace, including dev-dependencies for examples, benchmarks,
-  and integration tests. If the checkout's toolchain is unavailable, the
+  path dependencies inside the target, including dependencies from a nested workspace to a sibling
+  package and dev-dependencies for examples, benchmarks, and integration tests.
+  If the checkout's toolchain is unavailable, the
   fallback can use Rust standard library sources (`rust-src`) from an installed toolchain
   to resolve calls like `client.connect().await?` and `Builder::new()?.build()`. If the toolchain
   binaries aren't on `PATH`, set `RUSTC` to the installed compiler to locate those sources.

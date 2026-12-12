@@ -5,6 +5,36 @@ mod support;
 use support::Project;
 
 #[test]
+fn an_excluded_nested_workspace_can_use_a_parent_workspace_path_dependency_offline() {
+    let project = Project::new(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"core\"]\nexclude = [\"fuzz\"]\nresolver = \"2\"\n\
+             [workspace.package]\nedition = \"2021\"\n",
+        ),
+        (
+            "core/Cargo.toml",
+            "[package]\nname = \"core-lib\"\nversion = \"0.1.0\"\nedition.workspace = true\n",
+        ),
+        ("core/src/lib.rs", "pub fn work() {}\n"),
+        (
+            "fuzz/Cargo.toml",
+            "[workspace]\nresolver = \"2\"\n[package]\nname = \"runner\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [dependencies]\ncore-lib = { path = \"../core\" }\ncodemod-offline-fixture-unavailable = \"1\"\n",
+        ),
+        ("fuzz/src/main.rs", "fn main() { core_lib::work(); }\n"),
+    ]);
+    assert_eq!(
+        project.definition("fuzz/src/main.rs", "work").as_deref(),
+        Some("core/src/lib.rs:work")
+    );
+    assert!(support::has(
+        &project.callers("core/src/lib.rs", "work"),
+        "fuzz/src/main.rs:fn main()"
+    ));
+}
+
+#[test]
 fn default_feature_modules_resolve_when_registry_dependencies_are_missing() {
     let project = Project::new(&[
         (
