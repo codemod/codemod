@@ -1,0 +1,11 @@
+{"lang":"python","entry":true,"queries":[
+ {"id":"q1","api":"def","file":"src/platformdirs/__init__.py","line":77,"name":"PlatformDirs"},
+ {"id":"q2","api":"callers","file":"src/platformdirs/api.py","line":160,"name":"_first_site_dir_as_path"},
+ {"id":"q3","api":"callers","file":"src/platformdirs/api.py","line":166,"name":"_optionally_create_directory"},
+ {"id":"q4","api":"callers","file":"src/platformdirs/_xdg.py","line":197,"name":"xdg_dir"},
+ {"id":"q5","api":"callees","file":"src/platformdirs/api.py","line":166,"name":"_optionally_create_directory"},
+ {"id":"q6","api":"refs","file":"src/platformdirs/api.py","line":25,"name":"PlatformDirsABC"},
+ {"id":"q7","api":"callers","file":"src/platformdirs/_xdg.py","line":206,"name":"expand_user"},
+ {"id":"q8","api":"callers","file":"src/platformdirs/_paths.py","line":117,"name":"make_directories"},
+ {"id":"q9","api":"def","file":"src/platformdirs/api.py","line":619,"name":"_create_directory"},
+ {"id":"q10","api":"uses","file":"src/platformdirs/api.py","line":162,"name":"path"}]}

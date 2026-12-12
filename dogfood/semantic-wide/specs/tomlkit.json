@@ -1,0 +1,11 @@
+{"lang":"python","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"tomlkit/parser.py","line":362,"name":"_parse_key_value"},
+ {"id":"q2","api":"callers","file":"tomlkit/parser.py","line":820,"name":"_parse_escaped_char"},
+ {"id":"q3","api":"callers","file":"tomlkit/items.py","line":202,"name":"item"},
+ {"id":"q4","api":"def","file":"tests/test_api.py","line":71,"name":"parse"},
+ {"id":"q5","api":"callees","file":"tomlkit/parser.py","line":254,"name":"_parse_item"},
+ {"id":"q6","api":"refs","file":"tomlkit/container.py","line":105,"name":"Container"},
+ {"id":"q7","api":"callers","file":"tomlkit/container.py","line":535,"name":"_raw_append"},
+ {"id":"q8","api":"callers","file":"tomlkit/api.py","line":104,"name":"parse"},
+ {"id":"q9","api":"sources","file":"tomlkit/parser.py","line":984,"name":"value"},
+ {"id":"q10","api":"callers","file":"tomlkit/parser.py","line":619,"name":"_parse_nested"}]}

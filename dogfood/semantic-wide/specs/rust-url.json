@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"url/src/host.rs","line":81,"name":"parse"},
+ {"id":"q2","api":"callers","file":"url/src/host.rs","line":100,"name":"parse_cow"},
+ {"id":"q3","api":"callers","file":"percent_encoding/src/lib.rs","line":240,"name":"percent_decode"},
+ {"id":"q4","api":"callers","file":"percent_encoding/src/lib.rs","line":136,"name":"utf8_percent_encode"},
+ {"id":"q5","api":"callees","file":"url/src/host.rs","line":100,"name":"parse_cow"},
+ {"id":"q6","api":"sources","file":"url/src/host.rs","line":333,"name":"r"},
+ {"id":"q7","api":"sources","file":"url/src/host.rs","line":368,"name":"ipv4"},
+ {"id":"q8","api":"def","file":"url/tests/unit.rs","line":86,"name":"set_host"},
+ {"id":"q9","api":"callers","file":"url/src/host.rs","line":305,"name":"parse_ipv4number"},
+ {"id":"q10","api":"callers","file":"url/src/lib.rs","line":2020,"name":"set_host"}]}

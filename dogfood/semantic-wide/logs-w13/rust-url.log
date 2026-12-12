@@ -1,0 +1,318 @@
+# 2026-12-12T04:03:07Z codemod 2.2.0 target=/home/user/wide/targets/rust-url commit=ca8e7ca1e0840251799aeae2b9b53ce4a9aba293
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rust-url --param spec=@specs/rust-url.json --no-interactive --allow-dirty --disable-analytics
+Run ef1bad40-abf2-4c16-a92b-2c1e501b3ba1
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (12.6s)
+Q {"id":"q1","api":"callers","at":"url/src/host.rs:81 parse","node":"url/src/host.rs:81:12 <identifier>","fn":"url/src/host.rs:81:5 parse","count":5,"ans":["direct get_file_host @url/src/parser.rs:1026:5 site=url/src/parser.rs:1028:26 Host::parse(&host_str)","direct domain_to_ascii @url/src/quirks.rs:63:1 site=url/src/quirks.rs:64:11 Host::parse(domain)","direct domain_to_unicode @url/src/quirks.rs:71:1 site=url/src/quirks.rs:72:11 Host::parse(domain)","direct test_leading_dots @url/tests/unit.rs:567:1 site=url/tests/unit.rs:569:15 parse","direct issue_1112 @url/tests/unit.rs:1481:1 site=url/tests/unit.rs:1483:22 parse"],"ms":11410}
+Q {"id":"q10","api":"callers","at":"url/src/lib.rs:2020 set_host","node":"url/src/lib.rs:2020:12 <identifier>","fn":"url/src/lib.rs:2020:5 set_host","count":11,"ans":["method test_set_empty_host @url/tests/unit.rs:82:1 site=url/tests/unit.rs:86:5 base.set_host(None)","method test_set_empty_host @url/tests/unit.rs:82:1 site=url/tests/unit.rs:88:5 base.set_host(Some(\"servo\"))","method test_set_empty_host @url/tests/unit.rs:82:1 site=url/tests/unit.rs:92:5 base.set_host(None)","method test_set_empty_host @url/tests/unit.rs:82:1 site=url/tests/unit.rs:96:5 base.set_host(Some(\"foo\"))","method test_set_host @url/tests/unit.rs:546:1 site=url/tests/unit.rs:548:5 url.set_host(Some(\"foo.com\"))","method test_set_host @url/tests/unit.rs:546:1 site=url/tests/unit.rs:550:17 set_host","method test_set_host @url/tests/unit.rs:546:1 site=url/tests/unit.rs:552:17 set_host","method test_set_host @url/tests/unit.rs:546:1 site=url/tests/unit.rs:556:5 url.set_host(None)","method test_set_host @url/tests/unit.rs:546:1 site=url/tests/unit.rs:561:5 url.set_host(Some(\"goșu.ro\"))","method test_no_base_url @url/tests/unit.rs:715:1 site=url/tests/unit.rs:721:25 set_host","method issue_1112 @url/tests/unit.rs:1481:1 site=url/tests/unit.rs:1489:5 url.set_host(Some(\"\"))"],"ms":11403}
+Q {"id":"q2","api":"callers","at":"url/src/host.rs:100 parse_cow","node":"url/src/host.rs:100:19 <identifier>","fn":"url/src/host.rs:100:5 parse_cow","count":5,"ans":["direct parse @url/src/host.rs:81:5 site=url/src/host.rs:82:9 Host::<Cow<str>>::parse_cow(input.into())","direct set_host @url/src/lib.rs:2020:5 site=url/src/lib.rs:2047:40 Host::parse_cow(host_substr.into())","direct path_to_file_url_segments_windows @url/src/lib.rs:2995:1 site=url/src/lib.rs:3021:28 Host::parse_cow(server.to_str().ok_or(())?.into())","direct parse_host @url/src/parser.rs:971:5 site=url/src/parser.rs:1022:20 Host::parse_cow(host_str)","direct parse_file_host @url/src/parser.rs:1037:5 site=url/src/parser.rs:1047:19 Host::parse_cow(host_str)"],"ms":11}
+Q {"id":"q3","api":"callers","at":"percent_encoding/src/lib.rs:240 percent_decode","node":"percent_encoding/src/lib.rs:240:8 <identifier>","fn":"percent_encoding/src/lib.rs:240:1 percent_decode","count":11,"ans":["direct decode @form_urlencoded/src/lib.rs:70:1 site=form_urlencoded/src/lib.rs:72:29 percent_decode(&replaced)","direct percent_decode_str @percent_encoding/src/lib.rs:217:1 site=percent_encoding/src/lib.rs:218:5 percent_decode(input.as_bytes())","direct percent_decode @percent_encoding/src/lib.rs:422:5 site=percent_encoding/src/lib.rs:424:20 percent_decode","direct percent_decode_collect @percent_encoding/src/lib.rs:442:5 site=percent_encoding/src/lib.rs:443:23 super::percent_decode(b\"foo%20bar%3f\")","direct percent_decode_cow @percent_encoding/src/lib.rs:448:5 site=percent_encoding/src/lib.rs:449:23 super::percent_decode(b\"foo%20bar%3f\")","direct percent_decode_cow @percent_encoding/src/lib.rs:448:5 site=percent_encoding/src/lib.rs:452:23 super::percent_decode(b\"foo bar?\")","direct percent_decode_invalid_utf8 @percent_encoding/src/lib.rs:457:5 site=percent_encoding/src/lib.rs:459:23 super::percent_decode(b\"%00%9F%92%96\")","direct percent_decode_utf8_lossy @percent_encoding/src/lib.rs:467:5 site=percent_encoding/src/lib.rs:469:20 percent_decode","direct percent_decode_utf8_lossy_invalid_utf8 @percent_encoding/src/lib.rs:475:5 site=percent_encoding/src/lib.rs:477:20 percent_decode","direct parse_cow @url/src/host.rs:100:5 site=url/src/host.rs:107:37 percent_decode(input.as_bytes())","direct file_url_segments_to_pathbuf @url/src/lib.rs:3063:1 site=url/src/lib.rs:3089:22 percent_decode(segment.as_bytes())"],"ms":11418}
+Q {"id":"q4","api":"callers","at":"percent_encoding/src/lib.rs:136 utf8_percent_encode","node":"percent_encoding/src/lib.rs:136:8 <identifier>","fn":"percent_encoding/src/lib.rs:136:1 utf8_percent_encode","count":11,"ans":["direct utf8_percent_encode_accepts_ascii_set_ref @percent_encoding/src/lib.rs:408:5 site=percent_encoding/src/lib.rs:409:23 super::utf8_percent_encode(\"foo bar?\", &AsciiSet::EMPTY)","direct utf8_percent_encode @percent_encoding/src/lib.rs:414:5 site=percent_encoding/src/lib.rs:416:20 utf8_percent_encode","direct parse_opaque_cow @url/src/host.rs:131:5 site=url/src/host.rs:171:19 utf8_percent_encode(&input, CONTROLS)","direct set_password @url/src/lib.rs:2205:5 site=url/src/lib.rs:2216:25 utf8_percent_encode(password, USERINFO)","direct set_username @url/src/lib.rs:2299:5 site=url/src/lib.rs:2312:21 utf8_percent_encode(username, USERINFO)","direct parse_userinfo @url/src/parser.rs:860:5 site=url/src/parser.rs:921:29 utf8_percent_encode(utf8_c, USERINFO)","direct push_pending @url/src/parser.rs:1180:9 site=url/src/parser.rs:1193:42 utf8_percent_encode(text, SPECIAL_PATH_SEGMENT)","direct push_pending @url/src/parser.rs:1180:9 site=url/src/parser.rs:1195:42 utf8_percent_encode(text, PATH_SEGMENT)","direct push_pending @url/src/parser.rs:1180:9 site=url/src/parser.rs:1198:38 utf8_percent_encode(text, PATH)","direct parse_cannot_be_a_base_path @url/src/parser.rs:1422:5 site=url/src/parser.rs:1432:33 utf8_percent_encode(utf8_c, CONTROLS)","direct parse_fragment @url/src/parser.rs:1640:5 site=url/src/parser.rs:1687:25 utf8_percent_encode(part, FRAGMENT)"],"ms":3}
+Q {"id":"q5","api":"callees","at":"url/src/host.rs:100 parse_cow","node":"url/src/host.rs:100:19 <identifier>","fn":"url/src/host.rs:100:5 parse_cow","count":5,"ans":["direct parse_ipv6addr @url/src/host.rs:372:1 site=url/src/host.rs:105:20 parse_ipv6addr(&input[1..input.len() - 1])","direct ends_in_a_number @url/src/host.rs:284:1 site=url/src/host.rs:123:12 ends_in_a_number(&domain)","direct parse_ipv4addr @url/src/host.rs:341:1 site=url/src/host.rs:124:27 parse_ipv4addr(&domain)","direct percent_decode @percent_encoding/src/lib.rs:240:1 site=url/src/host.rs:107:37 percent_decode(input.as_bytes())","direct domain_to_ascii_from_cow @idna/src/lib.rs:132:1 site=url/src/host.rs:117:22 idna::domain_to_ascii_from_cow(domain, idna::AsciiDenyList::URL)"],"ms":8}
+Q {"id":"q6","api":"sources","at":"url/src/host.rs:333 r","node":"url/src/host.rs:333:38 <identifier>","ans":["variable/read name=r url/src/host.rs:310:13 r"],"ms":1}
+Q {"id":"q7","api":"sources","at":"url/src/host.rs:368 ipv4","node":"url/src/host.rs:368:23 <identifier>","ans":["variable/read name=ipv4 url/src/host.rs:357:13 ipv4"],"ms":1}
+Q {"id":"q8","api":"def","at":"url/tests/unit.rs:86 set_host","node":"url/tests/unit.rs:86:10 <field_identifier>","ans":["url/src/lib.rs:2020:12 kind=external name=url/src/lib.rs:2020:12 set_host export=null | set_host"],"ms":2483}
+Q {"id":"q9","api":"callers","at":"url/src/host.rs:305 parse_ipv4number","node":"url/src/host.rs:305:4 <identifier>","fn":"url/src/host.rs:305:1 parse_ipv4number","count":2,"ans":["direct ends_in_a_number @url/src/host.rs:284:1 site=url/src/host.rs:300:5 parse_ipv4number(last)","direct parse_ipv4addr @url/src/host.rs:341:1 site=url/src/host.rs:351:15 parse_ipv4number(part)"],"ms":0}
+▸ entry points
+✓ entry points (16.1s)
+ENTRY {"size":296,"byKind":{"trait-impl":57,"export":144,"test":94,"main":1},"ms":14623}
+E data-url/src/forgiving_base64.rs:10 fmt trait-impl:Display::fmt for InvalidBase64
+E data-url/src/forgiving_base64.rs:42 fmt trait-impl:Display::fmt for DecodeError
+E data-url/src/forgiving_base64.rs:54 from trait-impl:From::from for DecodeError
+E data-url/src/forgiving_base64.rs:62 from trait-impl:From::from for InvalidBase64
+E data-url/src/forgiving_base64.rs:71 decode_to_vec export:data_url::forgiving_base64::decode_to_vec
+E data-url/src/forgiving_base64.rs:99 new export:data_url::forgiving_base64::Decoder::new
+E data-url/src/forgiving_base64.rs:109 feed export:data_url::forgiving_base64::Decoder::feed
+E data-url/src/forgiving_base64.rs:152 finish export:data_url::forgiving_base64::Decoder::finish
+E data-url/src/lib.rs:55 fmt trait-impl:Display::fmt for DataUrlError
+E data-url/src/lib.rs:72 process export:data_url::DataUrl::process
+E data-url/src/lib.rs:89 mime_type export:data_url::DataUrl::mime_type
+E data-url/src/lib.rs:95 decode export:data_url::DataUrl::decode
+E data-url/src/lib.rs:111 decode_to_vec export:data_url::DataUrl::decode_to_vec
+E data-url/src/lib.rs:128 to_percent_encoded export:data_url::FragmentIdentifier::to_percent_encoded
+E data-url/src/mime.rs:17 new export:data_url::mime::Mime::new
+E data-url/src/mime.rs:27 matches export:data_url::mime::Mime::matches
+E data-url/src/mime.rs:31 get_parameter export:data_url::mime::Mime::get_parameter
+E data-url/src/mime.rs:46 fmt trait-impl:Display::fmt for MimeParsingError
+E data-url/src/mime.rs:58 from_str trait-impl:FromStr::from_str for Mime
+E data-url/src/mime.rs:165 fmt trait-impl:Display::fmt for Mime
+E data-url/src/mime.rs:226 test_basic_mime test:data_url::mime::test_basic_mime
+E form_urlencoded/src/lib.rs:39 parse export:form_urlencoded::parse
+E form_urlencoded/src/lib.rs:51 next trait-impl:Iterator::next for Parse
+E form_urlencoded/src/lib.rs:97 into_owned export:form_urlencoded::Parse::into_owned
+E form_urlencoded/src/lib.rs:110 next trait-impl:Iterator::next for ParseIntoOwned
+E form_urlencoded/src/lib.rs:121 byte_serialize export:form_urlencoded::byte_serialize
+E form_urlencoded/src/lib.rs:138 next trait-impl:Iterator::next for ByteSerialize
+E form_urlencoded/src/lib.rs:165 size_hint trait-impl:Iterator::size_hint for ByteSerialize
+E form_urlencoded/src/lib.rs:183 as_mut_string export:form_urlencoded::Target::as_mut_string
+E form_urlencoded/src/lib.rs:184 finish export:form_urlencoded::Target::finish
+E form_urlencoded/src/lib.rs:213 new export:form_urlencoded::Serializer::new
+E form_urlencoded/src/lib.rs:223 for_suffix export:form_urlencoded::Serializer::for_suffix
+E form_urlencoded/src/lib.rs:236 clear export:form_urlencoded::Serializer::clear
+E form_urlencoded/src/lib.rs:242 encoding_override export:form_urlencoded::Serializer::encoding_override
+E form_urlencoded/src/lib.rs:250 append_pair export:form_urlencoded::Serializer::append_pair
+E form_urlencoded/src/lib.rs:264 append_key_only export:form_urlencoded::Serializer::append_key_only
+E form_urlencoded/src/lib.rs:281 extend_pairs export:form_urlencoded::Serializer::extend_pairs
+E form_urlencoded/src/lib.rs:311 extend_keys_only export:form_urlencoded::Serializer::extend_keys_only
+E form_urlencoded/src/lib.rs:339 finish export:form_urlencoded::Serializer::finish
+E idna/src/deprecated.rs:72 new export:idna::Idna::new
+E idna/src/deprecated.rs:78 to_ascii export:idna::Idna::to_ascii
+E idna/src/deprecated.rs:109 to_unicode export:idna::Idna::to_unicode
+E idna/src/deprecated.rs:145 default trait-impl:Default::default for Config
+E idna/src/deprecated.rs:163 use_std3_ascii_rules export:idna::Config::use_std3_ascii_rules
+E idna/src/deprecated.rs:173 transitional_processing export:idna::Config::transitional_processing
+E idna/src/deprecated.rs:184 verify_dns_length export:idna::Config::verify_dns_length
+E idna/src/deprecated.rs:200 check_hyphens export:idna::Config::check_hyphens
+E idna/src/deprecated.rs:212 use_idna_2008_rules export:idna::Config::use_idna_2008_rules
+E idna/src/deprecated.rs:236 to_ascii export:idna::Config::to_ascii
+E idna/src/deprecated.rs:243 to_unicode export:idna::Config::to_unicode
+E idna/src/lib.rs:69 from trait-impl:From::from for Result
+E idna/src/lib.rs:81 fmt trait-impl:Display::fmt for Errors
+E idna/src/lib.rs:105 domain_to_ascii_cow export:idna::domain_to_ascii_cow
+E idna/src/lib.rs:132 domain_to_ascii_from_cow export:idna::domain_to_ascii_from_cow
+E idna/src/lib.rs:155 domain_to_ascii export:idna::domain_to_ascii
+E idna/src/lib.rs:166 domain_to_ascii_strict export:idna::domain_to_ascii_strict
+E idna/src/lib.rs:191 domain_to_unicode export:idna::domain_to_unicode
+E idna/src/punycode.rs:48 decode_to_string export:idna::punycode::decode_to_string
+E idna/src/punycode.rs:62 decode export:idna::punycode::decode
+E idna/src/punycode.rs:283 next trait-impl:Iterator::next for Decode
+E idna/src/punycode.rs:306 size_hint trait-impl:Iterator::size_hint for Decode
+E idna/src/punycode.rs:313 len trait-impl:ExactSizeIterator::len for Decode
+E idna/src/punycode.rs:322 encode_str export:idna::punycode::encode_str
+E idna/src/punycode.rs:336 encode export:idna::punycode::encode
+E idna/src/punycode.rs:352 from trait-impl:From::from for PunycodeEncodeError
+E idna/src/punycode.rs:469 huge_encode test:idna::punycode::huge_encode
+E idna/src/uts46.rs:298 new export:idna::uts46::AsciiDenyList::new
+E idna/src/uts46.rs:440 from trait-impl:From::from for ProcessingError
+E idna/src/uts46.rs:446 from trait-impl:From::from for ProcessingError
+E idna/src/uts46.rs:467 verify_dns_length export:idna::uts46::verify_dns_length
+E idna/src/uts46.rs:499 default trait-impl:Default::default for Uts46
+E idna/src/uts46.rs:507 new export:idna::uts46::Uts46::new
+E idna/src/uts46.rs:531 to_ascii export:idna::uts46::Uts46::to_ascii
+E idna/src/uts46.rs:614 to_unicode export:idna::uts46::Uts46::to_unicode
+E idna/src/uts46.rs:671 to_user_interface export:idna::uts46::Uts46::to_user_interface
+E idna/src/uts46.rs:797 process export:idna::uts46::Uts46::process
+E percent_encoding/src/ascii_set.rs:56 add export:percent_encoding::AsciiSet::add
+E percent_encoding/src/ascii_set.rs:62 remove export:percent_encoding::AsciiSet::remove
+E percent_encoding/src/ascii_set.rs:69 union export:percent_encoding::AsciiSet::union
+E percent_encoding/src/ascii_set.rs:80 complement export:percent_encoding::AsciiSet::complement
+E percent_encoding/src/ascii_set.rs:89 add trait-impl:Add::add for AsciiSet
+E percent_encoding/src/ascii_set.rs:97 not trait-impl:Not::not for AsciiSet
+E percent_encoding/src/ascii_set.rs:177 add_op test:percent_encoding::ascii_set::tests::add_op
+E percent_encoding/src/ascii_set.rs:185 not_op test:percent_encoding::ascii_set::tests::not_op
+E percent_encoding/src/ascii_set.rs:195 union test:percent_encoding::ascii_set::tests::union
+E percent_encoding/src/ascii_set.rs:206 complement test:percent_encoding::ascii_set::tests::complement
+E percent_encoding/src/lib.rs:73 percent_encode_byte export:percent_encoding::percent_encode_byte
+E percent_encoding/src/lib.rs:117 percent_encode export:percent_encoding::percent_encode
+E percent_encoding/src/lib.rs:136 utf8_percent_encode export:percent_encoding::utf8_percent_encode
+E percent_encoding/src/lib.rs:150 next trait-impl:Iterator::next for PercentEncode
+E percent_encoding/src/lib.rs:175 size_hint trait-impl:Iterator::size_hint for PercentEncode
+E percent_encoding/src/lib.rs:185 fmt trait-impl:Display::fmt for PercentEncode
+E percent_encoding/src/lib.rs:195 from trait-impl:From::from for Cow
+E percent_encoding/src/lib.rs:217 percent_decode_str export:percent_encoding::percent_decode_str
+E percent_encoding/src/lib.rs:240 percent_decode export:percent_encoding::percent_decode
+E percent_encoding/src/lib.rs:263 next trait-impl:Iterator::next for PercentDecode
+E percent_encoding/src/lib.rs:273 size_hint trait-impl:Iterator::size_hint for PercentDecode
+E percent_encoding/src/lib.rs:281 from trait-impl:From::from for Cow
+E percent_encoding/src/lib.rs:312 decode_utf8 export:percent_encoding::PercentDecode::decode_utf8
+E percent_encoding/src/lib.rs:330 decode_utf8_lossy export:percent_encoding::PercentDecode::decode_utf8_lossy
+E percent_encoding/src/lib.rs:373 percent_encode_byte test:percent_encoding::tests::percent_encode_byte
+E percent_encoding/src/lib.rs:381 percent_encode_accepts_ascii_set_ref test:percent_encoding::tests::percent_encode_accepts_ascii_set_ref
+E percent_encoding/src/lib.rs:387 percent_encode_collect test:percent_encoding::tests::percent_encode_collect
+E percent_encoding/src/lib.rs:396 percent_encode_display test:percent_encoding::tests::percent_encode_display
+E percent_encoding/src/lib.rs:402 percent_encode_cow test:percent_encoding::tests::percent_encode_cow
+E percent_encoding/src/lib.rs:408 utf8_percent_encode_accepts_ascii_set_ref test:percent_encoding::tests::utf8_percent_encode_accepts_ascii_set_ref
+E percent_encoding/src/lib.rs:414 utf8_percent_encode test:percent_encoding::tests::utf8_percent_encode
+E percent_encoding/src/lib.rs:422 percent_decode test:percent_encoding::tests::percent_decode
+E percent_encoding/src/lib.rs:432 percent_decode_str test:percent_encoding::tests::percent_decode_str
+E percent_encoding/src/lib.rs:442 percent_decode_collect test:percent_encoding::tests::percent_decode_collect
+E percent_encoding/src/lib.rs:448 percent_decode_cow test:percent_encoding::tests::percent_decode_cow
+E percent_encoding/src/lib.rs:457 percent_decode_invalid_utf8 test:percent_encoding::tests::percent_decode_invalid_utf8
+E percent_encoding/src/lib.rs:467 percent_decode_utf8_lossy test:percent_encoding::tests::percent_decode_utf8_lossy
+E percent_encoding/src/lib.rs:475 percent_decode_utf8_lossy_invalid_utf8 test:percent_encoding::tests::percent_decode_utf8_lossy_invalid_utf8
+E url/src/host.rs:33 from trait-impl:From::from for HostInternal
+E url/src/host.rs:68 to_owned export:url::Host::to_owned
+E url/src/host.rs:81 parse export:url::Host::parse
+E url/src/host.rs:89 parse_opaque export:url::Host::parse_opaque
+E url/src/host.rs:195 fmt trait-impl:Display::fmt for Host
+E url/src/host.rs:212 eq trait-impl:PartialEq::eq for Host
+E url/src/lib.rs:265 base_url export:url::ParseOptions::base_url
+E url/src/lib.rs:272 encoding_override export:url::ParseOptions::encoding_override
+E url/src/lib.rs:299 syntax_violation_callback export:url::ParseOptions::syntax_violation_callback
+E url/src/lib.rs:305 parse export:url::ParseOptions::parse
+E url/src/lib.rs:340 parse export:url::Url::parse
+E url/src/lib.rs:370 parse_with_params export:url::Url::parse_with_params
+E url/src/lib.rs:470 join export:url::Url::join
+E url/src/lib.rs:515 make_relative export:url::Url::make_relative
+E url/src/lib.rs:625 options export:url::Url::options
+E url/src/lib.rs:652 as_str export:url::Url::as_str
+E url/src/lib.rs:676 into_string export:url::Url::into_string
+E url/src/lib.rs:686 check_invariants export:url::Url::check_invariants
+E url/src/lib.rs:882 origin export:url::Url::origin
+E url/src/lib.rs:902 scheme export:url::Url::scheme
+E url/src/lib.rs:922 is_special export:url::Url::is_special
+E url/src/lib.rs:955 has_authority export:url::Url::has_authority
+E url/src/lib.rs:992 authority export:url::Url::authority
+E url/src/lib.rs:1027 cannot_be_a_base export:url::Url::cannot_be_a_base
+E url/src/lib.rs:1053 username export:url::Url::username
+E url/src/lib.rs:1086 password export:url::Url::password
+E url/src/lib.rs:1121 has_host export:url::Url::has_host
+E url/src/lib.rs:1161 host_str export:url::Url::host_str
+E url/src/lib.rs:1200 host export:url::Url::host
+E url/src/lib.rs:1236 domain export:url::Url::domain
+E url/src/lib.rs:1268 port export:url::Url::port
+E url/src/lib.rs:1300 port_or_known_default export:url::Url::port_or_known_default
+E url/src/lib.rs:1339 socket_addrs export:url::Url::socket_addrs
+E url/src/lib.rs:1390 path export:url::Url::path
+E url/src/lib.rs:1441 path_segments export:url::Url::path_segments
+E url/src/lib.rs:1470 query export:url::Url::query
+E url/src/lib.rs:1508 query_pairs export:url::Url::query_pairs
+E url/src/lib.rs:1544 fragment export:url::Url::fragment
+E url/src/lib.rs:1581 set_fragment export:url::Url::set_fragment
+E url/src/lib.rs:1636 set_query export:url::Url::set_query
+E url/src/lib.rs:1700 query_pairs_mut export:url::Url::query_pairs_mut
+E url/src/lib.rs:1766 set_path export:url::Url::set_path
+E url/src/lib.rs:1795 path_segments_mut export:url::Url::path_segments_mut
+E url/src/lib.rs:1887 set_port export:url::Url::set_port
+E url/src/lib.rs:2020 set_host export:url::Url::set_host
+E url/src/lib.rs:2165 set_ip_host export:url::Url::set_ip_host
+E url/src/lib.rs:2205 set_password export:url::Url::set_password
+E url/src/lib.rs:2299 set_username export:url::Url::set_username
+E url/src/lib.rs:2461 set_scheme export:url::Url::set_scheme
+E url/src/lib.rs:2552 from_file_path export:url::Url::from_file_path
+E url/src/lib.rs:2600 from_directory_path export:url::Url::from_directory_path
+E url/src/lib.rs:2725 to_file_path export:url::Url::to_file_path
+E url/src/lib.rs:2780 from_str trait-impl:FromStr::from_str for Url
+E url/src/lib.rs:2788 try_from trait-impl:TryFrom::try_from for Url
+E url/src/lib.rs:2796 fmt trait-impl:Display::fmt for Url
+E url/src/lib.rs:2803 from trait-impl:From::from for String
+E url/src/lib.rs:2811 fmt trait-impl:Debug::fmt for Url
+E url/src/lib.rs:2833 eq trait-impl:PartialEq::eq for Url
+E url/src/lib.rs:2841 cmp trait-impl:Ord::cmp for Url
+E url/src/lib.rs:2849 partial_cmp trait-impl:PartialOrd::partial_cmp for Url
+E url/src/lib.rs:2857 hash trait-impl:Hash::hash for Url
+E url/src/lib.rs:2868 as_ref trait-impl:AsRef::as_ref for Url
+E url/src/lib.rs:3225 drop trait-impl:Drop::drop for UrlQuery
+E url/src/origin.rs:68 new_opaque export:url::Origin::new_opaque
+E url/src/origin.rs:75 is_tuple export:url::Origin::is_tuple
+E url/src/origin.rs:80 ascii_serialization export:url::Origin::ascii_serialization
+E url/src/origin.rs:94 unicode_serialization export:url::Origin::unicode_serialization
+E url/src/parser.rs:101 from trait-impl:From::from for ParseError
+E url/src/parser.rs:153 fmt trait-impl:Display::fmt for SyntaxViolation
+E url/src/parser.rs:176 from trait-impl:From::from for SchemeType
+E url/src/parser.rs:324 next trait-impl:Iterator::next for Input
+E url/src/parser.rs:328 size_hint trait-impl:Iterator::size_hint for Input
+E url/src/parser.rs:1554 next trait-impl:Iterator::next for QueryPartIter
+E url/src/parser.rs:1649 next trait-impl:Iterator::next for FragmentPartIter
+E url/src/path_segments.rs:71 drop trait-impl:Drop::drop for PathSegmentsMut
+E url/src/path_segments.rs:101 clear export:url::PathSegmentsMut::clear
+E url/src/path_segments.rs:138 pop_if_empty export:url::PathSegmentsMut::pop_if_empty
+E url/src/path_segments.rs:153 pop export:url::PathSegmentsMut::pop
+E url/src/path_segments.rs:171 push export:url::PathSegmentsMut::push
+E url/src/path_segments.rs:236 extend export:url::PathSegmentsMut::extend
+E url/src/quirks.rs:63 domain_to_ascii export:url::quirks::domain_to_ascii
+E url/src/quirks.rs:71 domain_to_unicode export:url::quirks::domain_to_unicode
+E url/src/quirks.rs:82 href export:url::quirks::href
+E url/src/quirks.rs:87 set_href export:url::quirks::set_href
+E url/src/quirks.rs:93 origin export:url::quirks::origin
+E url/src/quirks.rs:99 protocol export:url::quirks::protocol
+E url/src/quirks.rs:105 set_protocol export:url::quirks::set_protocol
+E url/src/quirks.rs:116 username export:url::quirks::username
+E url/src/quirks.rs:122 set_username export:url::quirks::set_username
+E url/src/quirks.rs:128 password export:url::quirks::password
+E url/src/quirks.rs:134 set_password export:url::quirks::set_password
+E url/src/quirks.rs:144 host export:url::quirks::host
+E url/src/quirks.rs:150 set_host export:url::quirks::set_host
+E url/src/quirks.rs:197 hostname export:url::quirks::hostname
+E url/src/quirks.rs:203 set_hostname export:url::quirks::set_hostname
+E url/src/quirks.rs:242 port export:url::quirks::port
+E url/src/quirks.rs:248 set_port export:url::quirks::set_port
+E url/src/quirks.rs:278 pathname export:url::quirks::pathname
+E url/src/quirks.rs:283 set_pathname export:url::quirks::set_pathname
+E url/src/quirks.rs:306 search export:url::quirks::search
+E url/src/quirks.rs:311 set_search export:url::quirks::set_search
+E url/src/quirks.rs:320 hash export:url::quirks::hash
+E url/src/quirks.rs:325 set_hash export:url::quirks::set_hash
+E url/src/slicing.rs:15 index trait-impl:Index::index for Url
+E url/src/slicing.rs:22 index trait-impl:Index::index for Url
+E url/src/slicing.rs:29 index trait-impl:Index::index for Url
+E url/src/slicing.rs:36 index trait-impl:Index::index for Url
+E url/src/slicing.rs:53 test_count_digits test:url::slicing::test_count_digits
+E url/tests/unit.rs:51 size test:unit::size
+E url/tests/unit.rs:57 test_relative test:unit::test_relative
+E url/tests/unit.rs:64 test_relative_empty test:unit::test_relative_empty
+E url/tests/unit.rs:71 test_strip_trailing_spaces_from_opaque_path test:unit::test_strip_trailing_spaces_from_opaque_path
+E url/tests/unit.rs:82 test_set_empty_host test:unit::test_set_empty_host
+E url/tests/unit.rs:101 test_set_empty_username_and_password test:unit::test_set_empty_username_and_password
+E url/tests/unit.rs:114 test_set_empty_password test:unit::test_set_empty_password
+E url/tests/unit.rs:125 test_set_empty_hostname test:unit::test_set_empty_hostname
+E url/tests/unit.rs:143 test_set_empty_query test:unit::test_set_empty_query
+E url/tests/unit.rs:170 new_file_paths test:unit::new_file_paths
+E url/tests/unit.rs:192 new_path_bad_utf8 test:unit::new_path_bad_utf8
+E url/tests/unit.rs:228 new_directory_paths test:unit::new_directory_paths
+E url/tests/unit.rs:253 path_backslash_fun test:unit::path_backslash_fun
+E url/tests/unit.rs:264 from_str test:unit::from_str
+E url/tests/unit.rs:269 parse_with_params test:unit::parse_with_params
+E url/tests/unit.rs:283 issue_124 test:unit::issue_124
+E url/tests/unit.rs:294 test_equality test:unit::test_equality
+E url/tests/unit.rs:341 host test:unit::host
+E url/tests/unit.rs:380 host_serialization test:unit::host_serialization
+E url/tests/unit.rs:397 test_idna test:unit::test_idna
+E url/tests/unit.rs:409 test_serialization test:unit::test_serialization
+E url/tests/unit.rs:436 test_form_urlencoded test:unit::test_form_urlencoded
+E url/tests/unit.rs:453 test_form_serialize test:unit::test_form_serialize
+E url/tests/unit.rs:464 form_urlencoded_encoding_override test:unit::form_urlencoded_encoding_override
+E url/tests/unit.rs:475 issue_61 test:unit::issue_61
+E url/tests/unit.rs:488 issue_197 test:unit::issue_197
+E url/tests/unit.rs:501 issue_241 test:unit::issue_241
+E url/tests/unit.rs:507 append_trailing_slash test:unit::append_trailing_slash
+E url/tests/unit.rs:517 extend_query_pairs_then_mutate test:unit::extend_query_pairs_then_mutate
+E url/tests/unit.rs:536 append_empty_segment_then_mutate test:unit::append_empty_segment_then_mutate
+E url/tests/unit.rs:546 test_set_host test:unit::test_set_host
+E url/tests/unit.rs:567 test_leading_dots test:unit::test_leading_dots
+E url/tests/unit.rs:578 test_origin_hash test:unit::test_origin_hash
+E url/tests/unit.rs:621 test_origin_blob_equality test:unit::test_origin_blob_equality
+E url/tests/unit.rs:630 test_origin_nested_blob test:unit::test_origin_nested_blob
+E url/tests/unit.rs:637 test_origin_opaque test:unit::test_origin_opaque
+E url/tests/unit.rs:643 test_origin_unicode_serialization test:unit::test_origin_unicode_serialization
+E url/tests/unit.rs:681 test_socket_addrs test:unit::test_socket_addrs
+E url/tests/unit.rs:715 test_no_base_url test:unit::test_no_base_url
+E url/tests/unit.rs:731 test_domain test:unit::test_domain
+E url/tests/unit.rs:743 test_query test:unit::test_query
+E url/tests/unit.rs:777 test_fragment test:unit::test_fragment
+E url/tests/unit.rs:786 test_set_ip_host test:unit::test_set_ip_host
+E url/tests/unit.rs:797 test_set_href test:unit::test_set_href
+E url/tests/unit.rs:817 test_domain_encoding_quirks test:unit::test_domain_encoding_quirks
+E url/tests/unit.rs:887 test_syntax_violation_callback test:unit::test_syntax_violation_callback
+E url/tests/unit.rs:903 test_syntax_violation_callback_lifetimes test:unit::test_syntax_violation_callback_lifetimes
+E url/tests/unit.rs:924 test_syntax_violation_callback_types test:unit::test_syntax_violation_callback_types
+E url/tests/unit.rs:956 test_options_reuse test:unit::test_options_reuse
+E url/tests/unit.rs:988 test_url_from_file_path test:unit::test_url_from_file_path
+E url/tests/unit.rs:999 test_non_special_path test:unit::test_non_special_path
+E url/tests/unit.rs:1008 test_non_special_path2 test:unit::test_non_special_path2
+E url/tests/unit.rs:1023 test_non_special_path3 test:unit::test_non_special_path3
+E url/tests/unit.rs:1035 test_set_scheme_to_file_with_host test:unit::test_set_scheme_to_file_with_host
+E url/tests/unit.rs:1043 test_set_scheme_empty_err test:unit::test_set_scheme_empty_err
+E url/tests/unit.rs:1051 no_panic test:unit::no_panic
+E url/tests/unit.rs:1057 test_null_host_with_leading_empty_path_segment test:unit::test_null_host_with_leading_empty_path_segment
+E url/tests/unit.rs:1067 pop_if_empty_in_bounds test:unit::pop_if_empty_in_bounds
+E url/tests/unit.rs:1075 test_slicing test:unit::test_slicing
+E url/tests/unit.rs:1153 test_make_relative test:unit::test_make_relative
+E url/tests/unit.rs:1283 test_has_authority test:unit::test_has_authority
+E url/tests/unit.rs:1295 test_authority test:unit::test_authority
+E url/tests/unit.rs:1328 test_file_with_drive test:unit::test_file_with_drive
+E url/tests/unit.rs:1352 test_file_with_drive_and_path test:unit::test_file_with_drive_and_path
+E url/tests/unit.rs:1364 issue_864 test:unit::issue_864
+E url/tests/unit.rs:1372 issue_974 test:unit::issue_974
+E url/tests/unit.rs:1379 test_quirks_set_port_tab_and_newline_only test:unit::test_quirks_set_port_tab_and_newline_only
+E url/tests/unit.rs:1412 test_parse_url_with_single_byte_control_host test:unit::test_parse_url_with_single_byte_control_host
+E url/tests/unit.rs:1421 test_file_drive_letter_ignores_tab_and_newline test:unit::test_file_drive_letter_ignores_tab_and_newline
+E url/tests/unit.rs:1441 test_path_percent_encode test:unit::test_path_percent_encode
+E url/tests/unit.rs:1462 test_set_path_double_dot_on_file_root test:unit::test_set_path_double_dot_on_file_root
+E url/tests/unit.rs:1469 issue_1155 test:unit::issue_1155
+E url/tests/unit.rs:1481 issue_1112 test:unit::issue_1112
+E url/tests/wpt.rs:125 main main:url_wpt main
+TIMING {"queriesMs":12604,"entryMs":16103,"totalMs":28707}
+Done
+# WALL 28.836182787 s  EXIT 0

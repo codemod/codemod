@@ -1,0 +1,11 @@
+# 2026-12-12T04:05:08Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-sources-kinds commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-sources-kinds --param spec=@specs/fx-rs-sources-kinds.json --no-interactive --allow-dirty --disable-analytics
+Run fffdfd3b-ca30-4c9e-85a3-948959f4e9ba
+▸ point queries
+✓ point queries (2.9s)
+Q {"id":"q1","api":"sources","at":"src/lib.rs:4 x","node":"src/lib.rs:4:5 <identifier>","ans":["variable/read name=x src/lib.rs:2:13 x"],"ms":2513}
+Q {"id":"q2","api":"sources","at":"src/lib.rs:9 y","node":"src/lib.rs:9:5 <identifier>","ans":["variable/read name=y src/lib.rs:7:13 y"],"ms":0}
+Q {"id":"q3","api":"sources","at":"src/lib.rs:16 z","node":"src/lib.rs:16:5 <identifier>","ans":["variable/read name=z src/lib.rs:12:13 z"],"ms":0}
+TIMING {"queriesMs":2878,"entryMs":0,"totalMs":2878}
+Done
+# WALL 2.907184286 s  EXIT 0

@@ -1,0 +1,11 @@
+# 2026-12-12T04:02:21Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-uses-kill commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-uses-kill --param spec=@specs/fx-ts-uses-kill.json --no-interactive --allow-dirty --disable-analytics
+Run b3ce7fa4-f0ec-445c-a7ed-fd644015eaf3
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"uses","at":"a.ts:4 x","node":"a.ts:4:7 <identifier>","ans":["reference/read name=x a.ts:5:5 x","reference/read name=x a.ts:7:5 x"],"ms":0}
+Q {"id":"q2","api":"uses","at":"a.ts:10 y","node":"a.ts:10:7 <identifier>","ans":["reference/read name=y a.ts:12:5 y"],"ms":0}
+Q {"id":"q3","api":"uses","at":"a.ts:6 x","node":"a.ts:6:3 <identifier>","ans":[],"ms":0}
+TIMING {"queriesMs":28,"entryMs":0,"totalMs":28}
+Done
+# WALL .041950550 s  EXIT 0

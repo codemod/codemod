@@ -1,0 +1,10 @@
+# 2026-12-12T04:09:57Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-assoc-type-call commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-assoc-type-call --param spec=@specs/fx-rs-assoc-type-call.json --no-interactive --allow-dirty --disable-analytics
+Run bab56bc7-48e9-44f4-9247-bb1fb8b4e11c
+▸ point queries
+✓ point queries (3.2s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:2 parse_hex","node":"src/lib.rs:2:8 <identifier>","fn":"src/lib.rs:2:5 parse_hex","count":3,"ans":["type angle @src/lib.rs:8:1 site=src/lib.rs:13:5 <B::Bits>::parse_hex(s)","type plain @src/lib.rs:15:1 site=src/lib.rs:19:5 B::Bits::parse_hex(s)","type generic @src/lib.rs:21:1 site=src/lib.rs:22:5 <H>::parse_hex(s)"],"ms":2652}
+Q {"id":"q2","api":"callees","at":"src/lib.rs:8 angle","node":"src/lib.rs:8:8 <identifier>","fn":"src/lib.rs:8:1 angle","count":0,"ans":[],"ms":0}
+TIMING {"queriesMs":3251,"entryMs":0,"totalMs":3251}
+Done
+# WALL 3.283347098 s  EXIT 0

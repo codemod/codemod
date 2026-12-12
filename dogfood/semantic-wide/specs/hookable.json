@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/hookable.ts","line":114,"name":"removeHook"},
+ {"id":"q2","api":"callers","file":"src/hookable.ts","line":284,"name":"removeHook"},
+ {"id":"q3","api":"callers","file":"src/hookable.ts","line":194,"name":"callHookWith"},
+ {"id":"q4","api":"callers","file":"src/utils.ts","line":3,"name":"flatHooks"},
+ {"id":"q5","api":"callees","file":"src/hookable.ts","line":152,"name":"addHooks"},
+ {"id":"q6","api":"callers","file":"src/hookable.ts","line":300,"name":"callHook"},
+ {"id":"q7","api":"def","file":"test/hookable.test.ts","line":39,"name":"Hookable"},
+ {"id":"q8","api":"sources","file":"src/hookable.ts","line":222,"name":"event"},
+ {"id":"q9","api":"uses","file":"src/hookable.ts","line":101,"name":"_unreg"},
+ {"id":"q10","api":"callers","file":"src/utils.ts","line":74,"name":"callHooks"}]}

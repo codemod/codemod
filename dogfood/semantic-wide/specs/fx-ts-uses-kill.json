@@ -1,0 +1,4 @@
+{"lang":"typescript","queries":[
+ {"id":"q1","api":"uses","file":"a.ts","line":4,"name":"x"},
+ {"id":"q2","api":"uses","file":"a.ts","line":10,"name":"y"},
+ {"id":"q3","api":"uses","file":"a.ts","line":6,"name":"x"}]}

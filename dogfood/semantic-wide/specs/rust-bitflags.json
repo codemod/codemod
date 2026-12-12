@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/parser.rs","line":42,"name":"to_writer"},
+ {"id":"q2","api":"callers","file":"src/parser.rs","line":99,"name":"from_str"},
+ {"id":"q3","api":"callers","file":"src/parser.rs","line":280,"name":"invalid_named_flag"},
+ {"id":"q4","api":"callees","file":"src/parser.rs","line":99,"name":"from_str"},
+ {"id":"q5","api":"sources","file":"src/parser.rs","line":133,"name":"parsed_flag"},
+ {"id":"q6","api":"refs","file":"src/traits.rs","line":132,"name":"Flags"},
+ {"id":"q7","api":"def","file":"examples/fmt.rs","line":20,"name":"to_writer"},
+ {"id":"q8","api":"callers","file":"src/parser.rs","line":165,"name":"to_writer_strict"},
+ {"id":"q9","api":"uses","file":"src/parser.rs","line":56,"name":"iter"},
+ {"id":"q10","api":"callers","file":"src/parser.rs","line":294,"name":"empty_flag"}]}

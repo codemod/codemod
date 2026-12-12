@@ -1,0 +1,11 @@
+# defu (TS) 82632b6 — 10/10 on 24b7326 (same on 171cd09)
+- q1 callers _defu: 3 (7, 30, 48 inside the reduce arrow) ✓
+- q2 callers createDefu: 5 (52, 56, 64, test 188, 240) ✓
+- q3 callers isPlainObject: 33 = rg ✓
+- q4 def defu at test:11 → src/defu.ts:52 ✓
+- q5 callees _defu: isPlainObject x3, _defu x2 (stdlib and the `merger` param left out) ✓
+- q6 sources object@41 → `const object = {...defaults}` :10 ✓ (element writes are not reassignments)
+- q7 uses merger@5: 7, 23, 23, 34 ✓ (48 is createDefu's own param)
+- q8 refs defu@52: 24; rg misses are the comment :44, the def itself and a describe string ✓
+- q9 refs Merger: defu.ts 2, 5, 45, types.ts 56 ✓
+- q10 def asteriskImport → the `import * as` at test:4 ✓

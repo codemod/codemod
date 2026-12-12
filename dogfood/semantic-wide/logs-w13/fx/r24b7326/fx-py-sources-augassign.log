@@ -1,0 +1,12 @@
+# 2026-12-12T03:59:40Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-sources-augassign commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-sources-augassign --param spec=@specs/fx-py-sources-augassign.json --no-interactive --allow-dirty --disable-analytics
+Run 81a1fbec-4bbd-433a-b82c-8cf44968db5f
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"m.py:4 value","node":"m.py:4:12 <identifier>","ans":["variable/read name=value m.py:2:5 value"],"ms":0}
+Q {"id":"q2","api":"sources","at":"m.py:10 value","node":"m.py:10:12 <identifier>","ans":["variable/read name=value m.py:9:5 value"],"ms":1}
+Q {"id":"q3","api":"sources","at":"m.py:17 value","node":"m.py:17:12 <identifier>","ans":["variable/read name=value m.py:14:5 value"],"ms":0}
+Q {"id":"q4","api":"sources","at":"m.py:24 value","node":"m.py:24:12 <identifier>","ans":["variable/read name=value m.py:21:5 value","variable/read name=value m.py:23:9 value"],"ms":0}
+TIMING {"queriesMs":29,"entryMs":0,"totalMs":29}
+Done
+# WALL .042550718 s  EXIT 0

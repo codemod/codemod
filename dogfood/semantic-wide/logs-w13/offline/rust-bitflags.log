@@ -1,0 +1,160 @@
+# 2026-12-12T04:10:50Z codemod 2.2.0 target=/home/user/wide/targets/bitflags commit=8384f6f6e1fd1ab3f448ccf17d400a9e1d6a5280
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/bitflags --param spec=@specs/rust-bitflags.json --no-interactive --allow-dirty --disable-analytics
+Run 0916ecfd-949a-4fc2-905e-46ed3b638f6f
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (10.7s)
+Q {"id":"q1","api":"callers","at":"src/parser.rs:42 to_writer","node":"src/parser.rs:42:8 <identifier>","fn":"src/parser.rs:42:1 to_writer","count":7,"ans":["direct fmt @examples/fmt.rs:19:5 site=examples/fmt.rs:20:9 bitflags::parser::to_writer(self, f)","direct fmt @examples/fmt.rs:25:5 site=examples/fmt.rs:26:9 bitflags::parser::to_writer(self, f)","direct fmt @examples/macro_free.rs:51:5 site=examples/macro_free.rs:52:9 bitflags::parser::to_writer(self, f)","direct fmt @src/parser.rs:88:5 site=src/parser.rs:89:9 to_writer(self.0, f)","direct to_writer_truncate @src/parser.rs:142:1 site=src/parser.rs:146:5 to_writer(&B::from_bits_truncate(flags.bits()), writer)","direct roundtrip @src/tests/parser.rs:7:1 site=src/tests/parser.rs:15:13 to_writer(&f, &mut s)","direct write @src/tests/parser.rs:151:5 site=src/tests/parser.rs:157:9 to_writer(&value, &mut s)"],"ms":9329}
+Q {"id":"q10","api":"callers","at":"src/parser.rs:294 empty_flag","node":"src/parser.rs:294:18 <identifier>","fn":"src/parser.rs:294:5 empty_flag","count":2,"ans":["direct from_str @src/parser.rs:99:1 site=src/parser.rs:115:24 ParseError::empty_flag()","direct from_str_strict @src/parser.rs:189:1 site=src/parser.rs:205:24 ParseError::empty_flag()"],"ms":0}
+Q {"id":"q2","api":"callers","at":"src/parser.rs:99 from_str","node":"src/parser.rs:99:8 <identifier>","fn":"src/parser.rs:99:1 from_str","count":19,"ans":["direct from_str @examples/fmt.rs:33:5 site=examples/fmt.rs:34:9 bitflags::parser::from_str(flags)","direct from_str @examples/macro_free.rs:44:5 site=examples/macro_free.rs:45:9 bitflags::parser::from_str(input)","direct visit_str @src/external/serde.rs:55:13 site=src/external/serde.rs:56:17 parser::from_str(flags)","direct from_str_truncate @src/parser.rs:155:1 site=src/parser.rs:159:30 from_str::<B>(input)","direct roundtrip @src/tests/parser.rs:7:1 site=src/tests/parser.rs:17:27 from_str","direct valid @src/tests/parser.rs:71:5 site=src/tests/parser.rs:72:23 from_str","direct valid @src/tests/parser.rs:71:5 site=src/tests/parser.rs:74:23 from_str","direct valid @src/tests/parser.rs:71:5 site=src/tests/parser.rs:75:23 from_str","direct valid @src/tests/parser.rs:71:5 site=src/tests/parser.rs:78:13 from_str","direct valid @src/tests/parser.rs:71:5 site=src/tests/parser.rs:82:13 from_str","direct valid @src/tests/parser.rs:71:5 site=src/tests/parser.rs:86:13 from_str","direct valid @src/tests/parser.rs:71:5 site=src/tests/parser.rs:89:28 from_str","direct valid @src/tests/parser.rs:71:5 site=src/tests/parser.rs:90:32 from_str","direct valid @src/tests/parser.rs:71:5 site=src/tests/parser.rs:93:13 from_str","direct valid @src/tests/parser.rs:71:5 site=src/tests/parser.rs:98:13 from_str","direct invalid @src/tests/parser.rs:103:5 site=src/tests/parser.rs:104:17 from_str","direct invalid @src/tests/parser.rs:103:5 site=src/tests/parser.rs:108:17 from_str","direct invalid @src/tests/parser.rs:103:5 site=src/tests/parser.rs:113:17 from_str","direct invalid @src/tests/parser.rs:103:5 site=src/tests/parser.rs:117:17 from_str"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/parser.rs:280 invalid_named_flag","node":"src/parser.rs:280:12 <identifier>","fn":"src/parser.rs:280:5 invalid_named_flag","count":2,"ans":["direct || ParseError::invalid_named_flag(flag) @src/parser.rs:130:43 site=src/parser.rs:130:46 ParseError::invalid_named_flag(flag)","direct || ParseError::invalid_named_flag(flag) @src/parser.rs:214:57 site=src/parser.rs:214:60 ParseError::invalid_named_flag(flag)"],"ms":0}
+Q {"id":"q4","api":"callees","at":"src/parser.rs:99 from_str","node":"src/parser.rs:99:8 <identifier>","fn":"src/parser.rs:99:1 from_str","count":8,"ans":["direct empty @src/traits.rs:140:5 site=src/parser.rs:103:28 B::empty()","direct from_name @src/traits.rs:212:5 site=src/parser.rs:130:13 B::from_name(flag)","method insert @src/traits.rs:293:5 site=src/parser.rs:133:9 parsed_flags.insert(parsed_flag)","direct empty_flag @src/parser.rs:294:5 site=src/parser.rs:115:24 ParseError::empty_flag()","callback |_| ParseError::invalid_hex_flag(flag) @src/parser.rs:122:52 site=src/parser.rs:122:17 <B::Bits>::parse_hex(flag).map_err(|_| ParseError::invalid_hex_flag(fl","callback || ParseError::invalid_named_flag(flag) @src/parser.rs:130:43 site=src/parser.rs:130:13 B::from_name(flag).ok_or_else(|| ParseError::invalid_named_flag(flag))","type from_bits_retain @examples/macro_free.rs:35:5 site=src/parser.rs:124:13 B::from_bits_retain(bits)","type from_bits_retain @examples/custom_bits_type.rs:90:5 site=src/parser.rs:124:13 B::from_bits_retain(bits)"],"ms":2}
+Q {"id":"q5","api":"sources","at":"src/parser.rs:133 parsed_flag","node":"src/parser.rs:133:29 <identifier>","ans":["variable/read name=parsed_flag src/parser.rs:120:13 parsed_flag"],"ms":1}
+Q {"id":"q6","api":"refs","at":"src/traits.rs:132 Flags","node":"src/traits.rs:132:11 <type_identifier>","count":113,"ans":["examples/custom_bits_type.rs:3:28 Flags","examples/custom_bits_type.rs:77:6 Flags","examples/macro_free.rs:7:22 Flags","examples/macro_free.rs:22:6 Flags","src/iter.rs:5:19 Flags","src/iter.rs:18:9 Flags","src/iter.rs:38:9 Flags","src/iter.rs:74:9 Flags","src/iter.rs:107:9 Flags","src/iter.rs:158:9 Flags","src/iter.rs:167:9 Flags","src/iter.rs:187:30 Flags","src/iter.rs:192:9 Flags","src/iter.rs:196:26 Flags","src/iter.rs:202:9 Flags","src/lib.rs:277:30 Flags","src/parser.rs:35:19 Flags","src/parser.rs:42:21 Flags","src/parser.rs:84:13 Flags","src/parser.rs:99:20 Flags","src/parser.rs:142:30 Flags","src/parser.rs:155:29 Flags","src/parser.rs:165:28 Flags","src/parser.rs:189:27 Flags","src/tests/all.rs:3:12 Flags","src/tests/all.rs:17:12 Flags","src/tests/all.rs:19:11 Flags","src/tests/all_named.rs:3:12 Flags","src/tests/all_named.rs:15:12 Flags","src/tests/all_named.rs:17:11 Flags","src/tests/bits.rs:3:12 Flags","src/tests/bits.rs:27:12 Flags","src/tests/bits.rs:35:26 Flags","src/tests/clear.rs:3:12 Flags","src/tests/clear.rs:21:12 Flags","src/tests/complement.rs:3:12 Flags","src/tests/complement.rs:38:12 Flags","src/tests/complement.rs:48:9 Flags","src/tests/contains.rs:3:12 Flags","src/tests/contains.rs:87:12 Flags","src/tests/contains.rs:102:13 Flags","src/tests/difference.rs:3:12 Flags","src/tests/difference.rs:50:12 Flags","src/tests/difference.rs:67:13 Flags","src/tests/empty.rs:3:12 Flags","src/tests/empty.rs:17:12 Flags","src/tests/empty.rs:19:11 Flags","src/tests/flag_name.rs:3:24 Flags","src/tests/flags.rs:3:12 Flags","src/tests/from_bits.rs:3:12 Flags","src/tests/from_bits.rs:26:12 Flags","src/tests/from_bits.rs:31:11 Flags","src/tests/from_bits_retain.rs:3:12 Flags","src/tests/from_bits_retain.rs:22:12 Flags","src/tests/from_bits_retain.rs:24:11 Flags","src/tests/from_bits_truncate.rs:3:12 Flags","src/tests/from_bits_truncate.rs:26:12 Flags","src/tests/from_bits_truncate.rs:28:11 Flags","src/tests/from_name.rs:3:12 Flags","src/tests/from_name.rs:26:12 Flags","src/tests/from_name.rs:28:11 Flags","src/tests/insert.rs:3:12 Flags","src/tests/insert.rs:32:12 Flags","src/tests/insert.rs:57:17 Flags","src/tests/insert.rs:82:17 Flags","src/tests/intersection.rs:3:12 Flags","src/tests/intersection.rs:37:12 Flags","src/tests/intersection.rs:54:13 Flags","src/tests/intersects.rs:3:12 Flags","src/tests/intersects.rs:70:12 Flags","src/tests/intersects.rs:85:13 Flags","src/tests/is_all.rs:3:12 Flags","src/tests/is_all.rs:24:12 Flags","src/tests/is_all.rs:28:9 Flags","src/tests/is_empty.rs:3:12 Flags","src/tests/is_empty.rs:23:12 Flags","src/tests/is_empty.rs:27:9 Flags","src/tests/iter.rs:3:12 Flags","src/tests/iter.rs:106:16 Flags","src/tests/iter.rs:121:13 Flags","src/tests/iter.rs:185:16 Flags","src/tests/iter.rs:202:13 Flags","src/tests/iter.rs:212:16 Flags","src/tests/iter_equal_names.rs:19:16 Flags","src/tests/known_bits.rs:3:12 Flags","src/tests/known_bits.rs:33:12 Flags","src/tests/known_bits.rs:43:9 Flags","src/tests/parser.rs:3:24 Flags","src/tests/parser.rs:151:17 Flags","src/tests/parser.rs:229:17 Flags","src/tests/parser.rs:323:17 Flags","src/tests/remove.rs:3:12 Flags","src/tests/remove.rs:41:12 Flags","src/tests/remove.rs:66:17 Flags","src/tests/remove.rs:91:17 Flags","src/tests/symmetric_difference.rs:3:12 Flags","src/tests/symmetric_difference.rs:41:12 Flags","src/tests/symmetric_difference.rs:59:13 Flags","src/tests/symmetric_difference.rs:101:17 Flags","src/tests/truncate.rs:3:12 Flags","src/tests/truncate.rs:23:12 Flags","src/tests/union.rs:3:12 Flags","src/tests/union.rs:29:12 Flags","src/tests/union.rs:46:13 Flags","src/tests/unknown.rs:3:12 Flags","src/tests/unknown.rs:27:12 Flags","src/tests/unknown.rs:36:9 Flags","src/tests/unknown_bits.rs:3:12 Flags","src/tests/unknown_bits.rs:39:12 Flags","src/tests/unknown_bits.rs:49:9 Flags","src/traits.rs:462:50 Flags","src/traits.rs:471:9 Flags","src/traits.rs:476:9 Flags"],"ms":2896}
+Q {"id":"q7","api":"def","at":"examples/fmt.rs:20 to_writer","node":"examples/fmt.rs:20:27 <identifier>","ans":["src/parser.rs:42:8 kind=external name=src/parser.rs:42:8 to_writer export=null | to_writer"],"ms":2692}
+Q {"id":"q8","api":"callers","at":"src/parser.rs:165 to_writer_strict","node":"src/parser.rs:165:8 <identifier>","fn":"src/parser.rs:165:1 to_writer_strict","count":2,"ans":["direct roundtrip_strict @src/tests/parser.rs:44:1 site=src/tests/parser.rs:52:13 to_writer_strict(&f, &mut s)","direct write @src/tests/parser.rs:323:5 site=src/tests/parser.rs:329:9 to_writer_strict(&value, &mut s)"],"ms":0}
+Q {"id":"q9","api":"uses","at":"src/parser.rs:56 iter","node":"src/parser.rs:56:13 <identifier>","ans":["reference/read name=iter src/parser.rs:57:27 iter","reference/read name=iter src/parser.rs:67:21 iter"],"ms":1}
+▸ entry points
+✓ entry points (12.3s)
+ENTRY {"size":137,"byKind":{"trait-impl":17,"bench":7,"main":5,"export":49,"test":59},"ms":10709}
+E benches/parse.rs:28 from_str trait-impl:FromStr::from_str for Flags10
+E benches/parse.rs:34 fmt trait-impl:Display::fmt for Flags10
+E benches/parse.rs:40 format_flags_1_present bench:parse::format_flags_1_present
+E benches/parse.rs:45 format_flags_5_present bench:parse::format_flags_5_present
+E benches/parse.rs:50 format_flags_10_present bench:parse::format_flags_10_present
+E benches/parse.rs:67 parse_flags_1_10 bench:parse::parse_flags_1_10
+E benches/parse.rs:75 parse_flags_5_10 bench:parse::parse_flags_5_10
+E benches/parse.rs:83 parse_flags_10_10 bench:parse::parse_flags_10_10
+E benches/parse.rs:91 parse_flags_1_10_hex bench:parse::parse_flags_1_10_hex
+E examples/custom_bits_type.rs:19 eq trait-impl:PartialEq::eq for CustomBits
+E examples/custom_bits_type.rs:27 bitand trait-impl:BitAnd::bitand for CustomBits
+E examples/custom_bits_type.rs:39 bitor trait-impl:BitOr::bitor for CustomBits
+E examples/custom_bits_type.rs:51 bitxor trait-impl:BitXor::bitxor for CustomBits
+E examples/custom_bits_type.rs:63 not trait-impl:Not::not for CustomBits
+E examples/custom_bits_type.rs:95 main main:custom_bits_type main
+E examples/custom_derive.rs:23 main main:custom_derive main
+E examples/fmt.rs:19 fmt trait-impl:Debug::fmt for Flags
+E examples/fmt.rs:25 fmt trait-impl:Display::fmt for Flags
+E examples/fmt.rs:33 from_str trait-impl:FromStr::from_str for Flags
+E examples/fmt.rs:38 main main:fmt main
+E examples/macro_free.rs:44 from_str trait-impl:FromStr::from_str for ManualFlags
+E examples/macro_free.rs:51 fmt trait-impl:Display::fmt for ManualFlags
+E examples/macro_free.rs:56 main main:macro_free main
+E examples/serde.rs:39 main main:serde main
+E src/iter.rs:30 __private_const_new export:bitflags::iter::Iter::__private_const_new
+E src/iter.rs:41 next trait-impl:Iterator::next for Iter
+E src/iter.rs:88 __private_const_new export:bitflags::iter::IterNames::__private_const_new
+E src/iter.rs:102 remaining export:bitflags::iter::IterNames::remaining
+E src/iter.rs:110 next trait-impl:Iterator::next for IterNames
+E src/iter.rs:170 next trait-impl:Iterator::next for IterDefinedNames
+E src/iter.rs:206 next trait-impl:Iterator::next for IterEqualNames
+E src/parser.rs:42 to_writer export:bitflags::parser::to_writer
+E src/parser.rs:99 from_str export:bitflags::parser::from_str
+E src/parser.rs:142 to_writer_truncate export:bitflags::parser::to_writer_truncate
+E src/parser.rs:155 from_str_truncate export:bitflags::parser::from_str_truncate
+E src/parser.rs:165 to_writer_strict export:bitflags::parser::to_writer_strict
+E src/parser.rs:189 from_str_strict export:bitflags::parser::from_str_strict
+E src/parser.rs:229 write_hex export:bitflags::parser::WriteHex::write_hex
+E src/parser.rs:237 parse_hex export:bitflags::parser::ParseHex::parse_hex
+E src/parser.rs:266 invalid_hex_flag export:bitflags::parser::ParseError::invalid_hex_flag
+E src/parser.rs:280 invalid_named_flag export:bitflags::parser::ParseError::invalid_named_flag
+E src/parser.rs:294 empty_flag export:bitflags::parser::ParseError::empty_flag
+E src/parser.rs:300 fmt trait-impl:Display::fmt for ParseError
+E src/tests/all.rs:6 cases test:bitflags::tests::all::cases
+E src/tests/all_named.rs:6 cases test:bitflags::tests::all_named::cases
+E src/tests/bitflags_match.rs:29 test_single_flags test:bitflags::tests::bitflags_match::test_single_flags
+E src/tests/bitflags_match.rs:37 test_or_operations test:bitflags::tests::bitflags_match::test_or_operations
+E src/tests/bitflags_match.rs:50 test_and_operations test:bitflags::tests::bitflags_match::test_and_operations
+E src/tests/bitflags_match.rs:67 test_xor_operations test:bitflags::tests::bitflags_match::test_xor_operations
+E src/tests/bitflags_match.rs:77 test_complex_operations test:bitflags::tests::bitflags_match::test_complex_operations
+E src/tests/bitflags_match.rs:90 test_empty_and_full_flags test:bitflags::tests::bitflags_match::test_empty_and_full_flags
+E src/tests/bitflags_match.rs:96 test_input_evaluated_once_for_later_arm test:bitflags::tests::bitflags_match::test_input_evaluated_once_for_later_arm
+E src/tests/bitflags_match.rs:113 test_input_evaluated_once_for_default_arm test:bitflags::tests::bitflags_match::test_input_evaluated_once_for_default_arm
+E src/tests/bitflags_match.rs:129 test_input_evaluated_once_with_only_default_arm test:bitflags::tests::bitflags_match::test_input_evaluated_once_with_only_default_arm
+E src/tests/bitflags_match.rs:143 test_input_is_not_moved test:bitflags::tests::bitflags_match::test_input_is_not_moved
+E src/tests/bits.rs:6 cases test:bitflags::tests::bits::cases
+E src/tests/clear.rs:6 cases test:bitflags::tests::clear::cases
+E src/tests/complement.rs:6 cases test:bitflags::tests::complement::cases
+E src/tests/contains.rs:6 cases test:bitflags::tests::contains::cases
+E src/tests/difference.rs:6 cases test:bitflags::tests::difference::cases
+E src/tests/empty.rs:6 cases test:bitflags::tests::empty::cases
+E src/tests/eq.rs:4 cases test:bitflags::tests::eq::cases
+E src/tests/extend.rs:4 cases test:bitflags::tests::extend::cases
+E src/tests/extend.rs:24 cases test:bitflags::tests::extend::external::cases
+E src/tests/flag_name.rs:6 cases test:bitflags::tests::flag_name::cases
+E src/tests/flags.rs:6 cases test:bitflags::tests::flags::cases
+E src/tests/flags.rs:29 cases test:bitflags::tests::flags::external::cases
+E src/tests/fmt.rs:4 cases test:bitflags::tests::fmt::cases
+E src/tests/from_bits.rs:6 cases test:bitflags::tests::from_bits::cases
+E src/tests/from_bits_retain.rs:6 cases test:bitflags::tests::from_bits_retain::cases
+E src/tests/from_bits_truncate.rs:6 cases test:bitflags::tests::from_bits_truncate::cases
+E src/tests/from_name.rs:6 cases test:bitflags::tests::from_name::cases
+E src/tests/insert.rs:6 cases test:bitflags::tests::insert::cases
+E src/tests/intersection.rs:6 cases test:bitflags::tests::intersection::cases
+E src/tests/intersects.rs:6 cases test:bitflags::tests::intersects::cases
+E src/tests/is_all.rs:6 cases test:bitflags::tests::is_all::cases
+E src/tests/is_empty.rs:6 cases test:bitflags::tests::is_empty::cases
+E src/tests/iter.rs:7 roundtrip test:bitflags::tests::iter::roundtrip
+E src/tests/iter.rs:29 cases test:bitflags::tests::iter::collect::cases
+E src/tests/iter.rs:72 cases test:bitflags::tests::iter::iter::cases
+E src/tests/iter.rs:138 cases test:bitflags::tests::iter::iter_names::cases
+E src/tests/iter.rs:215 test_defined_names test:bitflags::tests::iter::iter_defined_names::test_defined_names
+E src/tests/iter_equal_names.rs:2 test_iter_equal_names test:bitflags::tests::iter_equal_names::test_iter_equal_names
+E src/tests/known_bits.rs:6 cases test:bitflags::tests::known_bits::cases
+E src/tests/parser.rs:7 roundtrip test:bitflags::tests::parser::roundtrip
+E src/tests/parser.rs:24 roundtrip_truncate test:bitflags::tests::parser::roundtrip_truncate
+E src/tests/parser.rs:44 roundtrip_strict test:bitflags::tests::parser::roundtrip_strict
+E src/tests/parser.rs:71 valid test:bitflags::tests::parser::from_str::valid
+E src/tests/parser.rs:103 invalid test:bitflags::tests::parser::from_str::invalid
+E src/tests/parser.rs:128 cases test:bitflags::tests::parser::to_writer::cases
+E src/tests/parser.rs:166 valid test:bitflags::tests::parser::from_str_truncate::valid
+E src/tests/parser.rs:206 cases test:bitflags::tests::parser::to_writer_truncate::cases
+E src/tests/parser.rs:244 valid test:bitflags::tests::parser::from_str_strict::valid
+E src/tests/parser.rs:271 invalid test:bitflags::tests::parser::from_str_strict::invalid
+E src/tests/parser.rs:300 cases test:bitflags::tests::parser::to_writer_strict::cases
+E src/tests/remove.rs:6 cases test:bitflags::tests::remove::cases
+E src/tests/symmetric_difference.rs:6 cases test:bitflags::tests::symmetric_difference::cases
+E src/tests/truncate.rs:6 cases test:bitflags::tests::truncate::cases
+E src/tests/union.rs:6 cases test:bitflags::tests::union::cases
+E src/tests/unknown.rs:6 cases test:bitflags::tests::unknown::cases
+E src/tests/unknown_bits.rs:6 cases test:bitflags::tests::unknown_bits::cases
+E src/traits.rs:26 new export:bitflags::Flag::new
+E src/traits.rs:35 name export:bitflags::Flag::name
+E src/traits.rs:42 value export:bitflags::Flag::value
+E src/traits.rs:51 is_named export:bitflags::Flag::is_named
+E src/traits.rs:60 is_unnamed export:bitflags::Flag::is_unnamed
+E src/traits.rs:140 empty export:bitflags::Flags::empty
+E src/traits.rs:145 all export:bitflags::Flags::all
+E src/traits.rs:158 all_named export:bitflags::Flags::all_named
+E src/traits.rs:168 known_bits export:bitflags::Flags::known_bits
+E src/traits.rs:173 unknown_bits export:bitflags::Flags::unknown_bits
+E src/traits.rs:178 contains_unknown_bits export:bitflags::Flags::contains_unknown_bits
+E src/traits.rs:185 bits export:bitflags::Flags::bits
+E src/traits.rs:190 from_bits export:bitflags::Flags::from_bits
+E src/traits.rs:201 from_bits_truncate export:bitflags::Flags::from_bits_truncate
+E src/traits.rs:206 from_bits_retain export:bitflags::Flags::from_bits_retain
+E src/traits.rs:212 from_name export:bitflags::Flags::from_name
+E src/traits.rs:231 iter export:bitflags::Flags::iter
+E src/traits.rs:239 iter_names export:bitflags::Flags::iter_names
+E src/traits.rs:244 iter_defined_names export:bitflags::Flags::iter_defined_names
+E src/traits.rs:252 iter_equal_names export:bitflags::Flags::iter_equal_names
+E src/traits.rs:257 is_empty export:bitflags::Flags::is_empty
+E src/traits.rs:262 is_all export:bitflags::Flags::is_all
+E src/traits.rs:269 intersects export:bitflags::Flags::intersects
+E src/traits.rs:277 contains export:bitflags::Flags::contains
+E src/traits.rs:285 truncate export:bitflags::Flags::truncate
+E src/traits.rs:293 insert export:bitflags::Flags::insert
+E src/traits.rs:304 remove export:bitflags::Flags::remove
+E src/traits.rs:312 toggle export:bitflags::Flags::toggle
+E src/traits.rs:320 set export:bitflags::Flags::set
+E src/traits.rs:332 clear export:bitflags::Flags::clear
+E src/traits.rs:341 intersection export:bitflags::Flags::intersection
+E src/traits.rs:347 union export:bitflags::Flags::union
+E src/traits.rs:356 difference export:bitflags::Flags::difference
+E src/traits.rs:362 symmetric_difference export:bitflags::Flags::symmetric_difference
+E src/traits.rs:368 complement export:bitflags::Flags::complement
+E tests/compile.rs:15 pass test:compile::pass
+TIMING {"queriesMs":10681,"entryMs":12320,"totalMs":23001}
+Done
+# WALL 23.128742016 s  EXIT 0
