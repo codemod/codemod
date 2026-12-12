@@ -1535,7 +1535,16 @@ impl AccurateAnalyzer {
             return Vec::new();
         };
         let forms = specifier_forms(&file.to_string_lossy().replace('\\', "/"));
-        let mut out: Vec<String> = public_specifiers(name, &package, &forms)
+        let aliases = self.package_source_aliases(&package);
+        // For an explicitly mapped source, don't also infer a raw subpath
+        // under the unbuilt source directory (e.g. pkg/src/private). That
+        // spelling can evade an exclusion on the actual public subpath.
+        let mapped_source = aliases.wildcards.iter().any(|pattern| {
+            forms
+                .iter()
+                .any(|form| wildcard_capture(pattern, form).is_some())
+        });
+        let mut out: Vec<String> = public_specifiers(name, &package, &forms, mapped_source)
             .into_iter()
             .filter(|specifier| self.resolve_module_path(&file, specifier).as_ref() == Some(&file))
             .collect();
@@ -1584,7 +1593,6 @@ impl AccurateAnalyzer {
                     &package, name, &forms, subpath, target, &pattern, &mut out,
                 );
             }
-            let aliases = self.package_source_aliases(&package);
             for pattern in &aliases.wildcards {
                 for form in &forms {
                     let Some(middle) = wildcard_capture(pattern, form) else {
@@ -1761,7 +1769,7 @@ impl AccurateAnalyzer {
                 .is_some_and(|own| own.dir == package.dir);
             if !same_package {
                 if let Some(name) = &package.name {
-                    candidates = public_specifiers(name, &package, &forms)
+                    candidates = public_specifiers(name, &package, &forms, false)
                         .into_iter()
                         .map(|specifier| (specifier, true))
                         .collect();
@@ -3164,7 +3172,12 @@ fn package_pattern_is_selected(package: &PackageInfo, pattern: &str, concrete: &
 /// subpath, with `*` patterns matched against the target. Without `exports`
 /// only the bare name (its `main`) is public. Candidates are checked by
 /// resolving them afterwards.
-fn public_specifiers(name: &str, package: &PackageInfo, forms: &[String]) -> Vec<String> {
+fn public_specifiers(
+    name: &str,
+    package: &PackageInfo,
+    forms: &[String],
+    skip_root_wildcard: bool,
+) -> Vec<String> {
     let mut out = vec![name.to_string()];
     let Some(exports @ serde_json::Value::Object(map)) = &package.exports else {
         return out;
@@ -3176,6 +3189,9 @@ fn public_specifiers(name: &str, package: &PackageInfo, forms: &[String]) -> Vec
         vec![(".", exports)]
     };
     for (key, value) in entries {
+        if skip_root_wildcard && key == "./*" {
+            continue;
+        }
         let Some(subpath) = key.strip_prefix('.') else {
             continue;
         };
