@@ -1,0 +1,23 @@
+# 2026-12-12T04:49:58Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-match-ref-binding commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-match-ref-binding --param spec=@specs/fx-rs-match-ref-binding.json --no-interactive --allow-dirty --disable-analytics
+Run aff4b779-84d8-47f4-9ad0-5f37b9562687
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (3.0s)
+Q {"id":"q1","api":"def","at":"src/lib.rs:12 try_add","node":"src/lib.rs:12:30 <field_identifier>","ans":["src/lib.rs:3:12 kind=local name=src/lib.rs:3:12 try_add export=null | try_add"],"ms":2559}
+Q {"id":"q10","api":"callers","at":"src/lib.rs:3 try_add","node":"src/lib.rs:3:12 <identifier>","fn":"src/lib.rs:3:5 try_add","count":8,"ans":["method add @src/lib.rs:7:5 site=src/lib.rs:12:26 arr.try_add(v)","method add2 @src/lib.rs:14:5 site=src/lib.rs:17:52 a.try_add(v)","method add3 @src/lib.rs:20:5 site=src/lib.rs:22:17 arr.try_add(v)","method plain @src/lib.rs:26:1 site=src/lib.rs:28:5 j.try_add(1)","method plain2 @src/lib.rs:30:1 site=src/lib.rs:32:22 j.try_add(1)","method nested @src/lib.rs:36:5 site=src/lib.rs:40:52 a.try_add(v)","method asserted @src/lib.rs:43:5 site=src/lib.rs:49:26 arr.try_add(v)","method asserted_plain @src/lib.rs:51:5 site=src/lib.rs:56:26 arr.try_add(v)"],"ms":1}
+Q {"id":"q11","api":"def","at":"src/lib.rs:40 try_add","node":"src/lib.rs:40:54 <field_identifier>","ans":["src/lib.rs:3:12 kind=local name=src/lib.rs:3:12 try_add export=null | try_add"],"ms":0}
+Q {"id":"q12","api":"sources","at":"src/lib.rs:49 arr","node":"src/lib.rs:49:26 <identifier>","ans":["variable/read name=arr src/lib.rs:45:13 arr"],"ms":0}
+Q {"id":"q13","api":"sources","at":"src/lib.rs:56 arr","node":"src/lib.rs:56:26 <identifier>","ans":["variable/read name=arr src/lib.rs:52:13 arr"],"ms":0}
+Q {"id":"q14","api":"def","at":"src/lib.rs:49 try_add","node":"src/lib.rs:49:30 <field_identifier>","ans":["src/lib.rs:3:12 kind=local name=src/lib.rs:3:12 try_add export=null | try_add"],"ms":1}
+Q {"id":"q2","api":"def","at":"src/lib.rs:17 try_add","node":"src/lib.rs:17:54 <field_identifier>","ans":["src/lib.rs:3:12 kind=local name=src/lib.rs:3:12 try_add export=null | try_add"],"ms":1}
+Q {"id":"q3","api":"def","at":"src/lib.rs:22 try_add","node":"src/lib.rs:22:21 <field_identifier>","ans":["src/lib.rs:3:12 kind=local name=src/lib.rs:3:12 try_add export=null | try_add"],"ms":1}
+Q {"id":"q4","api":"def","at":"src/lib.rs:28 try_add","node":"src/lib.rs:28:7 <field_identifier>","ans":["src/lib.rs:3:12 kind=local name=src/lib.rs:3:12 try_add export=null | try_add"],"ms":0}
+Q {"id":"q5","api":"sources","at":"src/lib.rs:12 arr","node":"src/lib.rs:12:26 <identifier>","ans":["variable/read name=arr src/lib.rs:8:13 arr"],"ms":4}
+Q {"id":"q6","api":"sources","at":"src/lib.rs:22 arr","node":"src/lib.rs:22:17 <identifier>","ans":["variable/read name=arr src/lib.rs:21:13 arr"],"ms":0}
+Q {"id":"q7","api":"sources","at":"src/lib.rs:28 j","node":"src/lib.rs:28:5 <identifier>","ans":["variable/read name=j src/lib.rs:27:9 j"],"ms":0}
+Q {"id":"q8","api":"sources","at":"src/lib.rs:32 j","node":"src/lib.rs:32:22 <identifier>","ans":["variable/read name=j src/lib.rs:31:9 j"],"ms":0}
+Q {"id":"q9","api":"def","at":"src/lib.rs:32 try_add","node":"src/lib.rs:32:24 <field_identifier>","ans":["src/lib.rs:3:12 kind=local name=src/lib.rs:3:12 try_add export=null | try_add"],"ms":1}
+TIMING {"queriesMs":3027,"entryMs":0,"totalMs":3027}
+Done
+# WALL 3.057891296 s  EXIT 0

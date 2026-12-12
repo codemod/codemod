@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"def","file":"src/Codec.ts","line":125,"name":"Left"},
+ {"id":"q2","api":"callers","file":"src/Codec.ts","line":37,"name":"reportError"},
+ {"id":"q3","api":"sources","file":"src/Codec.ts","line":71,"name":"receivedString"},
+ {"id":"q4","api":"callers","file":"src/Codec.ts","line":252,"name":"optional"},
+ {"id":"q5","api":"callers","file":"src/Either.ts","line":126,"name":"encase"},
+ {"id":"q6","api":"callers","file":"src/Codec.ts","line":705,"name":"parseError"},
+ {"id":"q7","api":"callees","file":"src/Codec.ts","line":304,"name":"oneOf"},
+ {"id":"q8","api":"uses","file":"src/Codec.ts","line":309,"name":"errors"},
+ {"id":"q9","api":"callers","file":"src/Codec.ts","line":461,"name":"lazy"},
+ {"id":"q10","api":"def","file":"src/Codec.ts","line":328,"name":"Either"}]}

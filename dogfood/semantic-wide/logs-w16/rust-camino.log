@@ -1,0 +1,217 @@
+# 2026-12-12T04:45:08Z codemod 2.2.0 target=/home/user/wide/targets/camino commit=86ed28351d83fa7ef8287bcd5af36b8a4f073c0c
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/camino --param spec=@specs/rust-camino.json --no-interactive --allow-dirty --disable-analytics
+Run 82f45c5c-2290-4c43-8f9f-5f9e6609768f
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (18.9s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:796 as_str","node":"src/lib.rs:796:12 <identifier>","fn":"src/lib.rs:796:5 as_str","count":8,"ans":["method main @camino-examples/src/bin/serde.rs:38:1 site=camino-examples/src/bin/serde.rs:57:33 as_str","method fmt @src/lib.rs:615:5 site=src/lib.rs:616:27 self.as_str()","method fmt @src/lib.rs:1795:5 site=src/lib.rs:1796:27 self.as_str()","method fmt @src/lib.rs:1801:5 site=src/lib.rs:1802:25 self.as_str()","method as_ref @src/lib.rs:3313:5 site=src/lib.rs:3314:9 self.as_str()","method as_ref @src/lib.rs:3320:5 site=src/lib.rs:3321:9 self.as_str()","method serialize @src/serde_impls.rs:66:5 site=src/serde_impls.rs:70:9 self.as_str()","method serialize @src/serde_impls.rs:110:5 site=src/serde_impls.rs:114:9 self.as_str()"],"ms":17229}
+Q {"id":"q10","api":"callees","at":"src/lib.rs:683 new","node":"src/lib.rs:683:12 <identifier>","fn":"src/lib.rs:683:5 new","count":23,"ans":["type as_ref @src/lib.rs:2006:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:2013:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:2020:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:2027:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:3271:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:3299:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:3313:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:3327:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:3285:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:3292:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:1929:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:1936:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:1943:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:1950:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:2167:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:2174:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:2181:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:2188:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:3278:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:3306:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:3320:5 site=src/lib.rs:684:30 s.as_ref()","type as_ref @src/lib.rs:3334:5 site=src/lib.rs:684:30 s.as_ref()","direct assume_utf8 @src/lib.rs:1768:5 site=src/lib.rs:686:18 Utf8Path::assume_utf8(path)"],"ms":3}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:2124 as_str","node":"src/lib.rs:2124:12 <identifier>","fn":"src/lib.rs:2124:5 as_str","count":5,"ans":["method |component| component.as_str() @src/lib.rs:2037:31 site=src/lib.rs:2037:43 component.as_str()","method |component| component.as_str() @src/lib.rs:2044:36 site=src/lib.rs:2044:48 component.as_str()","method fmt @src/lib.rs:2160:5 site=src/lib.rs:2161:27 self.as_str()","method as_ref @src/lib.rs:2167:5 site=src/lib.rs:2168:9 self.as_str()","method as_ref @src/lib.rs:2181:5 site=src/lib.rs:2182:9 self.as_str()"],"ms":3}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:2350 as_str","node":"src/lib.rs:2350:12 <identifier>","fn":"src/lib.rs:2350:5 as_str","count":1,"ans":["method fmt @src/lib.rs:2371:5 site=src/lib.rs:2372:27 self.as_str()"],"ms":3}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:2101 new","node":"src/lib.rs:2101:15 <identifier>","fn":"src/lib.rs:2101:5 new","count":2,"ans":["direct |component| { // SAFETY: Utf8Component was constructed from a Utf8Path @src/lib.rs:1900:27 site=src/lib.rs:1903:22 Utf8Component::new(component)","direct |component| { // SAFETY: Utf8Component was constructed from a Utf8Path @src/lib.rs:1913:32 site=src/lib.rs:1916:22 Utf8Component::new(component)"],"ms":2}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:1776 assume_utf8_mut","node":"src/lib.rs:1776:15 <identifier>","fn":"src/lib.rs:1776:5 assume_utf8_mut","count":2,"ans":["direct leak @src/lib.rs:306:5 site=src/lib.rs:308:18 Utf8Path::assume_utf8_mut(self.0.leak())","direct deref_mut @src/lib.rs:603:5 site=src/lib.rs:604:18 Utf8Path::assume_utf8_mut(&mut self.0)"],"ms":2}
+Q {"id":"q6","api":"def","at":"src/lib.rs:1903 new","node":"src/lib.rs:1903:37 <identifier>","ans":["src/lib.rs:2101:15 kind=local name=src/lib.rs:2101:15 new export=null | new"],"ms":6}
+Q {"id":"q7","api":"callers","at":"src/lib.rs:3724 str_assume_utf8","node":"src/lib.rs:3724:11 <identifier>","fn":"src/lib.rs:3724:1 str_assume_utf8","count":14,"ans":["direct as_str @src/lib.rs:796:5 site=src/lib.rs:798:18 str_assume_utf8(self.as_os_str())","direct |s| { // SAFETY: self is valid UTF-8, so file_name is valid UTF-8 as w @src/lib.rs:980:32 site=src/lib.rs:982:22 str_assume_utf8(s)","direct |s| { // SAFETY: self is valid UTF-8, so file_stem is valid UTF-8 as w @src/lib.rs:1097:32 site=src/lib.rs:1099:22 str_assume_utf8(s)","direct |s| { // SAFETY: self is valid UTF-8, so file_prefix is valid UTF-8 as @src/lib.rs:1130:34 site=src/lib.rs:1132:22 str_assume_utf8(s)","direct |s| { // SAFETY: self is valid UTF-8, so extension is valid UTF-8 as w @src/lib.rs:1158:32 site=src/lib.rs:1160:22 str_assume_utf8(s)","direct new @src/lib.rs:2101:5 site=src/lib.rs:2107:59 str_assume_utf8(s)","direct as_str @src/lib.rs:2124:5 site=src/lib.rs:2127:18 str_assume_utf8(self.as_os_str())","direct kind @src/lib.rs:2326:5 site=src/lib.rs:2330:71 str_assume_utf8(prefix)","direct kind @src/lib.rs:2326:5 site=src/lib.rs:2332:39 str_assume_utf8(server)","direct kind @src/lib.rs:2326:5 site=src/lib.rs:2333:38 str_assume_utf8(share)","direct kind @src/lib.rs:2326:5 site=src/lib.rs:2337:71 str_assume_utf8(prefix)","direct kind @src/lib.rs:2326:5 site=src/lib.rs:2339:39 str_assume_utf8(server)","direct kind @src/lib.rs:2326:5 site=src/lib.rs:2340:38 str_assume_utf8(share)","direct as_str @src/lib.rs:2350:5 site=src/lib.rs:2353:18 str_assume_utf8(self.as_os_str())"],"ms":3}
+Q {"id":"q8","api":"sources","at":"src/lib.rs:2334 server","node":"src/lib.rs:2334:41 <identifier>","ans":["variable/read name=server src/lib.rs:2332:21 server"],"ms":2}
+Q {"id":"q9","api":"uses","at":"src/lib.rs:2331 server","node":"src/lib.rs:2331:33 <identifier>","ans":["reference/read name=server src/lib.rs:2332:55 server"],"ms":3}
+▸ entry points
+✓ entry points (19.1s)
+ENTRY {"size":195,"byKind":{"main":3,"export":87,"trait-impl":97,"test":8},"ms":17312}
+E build.rs:12 main main:build_script_build main
+E camino-examples/src/bin/clap-derive.rs:23 main main:clap_derive main
+E camino-examples/src/bin/serde.rs:38 main main:serde main
+E src/lib.rs:144 new export:camino::Utf8PathBuf::new
+E src/lib.rs:177 from_path_buf export:camino::Utf8PathBuf::from_path_buf
+E src/lib.rs:215 from_os_string export:camino::Utf8PathBuf::from_os_string
+E src/lib.rs:244 into_std_path_buf export:camino::Utf8PathBuf::into_std_path_buf
+E src/lib.rs:268 with_capacity export:camino::Utf8PathBuf::with_capacity
+E src/lib.rs:283 as_path export:camino::Utf8PathBuf::as_path
+E src/lib.rs:342 push export:camino::Utf8PathBuf::push
+E src/lib.rs:365 pop export:camino::Utf8PathBuf::pop
+E src/lib.rs:394 set_file_name export:camino::Utf8PathBuf::set_file_name
+E src/lib.rs:422 set_extension export:camino::Utf8PathBuf::set_extension
+E src/lib.rs:477 into_string export:camino::Utf8PathBuf::into_string
+E src/lib.rs:494 into_os_string export:camino::Utf8PathBuf::into_os_string
+E src/lib.rs:500 into_boxed_path export:camino::Utf8PathBuf::into_boxed_path
+E src/lib.rs:515 capacity export:camino::Utf8PathBuf::capacity
+E src/lib.rs:523 clear export:camino::Utf8PathBuf::clear
+E src/lib.rs:531 reserve export:camino::Utf8PathBuf::reserve
+E src/lib.rs:554 reserve_exact export:camino::Utf8PathBuf::reserve_exact
+E src/lib.rs:577 shrink_to_fit export:camino::Utf8PathBuf::shrink_to_fit
+E src/lib.rs:586 shrink_to export:camino::Utf8PathBuf::shrink_to
+E src/lib.rs:594 deref trait-impl:Deref::deref for Utf8PathBuf
+E src/lib.rs:609 fmt trait-impl:Debug::fmt for Utf8PathBuf
+E src/lib.rs:615 fmt trait-impl:Display::fmt for Utf8PathBuf
+E src/lib.rs:621 extend trait-impl:Extend::extend for Utf8PathBuf
+E src/lib.rs:683 new export:camino::Utf8Path::new
+E src/lib.rs:718 from_path export:camino::Utf8Path::from_path
+E src/lib.rs:749 from_os_str export:camino::Utf8Path::from_os_str
+E src/lib.rs:775 as_std_path export:camino::Utf8Path::as_std_path
+E src/lib.rs:796 as_str export:camino::Utf8Path::as_str
+E src/lib.rs:813 as_os_str export:camino::Utf8Path::as_os_str
+E src/lib.rs:830 to_path_buf export:camino::Utf8Path::to_path_buf
+E src/lib.rs:854 is_absolute export:camino::Utf8Path::is_absolute
+E src/lib.rs:873 is_relative export:camino::Utf8Path::is_relative
+E src/lib.rs:895 has_root export:camino::Utf8Path::has_root
+E src/lib.rs:918 parent export:camino::Utf8Path::parent
+E src/lib.rs:954 ancestors export:camino::Utf8Path::ancestors
+E src/lib.rs:979 file_name export:camino::Utf8Path::file_name
+E src/lib.rs:1015 strip_prefix export:camino::Utf8Path::strip_prefix
+E src/lib.rs:1047 starts_with export:camino::Utf8Path::starts_with
+E src/lib.rs:1071 ends_with export:camino::Utf8Path::ends_with
+E src/lib.rs:1096 file_stem export:camino::Utf8Path::file_stem
+E src/lib.rs:1157 extension export:camino::Utf8Path::extension
+E src/lib.rs:1177 join export:camino::Utf8Path::join
+E src/lib.rs:1195 join_os export:camino::Utf8Path::join_os
+E src/lib.rs:1216 with_file_name export:camino::Utf8Path::with_file_name
+E src/lib.rs:1238 with_extension export:camino::Utf8Path::with_extension
+E src/lib.rs:1300 components export:camino::Utf8Path::components
+E src/lib.rs:1324 iter export:camino::Utf8Path::iter
+E src/lib.rs:1347 metadata export:camino::Utf8Path::metadata
+E src/lib.rs:1365 symlink_metadata export:camino::Utf8Path::symlink_metadata
+E src/lib.rs:1388 canonicalize export:camino::Utf8Path::canonicalize
+E src/lib.rs:1416 canonicalize_utf8 export:camino::Utf8Path::canonicalize_utf8
+E src/lib.rs:1438 read_link export:camino::Utf8Path::read_link
+E src/lib.rs:1464 read_link_utf8 export:camino::Utf8Path::read_link_utf8
+E src/lib.rs:1489 read_dir export:camino::Utf8Path::read_dir
+E src/lib.rs:1520 read_dir_utf8 export:camino::Utf8Path::read_dir_utf8
+E src/lib.rs:1550 exists export:camino::Utf8Path::exists
+E src/lib.rs:1581 try_exists export:camino::Utf8Path::try_exists
+E src/lib.rs:1618 is_file export:camino::Utf8Path::is_file
+E src/lib.rs:1645 is_dir export:camino::Utf8Path::is_dir
+E src/lib.rs:1676 is_symlink export:camino::Utf8Path::is_symlink
+E src/lib.rs:1685 into_path_buf export:camino::Utf8Path::into_path_buf
+E src/lib.rs:1713 into_std_boxed_path export:camino::Utf8Path::into_std_boxed_path
+E src/lib.rs:1752 from_boxed_path export:camino::Utf8Path::from_boxed_path
+E src/lib.rs:1782 clone trait-impl:Clone::clone for Box
+E src/lib.rs:1795 fmt trait-impl:Display::fmt for Utf8Path
+E src/lib.rs:1801 fmt trait-impl:Debug::fmt for Utf8Path
+E src/lib.rs:1830 fmt trait-impl:Debug::fmt for Utf8Ancestors
+E src/lib.rs:1839 next trait-impl:Iterator::next for Utf8Ancestors
+E src/lib.rs:1888 as_path export:camino::Utf8Components::as_path
+E src/lib.rs:1899 next trait-impl:Iterator::next for Utf8Components
+E src/lib.rs:1912 next_back trait-impl:DoubleEndedIterator::next_back for Utf8Components
+E src/lib.rs:1922 fmt trait-impl:Debug::fmt for Utf8Components
+E src/lib.rs:1929 as_ref trait-impl:AsRef::as_ref for Utf8Components
+E src/lib.rs:1936 as_ref trait-impl:AsRef::as_ref for Utf8Components
+E src/lib.rs:1943 as_ref trait-impl:AsRef::as_ref for Utf8Components
+E src/lib.rs:1950 as_ref trait-impl:AsRef::as_ref for Utf8Components
+E src/lib.rs:1968 fmt trait-impl:Debug::fmt for Iter
+E src/lib.rs:1972 fmt trait-impl:Debug::fmt for DebugHelper
+E src/lib.rs:1999 as_path export:camino::Iter::as_path
+E src/lib.rs:2006 as_ref trait-impl:AsRef::as_ref for Iter
+E src/lib.rs:2013 as_ref trait-impl:AsRef::as_ref for Iter
+E src/lib.rs:2020 as_ref trait-impl:AsRef::as_ref for Iter
+E src/lib.rs:2027 as_ref trait-impl:AsRef::as_ref for Iter
+E src/lib.rs:2036 next trait-impl:Iterator::next for Iter
+E src/lib.rs:2043 next_back trait-impl:DoubleEndedIterator::next_back for Iter
+E src/lib.rs:2124 as_str export:camino::Utf8Component::as_str
+E src/lib.rs:2142 as_os_str export:camino::Utf8Component::as_os_str
+E src/lib.rs:2154 fmt trait-impl:Debug::fmt for Utf8Component
+E src/lib.rs:2160 fmt trait-impl:Display::fmt for Utf8Component
+E src/lib.rs:2167 as_ref trait-impl:AsRef::as_ref for Utf8Component
+E src/lib.rs:2174 as_ref trait-impl:AsRef::as_ref for Utf8Component
+E src/lib.rs:2181 as_ref trait-impl:AsRef::as_ref for Utf8Component
+E src/lib.rs:2188 as_ref trait-impl:AsRef::as_ref for Utf8Component
+E src/lib.rs:2277 is_verbatim export:camino::Utf8Prefix::is_verbatim
+E src/lib.rs:2326 kind export:camino::Utf8PrefixComponent::kind
+E src/lib.rs:2350 as_str export:camino::Utf8PrefixComponent::as_str
+E src/lib.rs:2359 as_os_str export:camino::Utf8PrefixComponent::as_os_str
+E src/lib.rs:2365 fmt trait-impl:Debug::fmt for Utf8PrefixComponent
+E src/lib.rs:2371 fmt trait-impl:Display::fmt for Utf8PrefixComponent
+E src/lib.rs:2405 next trait-impl:Iterator::next for ReadDirUtf8
+E src/lib.rs:2460 path export:camino::Utf8DirEntry::path
+E src/lib.rs:2495 metadata export:camino::Utf8DirEntry::metadata
+E src/lib.rs:2530 file_type export:camino::Utf8DirEntry::file_type
+E src/lib.rs:2551 file_name export:camino::Utf8DirEntry::file_name
+E src/lib.rs:2559 into_inner export:camino::Utf8DirEntry::into_inner
+E src/lib.rs:2570 into_path export:camino::Utf8DirEntry::into_path
+E src/lib.rs:2576 from trait-impl:From::from for Utf8PathBuf
+E src/lib.rs:2584 from_str trait-impl:FromStr::from_str for Utf8PathBuf
+E src/lib.rs:2594 from trait-impl:From::from
+E src/lib.rs:2604 from trait-impl:From::from for Utf8PathBuf
+E src/lib.rs:2610 from trait-impl:From::from for Box
+E src/lib.rs:2616 from trait-impl:From::from for Arc
+E src/lib.rs:2629 from trait-impl:From::from for Rc
+E src/lib.rs:2642 from trait-impl:From::from for Cow
+E src/lib.rs:2648 from trait-impl:From::from for Box
+E src/lib.rs:2654 from trait-impl:From::from for Arc
+E src/lib.rs:2660 from trait-impl:From::from for Rc
+E src/lib.rs:2666 from trait-impl:From::from for Cow
+E src/lib.rs:2676 from trait-impl:From::from for Utf8PathBuf
+E src/lib.rs:2682 from trait-impl:From::from for Box
+E src/lib.rs:2688 from trait-impl:From::from for Box
+E src/lib.rs:2694 from trait-impl:From::from for Utf8PathBuf
+E src/lib.rs:2700 from trait-impl:From::from for String
+E src/lib.rs:2706 from trait-impl:From::from for OsString
+E src/lib.rs:2712 from trait-impl:From::from for Cow
+E src/lib.rs:2718 from trait-impl:From::from for Arc
+E src/lib.rs:2731 from trait-impl:From::from for Rc
+E src/lib.rs:2744 from trait-impl:From::from for PathBuf
+E src/lib.rs:2750 from trait-impl:From::from for Box
+E src/lib.rs:2756 from trait-impl:From::from for Arc
+E src/lib.rs:2762 from trait-impl:From::from for Rc
+E src/lib.rs:2768 from trait-impl:From::from for Cow
+E src/lib.rs:2780 try_from trait-impl:TryFrom::try_from for Utf8PathBuf
+E src/lib.rs:2791 try_from trait-impl:TryFrom::try_from for Utf8PathBuf
+E src/lib.rs:2827 try_from trait-impl:TryFrom::try_from
+E src/lib.rs:2854 try_from trait-impl:TryFrom::try_from
+E src/lib.rs:2887 try_from trait-impl:TryFrom::try_from for Box
+E src/lib.rs:2936 as_path export:camino::FromPathBufError::as_path
+E src/lib.rs:2942 into_path_buf export:camino::FromPathBufError::into_path_buf
+E src/lib.rs:2951 from_path_error export:camino::FromPathBufError::from_path_error
+E src/lib.rs:2960 into_io_error export:camino::FromPathBufError::into_io_error
+E src/lib.rs:2968 fmt trait-impl:Display::fmt for FromPathBufError
+E src/lib.rs:2974 source trait-impl:Error::source for FromPathBufError
+E src/lib.rs:3017 into_io_error export:camino::FromPathError::into_io_error
+E src/lib.rs:3025 fmt trait-impl:Display::fmt for FromPathError
+E src/lib.rs:3031 source trait-impl:Error::source for FromPathError
+E src/lib.rs:3077 as_os_str export:camino::FromOsStringError::as_os_str
+E src/lib.rs:3083 into_os_string export:camino::FromOsStringError::into_os_string
+E src/lib.rs:3092 from_os_str_error export:camino::FromOsStringError::from_os_str_error
+E src/lib.rs:3101 into_io_error export:camino::FromOsStringError::into_io_error
+E src/lib.rs:3109 fmt trait-impl:Display::fmt for FromOsStringError
+E src/lib.rs:3120 source trait-impl:Error::source for FromOsStringError
+E src/lib.rs:3158 into_io_error export:camino::FromOsStrError::into_io_error
+E src/lib.rs:3166 fmt trait-impl:Display::fmt for FromOsStrError
+E src/lib.rs:3172 source trait-impl:Error::source for FromOsStrError
+E src/lib.rs:3218 as_path export:camino::FromBoxedPathError::as_path
+E src/lib.rs:3224 into_boxed_path export:camino::FromBoxedPathError::into_boxed_path
+E src/lib.rs:3233 from_path_error export:camino::FromBoxedPathError::from_path_error
+E src/lib.rs:3242 into_io_error export:camino::FromBoxedPathError::into_io_error
+E src/lib.rs:3250 fmt trait-impl:Display::fmt for FromBoxedPathError
+E src/lib.rs:3260 source trait-impl:Error::source for FromBoxedPathError
+E src/lib.rs:3271 as_ref trait-impl:AsRef::as_ref for Utf8Path
+E src/lib.rs:3278 as_ref trait-impl:AsRef::as_ref for Utf8PathBuf
+E src/lib.rs:3285 as_ref trait-impl:AsRef::as_ref
+E src/lib.rs:3292 as_ref trait-impl:AsRef::as_ref for String
+E src/lib.rs:3299 as_ref trait-impl:AsRef::as_ref for Utf8Path
+E src/lib.rs:3306 as_ref trait-impl:AsRef::as_ref for Utf8PathBuf
+E src/lib.rs:3313 as_ref trait-impl:AsRef::as_ref for Utf8Path
+E src/lib.rs:3320 as_ref trait-impl:AsRef::as_ref for Utf8PathBuf
+E src/lib.rs:3327 as_ref trait-impl:AsRef::as_ref for Utf8Path
+E src/lib.rs:3334 as_ref trait-impl:AsRef::as_ref for Utf8PathBuf
+E src/lib.rs:3345 borrow trait-impl:Borrow::borrow for Utf8PathBuf
+E src/lib.rs:3354 to_owned trait-impl:ToOwned::to_owned for Utf8Path
+E src/lib.rs:3360 from_iter trait-impl:FromIterator::from_iter for Utf8PathBuf
+E src/lib.rs:3373 eq trait-impl:PartialEq::eq for Utf8PathBuf
+E src/lib.rs:3382 hash trait-impl:Hash::hash for Utf8PathBuf
+E src/lib.rs:3389 partial_cmp trait-impl:PartialOrd::partial_cmp for Utf8PathBuf
+E src/lib.rs:3395 cmp trait-impl:Ord::cmp for Utf8PathBuf
+E src/lib.rs:3402 eq trait-impl:PartialEq::eq for Utf8Path
+E src/lib.rs:3411 hash trait-impl:Hash::hash for Utf8Path
+E src/lib.rs:3418 partial_cmp trait-impl:PartialOrd::partial_cmp for Utf8Path
+E src/lib.rs:3424 cmp trait-impl:Ord::cmp for Utf8Path
+E src/lib.rs:3433 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:3442 into_iter trait-impl:IntoIterator::into_iter
+E src/tests.rs:30 test_borrowed_into test:camino::tests::test_borrowed_into
+E src/tests.rs:36 test_owned_into test:camino::tests::test_owned_into
+E src/tests.rs:42 test_boxed_into test:camino::tests::test_boxed_into
+E src/tests.rs:62 test_boxed_from_path test:camino::tests::test_boxed_from_path
+E src/tests.rs:76 test_boxed_from_path_non_utf8 test:camino::tests::test_boxed_from_path_non_utf8
+E tests/integration_tests.rs:44 test_borrow_eq_ord test:integration_tests::test_borrow_eq_ord
+E tests/integration_tests.rs:96 test_borrow_hash test:integration_tests::test_borrow_hash
+E tests/integration_tests.rs:121 test_eq_implies_equal_hash test:integration_tests::test_eq_implies_equal_hash
+TIMING {"queriesMs":18961,"entryMs":19087,"totalMs":38048}
+Done
+# WALL 38.208293801 s  EXIT 0

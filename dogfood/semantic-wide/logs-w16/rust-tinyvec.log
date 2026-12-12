@@ -1,0 +1,197 @@
+# 2026-12-12T04:47:04Z codemod 2.2.0 target=/home/user/wide/targets/tinyvec commit=02b0c97ed2a213920fe7bc2800693773d0d84f18
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/tinyvec --param spec=@specs/rust-tinyvec.json --no-interactive --allow-dirty --disable-analytics
+Run 40d2535c-c7c2-41f9-aaff-b875704dc249
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (10.9s)
+Q {"id":"q1","api":"callers","at":"src/arrayvec.rs:815 try_push","node":"src/arrayvec.rs:815:10 <identifier>","fn":"src/arrayvec.rs:815:3 try_push","count":3,"ans":["method decode @src/arrayvec.rs:348:3 site=src/arrayvec.rs:357:10 values.try_push(item?)","method push @src/arrayvec.rs:796:3 site=src/arrayvec.rs:797:13 self.try_push(val)","method push @src/tinyvec.rs:1128:3 site=src/tinyvec.rs:1151:26 arr.try_push(val)"],"ms":9638}
+Q {"id":"q10","api":"callees","at":"src/tinyvec.rs:1128 push","node":"src/tinyvec.rs:1128:10 <identifier>","fn":"src/tinyvec.rs:1128:3 push","count":2,"ans":["direct drain_to_heap_and_push @src/tinyvec.rs:1139:5 site=src/tinyvec.rs:1152:19 drain_to_heap_and_push(arr, x)","method try_push @src/arrayvec.rs:815:3 site=src/tinyvec.rs:1151:26 arr.try_push(val)"],"ms":10}
+Q {"id":"q2","api":"callers","at":"src/arrayvec.rs:695 try_insert","node":"src/arrayvec.rs:695:10 <identifier>","fn":"src/arrayvec.rs:695:3 try_insert","count":2,"ans":["method insert @src/arrayvec.rs:673:3 site=src/arrayvec.rs:674:13 self.try_insert(index, item)","method insert @src/tinyvec.rs:1089:3 site=src/tinyvec.rs:1102:22 arr.try_insert(index, item)"],"ms":3}
+Q {"id":"q3","api":"callers","at":"src/arrayvec.rs:2051 drain_to_vec_and_reserve","node":"src/arrayvec.rs:2051:10 <identifier>","fn":"src/arrayvec.rs:2051:3 drain_to_vec_and_reserve","count":6,"ans":["method drain_to_vec @src/arrayvec.rs:2098:3 site=src/arrayvec.rs:2099:5 self.drain_to_vec_and_reserve(0)","method move_to_the_heap_and_reserve @src/tinyvec.rs:514:3 site=src/tinyvec.rs:520:13 arr.drain_to_vec_and_reserve(n)","method reserve @src/tinyvec.rs:565:3 site=src/tinyvec.rs:572:15 arr.drain_to_vec_and_reserve(n)","method reserve_exact @src/tinyvec.rs:630:3 site=src/tinyvec.rs:637:15 arr.drain_to_vec_and_reserve(n)","method drain_to_heap_and_push @src/tinyvec.rs:1139:5 site=src/tinyvec.rs:1143:19 arr.drain_to_vec_and_reserve(arr.len())","method extend @src/tinyvec.rs:1514:3 site=src/tinyvec.rs:1532:17 a.drain_to_vec_and_reserve(a.len())"],"ms":3}
+Q {"id":"q4","api":"uses","at":"src/arrayvec.rs:674 x","node":"src/arrayvec.rs:674:9 <identifier>","ans":["reference/read name=x src/arrayvec.rs:675:13 x"],"ms":2}
+Q {"id":"q5","api":"def","at":"src/tinyvec.rs:1151 try_push","node":"src/tinyvec.rs:1151:30 <field_identifier>","ans":[],"ms":1354}
+Q {"id":"q6","api":"callers","at":"src/tinyvec.rs:1139 drain_to_heap_and_push","node":"src/tinyvec.rs:1139:8 <identifier>","fn":"src/tinyvec.rs:1139:5 drain_to_heap_and_push","count":1,"ans":["direct push @src/tinyvec.rs:1128:3 site=src/tinyvec.rs:1152:19 drain_to_heap_and_push(arr, x)"],"ms":8277}
+Q {"id":"q7","api":"callees","at":"src/arrayvec.rs:796 push","node":"src/arrayvec.rs:796:10 <identifier>","fn":"src/arrayvec.rs:796:3 push","count":1,"ans":["method try_push @src/arrayvec.rs:815:3 site=src/arrayvec.rs:797:13 self.try_push(val)"],"ms":2}
+Q {"id":"q8","api":"sources","at":"src/arrayvec.rs:823 itemref","node":"src/arrayvec.rs:823:6 <identifier>","ans":["variable/read name=itemref src/arrayvec.rs:818:9 itemref","reference/store name=val src/arrayvec.rs:823:16 val"],"ms":2}
+Q {"id":"q9","api":"sources","at":"src/tinyvec.rs:1102 arr","node":"src/tinyvec.rs:1102:22 <identifier>","ans":[],"ms":2}
+▸ entry points
+✓ entry points (13.8s)
+ENTRY {"size":175,"byKind":{"export":66,"trait-impl":88,"test":21},"ms":12389}
+E src/array.rs:27 as_slice export:tinyvec::Array::as_slice
+E src/array.rs:33 as_slice_mut export:tinyvec::Array::as_slice_mut
+E src/array.rs:38 default export:tinyvec::Array::default
+E src/arrayvec.rs:117 clone trait-impl:Clone::clone for ArrayVec
+E src/arrayvec.rs:122 clone_from trait-impl:Clone::clone_from for ArrayVec
+E src/arrayvec.rs:150 default trait-impl:Default::default for ArrayVec
+E src/arrayvec.rs:158 deref trait-impl:Deref::deref for ArrayVec
+E src/arrayvec.rs:165 deref_mut trait-impl:DerefMut::deref_mut for ArrayVec
+E src/arrayvec.rs:173 index trait-impl:Index::index for ArrayVec
+E src/arrayvec.rs:180 index_mut trait-impl:IndexMut::index_mut for ArrayVec
+E src/arrayvec.rs:408 append export:tinyvec::ArrayVec::append
+E src/arrayvec.rs:434 try_append export:tinyvec::ArrayVec::try_append
+E src/arrayvec.rs:459 as_mut_ptr export:tinyvec::ArrayVec::as_mut_ptr
+E src/arrayvec.rs:466 as_mut_slice export:tinyvec::ArrayVec::as_mut_slice
+E src/arrayvec.rs:477 as_ptr export:tinyvec::ArrayVec::as_ptr
+E src/arrayvec.rs:484 as_slice export:tinyvec::ArrayVec::as_slice
+E src/arrayvec.rs:494 capacity export:tinyvec::ArrayVec::capacity
+E src/arrayvec.rs:503 clear export:tinyvec::ArrayVec::clear
+E src/arrayvec.rs:526 drain export:tinyvec::ArrayVec::drain
+E src/arrayvec.rs:559 into_inner export:tinyvec::ArrayVec::into_inner
+E src/arrayvec.rs:568 extend_from_slice export:tinyvec::ArrayVec::extend_from_slice
+E src/arrayvec.rs:615 fill export:tinyvec::ArrayVec::fill
+E src/arrayvec.rs:645 from_array_len export:tinyvec::ArrayVec::from_array_len
+E src/arrayvec.rs:673 insert export:tinyvec::ArrayVec::insert
+E src/arrayvec.rs:695 try_insert export:tinyvec::ArrayVec::try_insert
+E src/arrayvec.rs:729 is_empty export:tinyvec::ArrayVec::is_empty
+E src/arrayvec.rs:736 is_full export:tinyvec::ArrayVec::is_full
+E src/arrayvec.rs:743 len export:tinyvec::ArrayVec::len
+E src/arrayvec.rs:750 new export:tinyvec::ArrayVec::new
+E src/arrayvec.rs:768 pop export:tinyvec::ArrayVec::pop
+E src/arrayvec.rs:796 push export:tinyvec::ArrayVec::push
+E src/arrayvec.rs:815 try_push export:tinyvec::ArrayVec::try_push
+E src/arrayvec.rs:845 remove export:tinyvec::ArrayVec::remove
+E src/arrayvec.rs:880 resize export:tinyvec::ArrayVec::resize
+E src/arrayvec.rs:910 resize_with export:tinyvec::ArrayVec::resize_with
+E src/arrayvec.rs:935 retain export:tinyvec::ArrayVec::retain
+E src/arrayvec.rs:946 drop trait-impl:Drop::drop for JoinOnDrop
+E src/arrayvec.rs:989 retain_mut export:tinyvec::ArrayVec::retain_mut
+E src/arrayvec.rs:1003 drop trait-impl:Drop::drop for JoinOnDrop
+E src/arrayvec.rs:1039 set_len export:tinyvec::ArrayVec::set_len
+E src/arrayvec.rs:1076 split_off export:tinyvec::ArrayVec::split_off
+E src/arrayvec.rs:1123 splice export:tinyvec::ArrayVec::splice
+E src/arrayvec.rs:1179 swap_remove export:tinyvec::ArrayVec::swap_remove
+E src/arrayvec.rs:1198 truncate export:tinyvec::ArrayVec::truncate
+E src/arrayvec.rs:1226 try_from_array_len export:tinyvec::ArrayVec::try_from_array_len
+E src/arrayvec.rs:1282 from_array_empty export:tinyvec::ArrayVec::from_array_empty
+E src/arrayvec.rs:1366 as_inner export:tinyvec::ArrayVec::as_inner
+E src/arrayvec.rs:1397 next trait-impl:Iterator::next for ArrayVecSplice
+E src/arrayvec.rs:1420 size_hint trait-impl:Iterator::size_hint for ArrayVecSplice
+E src/arrayvec.rs:1432 len trait-impl:ExactSizeIterator::len for ArrayVecSplice
+E src/arrayvec.rs:1450 next_back trait-impl:DoubleEndedIterator::next_back for ArrayVecSplice
+E src/arrayvec.rs:1477 drop trait-impl:Drop::drop for ArrayVecSplice
+E src/arrayvec.rs:1491 as_mut trait-impl:AsMut::as_mut for ArrayVec
+E src/arrayvec.rs:1498 as_ref trait-impl:AsRef::as_ref for ArrayVec
+E src/arrayvec.rs:1505 borrow trait-impl:Borrow::borrow for ArrayVec
+E src/arrayvec.rs:1512 borrow_mut trait-impl:BorrowMut::borrow_mut for ArrayVec
+E src/arrayvec.rs:1519 extend trait-impl:Extend::extend for ArrayVec
+E src/arrayvec.rs:1532 from trait-impl:From::from for ArrayVec
+E src/arrayvec.rs:1550 fmt trait-impl:Display::fmt for TryFromSliceError
+E src/arrayvec.rs:1568 try_from trait-impl:TryFrom::try_from for ArrayVec
+E src/arrayvec.rs:1589 from_iter trait-impl:FromIterator::from_iter for ArrayVec
+E src/arrayvec.rs:1609 as_slice export:tinyvec::ArrayVecIterator::as_slice
+E src/arrayvec.rs:1617 next trait-impl:Iterator::next for ArrayVecIterator
+E src/arrayvec.rs:1625 size_hint trait-impl:Iterator::size_hint for ArrayVecIterator
+E src/arrayvec.rs:1631 count trait-impl:Iterator::count for ArrayVecIterator
+E src/arrayvec.rs:1635 last trait-impl:Iterator::last for ArrayVecIterator
+E src/arrayvec.rs:1639 nth trait-impl:Iterator::nth for ArrayVecIterator
+E src/arrayvec.rs:1653 fold trait-impl:Iterator::fold for ArrayVecIterator
+E src/arrayvec.rs:1665 next_back trait-impl:DoubleEndedIterator::next_back for ArrayVecIterator
+E src/arrayvec.rs:1674 nth_back trait-impl:DoubleEndedIterator::nth_back for ArrayVecIterator
+E src/arrayvec.rs:1694 len trait-impl:ExactSizeIterator::len for ArrayVecIterator
+E src/arrayvec.rs:1704 fmt trait-impl:Debug::fmt for ArrayVecIterator
+E src/arrayvec.rs:1724 into_iter trait-impl:IntoIterator::into_iter for ArrayVec
+E src/arrayvec.rs:1733 into_iter trait-impl:IntoIterator::into_iter
+E src/arrayvec.rs:1742 into_iter trait-impl:IntoIterator::into_iter
+E src/arrayvec.rs:1752 eq trait-impl:PartialEq::eq for ArrayVec
+E src/arrayvec.rs:1763 partial_cmp trait-impl:PartialOrd::partial_cmp for ArrayVec
+E src/arrayvec.rs:1772 cmp trait-impl:Ord::cmp for ArrayVec
+E src/arrayvec.rs:1782 eq trait-impl:PartialEq::eq for ArrayVec
+E src/arrayvec.rs:1792 eq trait-impl:PartialEq::eq for ArrayVec
+E src/arrayvec.rs:1802 hash trait-impl:Hash::hash for ArrayVec
+E src/arrayvec.rs:1834 fmt trait-impl:Binary::fmt for ArrayVec
+E src/arrayvec.rs:1857 fmt trait-impl:Debug::fmt for ArrayVec
+E src/arrayvec.rs:1878 fmt trait-impl:Display::fmt for ArrayVec
+E src/arrayvec.rs:1901 fmt trait-impl:LowerExp::fmt for ArrayVec
+E src/arrayvec.rs:1924 fmt trait-impl:LowerHex::fmt for ArrayVec
+E src/arrayvec.rs:1947 fmt trait-impl:Octal::fmt for ArrayVec
+E src/arrayvec.rs:1970 fmt trait-impl:Pointer::fmt for ArrayVec
+E src/arrayvec.rs:1993 fmt trait-impl:UpperExp::fmt for ArrayVec
+E src/arrayvec.rs:2016 fmt trait-impl:UpperHex::fmt for ArrayVec
+E src/arrayvec.rs:2165 retain_mut_empty_vec test:tinyvec::arrayvec::test::retain_mut_empty_vec
+E src/arrayvec.rs:2172 retain_mut_all_elements test:tinyvec::arrayvec::test::retain_mut_all_elements
+E src/arrayvec.rs:2180 retain_mut_some_elements test:tinyvec::arrayvec::test::retain_mut_some_elements
+E src/arrayvec.rs:2188 retain_mut_no_elements test:tinyvec::arrayvec::test::retain_mut_no_elements
+E src/arrayvec.rs:2195 retain_mut_zero_capacity test:tinyvec::arrayvec::test::retain_mut_zero_capacity
+E src/arrayvec_drain.rs:60 next_back trait-impl:DoubleEndedIterator::next_back for ArrayVecDrain
+E src/arrayvec_drain.rs:65 nth_back trait-impl:DoubleEndedIterator::nth_back for ArrayVecDrain
+E src/arrayvec_drain.rs:73 next trait-impl:Iterator::next for ArrayVecDrain
+E src/arrayvec_drain.rs:77 size_hint trait-impl:Iterator::size_hint for ArrayVecDrain
+E src/arrayvec_drain.rs:81 nth trait-impl:Iterator::nth for ArrayVecDrain
+E src/arrayvec_drain.rs:85 last trait-impl:Iterator::last for ArrayVecDrain
+E src/arrayvec_drain.rs:89 for_each trait-impl:Iterator::for_each for ArrayVecDrain
+E src/slicevec.rs:23 default trait-impl:Default::default for SliceVec
+E src/slicevec.rs:31 deref trait-impl:Deref::deref for SliceVec
+E src/slicevec.rs:38 deref_mut trait-impl:DerefMut::deref_mut for SliceVec
+E src/slicevec.rs:49 index trait-impl:Index::index for SliceVec
+E src/slicevec.rs:59 index_mut trait-impl:IndexMut::index_mut for SliceVec
+E src/slicevec.rs:66 append export:tinyvec::SliceVec::append
+E src/slicevec.rs:82 as_mut_ptr export:tinyvec::SliceVec::as_mut_ptr
+E src/slicevec.rs:89 as_mut_slice export:tinyvec::SliceVec::as_mut_slice
+E src/slicevec.rs:100 as_ptr export:tinyvec::SliceVec::as_ptr
+E src/slicevec.rs:107 as_slice export:tinyvec::SliceVec::as_slice
+E src/slicevec.rs:116 capacity export:tinyvec::SliceVec::capacity
+E src/slicevec.rs:122 clear export:tinyvec::SliceVec::clear
+E src/slicevec.rs:149 drain export:tinyvec::SliceVec::drain
+E src/slicevec.rs:187 extend_from_slice export:tinyvec::SliceVec::extend_from_slice
+E src/slicevec.rs:236 fill export:tinyvec::SliceVec::fill
+E src/slicevec.rs:255 from_slice_len export:tinyvec::SliceVec::from_slice_len
+E src/slicevec.rs:278 insert export:tinyvec::SliceVec::insert
+E src/slicevec.rs:292 is_empty export:tinyvec::SliceVec::is_empty
+E src/slicevec.rs:299 is_full export:tinyvec::SliceVec::is_full
+E src/slicevec.rs:306 len export:tinyvec::SliceVec::len
+E src/slicevec.rs:325 pop export:tinyvec::SliceVec::pop
+E src/slicevec.rs:356 push export:tinyvec::SliceVec::push
+E src/slicevec.rs:383 remove export:tinyvec::SliceVec::remove
+E src/slicevec.rs:414 resize export:tinyvec::SliceVec::resize
+E src/slicevec.rs:448 resize_with export:tinyvec::SliceVec::resize_with
+E src/slicevec.rs:481 retain export:tinyvec::SliceVec::retain
+E src/slicevec.rs:495 drop trait-impl:Drop::drop for JoinOnDrop
+E src/slicevec.rs:526 set_len export:tinyvec::SliceVec::set_len
+E src/slicevec.rs:561 split_off export:tinyvec::SliceVec::split_off
+E src/slicevec.rs:596 swap_remove export:tinyvec::SliceVec::swap_remove
+E src/slicevec.rs:618 truncate export:tinyvec::SliceVec::truncate
+E src/slicevec.rs:641 try_from_slice_len export:tinyvec::SliceVec::try_from_slice_len
+E src/slicevec.rs:657 as_inner export:tinyvec::SliceVec::as_inner
+E src/slicevec.rs:722 from trait-impl:From::from for SliceVec
+E src/slicevec.rs:740 from trait-impl:From::from for SliceVec
+E src/slicevec.rs:759 next trait-impl:Iterator::next for SliceVecDrain
+E src/slicevec.rs:772 drop trait-impl:Drop::drop for SliceVecDrain
+E src/slicevec.rs:786 as_mut trait-impl:AsMut::as_mut for SliceVec
+E src/slicevec.rs:793 as_ref trait-impl:AsRef::as_ref for SliceVec
+E src/slicevec.rs:800 borrow trait-impl:Borrow::borrow for SliceVec
+E src/slicevec.rs:807 borrow_mut trait-impl:BorrowMut::borrow_mut for SliceVec
+E src/slicevec.rs:814 extend trait-impl:Extend::extend for SliceVec
+E src/slicevec.rs:825 into_iter trait-impl:IntoIterator::into_iter for SliceVec
+E src/slicevec.rs:835 eq trait-impl:PartialEq::eq for SliceVec
+E src/slicevec.rs:846 partial_cmp trait-impl:PartialOrd::partial_cmp for SliceVec
+E src/slicevec.rs:855 cmp trait-impl:Ord::cmp for SliceVec
+E src/slicevec.rs:865 eq trait-impl:PartialEq::eq for SliceVec
+E src/slicevec.rs:875 hash trait-impl:Hash::hash for SliceVec
+E src/slicevec.rs:905 fmt trait-impl:Binary::fmt for SliceVec
+E src/slicevec.rs:928 fmt trait-impl:Debug::fmt for SliceVec
+E src/slicevec.rs:949 fmt trait-impl:Display::fmt for SliceVec
+E src/slicevec.rs:972 fmt trait-impl:LowerExp::fmt for SliceVec
+E src/slicevec.rs:995 fmt trait-impl:LowerHex::fmt for SliceVec
+E src/slicevec.rs:1018 fmt trait-impl:Octal::fmt for SliceVec
+E src/slicevec.rs:1041 fmt trait-impl:Pointer::fmt for SliceVec
+E src/slicevec.rs:1064 fmt trait-impl:UpperExp::fmt for SliceVec
+E src/slicevec.rs:1087 fmt trait-impl:UpperHex::fmt for SliceVec
+E src/slicevec.rs:1134 split_off_past_len_panics test:tinyvec::slicevec::test::split_off_past_len_panics
+E src/slicevec.rs:1143 split_off_at_len_is_allowed test:tinyvec::slicevec::test::split_off_at_len_is_allowed
+E tests/arrayvec.rs:12 test_a_vec test:arrayvec::test_a_vec
+E tests/arrayvec.rs:33 ArrayVec_push_pop test:arrayvec::ArrayVec_push_pop
+E tests/arrayvec.rs:67 ArrayVec_push_overflow test:arrayvec::ArrayVec_push_overflow
+E tests/arrayvec.rs:73 ArrayVec_formatting test:arrayvec::ArrayVec_formatting
+E tests/arrayvec.rs:104 ArrayVec_iteration test:arrayvec::ArrayVec_iteration
+E tests/arrayvec.rs:129 ArrayVec_append test:arrayvec::ArrayVec_append
+E tests/arrayvec.rs:139 ArrayVec_remove test:arrayvec::ArrayVec_remove
+E tests/arrayvec.rs:150 ArrayVec_remove_invalid test:arrayvec::ArrayVec_remove_invalid
+E tests/arrayvec.rs:157 ArrayVec_swap_remove test:arrayvec::ArrayVec_swap_remove
+E tests/arrayvec.rs:174 ArrayVec_drain test:arrayvec::ArrayVec_drain
+E tests/arrayvec.rs:203 ArrayVec_splice test:arrayvec::ArrayVec_splice
+E tests/arrayvec.rs:369 iter_last_nth test:arrayvec::iter_last_nth
+E tests/arrayvec.rs:548 ArrayVec_try_from_slice test:arrayvec::ArrayVec_try_from_slice
+E tests/arrayvec.rs:567 ArrayVec_pretty_debug test:arrayvec::ArrayVec_pretty_debug
+TIMING {"queriesMs":10891,"entryMs":13796,"totalMs":24687}
+Done
+# WALL 24.784209969 s  EXIT 0

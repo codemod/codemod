@@ -1,0 +1,17 @@
+# 2026-12-12T04:38:45Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-const-interface-same-name commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-const-interface-same-name --param spec=@specs/fx-ts-const-interface-same-name.json --no-interactive --allow-dirty --disable-analytics
+Run 172bca21-d70f-498e-8541-e2789e464f0b
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"a.ts:5 twice","node":"a.ts:5:3 <property_identifier>","fn":"a.ts:5:3 twice","count":0,"ans":[],"ms":4}
+Q {"id":"q2","api":"callers","at":"a.ts:8 twice","node":"a.ts:8:3 <property_identifier>","fn":"a.ts:8:3 twice","count":3,"ans":["method (x: number) => Plain.twice(x) + Box.twice(x) @a.ts:14:23 site=a.ts:14:38 Plain.twice(x)","method helper2 @a.ts:15:8 site=a.ts:15:45 Plain.twice(x)","method Plain.twice(2) @b.ts:2:33 site=b.ts:2:33 Plain.twice(2)"],"ms":0}
+Q {"id":"q3","api":"callers","at":"a.ts:12 twice","node":"a.ts:12:3 <property_identifier>","fn":"a.ts:12:3 twice","count":1,"ans":["method Typed.twice(3) @b.ts:2:49 site=b.ts:2:49 Typed.twice(3)"],"ms":0}
+Q {"id":"q4","api":"def","at":"b.ts:2 Box","node":"b.ts:2:19 <identifier>","ans":["a.ts:1:18 kind=external name=a.ts:1:18 Box export=Box | Box"],"ms":1}
+Q {"id":"q5","api":"def","at":"b.ts:2 twice","node":"b.ts:2:23 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q6","api":"def","at":"b.ts:2 twice","node":"b.ts:2:55 <property_identifier>","ans":[],"ms":1}
+Q {"id":"q7","api":"callees","at":"a.ts:14 helper","node":"a.ts:14:14 <identifier>","fn":"a.ts:14:23 (x: number) => Plain.twice(x) + Box.twice(x)","count":1,"ans":["method twice @a.ts:8:3 site=a.ts:14:38 Plain.twice(x)"],"ms":1}
+Q {"id":"q8","api":"callees","at":"a.ts:15 helper2","node":"a.ts:15:17 <identifier>","fn":"a.ts:15:8 helper2","count":1,"ans":["method twice @a.ts:8:3 site=a.ts:15:45 Plain.twice(x)"],"ms":0}
+TIMING {"queriesMs":34,"entryMs":0,"totalMs":34}
+Done
+# WALL .050273383 s  EXIT 0

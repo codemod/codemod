@@ -1,0 +1,15 @@
+{"lang":"rust","queries":[
+ {"id":"q1","api":"def","file":"src/lib.rs","line":12,"name":"try_add"},
+ {"id":"q2","api":"def","file":"src/lib.rs","line":17,"name":"try_add"},
+ {"id":"q3","api":"def","file":"src/lib.rs","line":22,"name":"try_add"},
+ {"id":"q4","api":"def","file":"src/lib.rs","line":28,"name":"try_add"},
+ {"id":"q5","api":"sources","file":"src/lib.rs","line":12,"name":"arr"},
+ {"id":"q6","api":"sources","file":"src/lib.rs","line":22,"name":"arr"},
+ {"id":"q7","api":"sources","file":"src/lib.rs","line":28,"name":"j"},
+ {"id":"q8","api":"sources","file":"src/lib.rs","line":32,"name":"j"},
+ {"id":"q9","api":"def","file":"src/lib.rs","line":32,"name":"try_add"},
+ {"id":"q10","api":"callers","file":"src/lib.rs","line":3,"name":"try_add"},
+ {"id":"q11","api":"def","file":"src/lib.rs","line":40,"name":"try_add"},
+ {"id":"q12","api":"sources","file":"src/lib.rs","line":49,"name":"arr"},
+ {"id":"q13","api":"sources","file":"src/lib.rs","line":56,"name":"arr"},
+ {"id":"q14","api":"def","file":"src/lib.rs","line":49,"name":"try_add"}]}

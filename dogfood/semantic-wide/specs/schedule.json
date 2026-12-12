@@ -1,0 +1,78 @@
+{
+"lang": "python",
+"entry": true,
+"queries": [
+{
+"id": "q1",
+"api": "callers",
+"file": "schedule/__init__.py",
+"line": 773,
+"name": "_correct_utc_offset"
+},
+{
+"id": "q2",
+"api": "callers",
+"file": "schedule/__init__.py",
+"line": 819,
+"name": "_is_overdue"
+},
+{
+"id": "q3",
+"api": "callers",
+"file": "schedule/__init__.py",
+"line": 843,
+"name": "every"
+},
+{
+"id": "q4",
+"api": "callers",
+"file": "schedule/__init__.py",
+"line": 162,
+"name": "every"
+},
+{
+"id": "q5",
+"api": "sources",
+"file": "schedule/__init__.py",
+"line": 729,
+"name": "interval"
+},
+{
+"id": "q6",
+"api": "sources",
+"file": "schedule/__init__.py",
+"line": 748,
+"name": "next_run",
+"nth": 1
+},
+{
+"id": "q7",
+"api": "sources",
+"file": "schedule/__init__.py",
+"line": 733,
+"name": "next_run"
+},
+{
+"id": "q8",
+"api": "callees",
+"file": "schedule/__init__.py",
+"line": 674,
+"name": "run"
+},
+{
+"id": "q9",
+"api": "def",
+"file": "schedule/__init__.py",
+"line": 748,
+"name": "next_run",
+"nth": 1
+},
+{
+"id": "q10",
+"api": "callers",
+"file": "schedule/__init__.py",
+"line": 177,
+"name": "get_next_run"
+}
+]
+}

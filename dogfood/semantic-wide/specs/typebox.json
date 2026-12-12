@@ -1,0 +1,11 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/guard/guard.ts","line":114,"name":"IsMultipleOf"},
+ {"id":"q2","api":"callers","file":"src/schema/types/multipleOf.ts","line":47,"name":"IsMultipleOf"},
+ {"id":"q3","api":"callers","file":"src/schema/engine/multipleOf.ts","line":45,"name":"CheckMultipleOf"},
+ {"id":"q4","api":"def","file":"src/schema/engine/multipleOf.ts","line":46,"name":"IsMultipleOf"},
+ {"id":"q5","api":"def","file":"src/schema/engine/schema.ts","line":232,"name":"IsMultipleOf"},
+ {"id":"q6","api":"callers","file":"src/value/delta/diff.ts","line":134,"name":"FromValue"},
+ {"id":"q7","api":"callers","file":"src/value/delta/diff.ts","line":39,"name":"CreateUpdate"},
+ {"id":"q8","api":"callees","file":"src/value/delta/diff.ts","line":134,"name":"FromValue"},
+ {"id":"q9","api":"uses","file":"src/value/delta/diff.ts","line":113,"name":"predicate"},
+ {"id":"q10","api":"sources","file":"src/value/delta/diff.ts","line":85,"name":"leftKeys"}]}

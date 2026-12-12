@@ -1,0 +1,14 @@
+# 2026-12-12T04:42:30Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-export-star-as-def commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-export-star-as-def --param spec=@specs/fx-ts-export-star-as-def.json --no-interactive --allow-dirty --disable-analytics
+Run b3902c17-3a3c-4e2f-94bd-a474687379f4
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"a.ts:2 f","node":"a.ts:2:20 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q2","api":"def","at":"b.ts:2 f","node":"b.ts:2:20 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q3","api":"def","at":"c.ts:2 f","node":"c.ts:2:20 <property_identifier>","ans":["g.ts:1:17 kind=external name=g.ts:1:17 f export=f | f"],"ms":0}
+Q {"id":"q4","api":"callers","at":"g.ts:1 f","node":"g.ts:1:17 <identifier>","fn":"g.ts:1:8 f","count":3,"ans":["method G.f() @a.ts:2:18 site=a.ts:2:18 G.f()","method H.f() @b.ts:2:18 site=b.ts:2:18 H.f()","method N.f() @c.ts:2:18 site=c.ts:2:18 N.f()"],"ms":4}
+Q {"id":"q5","api":"def","at":"a.ts:2 G","node":"a.ts:2:18 <identifier>","ans":["index.ts:1:1 kind=external name=index.ts:1:13 G export=G | export * as G from './g.ts'"],"ms":0}
+TIMING {"queriesMs":30,"entryMs":0,"totalMs":30}
+Done
+# WALL .046740777 s  EXIT 0

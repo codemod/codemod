@@ -1,0 +1,24 @@
+# 2026-12-12T04:37:40Z codemod 2.2.0 target=/home/user/wide/targets/bidict commit=6e4b00f8457d0edee32d9520fe7ddf2fd3b9d31f
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/bidict --param spec=@specs/bidict.json --no-interactive --allow-dirty --disable-analytics
+Run 75bbd00d-1b27-4089-83fa-c95b7e074723
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.2s)
+Q {"id":"q1","api":"callers","at":"bidict/_base.py:535 _dedup","node":"bidict/_base.py:535:9 <identifier>","fn":"bidict/_base.py:535:5 _dedup","count":1,"ans":["method _update @bidict/_base.py:638:5 site=bidict/_base.py:690:32 self._dedup(key, val, on_dup)"],"ms":73}
+Q {"id":"q10","api":"callers","at":"bidict/_base.py:638 _update","node":"bidict/_base.py:638:9 <identifier>","fn":"bidict/_base.py:638:5 _update","count":2,"ans":["method __init__ @bidict/_base.py:356:5 site=bidict/_base.py:368:9 self._update(arg, kw, rollback=False)","method __or__ @bidict/_base.py:732:5 site=bidict/_base.py:737:9 new._update(other, rollback=False)"],"ms":1}
+Q {"id":"q2","api":"callers","at":"bidict/_base.py:585 _write","node":"bidict/_base.py:585:9 <identifier>","fn":"bidict/_base.py:585:5 _write","count":2,"ans":["direct _update @bidict/_base.py:638:5 site=bidict/_base.py:692:21 write(key, val, *dedup_result, unwrites=unwrites)","direct spy @microbenchmarks.py:574:5 site=microbenchmarks.py:576:9 write(self, *args, unwrites=unwrites)"],"ms":4}
+Q {"id":"q3","api":"callers","at":"bidict/_base.py:718 _init_from","node":"bidict/_base.py:718:9 <identifier>","fn":"bidict/_base.py:718:5 _init_from","count":4,"ans":["method _update @bidict/_base.py:638:5 site=bidict/_base.py:667:17 self._init_from(arg)","method _update @bidict/_base.py:638:5 site=bidict/_base.py:670:21 self._init_from(())","method _update @bidict/_base.py:638:5 site=bidict/_base.py:676:13 self._init_from(())","method _from_other @bidict/_base.py:712:5 site=bidict/_base.py:715:9 inst._init_from(other)"],"ms":1}
+Q {"id":"q4","api":"sources","at":"bidict/_base.py:629 newkey","node":"bidict/_base.py:629:18 <identifier>","ans":["parameter/read/boundary name=newkey i=1 bidict/_base.py:585:22 newkey","variable/read name=newkey bidict/_base.py:609:13 newkey"],"ms":1}
+Q {"id":"q5","api":"sources","at":"bidict/_base.py:690 on_dup","node":"bidict/_base.py:690:54 <identifier>","ans":["parameter/read/boundary name=on_dup i=4 bidict/_base.py:644:9 on_dup","variable/read name=on_dup bidict/_base.py:662:13 on_dup"],"ms":1}
+Q {"id":"q6","api":"sources","at":"bidict/_base.py:689 arg","node":"bidict/_base.py:689:39 <identifier>","ans":["parameter/read/boundary name=arg i=1 bidict/_base.py:640:9 arg","variable/read name=arg bidict/_base.py:685:13 arg"],"ms":0}
+Q {"id":"q7","api":"uses","at":"bidict/_base.py:555 oldkey","node":"bidict/_base.py:555:9 <identifier>","ans":["reference/read name=oldkey bidict/_base.py:557:20 oldkey","reference/read name=oldkey bidict/_base.py:559:21 oldkey","reference/read name=oldkey bidict/_base.py:583:16 oldkey"],"ms":1}
+Q {"id":"q8","api":"def","at":"bidict/_base.py:689 iteritems","node":"bidict/_base.py:689:29 <identifier>","ans":["bidict/_iter.py:23:5 kind=external name=bidict/_iter.py:23:5 iteritems export=null | iteritems"],"ms":45}
+Q {"id":"q9","api":"callees","at":"bidict/_base.py:638 _update","node":"bidict/_base.py:638:9 <identifier>","fn":"bidict/_base.py:638:5 _update","count":7,"ans":["method _init_from @bidict/_base.py:718:5 site=bidict/_base.py:667:17 self._init_from(arg)","method _init_from @bidict/_base.py:718:5 site=bidict/_base.py:670:21 self._init_from(())","method _init_from @bidict/_base.py:718:5 site=bidict/_base.py:676:13 self._init_from(())","method _dedup @bidict/_base.py:535:5 site=bidict/_base.py:690:32 self._dedup(key, val, on_dup)","direct _write @bidict/_base.py:585:5 site=bidict/_base.py:692:21 write(key, val, *dedup_result, unwrites=unwrites)","direct iteritems @bidict/_iter.py:23:1 site=bidict/_base.py:685:20 *iteritems(arg)","direct iteritems @bidict/_iter.py:23:1 site=bidict/_base.py:689:29 iteritems(arg, **kw)"],"ms":2}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":2,"byKind":{"main":2},"ms":23}
+E callgrind.py:292 main main:python callgrind.py
+E compare_instructions.py:94 main main:python compare_instructions.py
+TIMING {"queriesMs":180,"entryMs":30,"totalMs":210}
+Done
+# WALL .243259751 s  EXIT 0

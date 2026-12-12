@@ -1,0 +1,9 @@
+{"lang":"typescript","queries":[
+ {"id":"q1","api":"callers","file":"a.ts","line":5,"name":"twice"},
+ {"id":"q2","api":"callers","file":"a.ts","line":8,"name":"twice"},
+ {"id":"q3","api":"callers","file":"a.ts","line":12,"name":"twice"},
+ {"id":"q4","api":"def","file":"b.ts","line":2,"name":"Box"},
+ {"id":"q5","api":"def","file":"b.ts","line":2,"name":"twice"},
+ {"id":"q6","api":"def","file":"b.ts","line":2,"name":"twice","nth":2},
+ {"id":"q7","api":"callees","file":"a.ts","line":14,"name":"helper"},
+ {"id":"q8","api":"callees","file":"a.ts","line":15,"name":"helper2"}]}

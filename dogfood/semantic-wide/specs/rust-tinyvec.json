@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/arrayvec.rs","line":815,"name":"try_push"},
+ {"id":"q2","api":"callers","file":"src/arrayvec.rs","line":695,"name":"try_insert"},
+ {"id":"q3","api":"callers","file":"src/arrayvec.rs","line":2051,"name":"drain_to_vec_and_reserve"},
+ {"id":"q4","api":"uses","file":"src/arrayvec.rs","line":674,"name":"x"},
+ {"id":"q5","api":"def","file":"src/tinyvec.rs","line":1151,"name":"try_push"},
+ {"id":"q6","api":"callers","file":"src/tinyvec.rs","line":1139,"name":"drain_to_heap_and_push"},
+ {"id":"q7","api":"callees","file":"src/arrayvec.rs","line":796,"name":"push"},
+ {"id":"q8","api":"sources","file":"src/arrayvec.rs","line":823,"name":"itemref"},
+ {"id":"q9","api":"sources","file":"src/tinyvec.rs","line":1102,"name":"arr"},
+ {"id":"q10","api":"callees","file":"src/tinyvec.rs","line":1128,"name":"push"}]}

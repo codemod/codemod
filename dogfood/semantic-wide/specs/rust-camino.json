@@ -1,0 +1,11 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/lib.rs","line":796,"name":"as_str"},
+ {"id":"q2","api":"callers","file":"src/lib.rs","line":2124,"name":"as_str"},
+ {"id":"q3","api":"callers","file":"src/lib.rs","line":2350,"name":"as_str"},
+ {"id":"q4","api":"callers","file":"src/lib.rs","line":2101,"name":"new"},
+ {"id":"q5","api":"callers","file":"src/lib.rs","line":1776,"name":"assume_utf8_mut"},
+ {"id":"q6","api":"def","file":"src/lib.rs","line":1903,"name":"new"},
+ {"id":"q7","api":"callers","file":"src/lib.rs","line":3724,"name":"str_assume_utf8"},
+ {"id":"q8","api":"sources","file":"src/lib.rs","line":2334,"name":"server"},
+ {"id":"q9","api":"uses","file":"src/lib.rs","line":2331,"name":"server"},
+ {"id":"q10","api":"callees","file":"src/lib.rs","line":683,"name":"new"}]}
