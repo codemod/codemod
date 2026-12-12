@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 - *(cli)* No config folder: the CLI falls back to `%APPDATA%`, `%LOCALAPPDATA%`, `%USERPROFILE%\AppData\Roaming`, then `~/.config`; `workflow run` and `jssg run` work without anywhere to keep settings.
 - *(ai)* `codemod ai` adds Codemod's hosted MCP server (`https://app.codemod.com/api/v1/mcp`) in each agent's own format instead of a pinned local `npx codemod@<version> mcp`. Config files are edited in place (only the `codemod` entry; other keys, comments and order stay) and backed up to `<file>.codemod-backup`; an existing `codemod` entry that isn't the hosted one is left with a note, and only `--force` replaces it.
 - *(ai)* `codemod ai update` keeps a hand-edited file yours; `--update-policy manual` adds no update check; Goose recipes and user-scope hooks are fixed.
+- *(init)* `codemod init <path> --no-interactive` scaffolds a TypeScript JSSG project by default. Add `--skip-install` to scaffold without running the package manager.
 - *(ai)* The update check runs `npx -y codemod@latest`; unchanged files `codemod ai` wrote are replaced without `--force`.
 - *(ai)* `sdk-migration` is opt-in (`--sdk-migration`), `AGENTS.md`/`CLAUDE.md` sections are asked for (`--agents-md`), Cursor's hook uses a project-relative path, and a skill `codemod ai` didn't install only warns instead of failing with `E_SKILL_INVALID`.
 - *(semantic)* Python `references` includes ordinary `from` imports that point at a re-export, not only the uses of the imported name.

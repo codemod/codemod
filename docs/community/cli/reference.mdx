@@ -1033,7 +1033,7 @@ Initialize a new Codemod package project.
 npx codemod init [PATH] [options]
 ```
 
-In interactive mode, `codemod init` prompts you to choose between a `jssg codemod`, `multi-step workflow`, or `agent skill codemod`. Without a terminal to ask on, or in CI, it behaves as `--no-interactive`: the values come from flags.
+In interactive mode, `codemod init` prompts you to choose between a `jssg codemod`, `multi-step workflow`, or `agent skill codemod`. Without a terminal to ask on, or in CI, it behaves as `--no-interactive`: pass a path, and use flags to override the defaults.
 
 An `ast-grep-js` or `hybrid` package keeps its workflow in `src/workflow.ts`, with its transform there as a [`forEachFile`](/community/workflows/reference#foreachfileselector-callback) callback that parses each file with `parse(file, { language })` and rewrites it. A `hybrid` package also has shell scripts in `src/scripts/`, which the workflow runs as ``shell`${import.meta.dirname}/scripts/setup.sh` ``, and ast-grep rules in `src/rules/`. Its tests are in `tests/workflow.test.ts`, which runs the workflow on each fixture in `tests/fixtures` with `node:test`; the `test` script runs them.
 
@@ -1059,12 +1059,11 @@ Both workflows use [trusted publishers](/community/publishing#trusted-publishers
 <ResponseField name="--project-type <PROJECT_TYPE>" type="string">
   Workflow project type: `ast-grep-js` or `hybrid`.
   Mutually exclusive with `--skill`.
-  
-  Required in `--no-interactive` mode for workflow packages.
 
-  <Accordion title="More package types (advanced)">
-    - `shell`: Shell script-based codemods
-    - `ast-grep-yaml`: YAML-based ast-grep codemods
+  Defaults to `ast-grep-js` in non-interactive mode.
+
+  <Accordion title="Legacy project types">
+    `shell` and `ast-grep-yaml` both scaffold a `hybrid` package.
   </Accordion>
 </ResponseField>
 
@@ -1079,33 +1078,23 @@ Both workflows use [trusted publishers](/community/publishing#trusted-publishers
 </ResponseField>
 
 <ResponseField name="--package-manager <PACKAGE_MANAGER>" type="string">
-  Package manager.
-  
-  Required in `--no-interactive` mode for `ast-grep-js`, `hybrid`, and `--workspace`.
+  Package manager. Defaults to `npm` in non-interactive mode.
 </ResponseField>
 
 <ResponseField name="--language <LANGUAGE>" type="string">
-  Target language.
-
-  Required in `--no-interactive` mode.
+  Target language. Defaults to `typescript` in non-interactive mode.
 </ResponseField>
 
 <ResponseField name="--description <DESCRIPTION>" type="string">
-  Project description.
-  
-  Required in `--no-interactive` mode.
+  Project description. Defaults to `Transform legacy code patterns` in non-interactive mode.
 </ResponseField>
 
 <ResponseField name="--author <AUTHOR>" type="string">
-  Author name and email.
-  
-  Required in `--no-interactive` mode.
+  Author name and email. Defaults to `Author <author@example.com>` in non-interactive mode.
 </ResponseField>
 
 <ResponseField name="--license <LICENSE>" type="string">
-  License.
-  
-  Required in `--no-interactive` mode.
+  License. Defaults to `MIT` in non-interactive mode.
 </ResponseField>
 
 <ResponseField name="--git-repository-url <URL>" type="string">
@@ -1121,8 +1110,11 @@ Both workflows use [trusted publishers](/community/publishing#trusted-publishers
 </ResponseField>
 
 <ResponseField name="--no-interactive" type="boolean">
-  Use defaults without prompts.
-  In this mode, pass the values that would normally come from prompts.
+  Skip prompts and use defaults for omitted options. Pass `[PATH]` to choose the project directory.
+</ResponseField>
+
+<ResponseField name="--skip-install" type="boolean">
+  Scaffold the files without running the package manager. For workflow packages, the generated `package.json` has dependencies but no `packageManager` version pin. Run your package manager's `install` command later to install the dependencies.
 </ResponseField>
 
 <ResponseField name="--github-action" type="boolean">
