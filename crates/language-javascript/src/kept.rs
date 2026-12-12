@@ -26,7 +26,7 @@
 //! and puts it back when dropped, so two providers alive at once never
 //! share it (the second starts empty, as without the cache).
 
-use crate::cache::FileSymbols;
+use crate::cache::CacheEntry;
 use crate::dataflow::FlowCache;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -56,14 +56,11 @@ pub(crate) struct Key {
     pub resolution_2_1: bool,
 }
 
-/// A file's symbols and text, as the analyzer's cache holds them.
-pub(crate) type Pooled = (Arc<FileSymbols>, Arc<str>);
-
 /// What a dropped provider leaves for the next one.
 pub(crate) struct State {
     /// Symbols and text by file: the cache, and pooled files the provider
     /// never asked for.
-    pub files: HashMap<PathBuf, Pooled>,
+    pub files: HashMap<PathBuf, CacheEntry>,
     pub flows: FlowCache,
     /// Types were on (`types: "ts7"`): the callers table holds calls found
     /// through types, so tables are used only by a provider with the same

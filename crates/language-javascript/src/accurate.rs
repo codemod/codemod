@@ -1,7 +1,8 @@
 //! Accurate mode implementation for workspace-wide lazy indexing.
 
 use crate::cache::{
-    ExportedSymbol, FileSymbols, ImportedSymbol, Symbol, SymbolCache, EXPORT_EQUALS,
+    import_export_name, CacheEntry, ExportedSymbol, FileSymbols, ImportedSymbol, Symbol,
+    SymbolCache, EXPORT_EQUALS,
 };
 use crate::dataflow::{CallFact, CalleeFact, FileFlow, FlowCache};
 use crate::error::JsSemanticError;
@@ -219,7 +220,7 @@ pub struct AccurateAnalyzer {
     kept: Option<KeptInfo>,
     /// Symbols and texts an earlier provider left (see [`crate::kept`]): a
     /// file is taken from here instead of parsed when its text is the same.
-    pool: RwLock<HashMap<PathBuf, crate::kept::Pooled>>,
+    pool: RwLock<HashMap<PathBuf, CacheEntry>>,
     /// The workspace's script files, walked once when the provider started,
     /// for a provider whose state is kept. Answers describe the workspace as
     /// it was when the step started, so a file written later is not walked
@@ -361,7 +362,7 @@ impl AccurateAnalyzer {
             // Facts are looked up by a hash of the text: always safe to keep.
             self.flows = flows;
             let unchanged = then.unchanged(&walk, |path| {
-                files.get(path).map(|(_, text)| Arc::clone(text))
+                files.get(path).map(|entry| Arc::clone(&entry.content))
             });
             *self.pool.get_mut() = files;
             if unchanged {
@@ -382,10 +383,10 @@ impl AccurateAnalyzer {
 
     /// The pooled symbols and text of `path` if its text is `content`. The
     /// entry leaves the pool either way: a stale one is never used.
-    fn take_pooled(&self, path: &Path, content: &str) -> Option<crate::kept::Pooled> {
+    fn take_pooled(&self, path: &Path, content: &str) -> Option<CacheEntry> {
         self.kept.as_ref()?;
         let pooled = self.pool.write().remove(path)?;
-        (*pooled.1 == *content).then_some(pooled)
+        (*pooled.content == *content).then_some(pooled)
     }
 
     /// The resolvers for `walker`. `alias`: `./a.js` also names `./a.ts`
@@ -603,15 +604,15 @@ impl AccurateAnalyzer {
 
         // The same text an earlier provider parsed: take its symbols (its
         // facts are in the facts cache, by the text's hash).
-        if let Some((file_symbols, text)) = self.take_pooled(&canonical, &content) {
+        if let Some(CacheEntry { symbols, content }) = self.take_pooled(&canonical, &content) {
             std::mem::forget(claim);
-            let imports: Vec<String> = file_symbols
+            let imports: Vec<String> = symbols
                 .imports
                 .iter()
                 .map(|import| import.module_specifier.clone())
                 .collect();
             self.cache
-                .insert_shared(canonical.clone(), file_symbols, text);
+                .insert_shared(canonical.clone(), symbols, content);
             self.indexed_files.write().insert(canonical.clone());
             self.indexing_in_progress.write().remove(&canonical);
             for specifier in &imports {
@@ -908,10 +909,10 @@ impl AccurateAnalyzer {
         {
             return Ok(());
         }
-        if let Some((file_symbols, text)) = self.take_pooled(&canonical, content) {
+        if let Some(CacheEntry { symbols, content }) = self.take_pooled(&canonical, content) {
             self.parse_errors.write().remove(&canonical);
             self.cache
-                .insert_shared(canonical.clone(), file_symbols, text);
+                .insert_shared(canonical.clone(), symbols, content);
             self.indexed_files.write().insert(canonical);
             // New content may move exports.
             self.import_targets.write().clear();
@@ -931,7 +932,7 @@ impl AccurateAnalyzer {
                 .insert(canonical.clone(), file_symbols.content_hash, flow);
         }
         self.cache
-            .insert(canonical.clone(), file_symbols, content.to_string());
+            .insert_shared(canonical.clone(), Arc::new(file_symbols), content.into());
         self.indexed_files.write().insert(canonical);
         // New content may move exports.
         self.import_targets.write().clear();
@@ -3178,17 +3179,6 @@ fn is_declaration_file(path: &str) -> bool {
         .any(|ext| path.ends_with(ext))
 }
 
-fn import_export_name(import: &ImportedSymbol) -> &str {
-    if import.is_default {
-        "default"
-    } else {
-        import
-            .imported_name
-            .as_deref()
-            .unwrap_or(&import.local_name)
-    }
-}
-
 /// A provider whose state is kept leaves it for the next one (see
 /// [`crate::kept`]). Not with a running TypeScript checker: it holds texts
 /// of its own.
@@ -3200,8 +3190,10 @@ impl Drop for AccurateAnalyzer {
         if matches!(self.types.get(), Some(Some(_))) {
             return;
         }
-        let mut files = std::mem::take(self.pool.get_mut());
-        files.extend(self.cache.drain());
+        let mut files = self.cache.take_files();
+        for (path, entry) in std::mem::take(self.pool.get_mut()) {
+            files.entry(path).or_insert(entry);
+        }
         let state = crate::kept::State {
             files,
             flows: std::mem::take(&mut self.flows),

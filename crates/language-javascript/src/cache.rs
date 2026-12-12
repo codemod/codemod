@@ -262,13 +262,10 @@ impl FileSymbols {
 
 /// Cached entry containing both symbols and source content.
 #[derive(Debug, Clone)]
-struct CacheEntry {
-    symbols: Arc<FileSymbols>,
-    content: Arc<str>,
+pub(crate) struct CacheEntry {
+    pub(crate) symbols: Arc<FileSymbols>,
+    pub(crate) content: Arc<str>,
 }
-
-/// A file's symbols and text, shared.
-pub(crate) type SharedEntry = (Arc<FileSymbols>, Arc<str>);
 
 /// Thread-safe symbol cache for multiple files.
 #[derive(Debug, Default)]
@@ -430,7 +427,6 @@ impl SymbolCache {
             .map(|e| (Arc::clone(&e.symbols), Arc::clone(&e.content)))
     }
 
-    /// Content hash of a cached file, without cloning its symbols.
     /// [`FileSymbols::export_name_at`] for a cached file, without cloning it.
     pub fn export_name_at(&self, path: &Path, range: ByteRange) -> Option<String> {
         self.files.read().get(path)?.symbols.export_name_at(range)
@@ -448,6 +444,7 @@ impl SymbolCache {
         Some((binding.range, binding.name.clone()))
     }
 
+    /// Content hash of a cached file, without cloning its symbols.
     pub fn content_hash(&self, path: &Path) -> Option<u64> {
         self.files.read().get(path).map(|e| e.symbols.content_hash)
     }
@@ -561,15 +558,10 @@ impl SymbolCache {
         self.generation.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// Take every entry out of the cache.
-    pub(crate) fn drain(&self) -> Vec<(PathBuf, SharedEntry)> {
-        let mut files = self.files.write();
-        *self.postings.write() = NamePostings::default();
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        std::mem::take(&mut *files)
-            .into_iter()
-            .map(|(path, entry)| (path, (entry.symbols, entry.content)))
-            .collect()
+    /// Move the file map wholesale when its analyzer is dropped. Postings
+    /// belong to that analyzer; the next one builds them as it adopts files.
+    pub(crate) fn take_files(&mut self) -> HashMap<PathBuf, CacheEntry> {
+        std::mem::take(self.files.get_mut())
     }
 
     /// Remove a file from the cache.
@@ -607,13 +599,13 @@ impl SymbolCache {
     }
 }
 
-/// Simple hash function for content (for cache invalidation).
 /// Whether `candidate` is the very text `text` holds (same bytes in memory).
 /// `text` keeps them alive, so no other text can be at that address.
 pub(crate) fn same_text(text: &Arc<str>, candidate: &str) -> bool {
     std::ptr::eq(text.as_ptr(), candidate.as_ptr()) && text.len() == candidate.len()
 }
 
+/// Simple hash function for content (for cache invalidation).
 pub fn hash_content(content: &str) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
