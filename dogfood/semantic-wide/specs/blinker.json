@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/blinker/base.py","line":388,"name":"_disconnect"},
+ {"id":"q2","api":"callers","file":"src/blinker/_utilities.py","line":60,"name":"make_ref"},
+ {"id":"q3","api":"callees","file":"src/blinker/base.py","line":91,"name":"connect"},
+ {"id":"q4","api":"callers","file":"src/blinker/base.py","line":204,"name":"send"},
+ {"id":"q5","api":"refs","file":"src/blinker/base.py","line":464,"name":"NamedSignal"},
+ {"id":"q6","api":"callees","file":"src/blinker/base.py","line":486,"name":"signal"},
+ {"id":"q7","api":"callers","file":"src/blinker/base.py","line":486,"name":"signal"},
+ {"id":"q8","api":"sources","file":"src/blinker/base.py","line":380,"name":"receiver_id"},
+ {"id":"q9","api":"sources","file":"src/blinker/base.py","line":380,"name":"sender_id"},
+ {"id":"q10","api":"callers","file":"src/blinker/base.py","line":414,"name":"_make_cleanup_sender"}
+]}

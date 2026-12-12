@@ -1,0 +1,12 @@
+# 2026-12-12T10:02:42Z codemod 2.2.2 target=/home/user/wide/targets/fx/rs-impl-bound-method commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-impl-bound-method --param spec=@specs/fx-rs-impl-bound-method.json --no-interactive --allow-dirty --disable-analytics
+Run 6ee2fd4e-869a-45aa-ac0a-0b6fc37fab1d
+▸ point queries
+✓ point queries (2.9s)
+Q {"id":"q1","api":"callees","at":"src/lib.rs:14 remove","node":"src/lib.rs:14:12 <identifier>","fn":"src/lib.rs:14:5 remove","count":1,"ans":["type data @src/lib.rs:32:5 site=src/lib.rs:15:9 key.data()"],"ms":2663}
+Q {"id":"q2","api":"callees","at":"src/lib.rs:20 remove2","node":"src/lib.rs:20:12 <identifier>","fn":"src/lib.rs:20:5 remove2","count":0,"ans":[],"ms":1}
+Q {"id":"q3","api":"callees","at":"src/lib.rs:25 free","node":"src/lib.rs:25:8 <identifier>","fn":"src/lib.rs:25:1 free","count":1,"ans":["type data @src/lib.rs:32:5 site=src/lib.rs:26:5 key.data()"],"ms":0}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:2 data","node":"src/lib.rs:2:8 <identifier>","fn":"src/lib.rs:2:5 data","count":2,"ans":["type remove @src/lib.rs:14:5 site=src/lib.rs:15:9 key.data()","type free @src/lib.rs:25:1 site=src/lib.rs:26:5 key.data()"],"ms":1}
+TIMING {"queriesMs":2968,"entryMs":0,"totalMs":2968}
+Done
+# WALL 2.999317119 s  EXIT 0

@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/dependency-container.ts","line":519,"name":"construct"},
+ {"id":"q2","api":"callers","file":"src/dependency-container.ts","line":493,"name":"getRegistration"},
+ {"id":"q3","api":"callees","file":"src/dependency-container.ts","line":298,"name":"resolveRegistration"},
+ {"id":"q4","api":"callers","file":"src/dependency-container.ts","line":551,"name":"resolveParams"},
+ {"id":"q5","api":"callers","file":"src/registry-base.ts","line":10,"name":"getAll"},
+ {"id":"q6","api":"sources","file":"src/dependency-container.ts","line":531,"name":"paramInfo"},
+ {"id":"q7","api":"def","file":"src/dependency-container.ts","line":530,"name":"typeInfo"},
+ {"id":"q8","api":"callers","file":"src/dependency-container.ts","line":387,"name":"isRegistered"},
+ {"id":"q9","api":"callers","file":"src/dependency-container.ts","line":591,"name":"ensureNotDisposed"},
+ {"id":"q10","api":"refs","file":"src/lazy-helpers.ts","line":3,"name":"DelayedConstructor"}
+]}

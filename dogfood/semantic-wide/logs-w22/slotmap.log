@@ -1,0 +1,374 @@
+# 2026-12-12T09:58:23Z codemod 2.2.2 target=/home/user/wide/targets/slotmap commit=eccedefc5e09746944678ddcb854d1d709abb444
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/slotmap --param spec=@specs/slotmap.json --no-interactive --allow-dirty --disable-analytics
+Run 1a03747d-a6df-4a99-97cb-9dfc61c2bd75
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (19.5s)
+Q {"id":"q1","api":"callers","at":"src/basic.rs:480 remove_from_slot","node":"src/basic.rs:480:15 <identifier>","fn":"src/basic.rs:480:5 remove_from_slot","count":3,"ans":["method remove @src/basic.rs:506:5 site=src/basic.rs:510:27 self.remove_from_slot(kd.idx as usize)","method retain @src/basic.rs:619:5 site=src/basic.rs:637:26 self.remove_from_slot(i)","method next @src/basic.rs:1153:5 site=src/basic.rs:1164:45 self.sm.remove_from_slot(idx)"],"ms":18894}
+Q {"id":"q10","api":"refs","at":"src/util.rs:23 is_older_version","node":"src/util.rs:23:8 <identifier>","count":8,"ans":["src/lib.rs:584:26 is_older_version","src/lib.rs:586:31 is_older_version","src/secondary.rs:13:18 is_older_version","src/secondary.rs:359:16 is_older_version","src/secondary.rs:872:19 is_older_version","src/sparse_secondary.rs:12:18 is_older_version","src/sparse_secondary.rs:323:16 is_older_version","src/sparse_secondary.rs:820:20 is_older_version"],"ms":7}
+Q {"id":"q2","api":"callers","at":"src/basic.rs:436 try_insert_with_key","node":"src/basic.rs:436:12 <identifier>","fn":"src/basic.rs:436:5 try_insert_with_key","count":2,"ans":["method insert @src/basic.rs:386:5 site=src/basic.rs:387:9 self.try_insert_with_key::<_, Never>(move |_| Ok(value))","method insert_with_key @src/basic.rs:408:5 site=src/basic.rs:412:9 self.try_insert_with_key::<_, Never>(move |k| Ok(f(k)))"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/util.rs:23 is_older_version","node":"src/util.rs:23:8 <identifier>","fn":"src/util.rs:23:1 is_older_version","count":5,"ans":["direct |a, b| is_older_version(a, b) @src/lib.rs:586:24 site=src/lib.rs:586:31 is_older_version(a, b)","direct insert @src/secondary.rs:342:5 site=src/secondary.rs:359:16 is_older_version(kd.version.get(), slot.version())","direct entry @src/secondary.rs:853:5 site=src/secondary.rs:872:19 is_older_version(kd.version.get(), slot.version())","direct insert @src/sparse_secondary.rs:310:5 site=src/sparse_secondary.rs:323:16 is_older_version(kd.version.get(), slot.version)","direct entry @src/sparse_secondary.rs:808:5 site=src/sparse_secondary.rs:820:20 is_older_version(o.get().version, kd.version.get())"],"ms":18911}
+Q {"id":"q4","api":"def","at":"src/basic.rs:136 DefaultKey","node":"src/basic.rs:136:17 <type_identifier>","ans":["src/lib.rs:510:16 kind=external name=src/lib.rs:510:16 DefaultKey export=null | DefaultKey"],"ms":4}
+Q {"id":"q5","api":"callees","at":"src/basic.rs:506 remove","node":"src/basic.rs:506:12 <identifier>","fn":"src/basic.rs:506:5 remove","count":2,"ans":["method contains_key @src/basic.rs:363:5 site=src/basic.rs:508:12 self.contains_key(key)","method remove_from_slot @src/basic.rs:480:5 site=src/basic.rs:510:27 self.remove_from_slot(kd.idx as usize)"],"ms":2}
+Q {"id":"q6","api":"callees","at":"src/basic.rs:436 try_insert_with_key","node":"src/basic.rs:436:12 <identifier>","fn":"src/basic.rs:436:5 try_insert_with_key","count":2,"ans":["direct new @src/lib.rs:252:5 site=src/basic.rs:442:22 KeyData::new(self.free_head, occupied_version)","direct new @src/lib.rs:252:5 site=src/basic.rs:462:18 KeyData::new(self.slots.len() as u32, version)"],"ms":9}
+Q {"id":"q7","api":"sources","at":"src/basic.rs:491 value","node":"src/basic.rs:491:9 <identifier>","ans":["variable/read name=value src/basic.rs:483:13 value"],"ms":2}
+Q {"id":"q8","api":"def","at":"src/basic.rs:510 idx","node":"src/basic.rs:510:52 <field_identifier>","ans":["src/lib.rs:247:5 kind=external name=src/lib.rs:247:5 idx export=null | idx"],"ms":3}
+Q {"id":"q9","api":"callers","at":"src/hop.rs:536 remove_from_slot","node":"src/hop.rs:536:15 <identifier>","fn":"src/hop.rs:536:5 remove_from_slot","count":3,"ans":["method remove @src/hop.rs:624:5 site=src/hop.rs:628:27 self.remove_from_slot(kd.idx as usize)","method retain @src/hop.rs:657:5 site=src/hop.rs:680:26 self.remove_from_slot(idx)","method next @src/hop.rs:1185:5 site=src/hop.rs:1203:36 self.sm.remove_from_slot(idx)"],"ms":18892}
+▸ entry points
+✓ entry points (6.8s)
+ENTRY {"size":351,"byKind":{"main":2,"trait-impl":149,"export":188,"test":12},"ms":6636}
+E examples/doubly_linked_list.rs:116 main main:doubly_linked_list main
+E examples/rand_meld_heap.rs:159 main main:rand_meld_heap main
+E src/basic.rs:70 drop trait-impl:Drop::drop for Slot
+E src/basic.rs:81 clone trait-impl:Clone::clone for Slot
+E src/basic.rs:93 clone_from trait-impl:Clone::clone_from for Slot
+E src/basic.rs:115 fmt trait-impl:Debug::fmt for Slot
+E src/basic.rs:145 new export:slotmap::basic::SlotMap::new
+E src/basic.rs:160 with_capacity export:slotmap::basic::SlotMap::with_capacity
+E src/basic.rs:177 with_key export:slotmap::basic::SlotMap::with_key
+E src/basic.rs:199 with_capacity_and_key export:slotmap::basic::SlotMap::with_capacity_and_key
+E src/basic.rs:230 len export:slotmap::basic::SlotMap::len
+E src/basic.rs:246 is_empty export:slotmap::basic::SlotMap::is_empty
+E src/basic.rs:260 capacity export:slotmap::basic::SlotMap::capacity
+E src/basic.rs:282 reserve export:slotmap::basic::SlotMap::reserve
+E src/basic.rs:301 try_reserve export:slotmap::basic::SlotMap::try_reserve
+E src/basic.rs:324 shrink_to_fit export:slotmap::basic::SlotMap::shrink_to_fit
+E src/basic.rs:346 shrink_to export:slotmap::basic::SlotMap::shrink_to
+E src/basic.rs:363 contains_key export:slotmap::basic::SlotMap::contains_key
+E src/basic.rs:386 insert export:slotmap::basic::SlotMap::insert
+E src/basic.rs:408 insert_with_key export:slotmap::basic::SlotMap::insert_with_key
+E src/basic.rs:436 try_insert_with_key export:slotmap::basic::SlotMap::try_insert_with_key
+E src/basic.rs:506 remove export:slotmap::basic::SlotMap::remove
+E src/basic.rs:538 detach export:slotmap::basic::SlotMap::detach
+E src/basic.rs:574 reattach export:slotmap::basic::SlotMap::reattach
+E src/basic.rs:619 retain export:slotmap::basic::SlotMap::retain
+E src/basic.rs:659 clear export:slotmap::basic::SlotMap::clear
+E src/basic.rs:684 drain export:slotmap::basic::SlotMap::drain
+E src/basic.rs:700 get export:slotmap::basic::SlotMap::get
+E src/basic.rs:726 get_unchecked export:slotmap::basic::SlotMap::get_unchecked
+E src/basic.rs:744 get_mut export:slotmap::basic::SlotMap::get_mut
+E src/basic.rs:771 get_unchecked_mut export:slotmap::basic::SlotMap::get_unchecked_mut
+E src/basic.rs:801 get_disjoint_mut export:slotmap::basic::SlotMap::get_disjoint_mut
+E src/basic.rs:861 get_disjoint_unchecked_mut export:slotmap::basic::SlotMap::get_disjoint_unchecked_mut
+E src/basic.rs:891 iter export:slotmap::basic::SlotMap::iter
+E src/basic.rs:927 iter_mut export:slotmap::basic::SlotMap::iter_mut
+E src/basic.rs:957 keys export:slotmap::basic::SlotMap::keys
+E src/basic.rs:980 values export:slotmap::basic::SlotMap::values
+E src/basic.rs:1004 values_mut export:slotmap::basic::SlotMap::values_mut
+E src/basic.rs:1015 clone trait-impl:Clone::clone for SlotMap
+E src/basic.rs:1022 clone_from trait-impl:Clone::clone_from for SlotMap
+E src/basic.rs:1034 default trait-impl:Default::default for SlotMap
+E src/basic.rs:1042 index trait-impl:Index::index for SlotMap
+E src/basic.rs:1051 index_mut trait-impl:IndexMut::index_mut for SlotMap
+E src/basic.rs:1091 clone trait-impl:Clone::clone for Iter
+E src/basic.rs:1119 clone trait-impl:Clone::clone for Keys
+E src/basic.rs:1135 clone trait-impl:Clone::clone for Values
+E src/basic.rs:1153 next trait-impl:Iterator::next for Drain
+E src/basic.rs:1172 size_hint trait-impl:Iterator::size_hint for Drain
+E src/basic.rs:1178 drop trait-impl:Drop::drop for Drain
+E src/basic.rs:1186 next trait-impl:Iterator::next for IntoIter
+E src/basic.rs:1205 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/basic.rs:1213 next trait-impl:Iterator::next for Iter
+E src/basic.rs:1225 size_hint trait-impl:Iterator::size_hint for Iter
+E src/basic.rs:1233 next trait-impl:Iterator::next for IterMut
+E src/basic.rs:1246 size_hint trait-impl:Iterator::size_hint for IterMut
+E src/basic.rs:1254 next trait-impl:Iterator::next for Keys
+E src/basic.rs:1258 size_hint trait-impl:Iterator::size_hint for Keys
+E src/basic.rs:1266 next trait-impl:Iterator::next for Values
+E src/basic.rs:1270 size_hint trait-impl:Iterator::size_hint for Values
+E src/basic.rs:1278 next trait-impl:Iterator::next for ValuesMut
+E src/basic.rs:1282 size_hint trait-impl:Iterator::size_hint for ValuesMut
+E src/basic.rs:1291 into_iter trait-impl:IntoIterator::into_iter
+E src/basic.rs:1300 into_iter trait-impl:IntoIterator::into_iter
+E src/basic.rs:1309 into_iter trait-impl:IntoIterator::into_iter for SlotMap
+E src/basic.rs:1457 drop trait-impl:Drop::drop for CountDrop
+E src/basic.rs:1463 check_drops test:slotmap::basic::tests::check_drops
+E src/basic.rs:1501 disjoint test:slotmap::basic::tests::disjoint
+E src/dense.rs:49 new export:slotmap::dense::DenseSlotMap::new
+E src/dense.rs:64 with_capacity export:slotmap::dense::DenseSlotMap::with_capacity
+E src/dense.rs:81 with_key export:slotmap::dense::DenseSlotMap::with_key
+E src/dense.rs:103 with_capacity_and_key export:slotmap::dense::DenseSlotMap::with_capacity_and_key
+E src/dense.rs:134 len export:slotmap::dense::DenseSlotMap::len
+E src/dense.rs:150 is_empty export:slotmap::dense::DenseSlotMap::is_empty
+E src/dense.rs:164 capacity export:slotmap::dense::DenseSlotMap::capacity
+E src/dense.rs:185 reserve export:slotmap::dense::DenseSlotMap::reserve
+E src/dense.rs:206 try_reserve export:slotmap::dense::DenseSlotMap::try_reserve
+E src/dense.rs:231 shrink_to_fit export:slotmap::dense::DenseSlotMap::shrink_to_fit
+E src/dense.rs:255 shrink_to export:slotmap::dense::DenseSlotMap::shrink_to
+E src/dense.rs:274 contains_key export:slotmap::dense::DenseSlotMap::contains_key
+E src/dense.rs:297 insert export:slotmap::dense::DenseSlotMap::insert
+E src/dense.rs:319 insert_with_key export:slotmap::dense::DenseSlotMap::insert_with_key
+E src/dense.rs:348 try_insert_with_key export:slotmap::dense::DenseSlotMap::try_insert_with_key
+E src/dense.rs:423 remove export:slotmap::dense::DenseSlotMap::remove
+E src/dense.rs:454 detach export:slotmap::dense::DenseSlotMap::detach
+E src/dense.rs:495 reattach export:slotmap::dense::DenseSlotMap::reattach
+E src/dense.rs:537 retain export:slotmap::dense::DenseSlotMap::retain
+E src/dense.rs:572 clear export:slotmap::dense::DenseSlotMap::clear
+E src/dense.rs:594 drain export:slotmap::dense::DenseSlotMap::drain
+E src/dense.rs:610 get export:slotmap::dense::DenseSlotMap::get
+E src/dense.rs:640 get_unchecked export:slotmap::dense::DenseSlotMap::get_unchecked
+E src/dense.rs:662 get_mut export:slotmap::dense::DenseSlotMap::get_mut
+E src/dense.rs:693 get_unchecked_mut export:slotmap::dense::DenseSlotMap::get_unchecked_mut
+E src/dense.rs:724 get_disjoint_mut export:slotmap::dense::DenseSlotMap::get_disjoint_mut
+E src/dense.rs:785 get_disjoint_unchecked_mut export:slotmap::dense::DenseSlotMap::get_disjoint_unchecked_mut
+E src/dense.rs:813 iter export:slotmap::dense::DenseSlotMap::iter
+E src/dense.rs:843 iter_mut export:slotmap::dense::DenseSlotMap::iter_mut
+E src/dense.rs:866 keys export:slotmap::dense::DenseSlotMap::keys
+E src/dense.rs:886 values export:slotmap::dense::DenseSlotMap::values
+E src/dense.rs:907 values_mut export:slotmap::dense::DenseSlotMap::values_mut
+E src/dense.rs:933 keys_as_slice export:slotmap::dense::DenseSlotMap::keys_as_slice
+E src/dense.rs:956 values_as_slice export:slotmap::dense::DenseSlotMap::values_as_slice
+E src/dense.rs:979 values_as_mut_slice export:slotmap::dense::DenseSlotMap::values_as_mut_slice
+E src/dense.rs:999 as_slices export:slotmap::dense::DenseSlotMap::as_slices
+E src/dense.rs:1025 as_mut_slices export:slotmap::dense::DenseSlotMap::as_mut_slices
+E src/dense.rs:1034 clone trait-impl:Clone::clone for DenseSlotMap
+E src/dense.rs:1043 clone_from trait-impl:Clone::clone_from for DenseSlotMap
+E src/dense.rs:1056 default trait-impl:Default::default for DenseSlotMap
+E src/dense.rs:1064 index trait-impl:Index::index for DenseSlotMap
+E src/dense.rs:1073 index_mut trait-impl:IndexMut::index_mut for DenseSlotMap
+E src/dense.rs:1110 clone trait-impl:Clone::clone for Iter
+E src/dense.rs:1136 clone trait-impl:Clone::clone for Keys
+E src/dense.rs:1152 clone trait-impl:Clone::clone for Values
+E src/dense.rs:1170 next trait-impl:Iterator::next for Drain
+E src/dense.rs:1183 size_hint trait-impl:Iterator::size_hint for Drain
+E src/dense.rs:1190 drop trait-impl:Drop::drop for Drain
+E src/dense.rs:1198 next trait-impl:Iterator::next for IntoIter
+E src/dense.rs:1209 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/dense.rs:1217 next trait-impl:Iterator::next for Iter
+E src/dense.rs:1228 size_hint trait-impl:Iterator::size_hint for Iter
+E src/dense.rs:1236 next trait-impl:Iterator::next for IterMut
+E src/dense.rs:1247 size_hint trait-impl:Iterator::size_hint for IterMut
+E src/dense.rs:1255 next trait-impl:Iterator::next for Keys
+E src/dense.rs:1259 size_hint trait-impl:Iterator::size_hint for Keys
+E src/dense.rs:1267 next trait-impl:Iterator::next for Values
+E src/dense.rs:1271 size_hint trait-impl:Iterator::size_hint for Values
+E src/dense.rs:1279 next trait-impl:Iterator::next for ValuesMut
+E src/dense.rs:1283 size_hint trait-impl:Iterator::size_hint for ValuesMut
+E src/dense.rs:1292 into_iter trait-impl:IntoIterator::into_iter
+E src/dense.rs:1301 into_iter trait-impl:IntoIterator::into_iter
+E src/dense.rs:1310 into_iter trait-impl:IntoIterator::into_iter for DenseSlotMap
+E src/dense.rs:1441 drop trait-impl:Drop::drop for CountDrop
+E src/dense.rs:1447 check_drops test:slotmap::dense::tests::check_drops
+E src/dense.rs:1485 disjoint test:slotmap::dense::tests::disjoint
+E src/hop.rs:91 drop trait-impl:Drop::drop for Slot
+E src/hop.rs:102 clone trait-impl:Clone::clone for Slot
+E src/hop.rs:114 clone_from trait-impl:Clone::clone_from for Slot
+E src/hop.rs:134 fmt trait-impl:Debug::fmt for Slot
+E src/hop.rs:167 new export:slotmap::hop::HopSlotMap::new
+E src/hop.rs:182 with_capacity export:slotmap::hop::HopSlotMap::with_capacity
+E src/hop.rs:199 with_key export:slotmap::hop::HopSlotMap::with_key
+E src/hop.rs:221 with_capacity_and_key export:slotmap::hop::HopSlotMap::with_capacity_and_key
+E src/hop.rs:254 len export:slotmap::hop::HopSlotMap::len
+E src/hop.rs:270 is_empty export:slotmap::hop::HopSlotMap::is_empty
+E src/hop.rs:284 capacity export:slotmap::hop::HopSlotMap::capacity
+E src/hop.rs:306 reserve export:slotmap::hop::HopSlotMap::reserve
+E src/hop.rs:325 try_reserve export:slotmap::hop::HopSlotMap::try_reserve
+E src/hop.rs:348 shrink_to_fit export:slotmap::hop::HopSlotMap::shrink_to_fit
+E src/hop.rs:370 shrink_to export:slotmap::hop::HopSlotMap::shrink_to
+E src/hop.rs:387 contains_key export:slotmap::hop::HopSlotMap::contains_key
+E src/hop.rs:411 insert export:slotmap::hop::HopSlotMap::insert
+E src/hop.rs:441 insert_with_key export:slotmap::hop::HopSlotMap::insert_with_key
+E src/hop.rs:470 try_insert_with_key export:slotmap::hop::HopSlotMap::try_insert_with_key
+E src/hop.rs:624 remove export:slotmap::hop::HopSlotMap::remove
+E src/hop.rs:657 retain export:slotmap::hop::HopSlotMap::retain
+E src/hop.rs:701 clear export:slotmap::hop::HopSlotMap::clear
+E src/hop.rs:723 drain export:slotmap::hop::HopSlotMap::drain
+E src/hop.rs:742 get export:slotmap::hop::HopSlotMap::get
+E src/hop.rs:770 get_unchecked export:slotmap::hop::HopSlotMap::get_unchecked
+E src/hop.rs:788 get_mut export:slotmap::hop::HopSlotMap::get_mut
+E src/hop.rs:817 get_unchecked_mut export:slotmap::hop::HopSlotMap::get_unchecked_mut
+E src/hop.rs:848 get_disjoint_mut export:slotmap::hop::HopSlotMap::get_disjoint_mut
+E src/hop.rs:908 get_disjoint_unchecked_mut export:slotmap::hop::HopSlotMap::get_disjoint_unchecked_mut
+E src/hop.rs:935 iter export:slotmap::hop::HopSlotMap::iter
+E src/hop.rs:967 iter_mut export:slotmap::hop::HopSlotMap::iter_mut
+E src/hop.rs:992 keys export:slotmap::hop::HopSlotMap::keys
+E src/hop.rs:1012 values export:slotmap::hop::HopSlotMap::values
+E src/hop.rs:1033 values_mut export:slotmap::hop::HopSlotMap::values_mut
+E src/hop.rs:1044 clone trait-impl:Clone::clone for HopSlotMap
+E src/hop.rs:1051 clone_from trait-impl:Clone::clone_from for HopSlotMap
+E src/hop.rs:1062 default trait-impl:Default::default for HopSlotMap
+E src/hop.rs:1070 index trait-impl:Index::index for HopSlotMap
+E src/hop.rs:1079 index_mut trait-impl:IndexMut::index_mut for HopSlotMap
+E src/hop.rs:1121 clone trait-impl:Clone::clone for Iter
+E src/hop.rs:1151 clone trait-impl:Clone::clone for Keys
+E src/hop.rs:1167 clone trait-impl:Clone::clone for Values
+E src/hop.rs:1185 next trait-impl:Iterator::next for Drain
+E src/hop.rs:1206 size_hint trait-impl:Iterator::size_hint for Drain
+E src/hop.rs:1212 drop trait-impl:Drop::drop for Drain
+E src/hop.rs:1220 next trait-impl:Iterator::next for IntoIter
+E src/hop.rs:1245 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/hop.rs:1253 next trait-impl:Iterator::next for Iter
+E src/hop.rs:1272 size_hint trait-impl:Iterator::size_hint for Iter
+E src/hop.rs:1280 next trait-impl:Iterator::next for IterMut
+E src/hop.rs:1311 size_hint trait-impl:Iterator::size_hint for IterMut
+E src/hop.rs:1319 next trait-impl:Iterator::next for Keys
+E src/hop.rs:1323 size_hint trait-impl:Iterator::size_hint for Keys
+E src/hop.rs:1331 next trait-impl:Iterator::next for Values
+E src/hop.rs:1335 size_hint trait-impl:Iterator::size_hint for Values
+E src/hop.rs:1343 next trait-impl:Iterator::next for ValuesMut
+E src/hop.rs:1347 size_hint trait-impl:Iterator::size_hint for ValuesMut
+E src/hop.rs:1356 into_iter trait-impl:IntoIterator::into_iter
+E src/hop.rs:1365 into_iter trait-impl:IntoIterator::into_iter
+E src/hop.rs:1374 into_iter trait-impl:IntoIterator::into_iter for HopSlotMap
+E src/hop.rs:1542 drop trait-impl:Drop::drop for CountDrop
+E src/hop.rs:1548 check_drops test:slotmap::hop::tests::check_drops
+E src/hop.rs:1586 disjoint test:slotmap::hop::tests::disjoint
+E src/lib.rs:283 as_ffi export:slotmap::KeyData::as_ffi
+E src/lib.rs:289 from_ffi export:slotmap::KeyData::from_ffi
+E src/lib.rs:297 fmt trait-impl:Debug::fmt for KeyData
+E src/lib.rs:307 default trait-impl:Default::default for KeyData
+E src/lib.rs:313 hash trait-impl:Hash::hash for KeyData
+E src/lib.rs:371 null export:slotmap::Key::null
+E src/lib.rs:388 is_null export:slotmap::Key::is_null
+E src/lib.rs:403 data export:slotmap::Key::data
+E src/lib.rs:562 macro_expansion test:slotmap::tests::macro_expansion
+E src/lib.rs:583 check_is_older_version test:slotmap::tests::check_is_older_version
+E src/lib.rs:595 iters_cloneable test:slotmap::tests::iters_cloneable
+E src/secondary.rs:134 new export:slotmap::secondary::SecondaryMap::new
+E src/secondary.rs:152 with_capacity export:slotmap::secondary::SecondaryMap::with_capacity
+E src/secondary.rs:175 len export:slotmap::secondary::SecondaryMap::len
+E src/secondary.rs:188 is_empty export:slotmap::secondary::SecondaryMap::is_empty
+E src/secondary.rs:202 capacity export:slotmap::secondary::SecondaryMap::capacity
+E src/secondary.rs:227 set_capacity export:slotmap::secondary::SecondaryMap::set_capacity
+E src/secondary.rs:252 try_set_capacity export:slotmap::secondary::SecondaryMap::try_set_capacity
+E src/secondary.rs:277 shrink_to_fit export:slotmap::secondary::SecondaryMap::shrink_to_fit
+E src/secondary.rs:297 shrink_to export:slotmap::secondary::SecondaryMap::shrink_to
+E src/secondary.rs:315 contains_key export:slotmap::secondary::SecondaryMap::contains_key
+E src/secondary.rs:342 insert export:slotmap::secondary::SecondaryMap::insert
+E src/secondary.rs:396 remove export:slotmap::secondary::SecondaryMap::remove
+E src/secondary.rs:434 retain export:slotmap::secondary::SecondaryMap::retain
+E src/secondary.rs:467 clear export:slotmap::secondary::SecondaryMap::clear
+E src/secondary.rs:495 drain export:slotmap::secondary::SecondaryMap::drain
+E src/secondary.rs:513 get export:slotmap::secondary::SecondaryMap::get
+E src/secondary.rs:541 get_unchecked export:slotmap::secondary::SecondaryMap::get_unchecked
+E src/secondary.rs:562 get_mut export:slotmap::secondary::SecondaryMap::get_mut
+E src/secondary.rs:591 get_unchecked_mut export:slotmap::secondary::SecondaryMap::get_unchecked_mut
+E src/secondary.rs:619 get_disjoint_mut export:slotmap::secondary::SecondaryMap::get_disjoint_mut
+E src/secondary.rs:690 get_disjoint_unchecked_mut export:slotmap::secondary::SecondaryMap::get_disjoint_unchecked_mut
+E src/secondary.rs:721 iter export:slotmap::secondary::SecondaryMap::iter
+E src/secondary.rs:756 iter_mut export:slotmap::secondary::SecondaryMap::iter_mut
+E src/secondary.rs:784 keys export:slotmap::secondary::SecondaryMap::keys
+E src/secondary.rs:808 values export:slotmap::secondary::SecondaryMap::values
+E src/secondary.rs:833 values_mut export:slotmap::secondary::SecondaryMap::values_mut
+E src/secondary.rs:853 entry export:slotmap::secondary::SecondaryMap::entry
+E src/secondary.rs:885 default trait-impl:Default::default for SecondaryMap
+E src/secondary.rs:893 index trait-impl:Index::index for SecondaryMap
+E src/secondary.rs:902 index_mut trait-impl:IndexMut::index_mut for SecondaryMap
+E src/secondary.rs:911 eq trait-impl:PartialEq::eq for SecondaryMap
+E src/secondary.rs:927 from_iter trait-impl:FromIterator::from_iter for SecondaryMap
+E src/secondary.rs:935 extend trait-impl:Extend::extend for SecondaryMap
+E src/secondary.rs:944 extend trait-impl:Extend::extend for SecondaryMap
+E src/secondary.rs:1000 or_insert export:slotmap::secondary::Entry::or_insert
+E src/secondary.rs:1019 or_insert_with export:slotmap::secondary::Entry::or_insert_with
+E src/secondary.rs:1039 key export:slotmap::secondary::Entry::key
+E src/secondary.rs:1062 and_modify export:slotmap::secondary::Entry::and_modify
+E src/secondary.rs:1091 or_default export:slotmap::secondary::Entry::or_default
+E src/secondary.rs:1110 key export:slotmap::secondary::OccupiedEntry::key
+E src/secondary.rs:1132 remove_entry export:slotmap::secondary::OccupiedEntry::remove_entry
+E src/secondary.rs:1153 get export:slotmap::secondary::OccupiedEntry::get
+E src/secondary.rs:1179 get_mut export:slotmap::secondary::OccupiedEntry::get_mut
+E src/secondary.rs:1211 into_mut export:slotmap::secondary::OccupiedEntry::into_mut
+E src/secondary.rs:1234 insert export:slotmap::secondary::OccupiedEntry::insert
+E src/secondary.rs:1257 remove export:slotmap::secondary::OccupiedEntry::remove
+E src/secondary.rs:1286 key export:slotmap::secondary::VacantEntry::key
+E src/secondary.rs:1309 insert export:slotmap::secondary::VacantEntry::insert
+E src/secondary.rs:1353 clone trait-impl:Clone::clone for Iter
+E src/secondary.rs:1381 clone trait-impl:Clone::clone for Keys
+E src/secondary.rs:1397 clone trait-impl:Clone::clone for Values
+E src/secondary.rs:1415 next trait-impl:Iterator::next for Drain
+E src/secondary.rs:1429 size_hint trait-impl:Iterator::size_hint for Drain
+E src/secondary.rs:1435 drop trait-impl:Drop::drop for Drain
+E src/secondary.rs:1443 next trait-impl:Iterator::next for IntoIter
+E src/secondary.rs:1455 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/secondary.rs:1463 next trait-impl:Iterator::next for Iter
+E src/secondary.rs:1475 size_hint trait-impl:Iterator::size_hint for Iter
+E src/secondary.rs:1483 next trait-impl:Iterator::next for IterMut
+E src/secondary.rs:1495 size_hint trait-impl:Iterator::size_hint for IterMut
+E src/secondary.rs:1503 next trait-impl:Iterator::next for Keys
+E src/secondary.rs:1507 size_hint trait-impl:Iterator::size_hint for Keys
+E src/secondary.rs:1515 next trait-impl:Iterator::next for Values
+E src/secondary.rs:1519 size_hint trait-impl:Iterator::size_hint for Values
+E src/secondary.rs:1527 next trait-impl:Iterator::next for ValuesMut
+E src/secondary.rs:1531 size_hint trait-impl:Iterator::size_hint for ValuesMut
+E src/secondary.rs:1540 into_iter trait-impl:IntoIterator::into_iter
+E src/secondary.rs:1549 into_iter trait-impl:IntoIterator::into_iter
+E src/secondary.rs:1558 into_iter trait-impl:IntoIterator::into_iter for SecondaryMap
+E src/secondary.rs:1681 disjoint test:slotmap::secondary::tests::disjoint
+E src/sparse_secondary.rs:83 new export:slotmap::sparse_secondary::SparseSecondaryMap::new
+E src/sparse_secondary.rs:100 with_capacity export:slotmap::sparse_secondary::SparseSecondaryMap::with_capacity
+E src/sparse_secondary.rs:124 with_hasher export:slotmap::sparse_secondary::SparseSecondaryMap::with_hasher
+E src/sparse_secondary.rs:146 with_capacity_and_hasher export:slotmap::sparse_secondary::SparseSecondaryMap::with_capacity_and_hasher
+E src/sparse_secondary.rs:166 len export:slotmap::sparse_secondary::SparseSecondaryMap::len
+E src/sparse_secondary.rs:179 is_empty export:slotmap::sparse_secondary::SparseSecondaryMap::is_empty
+E src/sparse_secondary.rs:193 capacity export:slotmap::sparse_secondary::SparseSecondaryMap::capacity
+E src/sparse_secondary.rs:213 reserve export:slotmap::sparse_secondary::SparseSecondaryMap::reserve
+E src/sparse_secondary.rs:229 try_reserve export:slotmap::sparse_secondary::SparseSecondaryMap::try_reserve
+E src/sparse_secondary.rs:247 shrink_to_fit export:slotmap::sparse_secondary::SparseSecondaryMap::shrink_to_fit
+E src/sparse_secondary.rs:267 shrink_to export:slotmap::sparse_secondary::SparseSecondaryMap::shrink_to
+E src/sparse_secondary.rs:284 contains_key export:slotmap::sparse_secondary::SparseSecondaryMap::contains_key
+E src/sparse_secondary.rs:310 insert export:slotmap::sparse_secondary::SparseSecondaryMap::insert
+E src/sparse_secondary.rs:372 remove export:slotmap::sparse_secondary::SparseSecondaryMap::remove
+E src/sparse_secondary.rs:408 retain export:slotmap::sparse_secondary::SparseSecondaryMap::retain
+E src/sparse_secondary.rs:433 clear export:slotmap::sparse_secondary::SparseSecondaryMap::clear
+E src/sparse_secondary.rs:458 drain export:slotmap::sparse_secondary::SparseSecondaryMap::drain
+E src/sparse_secondary.rs:479 get export:slotmap::sparse_secondary::SparseSecondaryMap::get
+E src/sparse_secondary.rs:507 get_unchecked export:slotmap::sparse_secondary::SparseSecondaryMap::get_unchecked
+E src/sparse_secondary.rs:527 get_mut export:slotmap::sparse_secondary::SparseSecondaryMap::get_mut
+E src/sparse_secondary.rs:556 get_unchecked_mut export:slotmap::sparse_secondary::SparseSecondaryMap::get_unchecked_mut
+E src/sparse_secondary.rs:583 get_disjoint_mut export:slotmap::sparse_secondary::SparseSecondaryMap::get_disjoint_mut
+E src/sparse_secondary.rs:646 get_disjoint_unchecked_mut export:slotmap::sparse_secondary::SparseSecondaryMap::get_disjoint_unchecked_mut
+E src/sparse_secondary.rs:678 iter export:slotmap::sparse_secondary::SparseSecondaryMap::iter
+E src/sparse_secondary.rs:712 iter_mut export:slotmap::sparse_secondary::SparseSecondaryMap::iter_mut
+E src/sparse_secondary.rs:739 keys export:slotmap::sparse_secondary::SparseSecondaryMap::keys
+E src/sparse_secondary.rs:763 values export:slotmap::sparse_secondary::SparseSecondaryMap::values
+E src/sparse_secondary.rs:788 values_mut export:slotmap::sparse_secondary::SparseSecondaryMap::values_mut
+E src/sparse_secondary.rs:808 entry export:slotmap::sparse_secondary::SparseSecondaryMap::entry
+E src/sparse_secondary.rs:852 default trait-impl:Default::default for SparseSecondaryMap
+E src/sparse_secondary.rs:864 index trait-impl:Index::index for SparseSecondaryMap
+E src/sparse_secondary.rs:877 index_mut trait-impl:IndexMut::index_mut for SparseSecondaryMap
+E src/sparse_secondary.rs:891 eq trait-impl:PartialEq::eq for SparseSecondaryMap
+E src/sparse_secondary.rs:917 from_iter trait-impl:FromIterator::from_iter for SparseSecondaryMap
+E src/sparse_secondary.rs:929 extend trait-impl:Extend::extend for SparseSecondaryMap
+E src/sparse_secondary.rs:943 extend trait-impl:Extend::extend for SparseSecondaryMap
+E src/sparse_secondary.rs:999 or_insert export:slotmap::sparse_secondary::Entry::or_insert
+E src/sparse_secondary.rs:1018 or_insert_with export:slotmap::sparse_secondary::Entry::or_insert_with
+E src/sparse_secondary.rs:1038 key export:slotmap::sparse_secondary::Entry::key
+E src/sparse_secondary.rs:1061 and_modify export:slotmap::sparse_secondary::Entry::and_modify
+E src/sparse_secondary.rs:1090 or_default export:slotmap::sparse_secondary::Entry::or_default
+E src/sparse_secondary.rs:1109 key export:slotmap::sparse_secondary::OccupiedEntry::key
+E src/sparse_secondary.rs:1131 remove_entry export:slotmap::sparse_secondary::OccupiedEntry::remove_entry
+E src/sparse_secondary.rs:1152 get export:slotmap::sparse_secondary::OccupiedEntry::get
+E src/sparse_secondary.rs:1178 get_mut export:slotmap::sparse_secondary::OccupiedEntry::get_mut
+E src/sparse_secondary.rs:1210 into_mut export:slotmap::sparse_secondary::OccupiedEntry::into_mut
+E src/sparse_secondary.rs:1233 insert export:slotmap::sparse_secondary::OccupiedEntry::insert
+E src/sparse_secondary.rs:1256 remove export:slotmap::sparse_secondary::OccupiedEntry::remove
+E src/sparse_secondary.rs:1280 key export:slotmap::sparse_secondary::VacantEntry::key
+E src/sparse_secondary.rs:1303 insert export:slotmap::sparse_secondary::VacantEntry::insert
+E src/sparse_secondary.rs:1344 clone trait-impl:Clone::clone for Iter
+E src/sparse_secondary.rs:1370 clone trait-impl:Clone::clone for Keys
+E src/sparse_secondary.rs:1386 clone trait-impl:Clone::clone for Values
+E src/sparse_secondary.rs:1404 next trait-impl:Iterator::next for Drain
+E src/sparse_secondary.rs:1411 size_hint trait-impl:Iterator::size_hint for Drain
+E src/sparse_secondary.rs:1417 drop trait-impl:Drop::drop for Drain
+E src/sparse_secondary.rs:1425 next trait-impl:Iterator::next for IntoIter
+E src/sparse_secondary.rs:1432 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/sparse_secondary.rs:1440 next trait-impl:Iterator::next for Iter
+E src/sparse_secondary.rs:1447 size_hint trait-impl:Iterator::size_hint for Iter
+E src/sparse_secondary.rs:1455 next trait-impl:Iterator::next for IterMut
+E src/sparse_secondary.rs:1462 size_hint trait-impl:Iterator::size_hint for IterMut
+E src/sparse_secondary.rs:1470 next trait-impl:Iterator::next for Keys
+E src/sparse_secondary.rs:1474 size_hint trait-impl:Iterator::size_hint for Keys
+E src/sparse_secondary.rs:1482 next trait-impl:Iterator::next for Values
+E src/sparse_secondary.rs:1486 size_hint trait-impl:Iterator::size_hint for Values
+E src/sparse_secondary.rs:1494 next trait-impl:Iterator::next for ValuesMut
+E src/sparse_secondary.rs:1498 size_hint trait-impl:Iterator::size_hint for ValuesMut
+E src/sparse_secondary.rs:1511 into_iter trait-impl:IntoIterator::into_iter
+E src/sparse_secondary.rs:1524 into_iter trait-impl:IntoIterator::into_iter
+E src/sparse_secondary.rs:1537 into_iter trait-impl:IntoIterator::into_iter for SparseSecondaryMap
+E src/sparse_secondary.rs:1619 custom_hasher test:slotmap::sparse_secondary::tests::custom_hasher
+E src/sparse_secondary.rs:1635 disjoint test:slotmap::sparse_secondary::tests::disjoint
+E src/util.rs:30 drop trait-impl:Drop::drop for PanicOnDrop
+TIMING {"queriesMs":19554,"entryMs":6788,"totalMs":26342}
+Done
+# WALL 26.481807509 s  EXIT 0

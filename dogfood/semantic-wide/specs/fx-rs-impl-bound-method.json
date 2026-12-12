@@ -1,0 +1,6 @@
+{"lang":"rust","queries":[
+{"id":"q1","api":"callees","file":"src/lib.rs","line":14,"name":"remove"},
+{"id":"q2","api":"callees","file":"src/lib.rs","line":20,"name":"remove2"},
+{"id":"q3","api":"callees","file":"src/lib.rs","line":25,"name":"free"},
+{"id":"q4","api":"callers","file":"src/lib.rs","line":2,"name":"data"}
+]}

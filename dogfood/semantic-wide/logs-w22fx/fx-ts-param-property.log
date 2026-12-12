@@ -1,0 +1,13 @@
+# 2026-12-12T10:02:00Z codemod 2.2.2 target=/home/user/wide/targets/fx/ts-param-property commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-param-property --param spec=@specs/fx-ts-param-property.json --no-interactive --allow-dirty --disable-analytics
+Run 743d8577-9e87-4350-814a-7e03c800218b
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"a.ts:6 get","node":"a.ts:6:3 <property_identifier>","fn":"a.ts:6:3 get","count":1,"ans":["method get @a.ts:6:3 site=a.ts:13:25 this.other.get()"],"ms":4}
+Q {"id":"q2","api":"def","at":"a.ts:8 get","node":"a.ts:8:26 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q3","api":"def","at":"a.ts:11 get","node":"a.ts:11:17 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q4","api":"def","at":"a.ts:13 get","node":"a.ts:13:36 <property_identifier>","ans":["a.ts:6:3 kind=local name=a.ts:6:3 get export=null | get"],"ms":0}
+TIMING {"queriesMs":45,"entryMs":0,"totalMs":45}
+Done
+# WALL .061282885 s  EXIT 0

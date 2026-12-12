@@ -1,0 +1,20 @@
+# 2026-12-12T10:01:26Z codemod 2.2.2 target=/home/user/wide/targets/fx/js-proto-cjs commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/js-proto-cjs --param spec=@specs/fx-js-proto-cjs.json --no-interactive --allow-dirty --disable-analytics
+Run 87f103ab-8dba-410f-97f4-8fe1dde96d41
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"lib/view.js:9 lookup","node":"lib/view.js:9:16 <property_identifier>","fn":"lib/view.js:9:25 lookup","count":0,"ans":[],"ms":3}
+Q {"id":"q10","api":"refs","at":"lib/view.js:9 lookup","node":"lib/view.js:9:34 <identifier>","count":0,"ans":[],"ms":0}
+Q {"id":"q2","api":"callers","at":"lib/view.js:13 resolve","node":"lib/view.js:13:16 <property_identifier>","fn":"lib/view.js:13:26 resolve","count":0,"ans":[],"ms":1}
+Q {"id":"q3","api":"callees","at":"lib/view.js:9 lookup","node":"lib/view.js:9:16 <property_identifier>","fn":"lib/view.js:9:25 lookup","count":0,"ans":[],"ms":0}
+Q {"id":"q4","api":"callers","at":"lib/app.js:11 setup","node":"lib/app.js:11:5 <property_identifier>","fn":"lib/app.js:11:13 setup","count":1,"ans":["method render @lib/app.js:15:1 site=lib/app.js:18:3 app.setup()"],"ms":4}
+Q {"id":"q5","api":"callees","at":"lib/app.js:7 init","node":"lib/app.js:7:5 <property_identifier>","fn":"lib/app.js:7:12 init","count":0,"ans":[],"ms":1}
+Q {"id":"q6","api":"def","at":"lib/app.js:12 compile","node":"lib/app.js:12:10 <identifier>","ans":["lib/app.js:3:5 kind=local name=lib/app.js:3:5 compile export=null | compile"],"ms":0}
+Q {"id":"q7","api":"def","at":"lib/app.js:16 View","node":"lib/app.js:16:15 <identifier>","ans":["lib/app.js:2:5 kind=local name=lib/app.js:2:5 View export=null | View"],"ms":0}
+Q {"id":"q8","api":"def","at":"lib/app.js:17 lookup","node":"lib/app.js:17:5 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q9","api":"callers","at":"lib/view.js:4 View","node":"lib/view.js:4:10 <identifier>","fn":"lib/view.js:4:1 View","count":1,"ans":["constructor render @lib/app.js:15:1 site=lib/app.js:16:11 new View('a')"],"ms":0}
+TIMING {"queriesMs":42,"entryMs":0,"totalMs":42}
+Done
+# WALL .061781702 s  EXIT 0

@@ -1,0 +1,85 @@
+# 2026-12-12T10:01:26Z codemod 2.2.2 target=/home/user/wide/targets/peewee commit=ec789e8db72fb9d6e4e6210acab3d2c0cee82dad
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/peewee --param spec=@specs/peewee.json --no-interactive --allow-dirty --disable-analytics
+Run 199f2aec-9d97-4d91-a467-f57ebd2db0f7
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (1.8s)
+Q {"id":"q1","api":"callers","at":"peewee.py:450 quote","node":"peewee.py:450:5 <identifier>","fn":"peewee.py:450:1 quote","count":4,"ans":["direct __sql__ @peewee.py:1683:5 site=peewee.py:1687:28 quote(escaped, quote_chars)","direct test_quote @tests/db_tests.py:1875:5 site=tests/db_tests.py:1877:26 quote(['table'], '\"\"')","direct test_quote @tests/db_tests.py:1875:5 site=tests/db_tests.py:1878:26 quote(['schema', 'table'], '\"\"')","direct test_quote @tests/db_tests.py:1875:5 site=tests/db_tests.py:1880:26 quote(['table'], '``')"],"ms":1429}
+Q {"id":"q10","api":"callers","at":"peewee.py:774 _query_val_transform","node":"peewee.py:774:5 <identifier>","fn":"peewee.py:774:1 _query_val_transform","count":13,"ans":["direct value @peewee.py:717:5 site=peewee.py:737:33 _query_val_transform(value)","callback query_to_string @peewee.py:754:1 site=peewee.py:772:24 map(_query_val_transform, params)","callback print_model @playhouse/reflection.py:878:1 site=playhouse/reflection.py:910:33 map(_query_val_transform, params)","callback get_table_sql @playhouse/reflection.py:918:1 site=playhouse/reflection.py:929:26 map(_query_val_transform, params)","direct test_query_val_transform @tests/db_tests.py:1899:5 site=tests/db_tests.py:1902:26 _query_val_transform('hello')","direct test_query_val_transform @tests/db_tests.py:1899:5 site=tests/db_tests.py:1903:26 _query_val_transform(\"it's\")","direct test_query_val_transform @tests/db_tests.py:1899:5 site=tests/db_tests.py:1904:26 _query_val_transform(42)","direct test_query_val_transform @tests/db_tests.py:1899:5 site=tests/db_tests.py:1905:26 _query_val_transform(True)","direct test_query_val_transform @tests/db_tests.py:1899:5 site=tests/db_tests.py:1906:26 _query_val_transform(False)","direct test_query_val_transform @tests/db_tests.py:1899:5 site=tests/db_tests.py:1907:26 _query_val_transform(None)","direct test_query_val_transform @tests/db_tests.py:1899:5 site=tests/db_tests.py:1909:26 _query_val_transform(dt)","direct test_query_val_transform @tests/db_tests.py:1899:5 site=tests/db_tests.py:1911:26 _query_val_transform(d)","direct test_query_val_transform @tests/db_tests.py:1899:5 site=tests/db_tests.py:1913:18 _query_val_transform(b)"],"ms":15}
+Q {"id":"q2","api":"callers","at":"peewee.py:466 ensure_entity","node":"peewee.py:466:5 <identifier>","fn":"peewee.py:466:1 ensure_entity","count":7,"ans":["direct _conflict_update_items @peewee.py:3915:5 site=peewee.py:3929:36 ensure_entity(k)","direct _build_on_conflict_update @peewee.py:3948:5 site=peewee.py:3952:55 ensure_entity(column)","direct _build_on_conflict_update @peewee.py:3948:5 site=peewee.py:3954:40 ensure_entity(column)","direct conflict_update @peewee.py:5167:5 site=peewee.py:5186:26 ensure_entity(column)","direct test_ensure_entity @tests/db_tests.py:1855:5 site=tests/db_tests.py:1857:27 ensure_entity(None)","direct test_ensure_entity @tests/db_tests.py:1855:5 site=tests/db_tests.py:1858:13 ensure_entity('col_name')","direct test_ensure_entity @tests/db_tests.py:1855:5 site=tests/db_tests.py:1862:23 ensure_entity(existing)"],"ms":15}
+Q {"id":"q3","api":"callers","at":"peewee.py:480 chunked","node":"peewee.py:480:5 <identifier>","fn":"peewee.py:480:1 chunked","count":4,"ans":["direct batch_commit @peewee.py:4078:5 site=peewee.py:4079:22 chunked(it, n)","direct bulk_create @peewee.py:7829:5 site=peewee.py:7831:23 chunked(model_list, batch_size)","direct bulk_update @peewee.py:7860:5 site=peewee.py:7872:23 chunked(model_list, batch_size)","direct chunked([1, 2, 3], 2) @typecheck/check_stub.py:137:13 site=typecheck/check_stub.py:137:13 chunked([1, 2, 3], 2)"],"ms":15}
+Q {"id":"q4","api":"callees","at":"peewee.py:705 sql","node":"peewee.py:705:9 <identifier>","fn":"peewee.py:705:5 sql","count":3,"ans":["direct lambda o: isclass(o) and issubclass(o, Model) @peewee.py:455:12 site=peewee.py:708:14 is_model(obj)","constructor __init__ @peewee.py:1514:5 site=peewee.py:711:29 Value(obj)","method sql @peewee.py:705:5 site=peewee.py:711:20 self.sql(Value(obj))"],"ms":16}
+Q {"id":"q5","api":"callers","at":"peewee.py:455 is_model","node":"peewee.py:455:1 <identifier>","fn":"peewee.py:455:12 lambda o: isclass(o) and issubclass(o, Model)","count":16,"ans":["direct sql @peewee.py:705:5 site=peewee.py:708:14 is_model(obj)","direct value @peewee.py:717:5 site=peewee.py:728:14 is_model(value)","direct table_exists @peewee.py:4084:5 site=peewee.py:4085:12 is_model(table_name)","direct __init__ @peewee.py:6830:5 site=peewee.py:6834:21 is_model(through_model)","direct _create_table_option_sql @peewee.py:7094:5 site=peewee.py:7102:20 is_model(value)","direct group_by @peewee.py:8419:5 site=peewee.py:8422:16 is_model(column)","direct _normalize_model_select @peewee.py:8445:1 site=peewee.py:8448:12 is_model(fm)","direct _get_model @peewee.py:8495:5 site=peewee.py:8496:12 is_model(src)","direct returning @peewee.py:8787:5 site=peewee.py:8790:16 is_model(item)","direct __init__ @peewee.py:9055:5 site=peewee.py:9057:25 is_model(constructor)","direct initialize @peewee.py:9077:5 site=peewee.py:9101:53 is_model(constructor)","direct initialize @peewee.py:9077:5 site=peewee.py:9122:20 is_model(src)","direct prefetch_add_subquery @peewee.py:9341:1 site=peewee.py:9348:48 is_model(subquery)","direct _resolve_models @playhouse/migrations.py:537:1 site=playhouse/migrations.py:545:12 is_model(obj)","direct _resolve_models @playhouse/migrations.py:537:1 site=playhouse/migrations.py:553:20 is_model(model)","direct _resolve_models @playhouse/migrations.py:537:1 site=playhouse/migrations.py:559:12 is_model(value)"],"ms":19}
+Q {"id":"q6","api":"callers","at":"peewee.py:754 query_to_string","node":"peewee.py:754:5 <identifier>","fn":"peewee.py:754:1 query_to_string","count":2,"ans":["direct __str__ @peewee.py:2236:5 site=peewee.py:2237:16 query_to_string(self)","direct _test_sql_to_string @tests/sql.py:3579:5 site=tests/sql.py:3598:26 query_to_string(query)"],"ms":31}
+Q {"id":"q7","api":"def","at":"peewee.py:711 Value","node":"peewee.py:711:29 <identifier>","ans":["peewee.py:1513:7 kind=local name=peewee.py:1513:7 Value export=null | Value"],"ms":88}
+Q {"id":"q8","api":"callers","at":"peewee.py:470 make_snake_case","node":"peewee.py:470:5 <identifier>","fn":"peewee.py:470:1 make_snake_case","count":9,"ans":["direct make_table_name @peewee.py:7341:5 site=peewee.py:7344:16 make_snake_case(self.model.__name__)","direct make_model_name @playhouse/reflection.py:585:5 site=playhouse/reflection.py:587:21 make_snake_case(table)","direct make_column_name @playhouse/reflection.py:594:5 site=playhouse/reflection.py:597:22 make_snake_case(column)","direct test_make_snake_case @tests/db_tests.py:1827:5 site=tests/db_tests.py:1829:26 make_snake_case('SomeModel')","direct test_make_snake_case @tests/db_tests.py:1827:5 site=tests/db_tests.py:1830:26 make_snake_case('APIResponse')","direct test_make_snake_case @tests/db_tests.py:1827:5 site=tests/db_tests.py:1831:26 make_snake_case('fooBar')","direct test_make_snake_case @tests/db_tests.py:1827:5 site=tests/db_tests.py:1832:26 make_snake_case('MyHTTPClient')","direct test_make_snake_case @tests/db_tests.py:1827:5 site=tests/db_tests.py:1833:26 make_snake_case('Simple')","direct test_make_snake_case @tests/db_tests.py:1827:5 site=tests/db_tests.py:1834:26 make_snake_case('A')"],"ms":19}
+Q {"id":"q9","api":"sources","at":"peewee.py:764 ctx","node":"peewee.py:764:19 <identifier>","ans":["variable/read name=ctx peewee.py:760:9 ctx","variable/read name=ctx peewee.py:762:9 ctx"],"ms":15}
+▸ entry points
+✓ entry points (0.4s)
+ENTRY {"size":63,"byKind":{"main":29,"http":34,"hook":7,"dependency":3,"script":2},"ms":326}
+E bench.py:52 insert main:python bench.py
+E bench.py:57 batch_insert main:python bench.py
+E bench.py:63 bulk_insert main:python bench.py
+E bench.py:70 bulk_create main:python bench.py
+E bench.py:76 select main:python bench.py
+E bench.py:82 select_related_dbapi_raw main:python bench.py
+E bench.py:89 insert_related main:python bench.py
+E bench.py:94 select_related main:python bench.py
+E bench.py:100 select_related_left main:python bench.py
+E bench.py:106 select_related_dicts main:python bench.py
+E bench.py:112 select_related_objects main:python bench.py
+E bench.py:118 select_prefetch main:python bench.py
+E bench.py:125 select_prefetch_join main:python bench.py
+E bench.py:133 select_prefetch_materialize main:python bench.py
+E examples/analytics/app.py:94 analyze http:GET /a.gif
+E examples/analytics/app.py:119 script http:GET /a.js
+E examples/analytics/app.py:129 not_found hook:errorhandler 404
+E examples/analytics/app.py:137 before_request hook:before_request
+E examples/analytics/app.py:143 after_request hook:after_request
+E examples/blog/app.py:144 login http:GET /login/,http:POST /login/
+E examples/blog/app.py:160 logout http:GET /logout/,http:POST /logout/
+E examples/blog/app.py:167 index http:GET /
+E examples/blog/app.py:209 create http:GET /create/,http:POST /create/
+E examples/blog/app.py:214 drafts http:GET /drafts/
+E examples/blog/app.py:219 detail http:GET /<slug>/
+E examples/blog/app.py:229 edit http:GET /<slug>/edit/,http:POST /<slug>/edit/
+E examples/blog/app.py:247 not_found hook:errorhandler 404
+E examples/blog/app.py:250 main main:python examples/blog/app.py
+E examples/diary.py:24 initialize main:python examples/diary.py
+E examples/diary.py:29 menu_loop main:python examples/diary.py
+E examples/fastapi_example.py:24 get_db dependency:Depends fastapi_example:create_user,dependency:Depends fastapi_example:get_user,dependency:Depends fastapi_example:list_users
+E examples/fastapi_example.py:40 list_users http:GET /users
+E examples/fastapi_example.py:45 create_user http:POST /users
+E examples/fastapi_example.py:50 get_user http:GET /users/{user_id}
+E examples/hexastore.py:42 store_many main:python examples/hexastore.py
+E examples/hexastore.py:51 query main:python examples/hexastore.py
+E examples/hexastore.py:57 search main:python examples/hexastore.py
+E examples/twitter/app.py:86 create_tables main:python examples/twitter/app.py
+E examples/twitter/app.py:139 before_request hook:before_request
+E examples/twitter/app.py:143 teardown_request hook:teardown_request
+E examples/twitter/app.py:149 homepage http:GET /
+E examples/twitter/app.py:158 private_timeline http:GET /private/
+E examples/twitter/app.py:170 public_timeline http:GET /public/
+E examples/twitter/app.py:176 join http:GET /join/,http:POST /join/
+E examples/twitter/app.py:201 login http:GET /login/,http:POST /login/
+E examples/twitter/app.py:219 logout http:GET /logout/
+E examples/twitter/app.py:226 following http:GET /following/
+E examples/twitter/app.py:232 followers http:GET /followers/
+E examples/twitter/app.py:237 user_list http:GET /users/
+E examples/twitter/app.py:242 user_detail http:GET /users/<username>/
+E examples/twitter/app.py:253 user_follow http:POST /users/<username>/follow/
+E examples/twitter/app.py:268 user_unfollow http:POST /users/<username>/unfollow/
+E examples/twitter/app.py:281 create http:GET /create/,http:POST /create/
+E examples/twitter/app.py:294 _inject_user hook:context_processor
+E playhouse/migrations.py:802 main main:python -m playhouse.migrations,script:pwmigrate
+E pwiz.py:203 main main:python pwiz.py,script:pwiz
+E runtests.py:11 runtests main:python runtests.py
+E runtests.py:16 get_option_parser main:python runtests.py
+E runtests.py:67 collect_tests main:python runtests.py
+E runtests.py:82 collect_asyncio_tests main:python runtests.py
+E tests/flask_utils.py:256 index http:GET /
+E tests/flask_utils.py:261 logout http:GET /logout/
+E tests/pwasyncio_stress.py:232 main main:python -m tests.pwasyncio_stress,main:python runtests.py
+TIMING {"queriesMs":1840,"entryMs":365,"totalMs":2205}
+Done
+# WALL 2.225596325 s  EXIT 0

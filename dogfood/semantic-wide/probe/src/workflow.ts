@@ -15,7 +15,7 @@ type Spec = { lang: string; queries: Q[]; join?: any; entry?: boolean; entryRule
 const FN = new Set([
   "function_declaration", "function_expression", "arrow_function", "method_definition", "generator_function_declaration",
   "function_definition", "decorated_definition",
-  "function_item", "closure_expression", "function_signature_item",
+  "function_item", "closure_expression", "function_signature_item", "lambda",
 ]);
 
 export default async function main(ctx: WorkflowContext<{ spec: string }>) {
@@ -50,7 +50,8 @@ export default async function main(ctx: WorkflowContext<{ spec: string }>) {
           if (!node) throw new Error(`no node "${pick}" on line ${q.line} (${cands.length} candidates)`);
           row.node = `${loc(node)} <${node.kind()}>`;
           const fnOf = (n: any) => {
-            const decl = n.parent();
+            let decl = n.parent();
+            if (decl && decl.kind() === "member_expression" && decl.parent()?.kind() === "assignment_expression") decl = decl.parent();
             let val = decl && /variable_declarator|let_declaration|assignment/.test(decl.kind()) ? decl.field("value") ?? decl.field("right") : null;
             while (val && /as_expression|satisfies_expression|parenthesized_expression|type_assertion|non_null_expression/.test(val.kind())) val = val.child(0)?.kind() === "(" ? val.child(1) : val.child(0);
             if (val && FN.has(val.kind())) return val;

@@ -1,0 +1,14 @@
+# 2026-12-12T10:01:09Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-lambda-callers commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-lambda-callers --param spec=@specs/fx-py-lambda-callers.json --no-interactive --allow-dirty --disable-analytics
+Run 01d25301-71f3-4c0c-a553-1b10a81ebd33
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"m.py:1 is_model","node":"m.py:1:1 <identifier>","fn":"m.py:1:12 lambda o: isinstance(o, type)","count":2,"ans":["direct check @m.py:4:1 site=m.py:5:12 is_model(x)","direct other @m.py:8:1 site=m.py:9:8 is_model(y)"],"ms":1}
+Q {"id":"q2","api":"def","at":"m.py:5 is_model","node":"m.py:5:12 <identifier>","ans":["m.py:1:1 kind=local name=m.py:1:1 is_model export=null | is_model"],"ms":6}
+Q {"id":"q3","api":"callers","at":"m.py:14 regular","node":"m.py:14:5 <identifier>","fn":"m.py:14:1 regular","count":1,"ans":["direct use @m.py:18:1 site=m.py:19:12 regular(1)"],"ms":0}
+Q {"id":"q4","api":"refs","at":"m.py:1 is_model","node":"m.py:1:1 <identifier>","count":3,"ans":["m.py:1:1 is_model","m.py:5:12 is_model","m.py:9:8 is_model"],"ms":3}
+TIMING {"queriesMs":43,"entryMs":0,"totalMs":43}
+Done
+# WALL .061866308 s  EXIT 0

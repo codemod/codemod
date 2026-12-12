@@ -1,0 +1,12 @@
+{"lang":"javascript","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"lib/application.js","line":625,"name":"tryRender"},
+ {"id":"q2","api":"callers","file":"lib/application.js","line":420,"name":"enabled"},
+ {"id":"q3","api":"callees","file":"lib/application.js","line":451,"name":"enable"},
+ {"id":"q4","api":"callees","file":"lib/application.js","line":90,"name":"defaultConfiguration"},
+ {"id":"q5","api":"callers","file":"lib/application.js","line":90,"name":"defaultConfiguration"},
+ {"id":"q6","api":"def","file":"lib/application.js","line":134,"name":"View"},
+ {"id":"q7","api":"sources","file":"lib/application.js","line":574,"name":"view"},
+ {"id":"q8","api":"def","file":"lib/application.js","line":365,"name":"compileETag"},
+ {"id":"q9","api":"callers","file":"lib/view.js","line":104,"name":"lookup"},
+ {"id":"q10","api":"callers","file":"lib/view.js","line":169,"name":"resolve"}
+]}

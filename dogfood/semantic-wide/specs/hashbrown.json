@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callees","file":"src/map.rs","line":1806,"name":"insert"},
+ {"id":"q2","api":"callers","file":"src/raw.rs","line":104,"name":"capacity_to_buckets"},
+ {"id":"q3","api":"callers","file":"src/raw.rs","line":182,"name":"bucket_mask_to_capacity"},
+ {"id":"q4","api":"callers","file":"src/raw.rs","line":2689,"name":"prepare_resize"},
+ {"id":"q5","api":"callers","file":"src/raw.rs","line":2892,"name":"resize_inner"},
+ {"id":"q6","api":"callers","file":"src/raw.rs","line":61,"name":"h1"},
+ {"id":"q7","api":"def","file":"src/map.rs","line":1812,"name":"find_or_find_insert_index"},
+ {"id":"q8","api":"callers","file":"src/map.rs","line":228,"name":"equivalent"},
+ {"id":"q9","api":"sources","file":"src/map.rs","line":1817,"name":"hash"},
+ {"id":"q10","api":"callees","file":"src/set.rs","line":1074,"name":"insert"}
+]}

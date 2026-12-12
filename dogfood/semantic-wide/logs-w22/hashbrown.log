@@ -1,0 +1,651 @@
+# 2026-12-12T09:57:27Z codemod 2.2.2 target=/home/user/wide/targets/hashbrown commit=b904f429334da7da91aa10e3cabf43889e3cfc11
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/hashbrown --param spec=@specs/hashbrown.json --no-interactive --allow-dirty --disable-analytics
+Run da7864ca-9a7a-4e9b-a314-5c5b9f6237d0
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (54.8s)
+Q {"id":"q1","api":"callees","at":"src/map.rs:1806 insert","node":"src/map.rs:1806:12 <identifier>","fn":"src/map.rs:1806:5 insert","count":8,"ans":["direct make_hash @src/map.rs:236:1 site=src/map.rs:1807:20 make_hash(&self.hash_builder, &k)","direct equivalent_key @src/map.rs:217:1 site=src/map.rs:1808:26 equivalent_key(&k)","direct make_hasher @src/map.rs:206:1 site=src/map.rs:1809:22 make_hasher(&self.hash_builder)","callback move |x| k.equivalent(&x.0) @src/map.rs:221:5 site=src/map.rs:1810:15 self .table .find_or_find_insert_index(hash, equivalent, hasher)","callback move |val| make_hash::<Q, S>(hash_builder, &val.0) @src/map.rs:211:5 site=src/map.rs:1810:15 self .table .find_or_find_insert_index(hash, equivalent, hasher)","method find_or_find_insert_index @src/raw.rs:1123:5 site=src/map.rs:1810:15 self .table .find_or_find_insert_index(hash, equivalent, hasher)","method as_mut @src/raw.rs:554:5 site=src/map.rs:1814:59 bucket.as_mut()","method insert_at_index @src/raw.rs:1159:5 site=src/map.rs:1817:21 self.table.insert_at_index(hash, index, (k, v))"],"ms":52694}
+Q {"id":"q10","api":"callees","at":"src/set.rs:1074 insert","node":"src/set.rs:1074:12 <identifier>","fn":"src/set.rs:1074:5 insert","count":1,"ans":["method insert @src/map.rs:1806:5 site=src/set.rs:1075:9 self.map.insert(value, ())"],"ms":52690}
+Q {"id":"q2","api":"callers","at":"src/raw.rs:104 capacity_to_buckets","node":"src/raw.rs:104:4 <identifier>","fn":"src/raw.rs:104:1 capacity_to_buckets","count":2,"ans":["direct shrink_to @src/raw.rs:853:5 site=src/raw.rs:875:33 capacity_to_buckets(min_size, Self::TABLE_LAYOUT)","direct fallible_with_capacity @src/raw.rs:1622:5 site=src/raw.rs:1637:31 capacity_to_buckets(capacity, table_layout)"],"ms":54054}
+Q {"id":"q3","api":"callers","at":"src/raw.rs:182 bucket_mask_to_capacity","node":"src/raw.rs:182:4 <identifier>","fn":"src/raw.rs:182:1 bucket_mask_to_capacity","count":5,"ans":["direct new_uninitialized @src/raw.rs:1567:5 site=src/raw.rs:1613:26 bucket_mask_to_capacity(buckets - 1)","direct reserve_rehash_inner @src/raw.rs:2746:5 site=src/raw.rs:2762:29 bucket_mask_to_capacity(self.bucket_mask)","direct move |self_| { for i in 0..self_.num_buckets() { unsafe { // Any eleme @src/raw.rs:3005:37 site=src/raw.rs:3020:33 bucket_mask_to_capacity(self_.bucket_mask)","direct rehash_in_place @src/raw.rs:2991:5 site=src/raw.rs:3081:29 bucket_mask_to_capacity(guard.bucket_mask)","direct clear_no_drop @src/raw.rs:3191:5 site=src/raw.rs:3196:28 bucket_mask_to_capacity(self.bucket_mask)"],"ms":5}
+Q {"id":"q4","api":"callers","at":"src/raw.rs:2689 prepare_resize","node":"src/raw.rs:2689:8 <identifier>","fn":"src/raw.rs:2689:5 prepare_resize","count":1,"ans":["method resize_inner @src/raw.rs:2892:5 site=src/raw.rs:2905:29 self.prepare_resize(alloc, layout, capacity, fallibility)"],"ms":5}
+Q {"id":"q5","api":"callers","at":"src/raw.rs:2892 resize_inner","node":"src/raw.rs:2892:15 <identifier>","fn":"src/raw.rs:2892:5 resize_inner","count":2,"ans":["method resize @src/raw.rs:1000:5 site=src/raw.rs:1013:13 self.table.resize_inner( &self.alloc, capacity, &|table, index| hasher","method reserve_rehash_inner @src/raw.rs:2746:5 site=src/raw.rs:2791:17 self.resize_inner( alloc, usize::max(new_items, full_capacity + 1), ha"],"ms":3}
+Q {"id":"q6","api":"callers","at":"src/raw.rs:61 h1","node":"src/raw.rs:61:4 <identifier>","fn":"src/raw.rs:61:1 h1","count":1,"ans":["direct probe_seq @src/raw.rs:2455:5 site=src/raw.rs:2459:18 h1(hash)"],"ms":4}
+Q {"id":"q7","api":"def","at":"src/map.rs:1812 find_or_find_insert_index","node":"src/map.rs:1812:14 <field_identifier>","ans":["src/raw.rs:1123:19 kind=external name=src/raw.rs:1123:19 find_or_find_insert_index export=null | find_or_find_insert_index"],"ms":7}
+Q {"id":"q8","api":"callers","at":"src/map.rs:228 equivalent","node":"src/map.rs:228:15 <identifier>","fn":"src/map.rs:228:1 equivalent","count":2,"ans":["direct from_key_hashed_nocheck @src/raw_entry.rs:552:5 site=src/raw_entry.rs:556:30 equivalent(k)","direct from_key_hashed_nocheck @src/raw_entry.rs:653:5 site=src/raw_entry.rs:657:30 equivalent(k)"],"ms":1355}
+Q {"id":"q9","api":"sources","at":"src/map.rs:1817 hash","node":"src/map.rs:1817:48 <identifier>","ans":["variable/read name=hash src/map.rs:1807:13 hash"],"ms":7}
+▸ entry points
+✓ entry points (0.8s)
+ENTRY {"size":629,"byKind":{"trait-impl":282,"export":232,"test":115},"ms":807}
+E benches/general_ops.rs:37 next trait-impl:Iterator::next for RandomKeys
+E benches/general_ops.rs:52 drop trait-impl:Drop::drop for DropType
+E src/control/bitmask.rs:86 into_iter trait-impl:IntoIterator::into_iter for BitMask
+E src/control/bitmask.rs:102 next trait-impl:Iterator::next for BitMaskIter
+E src/control/tag.rs:52 fmt trait-impl:Debug::fmt for Tag
+E src/hasher.rs:24 build_hasher trait-impl:BuildHasher::build_hasher for DefaultHashBuilder
+E src/hasher.rs:74 finish trait-impl:Hasher::finish for DefaultHasher
+E src/lib.rs:164 fmt trait-impl:Display::fmt for TryReserveError
+E src/map.rs:188 clone trait-impl:Clone::clone for HashMap
+E src/map.rs:195 clone_from trait-impl:Clone::clone_from for HashMap
+E src/map.rs:272 new export:hashbrown::HashMap::new
+E src/map.rs:302 with_capacity export:hashbrown::HashMap::with_capacity
+E src/map.rs:349 new_in export:hashbrown::HashMap::new_in
+E src/map.rs:398 with_capacity_in export:hashbrown::HashMap::with_capacity_in
+E src/map.rs:439 with_hasher export:hashbrown::HashMap::with_hasher
+E src/map.rs:480 with_capacity_and_hasher export:hashbrown::HashMap::with_capacity_and_hasher
+E src/map.rs:491 allocator export:hashbrown::HashMap::allocator
+E src/map.rs:524 with_hasher_in export:hashbrown::HashMap::with_hasher_in
+E src/map.rs:559 with_capacity_and_hasher_in export:hashbrown::HashMap::with_capacity_and_hasher_in
+E src/map.rs:579 hasher export:hashbrown::HashMap::hasher
+E src/map.rs:597 capacity export:hashbrown::HashMap::capacity
+E src/map.rs:629 keys export:hashbrown::HashMap::keys
+E src/map.rs:661 values export:hashbrown::HashMap::values
+E src/map.rs:699 values_mut export:hashbrown::HashMap::values_mut
+E src/map.rs:733 iter export:hashbrown::HashMap::iter
+E src/map.rs:778 iter_mut export:hashbrown::HashMap::iter_mut
+E src/map.rs:807 len export:hashbrown::HashMap::len
+E src/map.rs:824 is_empty export:hashbrown::HashMap::is_empty
+E src/map.rs:867 drain export:hashbrown::HashMap::drain
+E src/map.rs:896 retain export:hashbrown::HashMap::retain
+E src/map.rs:955 extract_if export:hashbrown::HashMap::extract_if
+E src/map.rs:988 clear export:hashbrown::HashMap::clear
+E src/map.rs:1014 into_keys export:hashbrown::HashMap::into_keys
+E src/map.rs:1042 into_values export:hashbrown::HashMap::into_values
+E src/map.rs:1081 reserve export:hashbrown::HashMap::reserve
+E src/map.rs:1131 try_reserve export:hashbrown::HashMap::try_reserve
+E src/map.rs:1153 shrink_to_fit export:hashbrown::HashMap::shrink_to_fit
+E src/map.rs:1182 shrink_to export:hashbrown::HashMap::shrink_to
+E src/map.rs:1207 entry export:hashbrown::HashMap::entry
+E src/map.rs:1242 entry_ref export:hashbrown::HashMap::entry_ref
+E src/map.rs:1279 get export:hashbrown::HashMap::get
+E src/map.rs:1312 get_key_value export:hashbrown::HashMap::get_key_value
+E src/map.rs:1349 get_key_value_mut export:hashbrown::HashMap::get_key_value_mut
+E src/map.rs:1382 contains_key export:hashbrown::HashMap::contains_key
+E src/map.rs:1415 get_mut export:hashbrown::HashMap::get_mut
+E src/map.rs:1496 get_disjoint_mut export:hashbrown::HashMap::get_disjoint_mut
+E src/map.rs:1506 get_many_mut export:hashbrown::HashMap::get_many_mut
+E src/map.rs:1566 get_disjoint_unchecked_mut export:hashbrown::HashMap::get_disjoint_unchecked_mut
+E src/map.rs:1582 get_many_unchecked_mut export:hashbrown::HashMap::get_many_unchecked_mut
+E src/map.rs:1646 get_disjoint_key_value_mut export:hashbrown::HashMap::get_disjoint_key_value_mut
+E src/map.rs:1660 get_many_key_value_mut export:hashbrown::HashMap::get_many_key_value_mut
+E src/map.rs:1720 get_disjoint_key_value_unchecked_mut export:hashbrown::HashMap::get_disjoint_key_value_unchecked_mut
+E src/map.rs:1736 get_many_key_value_unchecked_mut export:hashbrown::HashMap::get_many_key_value_unchecked_mut
+E src/map.rs:1806 insert export:hashbrown::HashMap::insert
+E src/map.rs:1882 insert_unique_unchecked export:hashbrown::HashMap::insert_unique_unchecked
+E src/map.rs:1920 try_insert export:hashbrown::HashMap::try_insert
+E src/map.rs:1956 remove export:hashbrown::HashMap::remove
+E src/map.rs:1992 remove_entry export:hashbrown::HashMap::remove_entry
+E src/map.rs:2006 allocation_size export:hashbrown::HashMap::allocation_size
+E src/map.rs:2018 eq trait-impl:PartialEq::eq for HashMap
+E src/map.rs:2043 fmt trait-impl:Debug::fmt for HashMap
+E src/map.rs:2069 default trait-impl:Default::default for HashMap
+E src/map.rs:2100 index trait-impl:Index::index for HashMap
+E src/map.rs:2121 from trait-impl:From::from for HashMap
+E src/map.rs:2161 clone trait-impl:Clone::clone for Iter
+E src/map.rs:2170 fmt trait-impl:Debug::fmt for Iter
+E src/map.rs:2300 default trait-impl:Default::default for IntoKeys
+E src/map.rs:2310 next trait-impl:Iterator::next for IntoKeys
+E src/map.rs:2314 size_hint trait-impl:Iterator::size_hint for IntoKeys
+E src/map.rs:2318 fold trait-impl:Iterator::fold for IntoKeys
+E src/map.rs:2329 len trait-impl:ExactSizeIterator::len for IntoKeys
+E src/map.rs:2337 fmt trait-impl:Debug::fmt for IntoKeys
+E src/map.rs:2377 default trait-impl:Default::default for IntoValues
+E src/map.rs:2387 next trait-impl:Iterator::next for IntoValues
+E src/map.rs:2391 size_hint trait-impl:Iterator::size_hint for IntoValues
+E src/map.rs:2395 fold trait-impl:Iterator::fold for IntoValues
+E src/map.rs:2406 len trait-impl:ExactSizeIterator::len for IntoValues
+E src/map.rs:2414 fmt trait-impl:Debug::fmt for IntoValues
+E src/map.rs:2455 clone trait-impl:Clone::clone for Keys
+E src/map.rs:2463 fmt trait-impl:Debug::fmt for Keys
+E src/map.rs:2502 clone trait-impl:Clone::clone for Values
+E src/map.rs:2510 fmt trait-impl:Debug::fmt for Values
+E src/map.rs:2601 next trait-impl:Iterator::next for ExtractIf
+E src/map.rs:2606 size_hint trait-impl:Iterator::size_hint for ExtractIf
+E src/map.rs:2726 fmt trait-impl:Debug::fmt for Entry
+E src/map.rs:2796 fmt trait-impl:Debug::fmt for OccupiedEntry
+E src/map.rs:2839 fmt trait-impl:Debug::fmt for VacantEntry
+E src/map.rs:2934 fmt trait-impl:Debug::fmt for EntryRef
+E src/map.rs:2982 fmt trait-impl:Debug::fmt for VacantEntryRef
+E src/map.rs:3019 fmt trait-impl:Debug::fmt for OccupiedError
+E src/map.rs:3029 fmt trait-impl:Display::fmt for OccupiedError
+E src/map.rs:3066 into_iter trait-impl:IntoIterator::into_iter
+E src/map.rs:3102 into_iter trait-impl:IntoIterator::into_iter
+E src/map.rs:3130 into_iter trait-impl:IntoIterator::into_iter for HashMap
+E src/map.rs:3139 default trait-impl:Default::default for Iter
+E src/map.rs:3150 next trait-impl:Iterator::next for Iter
+E src/map.rs:3161 size_hint trait-impl:Iterator::size_hint for Iter
+E src/map.rs:3165 fold trait-impl:Iterator::fold for Iter
+E src/map.rs:3178 len trait-impl:ExactSizeIterator::len for Iter
+E src/map.rs:3187 default trait-impl:Default::default for IterMut
+E src/map.rs:3198 next trait-impl:Iterator::next for IterMut
+E src/map.rs:3209 size_hint trait-impl:Iterator::size_hint for IterMut
+E src/map.rs:3213 fold trait-impl:Iterator::fold for IterMut
+E src/map.rs:3226 len trait-impl:ExactSizeIterator::len for IterMut
+E src/map.rs:3237 fmt trait-impl:Debug::fmt for IterMut
+E src/map.rs:3244 default trait-impl:Default::default for IntoIter
+E src/map.rs:3254 next trait-impl:Iterator::next for IntoIter
+E src/map.rs:3258 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/map.rs:3262 fold trait-impl:Iterator::fold for IntoIter
+E src/map.rs:3272 len trait-impl:ExactSizeIterator::len for IntoIter
+E src/map.rs:3279 fmt trait-impl:Debug::fmt for IntoIter
+E src/map.rs:3286 default trait-impl:Default::default for Keys
+E src/map.rs:3296 next trait-impl:Iterator::next for Keys
+E src/map.rs:3304 size_hint trait-impl:Iterator::size_hint for Keys
+E src/map.rs:3308 fold trait-impl:Iterator::fold for Keys
+E src/map.rs:3318 len trait-impl:ExactSizeIterator::len for Keys
+E src/map.rs:3326 default trait-impl:Default::default for Values
+E src/map.rs:3336 next trait-impl:Iterator::next for Values
+E src/map.rs:3344 size_hint trait-impl:Iterator::size_hint for Values
+E src/map.rs:3348 fold trait-impl:Iterator::fold for Values
+E src/map.rs:3358 len trait-impl:ExactSizeIterator::len for Values
+E src/map.rs:3366 default trait-impl:Default::default for ValuesMut
+E src/map.rs:3376 next trait-impl:Iterator::next for ValuesMut
+E src/map.rs:3384 size_hint trait-impl:Iterator::size_hint for ValuesMut
+E src/map.rs:3388 fold trait-impl:Iterator::fold for ValuesMut
+E src/map.rs:3398 len trait-impl:ExactSizeIterator::len for ValuesMut
+E src/map.rs:3405 fmt trait-impl:Debug::fmt for ValuesMut
+E src/map.rs:3416 next trait-impl:Iterator::next for Drain
+E src/map.rs:3420 size_hint trait-impl:Iterator::size_hint for Drain
+E src/map.rs:3424 fold trait-impl:Iterator::fold for Drain
+E src/map.rs:3434 len trait-impl:ExactSizeIterator::len for Drain
+E src/map.rs:3446 fmt trait-impl:Debug::fmt for Drain
+E src/map.rs:3465 insert export:hashbrown::hash_map::Entry::insert
+E src/map.rs:3498 or_insert export:hashbrown::hash_map::Entry::or_insert
+E src/map.rs:3530 or_insert_entry export:hashbrown::hash_map::Entry::or_insert_entry
+E src/map.rs:3560 or_insert_with export:hashbrown::hash_map::Entry::or_insert_with
+E src/map.rs:3594 or_insert_with_key export:hashbrown::hash_map::Entry::or_insert_with_key
+E src/map.rs:3623 key export:hashbrown::hash_map::Entry::key
+E src/map.rs:3651 and_modify export:hashbrown::hash_map::Entry::and_modify
+E src/map.rs:3719 and_replace_entry_with export:hashbrown::hash_map::Entry::and_replace_entry_with
+E src/map.rs:3730 into_map export:hashbrown::hash_map::Entry::into_map
+E src/map.rs:3759 or_default export:hashbrown::hash_map::Entry::or_default
+E src/map.rs:3788 key export:hashbrown::hash_map::OccupiedEntry::key
+E src/map.rs:3824 replace_key export:hashbrown::hash_map::OccupiedEntry::replace_key
+E src/map.rs:3879 replace_key_unchecked export:hashbrown::hash_map::OccupiedEntry::replace_key_unchecked
+E src/map.rs:3908 remove_entry export:hashbrown::hash_map::OccupiedEntry::remove_entry
+E src/map.rs:3929 get export:hashbrown::hash_map::OccupiedEntry::get
+E src/map.rs:3961 get_mut export:hashbrown::hash_map::OccupiedEntry::get_mut
+E src/map.rs:3992 into_mut export:hashbrown::hash_map::OccupiedEntry::into_mut
+E src/map.rs:4027 into_entry export:hashbrown::hash_map::OccupiedEntry::into_entry
+E src/map.rs:4050 insert export:hashbrown::hash_map::OccupiedEntry::insert
+E src/map.rs:4078 remove export:hashbrown::hash_map::OccupiedEntry::remove
+E src/map.rs:4131 replace_entry_with export:hashbrown::hash_map::OccupiedEntry::replace_entry_with
+E src/map.rs:4162 into_map export:hashbrown::hash_map::OccupiedEntry::into_map
+E src/map.rs:4180 key export:hashbrown::hash_map::VacantEntry::key
+E src/map.rs:4199 into_key export:hashbrown::hash_map::VacantEntry::into_key
+E src/map.rs:4220 insert export:hashbrown::hash_map::VacantEntry::insert
+E src/map.rs:4251 insert_entry export:hashbrown::hash_map::VacantEntry::insert_entry
+E src/map.rs:4269 into_map export:hashbrown::hash_map::VacantEntry::into_map
+E src/map.rs:4288 insert export:hashbrown::hash_map::EntryRef::insert
+E src/map.rs:4322 or_insert export:hashbrown::hash_map::EntryRef::or_insert
+E src/map.rs:4353 or_insert_with export:hashbrown::hash_map::EntryRef::or_insert_with
+E src/map.rs:4385 or_insert_with_key export:hashbrown::hash_map::EntryRef::or_insert_with_key
+E src/map.rs:4415 key export:hashbrown::hash_map::EntryRef::key
+E src/map.rs:4446 and_modify export:hashbrown::hash_map::EntryRef::and_modify
+E src/map.rs:4460 into_map export:hashbrown::hash_map::EntryRef::into_map
+E src/map.rs:4489 or_default export:hashbrown::hash_map::EntryRef::or_default
+E src/map.rs:4523 or_default_entry export:hashbrown::hash_map::EntryRef::or_default_entry
+E src/map.rs:4550 key export:hashbrown::hash_map::VacantEntryRef::key
+E src/map.rs:4572 insert export:hashbrown::hash_map::VacantEntryRef::insert
+E src/map.rs:4617 insert_with_key export:hashbrown::hash_map::VacantEntryRef::insert_with_key
+E src/map.rs:4661 insert_with_key_unchecked export:hashbrown::hash_map::VacantEntryRef::insert_with_key_unchecked
+E src/map.rs:4687 insert_entry export:hashbrown::hash_map::VacantEntryRef::insert_entry
+E src/map.rs:4734 insert_entry_with_key export:hashbrown::hash_map::VacantEntryRef::insert_entry_with_key
+E src/map.rs:4783 insert_entry_with_key_unchecked export:hashbrown::hash_map::VacantEntryRef::insert_entry_with_key_unchecked
+E src/map.rs:4805 into_map export:hashbrown::hash_map::VacantEntryRef::into_map
+E src/map.rs:4817 from_iter trait-impl:FromIterator::from_iter for HashMap
+E src/map.rs:4872 extend trait-impl:Extend::extend for HashMap
+E src/map.rs:4957 extend trait-impl:Extend::extend for HashMap
+E src/map.rs:5015 extend trait-impl:Extend::extend for HashMap
+E src/map.rs:5097 test_zero_capacities test:hashbrown::map::test_map::test_zero_capacities
+E src/map.rs:5129 test_create_capacity_zero test:hashbrown::map::test_map::test_create_capacity_zero
+E src/map.rs:5139 test_insert test:hashbrown::map::test_map::test_insert
+E src/map.rs:5151 test_clone test:hashbrown::map::test_map::test_clone
+E src/map.rs:5165 test_clone_from test:hashbrown::map::test_map::test_clone_from
+E src/map.rs:5197 drop trait-impl:Drop::drop for Droppable
+E src/map.rs:5205 clone trait-impl:Clone::clone for Droppable
+E src/map.rs:5211 test_drops test:hashbrown::map::test_map::test_drops
+E src/map.rs:5270 test_into_iter_drops test:hashbrown::map::test_map::test_into_iter_drops
+E src/map.rs:5331 test_empty_remove test:hashbrown::map::test_map::test_empty_remove
+E src/map.rs:5337 test_empty_entry test:hashbrown::map::test_map::test_empty_entry
+E src/map.rs:5348 test_empty_entry_ref test:hashbrown::map::test_map::test_empty_entry_ref
+E src/map.rs:5359 test_empty_iter test:hashbrown::map::test_map::test_empty_iter
+E src/map.rs:5374 test_lots_of_insertions test:hashbrown::map::test_map::test_lots_of_insertions
+E src/map.rs:5437 test_find_mut test:hashbrown::map::test_map::test_find_mut
+E src/map.rs:5455 test_insert_overwrite test:hashbrown::map::test_map::test_insert_overwrite
+E src/map.rs:5464 test_insert_conflicts test:hashbrown::map::test_map::test_insert_conflicts
+E src/map.rs:5475 test_conflict_remove test:hashbrown::map::test_map::test_conflict_remove
+E src/map.rs:5492 test_insert_unique_unchecked test:hashbrown::map::test_map::test_insert_unique_unchecked
+E src/map.rs:5504 test_is_empty test:hashbrown::map::test_map::test_is_empty
+E src/map.rs:5513 test_remove test:hashbrown::map::test_map::test_remove
+E src/map.rs:5521 test_remove_entry test:hashbrown::map::test_map::test_remove_entry
+E src/map.rs:5529 test_iterate test:hashbrown::map::test_map::test_iterate
+E src/map.rs:5546 test_keys test:hashbrown::map::test_map::test_keys
+E src/map.rs:5557 test_values test:hashbrown::map::test_map::test_values
+E src/map.rs:5568 test_values_mut test:hashbrown::map::test_map::test_values_mut
+E src/map.rs:5582 test_into_keys test:hashbrown::map::test_map::test_into_keys
+E src/map.rs:5594 test_into_values test:hashbrown::map::test_map::test_into_values
+E src/map.rs:5606 test_find test:hashbrown::map::test_map::test_find
+E src/map.rs:5617 test_eq test:hashbrown::map::test_map::test_eq
+E src/map.rs:5635 test_show test:hashbrown::map::test_map::test_show
+E src/map.rs:5649 test_expand test:hashbrown::map::test_map::test_expand
+E src/map.rs:5667 test_behavior_resize_policy test:hashbrown::map::test_map::test_behavior_resize_policy
+E src/map.rs:5723 test_reserve_shrink_to_fit test:hashbrown::map::test_map::test_reserve_shrink_to_fit
+E src/map.rs:5760 test_from_iter test:hashbrown::map::test_map::test_from_iter
+E src/map.rs:5773 test_size_hint test:hashbrown::map::test_map::test_size_hint
+E src/map.rs:5786 test_iter_len test:hashbrown::map::test_map::test_iter_len
+E src/map.rs:5799 test_mut_size_hint test:hashbrown::map::test_map::test_mut_size_hint
+E src/map.rs:5812 test_iter_mut_len test:hashbrown::map::test_map::test_iter_mut_len
+E src/map.rs:5825 test_index test:hashbrown::map::test_map::test_index
+E src/map.rs:5837 test_index_nonexistent test:hashbrown::map::test_map::test_index_nonexistent
+E src/map.rs:5848 test_entry test:hashbrown::map::test_map::test_entry
+E src/map.rs:5898 test_entry_ref test:hashbrown::map::test_map::test_entry_ref
+E src/map.rs:5955 test_entry_take_doesnt_corrupt test:hashbrown::map::test_map::test_entry_take_doesnt_corrupt
+E src/map.rs:5991 test_entry_ref_take_doesnt_corrupt test:hashbrown::map::test_map::test_entry_ref_take_doesnt_corrupt
+E src/map.rs:6029 test_extend_ref_k_ref_v test:hashbrown::map::test_map::test_extend_ref_k_ref_v
+E src/map.rs:6045 test_extend_ref_kv_tuple test:hashbrown::map::test_map::test_extend_ref_kv_tuple
+E src/map.rs:6076 test_capacity_not_less_than_len test:hashbrown::map::test_map::test_capacity_not_less_than_len
+E src/map.rs:6101 test_occupied_entry_key test:hashbrown::map::test_map::test_occupied_entry_key
+E src/map.rs:6119 test_occupied_entry_ref_key test:hashbrown::map::test_map::test_occupied_entry_ref_key
+E src/map.rs:6137 test_vacant_entry_key test:hashbrown::map::test_map::test_vacant_entry_key
+E src/map.rs:6155 test_vacant_entry_ref_key test:hashbrown::map::test_map::test_vacant_entry_ref_key
+E src/map.rs:6173 test_occupied_entry_replace_entry_with test:hashbrown::map::test_map::test_occupied_entry_replace_entry_with
+E src/map.rs:6216 test_entry_and_replace_entry_with test:hashbrown::map::test_map::test_entry_and_replace_entry_with
+E src/map.rs:6265 test_replace_entry_with_doesnt_corrupt test:hashbrown::map::test_map::test_replace_entry_with_doesnt_corrupt
+E src/map.rs:6295 test_retain test:hashbrown::map::test_map::test_retain
+E src/map.rs:6306 test_extract_if test:hashbrown::map::test_map::test_extract_if
+E src/map.rs:6324 test_try_reserve test:hashbrown::map::test_map::test_try_reserve
+E src/map.rs:6358 test_const_with_hasher test:hashbrown::map::test_map::test_const_with_hasher
+E src/map.rs:6367 build_hasher trait-impl:BuildHasher::build_hasher for MyHasher
+E src/map.rs:6381 test_get_disjoint_mut test:hashbrown::map::test_map::test_get_disjoint_mut
+E src/map.rs:6409 test_get_disjoint_mut_duplicate test:hashbrown::map::test_map::test_get_disjoint_mut_duplicate
+E src/map.rs:6418 test_clone_from_double_drop test:hashbrown::map::test_map::test_clone_from_double_drop
+E src/map.rs:6425 drop trait-impl:Drop::drop for CheckedDrop
+E src/map.rs:6460 test_clone_from_memory_leaks test:hashbrown::map::test_map::test_clone_from_memory_leaks
+E src/map.rs:6468 clone trait-impl:Clone::clone for CheckedClone
+E src/map.rs:6519 drop trait-impl:Drop::drop for MyAllocInner
+E src/map.rs:6526 allocate trait-impl:Allocator::allocate for MyAlloc
+E src/map.rs:6531 deallocate trait-impl:Allocator::deallocate for MyAlloc
+E src/map.rs:6540 test_hashmap_into_iter_bug test:hashbrown::map::test_map::test_hashmap_into_iter_bug
+E src/map.rs:6559 test_hashmap_into_iter_unallocated_drops_allocator test:hashbrown::map::test_map::test_hashmap_into_iter_unallocated_drops_allocator
+E src/map.rs:6595 clone trait-impl:Clone::clone for CheckedCloneDrop
+E src/map.rs:6607 drop trait-impl:Drop::drop for CheckedCloneDrop
+E src/map.rs:6720 test_clone_memory_leaks_and_double_drop_one test:hashbrown::map::test_map::test_clone_memory_leaks_and_double_drop_one
+E src/map.rs:6746 test_clone_memory_leaks_and_double_drop_two test:hashbrown::map::test_map::test_clone_memory_leaks_and_double_drop_two
+E src/map.rs:6781 test_catch_panic_clone_from_when_len_is_equal test:hashbrown::map::test_map::test_catch_panic_clone_from_when_len_is_equal
+E src/map.rs:6847 test_catch_panic_clone_from_when_len_is_not_equal test:hashbrown::map::test_map::test_catch_panic_clone_from_when_len_is_not_equal
+E src/map.rs:6913 test_allocation_info test:hashbrown::map::test_map::test_allocation_info
+E src/map.rs:6968 allocate trait-impl:Allocator::allocate for MmapAllocator
+E src/map.rs:6998 deallocate trait-impl:Allocator::deallocate for MmapAllocator
+E src/map.rs:7009 test_tiny_allocation_gets_rounded_to_page_size test:hashbrown::map::test_map_with_mmap_allocations::test_tiny_allocation_gets_rounded_to_page_size
+E src/raw.rs:260 clone trait-impl:Clone::clone for Bucket
+E src/raw.rs:3300 clone trait-impl:Clone::clone for RawTable
+E src/raw.rs:3333 clone_from trait-impl:Clone::clone_from for RawTable
+E src/raw.rs:3485 default trait-impl:Default::default for RawTable
+E src/raw.rs:3510 drop trait-impl:Drop::drop for RawTable
+E src/raw.rs:3530 into_iter trait-impl:IntoIterator::into_iter for RawTable
+E src/raw.rs:3770 clone trait-impl:Clone::clone for RawIterRange
+E src/raw.rs:3784 next trait-impl:Iterator::next for RawIterRange
+E src/raw.rs:3792 size_hint trait-impl:Iterator::size_hint for RawIterRange
+E src/raw.rs:3838 clone trait-impl:Clone::clone for RawIter
+E src/raw.rs:3847 default trait-impl:Default::default for RawIter
+E src/raw.rs:3857 next trait-impl:Iterator::next for RawIter
+E src/raw.rs:3876 size_hint trait-impl:Iterator::size_hint for RawIter
+E src/raw.rs:3881 fold trait-impl:Iterator::fold for RawIter
+E src/raw.rs:3925 default trait-impl:Default::default for FullBucketsIndices
+E src/raw.rs:3997 next trait-impl:Iterator::next for FullBucketsIndices
+E src/raw.rs:4015 size_hint trait-impl:Iterator::size_hint for FullBucketsIndices
+E src/raw.rs:4068 drop trait-impl:Drop::drop for RawIntoIter
+E src/raw.rs:4082 default trait-impl:Default::default for RawIntoIter
+E src/raw.rs:4094 next trait-impl:Iterator::next for RawIntoIter
+E src/raw.rs:4099 size_hint trait-impl:Iterator::size_hint for RawIntoIter
+E src/raw.rs:4144 drop trait-impl:Drop::drop for RawDrain
+E src/raw.rs:4165 next trait-impl:Iterator::next for RawDrain
+E src/raw.rs:4173 size_hint trait-impl:Iterator::size_hint for RawDrain
+E src/raw.rs:4234 clone trait-impl:Clone::clone for RawIterHash
+E src/raw.rs:4244 default trait-impl:Default::default for RawIterHash
+E src/raw.rs:4254 default trait-impl:Default::default for RawIterHashIndices
+E src/raw.rs:4282 next trait-impl:Iterator::next for RawIterHash
+E src/raw.rs:4301 next trait-impl:Iterator::next for RawIterHashIndices
+E src/raw.rs:4353 test_prev_pow2 test:hashbrown::raw::test_map::test_prev_pow2
+E src/raw.rs:4370 test_minimum_capacity_for_small_types test:hashbrown::raw::test_map::test_minimum_capacity_for_small_types
+E src/raw.rs:4404 rehash test:hashbrown::raw::test_map::rehash
+E src/raw.rs:4431 test_drop_uninitialized test:hashbrown::raw::test_map::test_drop_uninitialized
+E src/raw.rs:4446 test_drop_zero_items test:hashbrown::raw::test_map::test_drop_zero_items
+E src/raw.rs:4492 test_catch_panic_clone_from test:hashbrown::raw::test_map::test_catch_panic_clone_from
+E src/raw.rs:4509 drop trait-impl:Drop::drop for MyAllocInner
+E src/raw.rs:4516 allocate trait-impl:Allocator::allocate for MyAlloc
+E src/raw.rs:4521 deallocate trait-impl:Allocator::deallocate for MyAlloc
+E src/raw.rs:4539 clone trait-impl:Clone::clone for CheckedCloneDrop
+E src/raw.rs:4550 drop trait-impl:Drop::drop for CheckedCloneDrop
+E src/raw_entry.rs:108 raw_entry_mut export:hashbrown::HashMap::raw_entry_mut
+E src/raw_entry.rs:157 raw_entry export:hashbrown::HashMap::raw_entry
+E src/raw_entry.rs:520 from_key export:hashbrown::hash_map::RawEntryBuilderMut::from_key
+E src/raw_entry.rs:552 from_key_hashed_nocheck export:hashbrown::hash_map::RawEntryBuilderMut::from_key_hashed_nocheck
+E src/raw_entry.rs:584 from_hash export:hashbrown::hash_map::RawEntryBuilderMut::from_hash
+E src/raw_entry.rs:623 from_key export:hashbrown::hash_map::RawEntryBuilder::from_key
+E src/raw_entry.rs:653 from_key_hashed_nocheck export:hashbrown::hash_map::RawEntryBuilder::from_key_hashed_nocheck
+E src/raw_entry.rs:692 from_hash export:hashbrown::hash_map::RawEntryBuilder::from_hash
+E src/raw_entry.rs:714 insert export:hashbrown::hash_map::RawEntryMut::insert
+E src/raw_entry.rs:745 or_insert export:hashbrown::hash_map::RawEntryMut::or_insert
+E src/raw_entry.rs:773 or_insert_with export:hashbrown::hash_map::RawEntryMut::or_insert_with
+E src/raw_entry.rs:811 and_modify export:hashbrown::hash_map::RawEntryMut::and_modify
+E src/raw_entry.rs:883 and_replace_entry_with export:hashbrown::hash_map::RawEntryMut::and_replace_entry_with
+E src/raw_entry.rs:910 key export:hashbrown::hash_map::RawOccupiedEntryMut::key
+E src/raw_entry.rs:941 key_mut export:hashbrown::hash_map::RawOccupiedEntryMut::key_mut
+E src/raw_entry.rs:975 into_key export:hashbrown::hash_map::RawOccupiedEntryMut::into_key
+E src/raw_entry.rs:994 get export:hashbrown::hash_map::RawOccupiedEntryMut::get
+E src/raw_entry.rs:1019 into_mut export:hashbrown::hash_map::RawOccupiedEntryMut::into_mut
+E src/raw_entry.rs:1040 get_mut export:hashbrown::hash_map::RawOccupiedEntryMut::get_mut
+E src/raw_entry.rs:1059 get_key_value export:hashbrown::hash_map::RawOccupiedEntryMut::get_key_value
+E src/raw_entry.rs:1095 get_key_value_mut export:hashbrown::hash_map::RawOccupiedEntryMut::get_key_value_mut
+E src/raw_entry.rs:1136 into_key_value export:hashbrown::hash_map::RawOccupiedEntryMut::into_key_value
+E src/raw_entry.rs:1160 insert export:hashbrown::hash_map::RawOccupiedEntryMut::insert
+E src/raw_entry.rs:1192 insert_key export:hashbrown::hash_map::RawOccupiedEntryMut::insert_key
+E src/raw_entry.rs:1212 remove export:hashbrown::hash_map::RawOccupiedEntryMut::remove
+E src/raw_entry.rs:1232 remove_entry export:hashbrown::hash_map::RawOccupiedEntryMut::remove_entry
+E src/raw_entry.rs:1270 replace_entry_with export:hashbrown::hash_map::RawOccupiedEntryMut::replace_entry_with
+E src/raw_entry.rs:1312 insert export:hashbrown::hash_map::RawVacantEntryMut::insert
+E src/raw_entry.rs:1352 insert_hashed_nocheck export:hashbrown::hash_map::RawVacantEntryMut::insert_hashed_nocheck
+E src/raw_entry.rs:1402 insert_with_hasher export:hashbrown::hash_map::RawVacantEntryMut::insert_with_hasher
+E src/raw_entry.rs:1439 fmt trait-impl:Debug::fmt for RawEntryBuilderMut
+E src/raw_entry.rs:1445 fmt trait-impl:Debug::fmt for RawEntryMut
+E src/raw_entry.rs:1454 fmt trait-impl:Debug::fmt for RawOccupiedEntryMut
+E src/raw_entry.rs:1463 fmt trait-impl:Debug::fmt for RawVacantEntryMut
+E src/raw_entry.rs:1469 fmt trait-impl:Debug::fmt for RawEntryBuilder
+E src/raw_entry.rs:1480 test_raw_occupied_entry_replace_entry_with test:hashbrown::raw_entry::test_map::test_raw_occupied_entry_replace_entry_with
+E src/raw_entry.rs:1527 test_raw_entry_and_replace_entry_with test:hashbrown::raw_entry::test_map::test_raw_entry_and_replace_entry_with
+E src/raw_entry.rs:1585 test_raw_entry test:hashbrown::raw_entry::test_map::test_raw_entry
+E src/raw_entry.rs:1686 test_key_without_hash_impl test:hashbrown::raw_entry::test_map::test_key_without_hash_impl
+E src/scopeguard.rs:49 deref trait-impl:Deref::deref for ScopeGuard
+E src/scopeguard.rs:59 deref_mut trait-impl:DerefMut::deref_mut for ScopeGuard
+E src/scopeguard.rs:69 drop trait-impl:Drop::drop for ScopeGuard
+E src/set.rs:116 clone trait-impl:Clone::clone for HashSet
+E src/set.rs:122 clone_from trait-impl:Clone::clone_from for HashSet
+E src/set.rs:153 new export:hashbrown::HashSet::new
+E src/set.rs:184 with_capacity export:hashbrown::HashSet::with_capacity
+E src/set.rs:217 new_in export:hashbrown::HashSet::new_in
+E src/set.rs:248 with_capacity_in export:hashbrown::HashSet::with_capacity_in
+E src/set.rs:266 capacity export:hashbrown::HashSet::capacity
+E src/set.rs:287 iter export:hashbrown::HashSet::iter
+E src/set.rs:306 len export:hashbrown::HashSet::len
+E src/set.rs:323 is_empty export:hashbrown::HashSet::is_empty
+E src/set.rs:345 drain export:hashbrown::HashSet::drain
+E src/set.rs:365 retain export:hashbrown::HashSet::retain
+E src/set.rs:401 extract_if export:hashbrown::HashSet::extract_if
+E src/set.rs:427 clear export:hashbrown::HashSet::clear
+E src/set.rs:465 with_hasher export:hashbrown::HashSet::with_hasher
+E src/set.rs:502 with_capacity_and_hasher export:hashbrown::HashSet::with_capacity_and_hasher
+E src/set.rs:515 allocator export:hashbrown::HashSet::allocator
+E src/set.rs:551 with_hasher_in export:hashbrown::HashSet::with_hasher_in
+E src/set.rs:588 with_capacity_and_hasher_in export:hashbrown::HashSet::with_capacity_and_hasher_in
+E src/set.rs:607 hasher export:hashbrown::HashSet::hasher
+E src/set.rs:639 reserve export:hashbrown::HashSet::reserve
+E src/set.rs:660 try_reserve export:hashbrown::HashSet::try_reserve
+E src/set.rs:681 shrink_to_fit export:hashbrown::HashSet::shrink_to_fit
+E src/set.rs:707 shrink_to export:hashbrown::HashSet::shrink_to
+E src/set.rs:735 difference export:hashbrown::HashSet::difference
+E src/set.rs:764 symmetric_difference export:hashbrown::HashSet::symmetric_difference
+E src/set.rs:789 intersection export:hashbrown::HashSet::intersection
+E src/set.rs:820 union export:hashbrown::HashSet::union
+E src/set.rs:850 contains export:hashbrown::HashSet::contains
+E src/set.rs:874 get export:hashbrown::HashSet::get
+E src/set.rs:900 get_or_insert export:hashbrown::HashSet::get_or_insert
+E src/set.rs:935 get_or_insert_with export:hashbrown::HashSet::get_or_insert_with
+E src/set.rs:982 entry export:hashbrown::HashSet::entry
+E src/set.rs:1006 is_disjoint export:hashbrown::HashSet::is_disjoint
+E src/set.rs:1027 is_subset export:hashbrown::HashSet::is_subset
+E src/set.rs:1052 is_superset export:hashbrown::HashSet::is_superset
+E src/set.rs:1074 insert export:hashbrown::HashSet::insert
+E src/set.rs:1102 insert_unique_unchecked export:hashbrown::HashSet::insert_unique_unchecked
+E src/set.rs:1122 replace export:hashbrown::HashSet::replace
+E src/set.rs:1161 remove export:hashbrown::HashSet::remove
+E src/set.rs:1185 take export:hashbrown::HashSet::take
+E src/set.rs:1202 allocation_size export:hashbrown::HashSet::allocation_size
+E src/set.rs:1213 eq trait-impl:PartialEq::eq for HashSet
+E src/set.rs:1235 fmt trait-impl:Debug::fmt for HashSet
+E src/set.rs:1244 from trait-impl:From::from for HashSet
+E src/set.rs:1256 from_iter trait-impl:FromIterator::from_iter for HashSet
+E src/set.rs:1279 from trait-impl:From::from for HashSet
+E src/set.rs:1291 extend trait-impl:Extend::extend for HashSet
+E src/set.rs:1315 extend trait-impl:Extend::extend for HashSet
+E src/set.rs:1339 default trait-impl:Default::default for HashSet
+E src/set.rs:1374 bitor trait-impl:BitOr::bitor
+E src/set.rs:1407 bitand trait-impl:BitAnd::bitand
+E src/set.rs:1440 bitxor trait-impl:BitXor::bitxor
+E src/set.rs:1473 sub trait-impl:Sub::sub
+E src/set.rs:1504 bitor_assign trait-impl:BitOrAssign::bitor_assign for HashSet
+E src/set.rs:1539 bitand_assign trait-impl:BitAndAssign::bitand_assign for HashSet
+E src/set.rs:1570 bitxor_assign trait-impl:BitXorAssign::bitxor_assign for HashSet
+E src/set.rs:1610 sub_assign trait-impl:SubAssign::sub_assign for HashSet
+E src/set.rs:1714 into_iter trait-impl:IntoIterator::into_iter
+E src/set.rs:1744 into_iter trait-impl:IntoIterator::into_iter for HashSet
+E src/set.rs:1753 clone trait-impl:Clone::clone for Iter
+E src/set.rs:1761 default trait-impl:Default::default for Iter
+E src/set.rs:1771 next trait-impl:Iterator::next for Iter
+E src/set.rs:1775 size_hint trait-impl:Iterator::size_hint for Iter
+E src/set.rs:1779 fold trait-impl:Iterator::fold for Iter
+E src/set.rs:1789 len trait-impl:ExactSizeIterator::len for Iter
+E src/set.rs:1796 fmt trait-impl:Debug::fmt for Iter
+E src/set.rs:1803 default trait-impl:Default::default for IntoIter
+E src/set.rs:1813 next trait-impl:Iterator::next for IntoIter
+E src/set.rs:1821 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/set.rs:1825 fold trait-impl:Iterator::fold for IntoIter
+E src/set.rs:1835 len trait-impl:ExactSizeIterator::len for IntoIter
+E src/set.rs:1842 fmt trait-impl:Debug::fmt for IntoIter
+E src/set.rs:1852 next trait-impl:Iterator::next for Drain
+E src/set.rs:1860 size_hint trait-impl:Iterator::size_hint for Drain
+E src/set.rs:1864 fold trait-impl:Iterator::fold for Drain
+E src/set.rs:1874 len trait-impl:ExactSizeIterator::len for Drain
+E src/set.rs:1881 fmt trait-impl:Debug::fmt for Drain
+E src/set.rs:1894 next trait-impl:Iterator::next for ExtractIf
+E src/set.rs:1901 size_hint trait-impl:Iterator::size_hint for ExtractIf
+E src/set.rs:1910 clone trait-impl:Clone::clone for Intersection
+E src/set.rs:1927 next trait-impl:Iterator::next for Intersection
+E src/set.rs:1937 size_hint trait-impl:Iterator::size_hint for Intersection
+E src/set.rs:1943 fold trait-impl:Iterator::fold for Intersection
+E src/set.rs:1964 fmt trait-impl:Debug::fmt for Intersection
+E src/set.rs:1979 clone trait-impl:Clone::clone for Difference
+E src/set.rs:1996 next trait-impl:Iterator::next for Difference
+E src/set.rs:2006 size_hint trait-impl:Iterator::size_hint for Difference
+E src/set.rs:2012 fold trait-impl:Iterator::fold for Difference
+E src/set.rs:2041 fmt trait-impl:Debug::fmt for Difference
+E src/set.rs:2048 clone trait-impl:Clone::clone for SymmetricDifference
+E src/set.rs:2064 next trait-impl:Iterator::next for SymmetricDifference
+E src/set.rs:2069 size_hint trait-impl:Iterator::size_hint for SymmetricDifference
+E src/set.rs:2074 fold trait-impl:Iterator::fold for SymmetricDifference
+E src/set.rs:2097 fmt trait-impl:Debug::fmt for SymmetricDifference
+E src/set.rs:2104 clone trait-impl:Clone::clone for Union
+E src/set.rs:2125 fmt trait-impl:Debug::fmt for Union
+E src/set.rs:2139 next trait-impl:Iterator::next for Union
+E src/set.rs:2144 size_hint trait-impl:Iterator::size_hint for Union
+E src/set.rs:2149 fold trait-impl:Iterator::fold for Union
+E src/set.rs:2229 fmt trait-impl:Debug::fmt for Entry
+E src/set.rs:2276 fmt trait-impl:Debug::fmt for OccupiedEntry
+E src/set.rs:2312 fmt trait-impl:Debug::fmt for VacantEntry
+E src/set.rs:2331 insert export:hashbrown::hash_set::Entry::insert
+E src/set.rs:2361 or_insert export:hashbrown::hash_set::Entry::or_insert
+E src/set.rs:2386 get export:hashbrown::hash_set::Entry::get
+E src/set.rs:2412 get export:hashbrown::hash_set::OccupiedEntry::get
+E src/set.rs:2440 into_ref export:hashbrown::hash_set::OccupiedEntry::into_ref
+E src/set.rs:2469 remove export:hashbrown::hash_set::OccupiedEntry::remove
+E src/set.rs:2487 get export:hashbrown::hash_set::VacantEntry::get
+E src/set.rs:2506 into_value export:hashbrown::hash_set::VacantEntry::into_value
+E src/set.rs:2526 insert export:hashbrown::hash_set::VacantEntry::insert
+E src/set.rs:2584 test_zero_capacities test:hashbrown::set::test_set::test_zero_capacities
+E src/set.rs:2616 test_disjoint test:hashbrown::set::test_set::test_disjoint
+E src/set.rs:2638 test_subset_and_superset test:hashbrown::set::test_set::test_subset_and_superset
+E src/set.rs:2667 test_iterate test:hashbrown::set::test_set::test_iterate
+E src/set.rs:2680 test_intersection test:hashbrown::set::test_set::test_intersection
+E src/set.rs:2710 test_difference test:hashbrown::set::test_set::test_difference
+E src/set.rs:2733 test_symmetric_difference test:hashbrown::set::test_set::test_symmetric_difference
+E src/set.rs:2759 test_sub_assign test:hashbrown::set::test_set::test_sub_assign
+E src/set.rs:2775 test_union test:hashbrown::set::test_set::test_union
+E src/set.rs:2805 test_from_map test:hashbrown::set::test_set::test_from_map
+E src/set.rs:2822 test_from_iter test:hashbrown::set::test_set::test_from_iter
+E src/set.rs:2835 test_move_iter test:hashbrown::set::test_set::test_move_iter
+E src/set.rs:2850 test_eq test:hashbrown::set::test_set::test_eq
+E src/set.rs:2872 test_show test:hashbrown::set::test_set::test_show
+E src/set.rs:2886 test_trivial_drain test:hashbrown::set::test_set::test_trivial_drain
+E src/set.rs:2898 test_drain test:hashbrown::set::test_set::test_drain
+E src/set.rs:2923 test_replace test:hashbrown::set::test_set::test_replace
+E src/set.rs:2931 eq trait-impl:PartialEq::eq for Foo
+E src/set.rs:2939 hash trait-impl:Hash::hash for Foo
+E src/set.rs:2956 test_extend_ref test:hashbrown::set::test_set::test_extend_ref
+E src/set.rs:2984 test_retain test:hashbrown::set::test_set::test_retain
+E src/set.rs:2995 test_extract_if test:hashbrown::set::test_set::test_extract_if
+E src/set.rs:3012 test_const_with_hasher test:hashbrown::set::test_set::test_const_with_hasher
+E src/set.rs:3021 build_hasher trait-impl:BuildHasher::build_hasher for MyHasher
+E src/set.rs:3034 rehash_in_place test:hashbrown::set::test_set::rehash_in_place
+E src/set.rs:3054 collect test:hashbrown::set::test_set::collect
+E src/set.rs:3061 test_allocation_info test:hashbrown::set::test_set::test_allocation_info
+E src/set.rs:3068 duplicate_insert test:hashbrown::set::test_set::duplicate_insert
+E src/set.rs:3078 some_invalid_equivalent test:hashbrown::set::test_set::some_invalid_equivalent
+E src/set.rs:3091 eq trait-impl:PartialEq::eq for Invalid
+E src/set.rs:3098 equivalent trait-impl:Equivalent::equivalent for InvalidRef
+E src/set.rs:3103 hash trait-impl:Hash::hash for Invalid
+E src/set.rs:3108 hash trait-impl:Hash::hash for InvalidRef
+E src/set.rs:3121 test_entry test:hashbrown::set::test_set::test_entry
+E src/table.rs:70 new export:hashbrown::HashTable::new
+E src/table.rs:90 with_capacity export:hashbrown::HashTable::with_capacity
+E src/table.rs:139 new_in export:hashbrown::HashTable::new_in
+E src/table.rs:188 with_capacity_in export:hashbrown::HashTable::with_capacity_in
+E src/table.rs:195 allocator export:hashbrown::HashTable::allocator
+E src/table.rs:228 find export:hashbrown::HashTable::find
+E src/table.rs:266 find_mut export:hashbrown::HashTable::find_mut
+E src/table.rs:304 find_entry export:hashbrown::HashTable::find_entry
+E src/table.rs:360 find_bucket_index export:hashbrown::HashTable::find_bucket_index
+E src/table.rs:412 entry export:hashbrown::HashTable::entry
+E src/table.rs:465 get_bucket_entry export:hashbrown::HashTable::get_bucket_entry
+E src/table.rs:517 get_bucket_entry_unchecked export:hashbrown::HashTable::get_bucket_entry_unchecked
+E src/table.rs:551 get_bucket export:hashbrown::HashTable::get_bucket
+E src/table.rs:594 get_bucket_unchecked export:hashbrown::HashTable::get_bucket_unchecked
+E src/table.rs:629 get_bucket_mut export:hashbrown::HashTable::get_bucket_mut
+E src/table.rs:672 get_bucket_unchecked_mut export:hashbrown::HashTable::get_bucket_unchecked_mut
+E src/table.rs:701 insert_unique export:hashbrown::HashTable::insert_unique
+E src/table.rs:736 clear export:hashbrown::HashTable::clear
+E src/table.rs:769 shrink_to_fit export:hashbrown::HashTable::shrink_to_fit
+E src/table.rs:807 shrink_to export:hashbrown::HashTable::shrink_to
+E src/table.rs:845 reserve export:hashbrown::HashTable::reserve
+E src/table.rs:881 try_reserve export:hashbrown::HashTable::try_reserve
+E src/table.rs:923 num_buckets export:hashbrown::HashTable::num_buckets
+E src/table.rs:936 capacity export:hashbrown::HashTable::capacity
+E src/table.rs:962 len export:hashbrown::HashTable::len
+E src/table.rs:988 is_empty export:hashbrown::HashTable::is_empty
+E src/table.rs:1019 iter export:hashbrown::HashTable::iter
+E src/table.rs:1070 iter_mut export:hashbrown::HashTable::iter_mut
+E src/table.rs:1093 unsafe_iter export:hashbrown::HashTable::unsafe_iter
+E src/table.rs:1129 iter_buckets export:hashbrown::HashTable::iter_buckets
+E src/table.rs:1168 iter_hash export:hashbrown::HashTable::iter_hash
+E src/table.rs:1221 iter_hash_mut export:hashbrown::HashTable::iter_hash_mut
+E src/table.rs:1262 iter_hash_buckets export:hashbrown::HashTable::iter_hash_buckets
+E src/table.rs:1295 retain export:hashbrown::HashTable::retain
+E src/table.rs:1336 drain export:hashbrown::HashTable::drain
+E src/table.rs:1383 extract_if export:hashbrown::HashTable::extract_if
+E src/table.rs:1474 get_disjoint_mut export:hashbrown::HashTable::get_disjoint_mut
+E src/table.rs:1484 get_many_mut export:hashbrown::HashTable::get_many_mut
+E src/table.rs:1552 get_disjoint_unchecked_mut export:hashbrown::HashTable::get_disjoint_unchecked_mut
+E src/table.rs:1563 get_many_unchecked_mut export:hashbrown::HashTable::get_many_unchecked_mut
+E src/table.rs:1577 allocation_size export:hashbrown::HashTable::allocation_size
+E src/table.rs:1589 into_iter trait-impl:IntoIterator::into_iter for HashTable
+E src/table.rs:1603 into_iter trait-impl:IntoIterator::into_iter
+E src/table.rs:1615 into_iter trait-impl:IntoIterator::into_iter
+E src/table.rs:1624 default trait-impl:Default::default for HashTable
+E src/table.rs:1636 clone trait-impl:Clone::clone for HashTable
+E src/table.rs:1642 clone_from trait-impl:Clone::clone_from for HashTable
+E src/table.rs:1652 fmt trait-impl:Debug::fmt for HashTable
+E src/table.rs:1772 fmt trait-impl:Debug::fmt for Entry
+E src/table.rs:1810 insert export:hashbrown::hash_table::Entry::insert
+E src/table.rs:1858 or_insert export:hashbrown::hash_table::Entry::or_insert
+E src/table.rs:1894 or_insert_with export:hashbrown::hash_table::Entry::or_insert_with
+E src/table.rs:1947 and_modify export:hashbrown::hash_table::Entry::and_modify
+E src/table.rs:1958 into_table export:hashbrown::hash_table::Entry::into_table
+E src/table.rs:2036 fmt trait-impl:Debug::fmt for OccupiedEntry
+E src/table.rs:2085 remove export:hashbrown::hash_table::OccupiedEntry::remove
+E src/table.rs:2124 get export:hashbrown::hash_table::OccupiedEntry::get
+E src/table.rs:2177 get_mut export:hashbrown::hash_table::OccupiedEntry::get_mut
+E src/table.rs:2228 into_mut export:hashbrown::hash_table::OccupiedEntry::into_mut
+E src/table.rs:2234 into_table export:hashbrown::hash_table::OccupiedEntry::into_table
+E src/table.rs:2281 bucket_index export:hashbrown::hash_table::OccupiedEntry::bucket_index
+E src/table.rs:2342 replace_entry_with export:hashbrown::hash_table::OccupiedEntry::replace_entry_with
+E src/table.rs:2406 fmt trait-impl:Debug::fmt for VacantEntry
+E src/table.rs:2447 insert export:hashbrown::hash_table::VacantEntry::insert
+E src/table.rs:2461 into_table export:hashbrown::hash_table::VacantEntry::into_table
+E src/table.rs:2516 fmt trait-impl:Debug::fmt for AbsentEntry
+E src/table.rs:2527 into_table export:hashbrown::hash_table::AbsentEntry::into_table
+E src/table.rs:2546 default trait-impl:Default::default for Iter
+E src/table.rs:2557 next trait-impl:Iterator::next for Iter
+E src/table.rs:2565 size_hint trait-impl:Iterator::size_hint for Iter
+E src/table.rs:2569 fold trait-impl:Iterator::fold for Iter
+E src/table.rs:2580 len trait-impl:ExactSizeIterator::len for Iter
+E src/table.rs:2590 clone trait-impl:Clone::clone for Iter
+E src/table.rs:2599 fmt trait-impl:Debug::fmt for Iter
+E src/table.rs:2618 iter export:hashbrown::hash_table::IterMut::iter
+E src/table.rs:2628 default trait-impl:Default::default for IterMut
+E src/table.rs:2638 next trait-impl:Iterator::next for IterMut
+E src/table.rs:2646 size_hint trait-impl:Iterator::size_hint for IterMut
+E src/table.rs:2650 fold trait-impl:Iterator::fold for IterMut
+E src/table.rs:2661 len trait-impl:ExactSizeIterator::len for IterMut
+E src/table.rs:2672 fmt trait-impl:Debug::fmt for IterMut
+E src/table.rs:2735 iter export:hashbrown::hash_table::UnsafeIter::iter
+E src/table.rs:2745 default trait-impl:Default::default for UnsafeIter
+E src/table.rs:2755 next trait-impl:Iterator::next for UnsafeIter
+E src/table.rs:2763 size_hint trait-impl:Iterator::size_hint for UnsafeIter
+E src/table.rs:2767 fold trait-impl:Iterator::fold for UnsafeIter
+E src/table.rs:2779 len trait-impl:ExactSizeIterator::len for UnsafeIter
+E src/table.rs:2790 fmt trait-impl:Debug::fmt for UnsafeIter
+E src/table.rs:2810 clone trait-impl:Clone::clone for IterBuckets
+E src/table.rs:2820 default trait-impl:Default::default for IterBuckets
+E src/table.rs:2832 next trait-impl:Iterator::next for IterBuckets
+E src/table.rs:2837 size_hint trait-impl:Iterator::size_hint for IterBuckets
+E src/table.rs:2844 len trait-impl:ExactSizeIterator::len for IterBuckets
+E src/table.rs:2852 fmt trait-impl:Debug::fmt for IterBuckets
+E src/table.rs:2871 default trait-impl:Default::default for IterHash
+E src/table.rs:2882 next trait-impl:Iterator::next for IterHash
+E src/table.rs:2890 fold trait-impl:Iterator::fold for IterHash
+E src/table.rs:2905 clone trait-impl:Clone::clone for IterHash
+E src/table.rs:2917 fmt trait-impl:Debug::fmt for IterHash
+E src/table.rs:2936 default trait-impl:Default::default for IterHashMut
+E src/table.rs:2947 next trait-impl:Iterator::next for IterHashMut
+E src/table.rs:2955 fold trait-impl:Iterator::fold for IterHashMut
+E src/table.rs:2971 fmt trait-impl:Debug::fmt for IterHashMut
+E src/table.rs:2992 clone trait-impl:Clone::clone for IterHashBuckets
+E src/table.rs:3002 default trait-impl:Default::default for IterHashBuckets
+E src/table.rs:3014 next trait-impl:Iterator::next for IterHashBuckets
+E src/table.rs:3022 fmt trait-impl:Debug::fmt for IterHashBuckets
+E src/table.rs:3047 iter export:hashbrown::hash_table::IntoIter::iter
+E src/table.rs:3057 default trait-impl:Default::default for IntoIter
+E src/table.rs:3070 next trait-impl:Iterator::next for IntoIter
+E src/table.rs:3074 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/table.rs:3078 fold trait-impl:Iterator::fold for IntoIter
+E src/table.rs:3091 len trait-impl:ExactSizeIterator::len for IntoIter
+E src/table.rs:3103 fmt trait-impl:Debug::fmt for IntoIter
+E src/table.rs:3120 iter export:hashbrown::hash_table::Drain::iter
+E src/table.rs:3131 next trait-impl:Iterator::next for Drain
+E src/table.rs:3135 size_hint trait-impl:Iterator::size_hint for Drain
+E src/table.rs:3139 fold trait-impl:Iterator::fold for Drain
+E src/table.rs:3149 len trait-impl:ExactSizeIterator::len for Drain
+E src/table.rs:3157 fmt trait-impl:Debug::fmt for Drain
+E src/table.rs:3179 next trait-impl:Iterator::next for ExtractIf
+E src/table.rs:3184 size_hint trait-impl:Iterator::size_hint for ExtractIf
+E src/table.rs:3196 test_allocation_info test:hashbrown::table::tests::test_allocation_info
+E tests/equivalent_trait.rs:16 eq trait-impl:PartialEq::eq for Pair
+E tests/equivalent_trait.rs:27 equivalent trait-impl:Equivalent::equivalent for Pair
+E tests/equivalent_trait.rs:33 test_lookup test:equivalent_trait::test_lookup
+E tests/equivalent_trait.rs:44 test_string_str test:equivalent_trait::test_string_str
+E tests/hasher.rs:25 default test:hasher::default
+E tests/hasher.rs:31 random_state test:hasher::random_state
+E tests/hasher.rs:37 zero test:hasher::zero
+E tests/hasher.rs:42 finish trait-impl:Hasher::finish for ZeroHasher
+E tests/hasher.rs:45 write trait-impl:Hasher::write for ZeroHasher
+E tests/hasher.rs:53 max test:hasher::max
+E tests/hasher.rs:58 finish trait-impl:Hasher::finish for MaxHasher
+E tests/hasher.rs:61 write trait-impl:Hasher::write for MaxHasher
+E tests/hasher_unwind.rs:34 finish trait-impl:Hasher::finish for ZeroHasher
+E tests/hasher_unwind.rs:38 write trait-impl:Hasher::write for ZeroHasher
+E tests/hasher_unwind.rs:51 build_hasher trait-impl:BuildHasher::build_hasher for PanicBuildHasher
+E tests/hasher_unwind.rs:148 hashmap_reserve_survives_panicking_build_hasher test:hasher_unwind::hashmap_reserve_survives_panicking_build_hasher
+E tests/set.rs:9 test_hashset_insert_remove test:set::test_hashset_insert_remove
+TIMING {"queriesMs":54866,"entryMs":844,"totalMs":55710}
+Done
+# WALL 55.774843768 s  EXIT 0

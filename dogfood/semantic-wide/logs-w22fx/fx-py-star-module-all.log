@@ -1,0 +1,12 @@
+# 2026-12-12T10:01:09Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-star-module-all commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-star-module-all --param spec=@specs/fx-py-star-module-all.json --no-interactive --allow-dirty --disable-analytics
+Run b958ce37-15a2-4d75-9d6f-02a8cafe24ee
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"mod.py:4 chunked","node":"mod.py:4:5 <identifier>","fn":"mod.py:4:1 chunked","count":0,"ans":[],"ms":1}
+Q {"id":"q2","api":"callers","at":"mod.py:8 quote","node":"mod.py:8:5 <identifier>","fn":"mod.py:8:1 quote","count":1,"ans":["direct test_quote @tests/test_explicit.py:4:1 site=tests/test_explicit.py:5:12 quote('a')"],"ms":0}
+Q {"id":"q3","api":"def","at":"tests/test_star.py:5 chunked","node":"tests/test_star.py:5:12 <identifier>","ans":["mod.py:4:5 kind=external name=mod.py:4:5 chunked export=null | chunked"],"ms":29}
+TIMING {"queriesMs":66,"entryMs":0,"totalMs":66}
+Done
+# WALL .083020969 s  EXIT 0

@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+ {"id":"q1","api":"callers","file":"src/basic.rs","line":480,"name":"remove_from_slot"},
+ {"id":"q2","api":"callers","file":"src/basic.rs","line":436,"name":"try_insert_with_key"},
+ {"id":"q3","api":"callers","file":"src/util.rs","line":23,"name":"is_older_version"},
+ {"id":"q4","api":"def","file":"src/basic.rs","line":136,"name":"DefaultKey"},
+ {"id":"q5","api":"callees","file":"src/basic.rs","line":506,"name":"remove"},
+ {"id":"q6","api":"callees","file":"src/basic.rs","line":436,"name":"try_insert_with_key"},
+ {"id":"q7","api":"sources","file":"src/basic.rs","line":491,"name":"value"},
+ {"id":"q8","api":"def","file":"src/basic.rs","line":510,"name":"idx"},
+ {"id":"q9","api":"callers","file":"src/hop.rs","line":536,"name":"remove_from_slot"},
+ {"id":"q10","api":"refs","file":"src/util.rs","line":23,"name":"is_older_version"}
+]}

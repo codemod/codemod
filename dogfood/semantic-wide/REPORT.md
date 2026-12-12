@@ -1,11 +1,12 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
+> Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: TypeScript constructor parameter properties are not class members; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > **On 06c07e503 (Dec 12, integration after the recursive-dataflow fix):** every answer of waves 3 to 10, 19 and 20 and the 24 Rust repos as cloned is the same as on 666ca9d44 (153 runs, nothing regressed); memchr peaks at 6.4 GB and takes 313s, as before. See "Reruns on 06c07e503".
 > **On 666ca9d44 (Dec 12):** waves 3 to 10 give the same answers as on 24b7326 (482 of 550, nothing regressed, no new
 > wrong answers), and regex's peak memory (M1) drops from 11.3 GB to 3.5 GB. See "Reruns of waves 3 to 10 on 666ca9d44".
@@ -2612,3 +2613,94 @@ Cosmetic (DX notes already listed): chalk callers name a top-level call or an ar
 labels module-level functions `method` in tomli `callers` of `get_or_create_nest`; JS `refs` omit the declaration.
 Spec note: arrayvec q6 first matched the local `let len`; rerun with `nth: 1` hit `self.len()` and gave the trait
 declaration (arrayvec_impl.rs:12), right.
+
+# Twenty-second wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip at the time of the run). Logs in `logs-w22/`, fixture
+runs in `logs-w22fx/`. Specs in `specs/{blinker,peewee,express,tsyringe,hashbrown,slotmap}.json`. This wave picked
+harder code on purpose: dynamic Python, CommonJS with prototypes, a TS DI container, generic-heavy Rust.
+
+**Result: 45 right of 60**, with 4 new findings (T31, T32, T33, R23) and P21 wider. Express alone is 1 of 10.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| blinker | py | c336405 | 8/10 | P11 x2 | 0.2s |
+| peewee | py | ec789e8 | 9/10 | P21 (wider) | 2.2s |
+| express | js (CommonJS) | 43fca52 | 1/10 | **T32** x6, **T31** x2, T7 | 0.2s |
+| tsyringe | ts | 7822233 | 8/10 | **T33** x2 | 0.5s |
+| hashbrown | rust | b904f42 | 10/10 | | 56s |
+| slotmap | rust | eccedef | 9/10 | **R23** | 26s |
+
+## New findings
+
+- **T31 medium. JavaScript `def` stops at a CommonJS `require` binding.** express `def` of `View` at
+  application.js:134 answers `var View = require('./view')` (:18), and `def` of `compileETag` at :365 answers
+  `var compileETag = require('./utils').compileETag` (:21). The call graph does follow `require`: callers of
+  `function View` list `new View(...)` in another file, and callees list `View` as a callback. Fixture
+  `js-proto-cjs` q6, q7 (expected lib/utils.js:2 and lib/view.js:4).
+
+- **T32 high for older Node code. JavaScript methods assigned as properties have no call edges through `this` or an
+  instance.** `View.prototype.lookup = function lookup(name) {...}`: callers of `lookup` miss both
+  `this.lookup(name)` in the constructor and `new View('a').lookup('b')` in another file, callees of `lookup`
+  miss `this.resolve(...)`, and `def` of `v.lookup` is empty. On an object (`var app = module.exports = {};
+  app.setup = function setup() {...}`) the direct `app.setup()` is found but `this.setup()` inside
+  `app.init` is not. Express is written this way throughout: callers of `enabled`, `defaultConfiguration`,
+  `lookup`, `resolve` are all 0, and callees of `enable` and `defaultConfiguration` miss every `this.set(...)`.
+  Fixture `js-proto-cjs` q1 to q5, q8:
+
+  ```js
+  function View(name) { this.path = this.lookup(name); }       // not a caller of lookup
+  View.prototype.lookup = function lookup(name) { return this.resolve('/', name); };  // no callees
+  View.prototype.resolve = function resolve(dir, file) { return dir + file; };
+  ```
+
+- **T33 medium. TypeScript constructor parameter properties are not class members.** tsyringe
+  `constructor(private parent?: InternalDependencyContainer)`: callers of `getRegistration` miss
+  `this.parent.getRegistration(token)` (dependency-container.ts:499) and callers of `isRegistered` miss
+  `this.parent.isRegistered(token, true)` (:394). The same call through a declared field is found. Fixture
+  `ts-param-property`: `def` of `this.parent.get()` and `this.peer.get()` is empty, `this.other.get()` works.
+
+- **R23 low. Rust `callees` of a call on a generic bound lists only the impls written out in the crate, never the
+  trait method.** slotmap `callees` of `SlotMap::remove` misses `key.data()` (`K: Key`), because every `Key` impl
+  is made by `new_key_type!`. `callers` of `Key::data` does find the call. Fixture `rs-impl-bound-method`: with no
+  impl, or with only a `macro_rules!` impl, `callees` of `remove` is 0; with one plain impl it lists that impl.
+
+- **P21 is wider: a plain module's `from mod import *` loses callers too, not only a package re-export.** peewee's
+  tests do `from peewee import *` (`chunked` is in `__all__`); callers of `chunked` find 4 of 13 and miss the 9 test
+  calls in tests/db_tests.py and tests/models.py. `def` from the test is right. Fixture `py-star-module-all`:
+  callers of `chunked` 0, while `quote` imported by name is found.
+
+## Known findings seen again
+
+- **P11.** blinker `callers` of `Signal.send` miss about 24 calls in tests/test_signals.py on `sig = blinker.Signal()`,
+  and `callers` of `Namespace.signal` miss tests/test_signals.py:207-209 (`ns = blinker.Namespace()`).
+  Repro: `fixtures/py-module-attr-ctor`.
+- **T7 in JavaScript.** express `sources` of `view` at application.js:574 gives only `var view;` (:527) and misses
+  `view = cache[name]` (:545) and `view = new View(...)` (:552).
+
+## Cases that worked
+
+- Python callers of a name bound to a `lambda` (peewee `is_model`, all 16 sites in 2 files).
+- Python `sources` that skips an annotation-only line correctly enough (blinker `sender_id` lists the two `if`
+  branches; it also lists the bare `sender_id: c.Hashable`, harmless).
+- TS DI container: callers through `this.interceptors.preResolution.getAll(...)`, 17 `isRegistered` test calls on
+  `container.createChildContainer()` results, refs across `instanceof` and type positions.
+- hashbrown: closures passed to `find_or_find_insert_index` listed as callees, `def` into raw.rs through
+  `self.table`, callers inside a `ScopeGuard` closure.
+- slotmap: `def` of `DefaultKey` lands on the `new_key_type!` invocation; callers through `self.sm.remove_from_slot`.
+
+## Harness note
+
+The probe could not pick a function written as `X.prototype.m = function m() {}` or `name = lambda ...` and
+answered "no enclosing function" for those queries. I fixed the probe (`probe/src/workflow.ts`: a property assigned
+a function, and `lambda`, now count) and reran express, peewee and the fixtures; the numbers above are from the rerun.
+
+## Repros (one line each)
+
+| Finding | Repro |
+|---|---|
+| T31 | `fixtures/js-proto-cjs`: `def lib/app.js:12 compile` gives lib/app.js:3, expected lib/utils.js:2 |
+| T32 | `fixtures/js-proto-cjs`: `callers lib/view.js:9 lookup` is 0, expected lib/view.js:6 and lib/app.js:17 |
+| T33 | `fixtures/ts-param-property`: `def a.ts:8 get` (`this.parent.get()`) is empty, expected a.ts:6 |
+| R23 | `fixtures/rs-impl-bound-method`: `callees src/lib.rs:20 remove2` is 0, expected `Plain::data2` (src/lib.rs:6) |
+| P21 wider | `fixtures/py-star-module-all`: `callers mod.py:4 chunked` is 0, expected tests/test_star.py:5 |
