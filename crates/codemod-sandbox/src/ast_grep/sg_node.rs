@@ -2,7 +2,7 @@
 use crate::ast_grep::wasm_lang::WasmDoc;
 #[cfg(not(all(feature = "wasm", target_arch = "wasm32")))]
 use ast_grep_core::tree_sitter::StrDoc as TSStrDoc;
-use ast_grep_core::{AstGrep, Node, NodeMatch};
+use ast_grep_core::{matcher::Matcher, AstGrep, Node, NodeMatch};
 
 #[cfg(all(
     not(all(feature = "wasm", target_arch = "wasm32")),
@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::ast_grep::types::JsEdit;
 use crate::ast_grep::types::JsNodeRange;
-use crate::ast_grep::utils::convert_matcher;
+use crate::ast_grep::utils::{convert_matcher, JsMatcherRjs};
 
 #[cfg(all(
     not(all(feature = "wasm", target_arch = "wasm32")),
@@ -236,15 +236,10 @@ impl<'js> SgRootRjs<'js> {
     }
 
     pub fn root(&self, _ctx: Ctx<'js>) -> Result<SgNodeRjs<'js>> {
-        let node = self.inner.grep.root();
-        let node_match: NodeMatch<_> = node.into();
-        let static_node_match: NodeMatch<'static, TSDoc> =
-            unsafe { std::mem::transmute(node_match) };
-        Ok(SgNodeRjs {
-            root: Arc::clone(&self.inner),
-            inner_node: static_node_match,
-            _phantom: PhantomData,
-        })
+        Ok(SgNodeRjs::from_match(
+            &self.inner,
+            self.inner.grep.root().into(),
+        ))
     }
 
     pub fn filename(&self) -> Result<String> {
@@ -1046,10 +1041,27 @@ fn compute_relative_filename(
 pub struct SgNodeRjs<'js> {
     #[qjs(skip_trace)] // Strong reference to keep root alive
     pub(crate) root: Arc<SgRootInner>,
-    #[qjs(skip_trace)] // NodeMatch is not Trace
+    #[qjs(skip_trace)]
     pub(crate) inner_node: NodeMatch<'static, TSDoc>,
     #[qjs(skip_trace)]
-    pub(crate) _phantom: PhantomData<&'js ()>,
+    _phantom: PhantomData<&'js ()>,
+}
+
+impl SgNodeRjs<'_> {
+    fn wrap_match(&self, node: NodeMatch<'_, TSDoc>) -> Self {
+        Self::from_match(&self.root, node)
+    }
+
+    // The match must come from root, which the new wrapper keeps alive.
+    pub(crate) fn from_match(root: &Arc<SgRootInner>, node: NodeMatch<'_, TSDoc>) -> Self {
+        Self {
+            root: Arc::clone(root),
+            inner_node: unsafe {
+                std::mem::transmute::<NodeMatch<'_, TSDoc>, NodeMatch<'static, TSDoc>>(node)
+            },
+            _phantom: PhantomData,
+        }
+    }
 }
 
 /// 2.1 compatibility mode (`compat.rs`), Python: 2.1 did not resolve a
@@ -1309,34 +1321,14 @@ impl<'js> SgNodeRjs<'js> {
 
     pub fn parent(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
         match self.inner_node.parent() {
-            Some(node) => {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
+            Some(node) => self.wrap_match(node.into()).into_js(&ctx),
             None => Ok(Value::new_null(ctx)),
         }
     }
 
     pub fn child(&self, nth: usize, ctx: Ctx<'js>) -> Result<Value<'js>> {
         match self.inner_node.child(nth) {
-            Some(node) => {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
+            Some(node) => self.wrap_match(node.into()).into_js(&ctx),
             None => Ok(Value::new_null(ctx)),
         }
     }
@@ -1345,16 +1337,7 @@ impl<'js> SgNodeRjs<'js> {
         Ok(self
             .inner_node
             .children()
-            .map(|node: Node<TSDoc>| {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
+            .map(|node| self.wrap_match(node.into()))
             .collect())
     }
 
@@ -1362,32 +1345,13 @@ impl<'js> SgNodeRjs<'js> {
         Ok(self
             .inner_node
             .ancestors()
-            .map(|node: Node<TSDoc>| {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
+            .map(|node| self.wrap_match(node.into()))
             .collect())
     }
 
     pub fn next(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
         match self.inner_node.next() {
-            Some(node) => {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
+            Some(node) => self.wrap_match(node.into()).into_js(&ctx),
             None => Ok(Value::new_null(ctx)),
         }
     }
@@ -1397,32 +1361,13 @@ impl<'js> SgNodeRjs<'js> {
         Ok(self
             .inner_node
             .next_all()
-            .map(|node: Node<TSDoc>| {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
+            .map(|node| self.wrap_match(node.into()))
             .collect())
     }
 
     pub fn prev(&self, ctx: Ctx<'js>) -> Result<Value<'js>> {
         match self.inner_node.prev() {
-            Some(node) => {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
+            Some(node) => self.wrap_match(node.into()).into_js(&ctx),
             None => Ok(Value::new_null(ctx)),
         }
     }
@@ -1432,32 +1377,13 @@ impl<'js> SgNodeRjs<'js> {
         Ok(self
             .inner_node
             .prev_all()
-            .map(|node: Node<TSDoc>| {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
+            .map(|node| self.wrap_match(node.into()))
             .collect())
     }
 
     pub fn field(&self, name: String, ctx: Ctx<'js>) -> Result<Value<'js>> {
         match self.inner_node.field(&name) {
-            Some(node) => {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
+            Some(node) => self.wrap_match(node.into()).into_js(&ctx),
             None => Ok(Value::new_null(ctx)),
         }
     }
@@ -1467,16 +1393,7 @@ impl<'js> SgNodeRjs<'js> {
         Ok(self
             .inner_node
             .field_children(&name)
-            .map(|node: Node<TSDoc>| {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
+            .map(|node| self.wrap_match(node.into()))
             .collect())
     }
 
@@ -1513,17 +1430,7 @@ impl<'js> SgNodeRjs<'js> {
     #[qjs(rename = "getMatch")]
     pub fn get_match(&self, meta_var: String, ctx: Ctx<'js>) -> Result<Value<'js>> {
         match self.inner_node.get_env().get_match(&meta_var) {
-            Some(node) => {
-                let node_match: NodeMatch<_> = node.clone().into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
+            Some(node) => self.wrap_match(node.clone().into()).into_js(&ctx),
             None => Ok(Value::new_null(ctx)),
         }
     }
@@ -1533,16 +1440,7 @@ impl<'js> SgNodeRjs<'js> {
         let matches = self.inner_node.get_env().get_multiple_matches(&meta_var);
         Ok(matches
             .into_iter()
-            .map(|node| {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
+            .map(|node| self.wrap_match(node.into()))
             .collect())
     }
 
@@ -1559,37 +1457,31 @@ impl<'js> SgNodeRjs<'js> {
         let lang = get_language(&self.root.grep);
         let matcher = convert_matcher(matcher, lang, &ctx)?;
         match self.inner_node.find(&matcher) {
-            Some(node_match) => {
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
+            Some(node_match) => self.wrap_match(node_match).into_js(&ctx),
             None => Ok(Value::new_null(ctx)),
         }
     }
 
     #[qjs(rename = "findAll")]
-    pub fn find_all(&self, matcher: Value<'js>, ctx: Ctx<'js>) -> Result<Vec<SgNodeRjs<'js>>> {
-        let lang = get_language(&self.root.grep);
-        let matcher = convert_matcher(matcher, lang, &ctx)?;
-        Ok(self
-            .inner_node
-            .find_all(&matcher)
-            .map(|node_match| {
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
-            .collect())
+    pub fn find_all(&self, matcher: Value<'js>, ctx: Ctx<'js>) -> Result<rquickjs::Array<'js>> {
+        let matcher = convert_matcher(matcher, get_language(&self.root.grep), &ctx)?;
+        // Pass through each concrete matcher so ast-grep can skip ineligible
+        // kinds before creating a match environment. Fill the JS array directly.
+        let array = rquickjs::Array::new(ctx)?;
+        match matcher {
+            JsMatcherRjs::Pattern(pattern) => self.collect_matches(pattern, &array)?,
+            JsMatcherRjs::Kind(kind) => self.collect_matches(kind, &array)?,
+            JsMatcherRjs::Config(config) => self.collect_matches(config, &array)?,
+        }
+        Ok(array)
+    }
+
+    #[qjs(skip)]
+    fn collect_matches(&self, matcher: impl Matcher, array: &rquickjs::Array<'js>) -> Result<()> {
+        for (index, node_match) in self.inner_node.find_all(matcher).enumerate() {
+            array.set(index, self.wrap_match(node_match))?;
+        }
+        Ok(())
     }
 
     /// An edit that replaces this node with `text`: a string, or a node made
@@ -2858,14 +2750,7 @@ impl<'js> SgNodeRjs<'js> {
         let mut current = self.inner_node.get_node().parent();
         while let Some(node) = current {
             if node.kind() == kind {
-                let node_match: NodeMatch<_> = node.into();
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                return Some(SgNodeRjs {
-                    root: Arc::clone(&self.root),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                });
+                return Some(self.wrap_match(node.into()));
             }
             current = node.parent();
         }
@@ -2911,14 +2796,7 @@ impl<'js> SgNodeRjs<'js> {
 
     /// The root node of `root`: its whole file.
     pub(crate) fn root_node(root: &Arc<SgRootInner>) -> Self {
-        let node_match: NodeMatch<_> = root.grep.root().into();
-        let static_node_match: NodeMatch<'static, TSDoc> =
-            unsafe { std::mem::transmute(node_match) };
-        SgNodeRjs {
-            root: Arc::clone(root),
-            inner_node: static_node_match,
-            _phantom: PhantomData,
-        }
+        Self::from_match(root, root.grep.root().into())
     }
 
     /// Whether this is its file's root node.
@@ -2932,17 +2810,6 @@ impl<'js> SgNodeRjs<'js> {
         range: language_core::ByteRange,
     ) -> Option<Self> {
         Self::node_in(root, range)
-    }
-
-    /// A node for a match in `root`.
-    pub(crate) fn from_match(root: &Arc<SgRootInner>, node_match: NodeMatch<'_, TSDoc>) -> Self {
-        let static_node_match: NodeMatch<'static, TSDoc> =
-            unsafe { std::mem::transmute(node_match) };
-        SgNodeRjs {
-            root: Arc::clone(root),
-            inner_node: static_node_match,
-            _phantom: PhantomData,
-        }
     }
 
     /// The text a metavariable (`P` for `$P`) captured in this match.
@@ -3842,5 +3709,44 @@ mod parses {
             }
         }
         grep
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod binding_perf_tests {
+    use super::*;
+    use rquickjs::{Context, Runtime};
+
+    #[test]
+    fn find_all_preserves_order_captures_and_wrapper_identity() {
+        let runtime = Runtime::new().unwrap();
+        let context = Context::full(&runtime).unwrap();
+        context.with(|ctx| {
+            let source = format!(
+                "\u{feff}\n\nlet a = \"{}\"; f(1); f(2);",
+                "é😀".repeat(4096)
+            );
+            let root = SgRootRjs::try_new("javascript".to_owned(), source, None, None).unwrap();
+            ctx.globals().set("tree", root).unwrap();
+            let result = ctx.eval::<bool, _>(
+                r#"(() => {
+                const program = tree.root();
+                const nodes = program.findAll("f($A)");
+                const fresh = program.findAll({ rule: { pattern: "f($A)" } });
+                const kinds = program.findAll({ rule: { kind: "call_expression" } });
+                if (nodes.length !== 2 || fresh.length !== 2 || kinds.length !== 2) return false;
+                if (nodes[0] === fresh[0] || nodes[0] === kinds[0]) return false;
+                if (nodes.map(n => n.getMatch("A").text()).join(",") !== "1,2") return false;
+                if (fresh.map(n => n.getMatch("A").text()).join(",") !== "1,2") return false;
+                return program.text() === nodes[0].getRoot().root().text()
+                    && kinds.map(n => n.text()).join(",") === "f(1),f(2)";
+            })()"#,
+            );
+            assert!(result.unwrap());
+            ctx.run_gc();
+            assert!(ctx
+                .eval::<bool, _>("tree.root().text().includes('é😀')")
+                .unwrap());
+        });
     }
 }
