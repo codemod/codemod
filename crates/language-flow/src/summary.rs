@@ -18,6 +18,7 @@
 
 use crate::facts::{CallFact, FileFlow, Name, Variadic};
 use crate::properties;
+use crate::query::receiver::ReceiverContext;
 use crate::query::{
     bind_invocations, for_each_call_site, has_call_site, invocations, is_boundary, ArgumentMode,
     ArgumentSite, FlowHost,
@@ -160,6 +161,19 @@ pub(crate) struct Landing {
     pub receiver: Option<u32>,
 }
 
+thread_local! {
+    /// Calls summarizing has resolved on this thread (see [`calls_resolved`]).
+    static RESOLVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many calls summaries have resolved on this thread so far: each
+/// call once per query and receiver context. For tests that check a
+/// query does not resolve the same call again and again.
+#[doc(hidden)]
+pub fn calls_resolved() -> usize {
+    RESOLVED.with(std::cell::Cell::get)
+}
+
 /// Summaries for one query: the shared cache when the host keeps one, and
 /// the call chain being summarized.
 pub(crate) struct Summaries<'h> {
@@ -172,6 +186,13 @@ pub(crate) struct Summaries<'h> {
     /// For each summary being computed (innermost last), the files it has
     /// read so far.
     reading: Vec<FxHashMap<PathBuf, Arc<str>>>,
+    /// What each call resolved to in this query, by file, call and the
+    /// receiver context it was resolved under. Resolving a method call
+    /// walks its receiver's origins back through returned values, which in
+    /// mutually recursive code (a schema converter calling itself through
+    /// a dozen sites) is a deep walk; summarizing such a function asks
+    /// about the same calls again for every parameter and every edge.
+    resolved: FxHashMap<(PathBuf, ByteRange, Option<ReceiverContext>), Vec<Target>>,
 }
 
 impl<'h> Summaries<'h> {
@@ -184,6 +205,7 @@ impl<'h> Summaries<'h> {
             files: FxHashMap::default(),
             active: FxHashSet::default(),
             reading: Vec::new(),
+            resolved: FxHashMap::default(),
         }
     }
 
@@ -229,7 +251,7 @@ impl<'h> Summaries<'h> {
     /// packages: a call into one carries everything, as an unknown call
     /// does, so summarizing never wanders through a dependency's code.
     pub(crate) fn targets(
-        &self,
+        &mut self,
         path: &Path,
         flow: &Arc<FileFlow>,
         call: &CallFact,
@@ -237,6 +259,19 @@ impl<'h> Summaries<'h> {
         if call.is_jsx {
             return Vec::new();
         }
+        // The flow facts of a file are fixed for a query, so a call is
+        // known by its file and range.
+        let key = (path.to_path_buf(), call.range, ReceiverContext::active());
+        if let Some(found) = self.resolved.get(&key) {
+            return found.clone();
+        }
+        let found = self.resolve(path, flow, call);
+        self.resolved.insert(key, found.clone());
+        found
+    }
+
+    fn resolve(&self, path: &Path, flow: &Arc<FileFlow>, call: &CallFact) -> Vec<Target> {
+        RESOLVED.with(|resolved| resolved.set(resolved.get() + 1));
         invocations(self.host, path, flow, call, true)
             .into_iter()
             .filter(|(target, _, via, _, _)| {
@@ -1177,7 +1212,7 @@ pub fn one_hop(
 
     // A parameter with callers in scope, or a call into the workspace, is
     // not where the value stops any more (for a walk that takes call steps).
-    if let (true, Some(summaries)) = (call_steps, summaries.as_ref()) {
+    if let (true, Some(summaries)) = (call_steps, summaries.as_mut()) {
         for hop in hops.iter_mut().filter(|h| h.boundary) {
             let hop_flow = &files[hop.file].1;
             let hop_path = &files[hop.file].0;

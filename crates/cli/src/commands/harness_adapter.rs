@@ -3314,6 +3314,18 @@ fn state_path_from_string(path: &str, root: Option<&Path>) -> PathBuf {
     }
 }
 
+/// Whether `path` is inside `base` with no link on the way: neither it nor
+/// a folder between `base` and it is a symlink. `base` itself may be one.
+fn no_link_below(base: &Path, path: &Path) -> bool {
+    path.starts_with(base)
+        && path
+            .ancestors()
+            .take_while(|ancestor| *ancestor != base)
+            .all(|ancestor| {
+                fs::symlink_metadata(ancestor).is_ok_and(|meta| !meta.file_type().is_symlink())
+            })
+}
+
 /// `path` with `.` and `..` resolved without touching the filesystem.
 fn normalize_lexically(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
@@ -3811,12 +3823,18 @@ fn remove_sdk_migration_skill_with_runtime(
                 candidates.push((path, Some(format!("{:x}", hasher.finalize()))));
             }
         }
-        // A folder replaced by a link must not lead the removal outside.
-        let confine = match scope {
+        // Nothing is removed through a link: not a file, not a folder, in
+        // either scope. Without a folder to check against (no home), nothing
+        // is removed.
+        let base = match scope {
             InstallScope::Project => Some(runtime_paths.cwd.clone()),
-            InstallScope::User => None,
+            InstallScope::User => runtime_paths.home_dir.clone(),
         }
-        .and_then(|base| base.canonicalize().ok());
+        .map(|base| normalize_lexically(&base));
+        let confined = |path: &Path| {
+            base.as_deref()
+                .is_some_and(|base| no_link_below(base, path))
+        };
 
         for (path, fingerprint) in candidates {
             let Ok(metadata) = fs::symlink_metadata(&path) else {
@@ -3825,14 +3843,9 @@ fn remove_sdk_migration_skill_with_runtime(
             if !metadata.is_file() {
                 continue;
             }
-            if let Some(base) = &confine {
-                if !path
-                    .canonicalize()
-                    .is_ok_and(|resolved| resolved.starts_with(base))
-                {
-                    removal.kept.push(path);
-                    continue;
-                }
+            if !confined(&path) {
+                removal.kept.push(path);
+                continue;
             }
             if fingerprint.is_some() && fingerprint == content_fingerprint(&path) {
                 fs::remove_file(&path).map_err(|error| {
@@ -3852,7 +3865,9 @@ fn remove_sdk_migration_skill_with_runtime(
             skill_root.join("agents"),
             skill_root.clone(),
         ] {
-            let _ = fs::remove_dir(dir);
+            if confined(&dir) {
+                let _ = fs::remove_dir(dir);
+            }
         }
 
         state
@@ -10943,24 +10958,39 @@ codemod-skill-version: 0.1.0
     #[cfg(unix)]
     #[test]
     fn remove_sdk_migration_does_not_follow_a_linked_folder_out_of_the_checkout() {
-        let (harness, scope) = (Harness::Claude, InstallScope::Project);
-        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
-        let files = install_and_record_sdk_migration(harness, scope, &runtime_paths);
-        persist_managed_install_state_with_runtime(harness, scope, &files, &runtime_paths).unwrap();
-        // The skills folder now links to a copy outside the checkout.
-        let skills = skills_root_for_harness(harness, scope, &runtime_paths).unwrap();
-        let outside = tempdir().unwrap();
-        let moved = outside.path().join("skills");
-        fs::rename(&skills, &moved).unwrap();
-        std::os::unix::fs::symlink(&moved, &skills).unwrap();
+        let harness = Harness::Claude;
+        for scope in [InstallScope::Project, InstallScope::User] {
+            let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+            let files = install_and_record_sdk_migration(harness, scope, &runtime_paths);
+            persist_managed_install_state_with_runtime(harness, scope, &files, &runtime_paths)
+                .unwrap();
+            // The skill's folder now links to a copy outside.
+            let skill = skills_root_for_harness(harness, scope, &runtime_paths)
+                .unwrap()
+                .join(SDK_MIGRATION_SKILL_DIR_NAME);
+            let outside = tempdir().unwrap();
+            let moved = outside.path().join("sdk-migration");
+            fs::rename(&skill, &moved).unwrap();
+            std::os::unix::fs::symlink(&moved, &skill).unwrap();
+            // An empty folder of the copy a folder cleanup could remove.
+            fs::create_dir_all(moved.join("agents")).unwrap();
+            let entries = |dir: &Path| {
+                let mut names: Vec<_> = walkdir::WalkDir::new(dir)
+                    .into_iter()
+                    .flatten()
+                    .map(|entry| entry.path().to_path_buf())
+                    .collect();
+                names.sort();
+                names
+            };
+            let before = entries(&moved);
 
-        let removal =
-            remove_sdk_migration_skill_with_runtime(harness, scope, &runtime_paths).unwrap();
-        assert!(moved
-            .join(SDK_MIGRATION_SKILL_DIR_NAME)
-            .join(SKILL_FILE_NAME)
-            .exists());
-        assert!(!removal.kept.is_empty(), "{removal:?}");
+            let removal =
+                remove_sdk_migration_skill_with_runtime(harness, scope, &runtime_paths).unwrap();
+            assert_eq!(entries(&moved), before, "{scope:?}: {removal:?}");
+            assert!(moved.join(SKILL_FILE_NAME).exists(), "{scope:?}");
+            assert!(!removal.kept.is_empty(), "{scope:?}: {removal:?}");
+        }
     }
 
     #[test]

@@ -121,6 +121,18 @@ impl TargetFiles {
         }
     }
 
+    /// A write that bypassed these files (2.1's `root.write()`), for the
+    /// run's report.
+    pub fn note_direct_write(
+        &self,
+        path: &Path,
+        before: Option<String>,
+        after: &str,
+        dry_run: bool,
+    ) {
+        self.pending.note_direct_write(path, before, after, dry_run);
+    }
+
     pub fn created(&self) -> Vec<(String, String)> {
         self.pending
             .created()
@@ -281,18 +293,19 @@ impl TargetFiles {
             .map_err(|e| format!("files.list('{pattern}'): {e}"))?
             .compile_matcher();
         let mut paths = BTreeSet::new();
+        // Directories the glob names as written are walked anyway.
+        let named: std::collections::HashSet<String> = pattern
+            .split('/')
+            .filter(|part| !part.contains(['*', '?', '[', ']', '{', '}']))
+            .map(str::to_string)
+            .collect();
         // The files `forEachFile` and `astGrep` would select: ignored
         // directories (`node_modules`, build output) can hold millions of
         // files, and walking them took minutes and gigabytes.
         let mut walk = ignore::WalkBuilder::new(&self.root);
         walk.standard_filters(false);
         if include_ignored {
-            // Directories the glob names as written are walked anyway.
-            let named: std::collections::HashSet<String> = pattern
-                .split('/')
-                .filter(|part| !part.contains(['*', '?', '[', ']', '{', '}']))
-                .map(str::to_string)
-                .collect();
+            let named = named.clone();
             walk.filter_entry(move |entry| {
                 let name = entry.file_name().to_string_lossy();
                 name != ".git"
@@ -321,9 +334,12 @@ impl TargetFiles {
             }
         }
         // A committed file is part of the repository even when an ignore
-        // rule matches it (a tracked `.vscode/settings.json`), as for git.
+        // rule (or, with `includeIgnored`, a skipped folder) matches it (a
+        // tracked `.vscode/settings.json`), as for git. Not through a folder
+        // replaced by a link since: `files.read` refuses that path.
         for full in tracked_files(&self.root) {
-            let is_file = std::fs::symlink_metadata(&full).is_ok_and(|meta| meta.is_file());
+            let is_file = std::fs::symlink_metadata(&full).is_ok_and(|meta| meta.is_file())
+                && !self.through_link(&full);
             if let Ok(relative) = full.strip_prefix(&self.root) {
                 if is_file && glob.is_match(relative) && self.pending.presence(&full) != Some(false)
                 {
@@ -331,14 +347,89 @@ impl TargetFiles {
                 }
             }
         }
+        // A file created in this step is listed as it will be once written.
         for full in self.pending.new_paths() {
             if let Ok(relative) = full.strip_prefix(&self.root) {
-                if glob.is_match(relative) {
+                if glob.is_match(relative) && !self.walk_skips(&full, include_ignored, &named) {
                     paths.insert(slash(relative));
                 }
             }
         }
         Ok(paths.into_iter().collect())
+    }
+
+    /// Whether a folder between the target and `full` is a link.
+    fn through_link(&self, full: &Path) -> bool {
+        full.ancestors()
+            .skip(1)
+            .take_while(|dir| *dir != self.root && dir.starts_with(&self.root))
+            .any(|dir| std::fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_symlink()))
+    }
+
+    /// Whether the walk in [`Self::list_with`] would leave out `full`, a
+    /// file not on disk yet: in `.git`, in a skipped folder the glob doesn't
+    /// name (with `include_ignored`), or matched by an ignore file of its
+    /// folders (without), the deepest rule deciding.
+    fn walk_skips(
+        &self,
+        full: &Path,
+        include_ignored: bool,
+        named: &std::collections::HashSet<String>,
+    ) -> bool {
+        let Ok(relative) = full.strip_prefix(&self.root) else {
+            return true;
+        };
+        let folders: Vec<String> = relative
+            .parent()
+            .into_iter()
+            .flat_map(Path::components)
+            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        if folders.iter().any(|name| name == ".git") {
+            return true;
+        }
+        if include_ignored {
+            return folders
+                .iter()
+                .any(|name| SKIPPED_DIRS.contains(&name.as_str()) && !named.contains(name));
+        }
+        // The target's parents' ignore files count too, as in the walk.
+        let mut dirs: Vec<PathBuf> = self.root.ancestors().map(Path::to_path_buf).collect();
+        dirs.reverse();
+        let mut dir = self.root.clone();
+        for name in &folders {
+            dir.push(name);
+            dirs.push(dir.clone());
+        }
+        let mut matchers = Vec::new();
+        for dir in &dirs {
+            let mut builder = ignore::gitignore::GitignoreBuilder::new(dir);
+            for name in [".gitignore", ".ignore"] {
+                let file = dir.join(name);
+                if file.is_file() {
+                    builder.add(file);
+                }
+            }
+            if dir == &self.root {
+                let exclude = dir.join(".git/info/exclude");
+                if exclude.is_file() {
+                    builder.add(exclude);
+                }
+            }
+            if let Ok(matcher) = builder.build() {
+                matchers.push(matcher);
+            }
+        }
+        for matcher in matchers.iter().rev() {
+            let found = matcher.matched_path_or_any_parents(full, false);
+            if found.is_ignore() {
+                return true;
+            }
+            if found.is_whitelist() {
+                return false;
+            }
+        }
+        false
     }
 
     fn kind(
@@ -756,6 +847,76 @@ mod tests {
             files.list_with("node_modules/**/.env", true).unwrap(),
             ["node_modules/pkg/.env"]
         );
+    }
+
+    #[test]
+    fn a_created_file_is_listed_as_it_will_be_once_written() {
+        let target = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(target.path().join("src")).unwrap();
+        std::fs::write(target.path().join(".gitignore"), "*.log\ngen/\n").unwrap();
+        std::fs::write(target.path().join("src/.gitignore"), "!keep.log\n").unwrap();
+        let pending = PendingFiles::default();
+        let files = TargetFiles::new(target.path().to_path_buf(), pending.clone());
+        let transaction = pending.begin();
+        for path in [
+            "src/a.ts",
+            "src/debug.log",
+            "src/keep.log",
+            "gen/b.ts",
+            "dist/c.ts",
+            "node_modules/x/d.ts",
+        ] {
+            files.create(path, String::new()).unwrap();
+        }
+        let lists = |files: &TargetFiles| {
+            (
+                files.list("**/*").unwrap(),
+                files.list_with("**/*", true).unwrap(),
+                files.list_with("dist/*", true).unwrap(),
+            )
+        };
+        let before = lists(&files);
+        let has = |list: &[String], path: &str| list.iter().any(|p| p == path);
+        assert!(has(&before.0, "src/a.ts") && has(&before.0, "src/keep.log"));
+        assert!(!has(&before.0, "src/debug.log") && !has(&before.0, "gen/b.ts"));
+        assert!(has(&before.1, "src/debug.log") && has(&before.1, "gen/b.ts"));
+        assert!(!has(&before.1, "dist/c.ts") && !has(&before.1, "node_modules/x/d.ts"));
+        assert_eq!(before.2, ["dist/c.ts"]);
+        // The same once on disk.
+        transaction.finish(true);
+        for (path, _) in files.created() {
+            let file = target.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        let disk = TargetFiles::new(target.path().to_path_buf(), PendingFiles::default());
+        assert_eq!(lists(&disk), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tracked_folder_replaced_by_a_link_lists_nothing_through_it() {
+        let target = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(target.path().join("lib")).unwrap();
+        std::fs::write(target.path().join("lib/a.ts"), "x").unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(target.path())
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["add", "lib/a.ts"]);
+        std::fs::remove_dir_all(target.path().join("lib")).unwrap();
+        std::fs::write(outside.path().join("a.ts"), "outside").unwrap();
+        std::os::unix::fs::symlink(outside.path(), target.path().join("lib")).unwrap();
+        let files = TargetFiles::new(target.path().to_path_buf(), PendingFiles::default());
+        assert!(files.list("**/*.ts").unwrap().is_empty());
+        assert!(files.read("lib/a.ts").is_err());
     }
 
     #[cfg(unix)]
