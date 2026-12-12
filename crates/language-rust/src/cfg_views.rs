@@ -82,6 +82,12 @@ impl ConditionalFile {
         self.conflicts.iter().map(Vec::len).max().unwrap_or(1)
     }
 
+    pub fn differs(&self, previous: usize, next: usize) -> bool {
+        self.conflicts
+            .iter()
+            .any(|ranges| previous % ranges.len() != next % ranges.len())
+    }
+
     pub fn view(&self, variant: usize) -> String {
         let mut bytes = self.text.as_bytes().to_vec();
         let disabled = self.conflicts.iter().flat_map(|ranges| {
