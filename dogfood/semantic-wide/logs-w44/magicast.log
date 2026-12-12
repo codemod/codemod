@@ -1,0 +1,49 @@
+# 2026-12-12T11:53:34Z codemod 2.2.2 target=/home/user/wide/targets/magicast commit=e3888519f318c64a3399af5792c1f7fa86d9027c
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/magicast --param spec=@specs/magicast.json --no-interactive --allow-dirty --disable-analytics
+Run f0ffbade-be5e-4ec3-b6da-4a60cab7a309
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.2s)
+Q {"id":"q1","api":"callers","at":"src/helpers/config.ts:68 configFromNode","node":"src/helpers/config.ts:68:10 <identifier>","fn":"src/helpers/config.ts:68:1 configFromNode","count":2,"ans":["direct getDefaultExportOptions @src/helpers/config.ts:6:8 site=src/helpers/config.ts:7:10 configFromNode(magicast.exports.default)","direct getConfigFromVariableDeclaration @src/helpers/config.ts:27:8 site=src/helpers/config.ts:59:21 configFromNode(configExpression)"],"ms":146}
+Q {"id":"q10","api":"callees","at":"src/helpers/vite.ts:93 updateVitePluginConfig","node":"src/helpers/vite.ts:93:17 <identifier>","fn":"src/helpers/vite.ts:93:8 updateVitePluginConfig","count":2,"ans":["direct findVitePluginCall @src/helpers/vite.ts:74:8 site=src/helpers/vite.ts:98:16 findVitePluginCall(magicast, plugin)","direct deepMergeObject @src/helpers/deep-merge.ts:3:8 site=src/helpers/vite.ts:107:5 deepMergeObject(item.$args[0], handler)"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/helpers/config.ts:6 getDefaultExportOptions","node":"src/helpers/config.ts:6:17 <identifier>","fn":"src/helpers/config.ts:6:8 getDefaultExportOptions","count":3,"ans":["direct addNuxtModule @src/helpers/nuxt.ts:5:8 site=src/helpers/nuxt.ts:11:18 getDefaultExportOptions(magicast)","direct addVitePlugin @src/helpers/vite.ts:52:8 site=src/helpers/vite.ts:56:41 getDefaultExportOptions(magicast)","direct findVitePluginCall @src/helpers/vite.ts:74:8 site=src/helpers/vite.ts:81:18 getDefaultExportOptions(magicast)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/helpers/vite.ts:164 insertPluginIntoConfig","node":"src/helpers/vite.ts:164:10 <identifier>","fn":"src/helpers/vite.ts:164:1 insertPluginIntoConfig","count":2,"ans":["direct addVitePlugin @src/helpers/vite.ts:52:8 site=src/helpers/vite.ts:62:5 insertPluginIntoConfig(plugin, config)","direct insertPluginIntoVariableDeclarationConfig @src/helpers/vite.ts:120:1 site=src/helpers/vite.ts:127:3 insertPluginIntoConfig(plugin, configObject)"],"ms":132}
+Q {"id":"q4","api":"callers","at":"src/helpers/vite.ts:74 findVitePluginCall","node":"src/helpers/vite.ts:74:17 <identifier>","fn":"src/helpers/vite.ts:74:8 findVitePluginCall","count":1,"ans":["direct updateVitePluginConfig @src/helpers/vite.ts:93:8 site=src/helpers/vite.ts:98:16 findVitePluginCall(magicast, plugin)"],"ms":0}
+Q {"id":"q5","api":"callers","at":"src/babel.ts:22 _getBabelOptions","node":"src/babel.ts:22:10 <identifier>","fn":"src/babel.ts:22:1 _getBabelOptions","count":1,"ans":["direct getBabelParser @src/babel.ts:6:8 site=src/babel.ts:10:24 _getBabelOptions()"],"ms":146}
+Q {"id":"q6","api":"callers","at":"src/format.ts:14 detectCodeFormat","node":"src/format.ts:14:17 <identifier>","fn":"src/format.ts:14:8 detectCodeFormat","count":6,"ans":["direct parseModule @src/code.ts:18:8 site=src/code.ts:26:36 detectCodeFormat(code)","direct generateCode @src/code.ts:83:8 site=src/code.ts:96:9 detectCodeFormat(node.$code, options.format)","direct () => { const detectedFormat = detectCodeFormat(testCase.code); expect @test/format.test.ts:66:51 site=test/format.test.ts:67:30 detectCodeFormat(testCase.code)","direct () => { // recast resolves its defaults with `hasOwnProperty`, so an o @test/format.test.ts:72:73 site=test/format.test.ts:75:28 detectCodeFormat(\"console.log('hello')\")","direct () => { // `undefined` means \"not specified\" for detection, so it must @test/format.test.ts:96:63 site=test/format.test.ts:100:28 detectCodeFormat(code, { quote: undefined, useTabs: undefined, })","direct () => { // `undefined` means \"not specified\" for detection, so it must @test/format.test.ts:96:63 site=test/format.test.ts:104:39 detectCodeFormat(code)"],"ms":150}
+Q {"id":"q7","api":"callers","at":"src/proxy/imports.ts:21 createImportProxy","node":"src/proxy/imports.ts:21:17 <identifier>","fn":"src/proxy/imports.ts:21:8 createImportProxy","count":1,"ans":["direct () => { const imports: ReturnType<typeof createImportProxy>[] = []; fo @src/proxy/imports.ts:120:25 site=src/proxy/imports.ts:125:24 createImportProxy(n, specifier, root)"],"ms":0}
+Q {"id":"q8","api":"callers","at":"src/proxy/_utils.ts:26 isValidPropName","node":"src/proxy/_utils.ts:26:17 <identifier>","fn":"src/proxy/_utils.ts:26:8 isValidPropName","count":1,"ans":["direct (key: string, value: ASTNode) => { const prop = (node.properties as an @src/proxy/object.ts:78:28 site=src/proxy/object.ts:98:9 isValidPropName(key)"],"ms":5}
+Q {"id":"q9","api":"def","at":"src/code.ts:80 proxify","node":"src/code.ts:80:10 <identifier>","ans":["src/proxy/proxify.ts:20:17 kind=external name=src/proxy/proxify.ts:20:17 proxify export=proxify | proxify"],"ms":10}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":27,"byKind":{"export":61},"ms":85}
+E src/code.ts:18 parseModule export:magicast#parseModule,export:magicast/core#parseModule
+E src/code.ts:31 parseExpression export:magicast#parseExpression,export:magicast/core#parseExpression
+E src/code.ts:83 generateCode export:magicast#generateCode,export:magicast/core#generateCode
+E src/file.ts:6 loadFile export:magicast#loadFile
+E src/file.ts:15 writeFile export:magicast#writeFile
+E src/format.ts:14 detectCodeFormat export:magicast#detectCodeFormat,export:magicast/core#detectCodeFormat
+E src/helpers/config.ts:6 getDefaultExportOptions export:magicast/helpers#getDefaultExportOptions
+E src/helpers/config.ts:27 getConfigFromVariableDeclaration export:magicast/helpers#getConfigFromVariableDeclaration
+E src/helpers/deep-merge.ts:3 deepMergeObject export:magicast/helpers#deepMergeObject
+E src/helpers/nuxt.ts:5 addNuxtModule export:magicast/helpers#addNuxtModule
+E src/helpers/vite.ts:52 addVitePlugin export:magicast/helpers#addVitePlugin
+E src/helpers/vite.ts:74 findVitePluginCall export:magicast/helpers#findVitePluginCall
+E src/helpers/vite.ts:93 updateVitePluginConfig export:magicast/helpers#updateVitePluginConfig
+E vendor/ast-types/src/node-path.ts:26 nodePathPlugin export:ast-types/lib/node-path#default,export:ast-types/lib/node-path.js#default,export:ast-types/node-path#default,export:ast-types/node-path.js#default
+E vendor/ast-types/src/path-visitor.ts:61 pathVisitorPlugin export:ast-types/lib/path-visitor#default,export:ast-types/lib/path-visitor.js#default,export:ast-types/path-visitor#default,export:ast-types/path-visitor.js#default
+E vendor/ast-types/src/path.ts:31 pathPlugin export:ast-types/lib/path#default,export:ast-types/lib/path.js#default,export:ast-types/path#default,export:ast-types/path.js#default
+E vendor/ast-types/src/scope.ts:33 scopePlugin export:ast-types/lib/scope#default,export:ast-types/lib/scope.js#default,export:ast-types/scope#default,export:ast-types/scope.js#default
+E vendor/ast-types/src/shared.ts:84 maybeSetModuleExports export:ast-types/lib/shared#maybeSetModuleExports,export:ast-types/lib/shared.js#maybeSetModuleExports,export:ast-types/shared#maybeSetModuleExports,export:ast-types/shared.js#maybeSetModuleExports
+E vendor/ast-types/src/test/shared.ts:7 validateECMAScript export:ast-types/lib/test/shared#validateECMAScript,export:ast-types/lib/test/shared.js#validateECMAScript,export:ast-types/test/shared#validateECMAScript,export:ast-types/test/shared.js#validateECMAScript
+E vendor/ast-types/src/test/shared.ts:37 babylonParse export:ast-types/lib/test/shared#babylonParse,export:ast-types/lib/test/shared.js#babylonParse,export:ast-types/test/shared#babylonParse,export:ast-types/test/shared.js#babylonParse
+E vendor/ast-types/src/test/shared.ts:47 isEarlyStageProposalType export:ast-types/lib/test/shared#isEarlyStageProposalType,export:ast-types/lib/test/shared.js#isEarlyStageProposalType,export:ast-types/test/shared#isEarlyStageProposalType,export:ast-types/test/shared.js#isEarlyStageProposalType
+E vendor/ast-types/src/test/shared.ts:66 hasNonEmptyErrorsArray export:ast-types/lib/test/shared#hasNonEmptyErrorsArray,export:ast-types/lib/test/shared.js#hasNonEmptyErrorsArray,export:ast-types/test/shared#hasNonEmptyErrorsArray,export:ast-types/test/shared.js#hasNonEmptyErrorsArray
+E vendor/ast-types/src/types.ts:327 typesPlugin export:ast-types/lib/types#default,export:ast-types/lib/types.js#default,export:ast-types/types#default,export:ast-types/types.js#default
+E vendor/recast/lib/parser.ts:12 parse export:recast#parse
+E vendor/recast/main.ts:43 print export:recast#print
+E vendor/recast/main.ts:50 prettyPrint export:recast#prettyPrint
+E vendor/recast/main.ts:57 run export:recast#run
+TIMING {"queriesMs":227,"entryMs":99,"totalMs":326}
+Done
+# WALL .369369244 s  EXIT 0

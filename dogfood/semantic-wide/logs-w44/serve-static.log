@@ -1,0 +1,23 @@
+# 2026-12-12T11:53:34Z codemod 2.2.2 target=/home/user/wide/targets/serve-static commit=6e3606f2892df213e8fa738b51a36ba711e86ce8
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/serve-static --param spec=@specs/serve-static.json --no-interactive --allow-dirty --disable-analytics
+Run 592096b5-9ba5-4838-a343-664721170f45
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"index.js:132 collapseLeadingSlashes","node":"index.js:132:10 <identifier>","fn":"index.js:132:1 collapseLeadingSlashes","count":1,"ans":["direct redirect @index.js:182:10 site=index.js:193:28 collapseLeadingSlashes(originalUrl.pathname + '/')"],"ms":13}
+Q {"id":"q10","api":"callees","at":"index.js:37 serveStatic","node":"index.js:37:10 <identifier>","fn":"index.js:37:1 serveStatic","count":2,"ans":["direct createRedirectDirectoryListener @index.js:181:1 site=index.js:68:7 createRedirectDirectoryListener()","direct createNotFoundDirectoryListener @index.js:170:1 site=index.js:69:7 createNotFoundDirectoryListener()"],"ms":1}
+Q {"id":"q2","api":"callers","at":"index.js:152 createHtmlDocument","node":"index.js:152:10 <identifier>","fn":"index.js:152:1 createHtmlDocument","count":1,"ans":["direct redirect @index.js:182:10 site=index.js:197:15 createHtmlDocument('Redirecting', 'Redirecting to ' + escapeHtml(loc))"],"ms":0}
+Q {"id":"q3","api":"callers","at":"index.js:181 createRedirectDirectoryListener","node":"index.js:181:10 <identifier>","fn":"index.js:181:1 createRedirectDirectoryListener","count":1,"ans":["direct serveStatic @index.js:37:1 site=index.js:68:7 createRedirectDirectoryListener()"],"ms":1}
+Q {"id":"q4","api":"callers","at":"index.js:170 createNotFoundDirectoryListener","node":"index.js:170:10 <identifier>","fn":"index.js:170:1 createNotFoundDirectoryListener","count":1,"ans":["direct serveStatic @index.js:37:1 site=index.js:69:7 createNotFoundDirectoryListener()"],"ms":0}
+Q {"id":"q5","api":"callees","at":"index.js:182 redirect","node":"index.js:182:19 <identifier>","fn":"index.js:182:10 redirect","count":2,"ans":["direct collapseLeadingSlashes @index.js:132:1 site=index.js:193:28 collapseLeadingSlashes(originalUrl.pathname + '/')","direct createHtmlDocument @index.js:152:1 site=index.js:197:15 createHtmlDocument('Redirecting', 'Redirecting to ' + escapeHtml(loc))"],"ms":1}
+Q {"id":"q6","api":"callers","at":"index.js:37 serveStatic","node":"index.js:37:10 <identifier>","fn":"index.js:37:1 serveStatic","count":4,"ans":["callback function () { assert.throws(serveStatic.bind(), /root path required/)  @test/test.js:20:36 site=test/test.js:21:7 assert.throws(serveStatic.bind(), /root path required/)","callback function () { assert.throws(serveStatic.bind(null, 42), /root path.*st @test/test.js:24:49 site=test/test.js:25:7 assert.throws(serveStatic.bind(null, 42), /root path.*string/)","callback function () { assert.throws(serveStatic.bind(null, fixtures, { setHead @test/test.js:538:39 site=test/test.js:539:7 assert.throws(serveStatic.bind(null, fixtures, { setHeaders: 3 }), /se","direct createServer @test/test.js:849:1 site=test/test.js:852:16 serveStatic(dir, opts)"],"ms":6}
+Q {"id":"q7","api":"sources","at":"index.js:95 path","node":"index.js:95:28 <identifier>","ans":["variable/read name=path index.js:87:9 path"],"ms":0}
+Q {"id":"q8","api":"def","at":"index.js:197 createHtmlDocument","node":"index.js:197:15 <identifier>","ans":["index.js:152:10 kind=local name=index.js:152:10 createHtmlDocument export=null | createHtmlDocument"],"ms":1}
+Q {"id":"q9","api":"refs","at":"index.js:67 onDirectory","node":"index.js:67:7 <identifier>","count":1,"ans":["index.js:98:28 onDirectory"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":4}
+TIMING {"queriesMs":54,"entryMs":11,"totalMs":65}
+Done
+# WALL .081383911 s  EXIT 0

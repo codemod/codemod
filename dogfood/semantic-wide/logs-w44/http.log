@@ -1,0 +1,677 @@
+# 2026-12-12T11:53:35Z codemod 2.2.2 target=/home/user/wide/targets/http commit=e8e7ef18e368a8a3a1f89a29a43aa0a3f181845d
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/http --param spec=@specs/http.json --no-interactive --allow-dirty --disable-analytics
+Run 8d5081be-1f03-4ad7-91e9-77e5ddc2e29f
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (26.8s)
+Q {"id":"q1","api":"callers","at":"src/method.rs:142 extension_inline","node":"src/method.rs:142:8 <identifier>","fn":"src/method.rs:142:5 extension_inline","count":6,"ans":["direct from_bytes @src/method.rs:102:5 site=src/method.rs:108:22 Method::extension_inline(src)","direct from_bytes @src/method.rs:102:5 site=src/method.rs:113:22 Method::extension_inline(src)","direct from_bytes @src/method.rs:102:5 site=src/method.rs:119:22 Method::extension_inline(src)","direct from_bytes @src/method.rs:102:5 site=src/method.rs:123:22 Method::extension_inline(src)","direct from_bytes @src/method.rs:102:5 site=src/method.rs:128:22 Method::extension_inline(src)","direct from_bytes @src/method.rs:102:5 site=src/method.rs:132:21 Method::extension_inline(src)"],"ms":25706}
+Q {"id":"q10","api":"callers","at":"src/uri/authority.rs:179 port","node":"src/uri/authority.rs:179:12 <identifier>","fn":"src/uri/authority.rs:179:5 port","count":2,"ans":["method port_u16 @src/uri/authority.rs:196:5 site=src/uri/authority.rs:197:9 self.port()","method |a| a.port() @src/uri/mod.rs:638:35 site=src/uri/mod.rs:638:39 a.port()"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/method.rs:427 write_checked","node":"src/method.rs:427:8 <identifier>","fn":"src/method.rs:427:5 write_checked","count":2,"ans":["direct new @src/method.rs:343:9 site=src/method.rs:346:13 write_checked(src, &mut data)","direct new @src/method.rs:362:9 site=src/method.rs:365:13 write_checked(src, &mut data)"],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/uri/authority.rs:38 from_shared","node":"src/uri/authority.rs:38:19 <identifier>","fn":"src/uri/authority.rs:38:5 from_shared","count":5,"ans":["direct from_maybe_shared @src/uri/authority.rs:74:5 site=src/uri/authority.rs:79:31 from_shared","direct try_from @src/uri/authority.rs:394:5 site=src/uri/authority.rs:395:9 Authority::from_shared(vec.into())","direct try_from @src/uri/authority.rs:403:5 site=src/uri/authority.rs:404:9 Authority::from_shared(t.into())","direct rejects_invalid_utf8 @src/uri/authority.rs:733:5 site=src/uri/authority.rs:737:19 Authority::from_shared(Bytes::from_static([0xc0u8].as_ref()))","direct from_shared @src/uri/mod.rs:293:5 site=src/uri/mod.rs:320:37 Authority::from_shared(s)"],"ms":25708}
+Q {"id":"q4","api":"callers","at":"src/uri/path.rs:21 from_shared","node":"src/uri/path.rs:21:19 <identifier>","fn":"src/uri/path.rs:21:5 from_shared","count":6,"ans":["direct from_shared @src/uri/mod.rs:293:5 site=src/uri/mod.rs:336:33 PathAndQuery::from_shared(s)","direct parse_full @src/uri/mod.rs:823:1 site=src/uri/mod.rs:879:9 PathAndQuery::from_shared(s)","direct from_maybe_shared @src/uri/path.rs:79:5 site=src/uri/path.rs:84:34 from_shared","direct try_from @src/uri/path.rs:226:5 site=src/uri/path.rs:227:9 PathAndQuery::from_shared(Bytes::copy_from_slice(s))","direct try_from @src/uri/path.rs:242:5 site=src/uri/path.rs:243:9 PathAndQuery::from_shared(vec.into())","direct try_from @src/uri/path.rs:250:5 site=src/uri/path.rs:251:9 PathAndQuery::from_shared(s.into())"],"ms":25712}
+Q {"id":"q5","api":"callers","at":"src/uri/authority.rs:111 parse_non_empty","node":"src/uri/authority.rs:111:8 <identifier>","fn":"src/uri/authority.rs:111:5 parse_non_empty","count":9,"ans":["direct create_authority @src/uri/authority.rs:450:1 site=src/uri/authority.rs:456:25 Authority::parse_non_empty(s)","direct parse_empty_string_is_error @src/uri/authority.rs:602:5 site=src/uri/authority.rs:603:19 Authority::parse_non_empty(b\"\")","direct rejects_percent_in_hostname @src/uri/authority.rs:702:5 site=src/uri/authority.rs:703:19 Authority::parse_non_empty(b\"example%2f.com\")","direct rejects_percent_in_hostname @src/uri/authority.rs:702:5 site=src/uri/authority.rs:706:19 Authority::parse_non_empty(b\"a%2f:b%2f@example%2f.com\")","direct reject_obviously_invalid_ipv6_address @src/uri/authority.rs:718:5 site=src/uri/authority.rs:719:19 Authority::parse_non_empty(b\"[0:1:2:3:4:5:6:7:8:9:10:11:12:13:14]\")","direct rejects_percent_outside_ipv6_address @src/uri/authority.rs:724:5 site=src/uri/authority.rs:725:19 Authority::parse_non_empty(b\"1234%20[fe80::1:2:3:4]\")","direct rejects_percent_outside_ipv6_address @src/uri/authority.rs:724:5 site=src/uri/authority.rs:728:19 Authority::parse_non_empty(b\"[fe80::1:2:3:4]%20\")","direct rejects_invalid_use_of_brackets @src/uri/authority.rs:742:5 site=src/uri/authority.rs:743:19 Authority::parse_non_empty(b\"[]@[\")","direct rejects_invalid_use_of_brackets @src/uri/authority.rs:742:5 site=src/uri/authority.rs:747:19 Authority::parse_non_empty(b\"]o[\")"],"ms":1}
+Q {"id":"q6","api":"callers","at":"src/uri/authority.rs:88 parse","node":"src/uri/authority.rs:88:19 <identifier>","fn":"src/uri/authority.rs:88:5 parse","count":2,"ans":["direct parse_non_empty @src/uri/authority.rs:111:5 site=src/uri/authority.rs:115:9 Authority::parse(s)","direct parse_full @src/uri/mod.rs:823:1 site=src/uri/mod.rs:847:25 Authority::parse(&s[..])"],"ms":2}
+Q {"id":"q7","api":"def","at":"src/uri/authority.rs:79 from_shared","node":"src/uri/authority.rs:79:31 <identifier>","ans":["src/uri/authority.rs:38:19 kind=local name=src/uri/authority.rs:38:19 from_shared export=null | from_shared"],"ms":3}
+Q {"id":"q8","api":"callers","at":"src/method.rs:162 is_idempotent","node":"src/method.rs:162:12 <identifier>","fn":"src/method.rs:162:5 is_idempotent","count":10,"ans":["method test_is_idempotent @src/method.rs:468:5 site=src/method.rs:469:33 is_idempotent","method test_is_idempotent @src/method.rs:468:5 site=src/method.rs:470:29 is_idempotent","method test_is_idempotent @src/method.rs:468:5 site=src/method.rs:471:29 is_idempotent","method test_is_idempotent @src/method.rs:468:5 site=src/method.rs:472:32 is_idempotent","method test_is_idempotent @src/method.rs:468:5 site=src/method.rs:473:30 is_idempotent","method test_is_idempotent @src/method.rs:468:5 site=src/method.rs:474:31 is_idempotent","method test_is_idempotent @src/method.rs:468:5 site=src/method.rs:475:31 is_idempotent","method test_is_idempotent @src/method.rs:468:5 site=src/method.rs:477:31 is_idempotent","method test_is_idempotent @src/method.rs:468:5 site=src/method.rs:478:34 is_idempotent","method test_is_idempotent @src/method.rs:468:5 site=src/method.rs:479:32 is_idempotent"],"ms":1}
+Q {"id":"q9","api":"callees","at":"src/method.rs:102 from_bytes","node":"src/method.rs:102:12 <identifier>","fn":"src/method.rs:102:5 from_bytes","count":8,"ans":["direct new @src/method.rs:306:5 site=src/method.rs:104:22 InvalidMethod::new()","direct extension_inline @src/method.rs:142:5 site=src/method.rs:108:22 Method::extension_inline(src)","direct extension_inline @src/method.rs:142:5 site=src/method.rs:113:22 Method::extension_inline(src)","direct extension_inline @src/method.rs:142:5 site=src/method.rs:119:22 Method::extension_inline(src)","direct extension_inline @src/method.rs:142:5 site=src/method.rs:123:22 Method::extension_inline(src)","direct extension_inline @src/method.rs:142:5 site=src/method.rs:128:22 Method::extension_inline(src)","direct extension_inline @src/method.rs:142:5 site=src/method.rs:132:21 Method::extension_inline(src)","direct new @src/method.rs:362:9 site=src/method.rs:134:37 AllocatedExtension::new(src)"],"ms":0}
+▸ entry points
+✓ entry points (15.2s)
+ENTRY {"size":655,"byKind":{"bench":15,"trait-impl":275,"export":196,"test":169},"ms":14487}
+E benches/src/header_name.rs:256 header_name_easy bench:header_name::header_name_easy
+E benches/src/header_name.rs:264 header_name_custom bench:header_name::header_name_custom
+E benches/src/header_name.rs:272 header_name_bad bench:header_name::header_name_bad
+E benches/src/header_name.rs:280 header_name_various bench:header_name::header_name_various
+E benches/src/header_name.rs:290 header_name_from_static bench:header_name::header_name_from_static
+E benches/src/header_value.rs:13 from_shared_short bench:header_value::from_shared_short
+E benches/src/header_value.rs:22 from_shared_long bench:header_value::from_shared_long
+E benches/src/header_value.rs:31 from_shared_unchecked_short bench:header_value::from_shared_unchecked_short
+E benches/src/header_value.rs:40 from_shared_unchecked_long bench:header_value::from_shared_unchecked_long
+E benches/src/header_value.rs:49 from_u64 bench:header_value::from_u64
+E benches/src/method.rs:25 method_easy bench:method::method_easy
+E benches/src/method.rs:33 method_various bench:method::method_various
+E benches/src/uri.rs:9 uri_parse_slash bench:uri::uri_parse_slash
+E benches/src/uri.rs:17 uri_parse_relative_medium bench:uri::uri_parse_relative_medium
+E benches/src/uri.rs:26 uri_parse_relative_query bench:uri::uri_parse_relative_query
+E src/byte_str.rs:60 deref trait-impl:Deref::deref for ByteStr
+E src/byte_str.rs:69 from trait-impl:From::from for ByteStr
+E src/byte_str.rs:79 from trait-impl:From::from for ByteStr
+E src/byte_str.rs:88 from trait-impl:From::from for Bytes
+E src/error.rs:35 fmt trait-impl:Debug::fmt for Error
+E src/error.rs:44 fmt trait-impl:Display::fmt for Error
+E src/error.rs:58 is export:http::Error::is
+E src/error.rs:63 get_ref export:http::Error::get_ref
+E src/error.rs:81 source trait-impl:Error::source for Error
+E src/error.rs:87 from trait-impl:From::from for Error
+E src/error.rs:95 from trait-impl:From::from for Error
+E src/error.rs:103 from trait-impl:From::from for Error
+E src/error.rs:111 from trait-impl:From::from for Error
+E src/error.rs:119 from trait-impl:From::from for Error
+E src/error.rs:127 from trait-impl:From::from for Error
+E src/error.rs:135 from trait-impl:From::from for Error
+E src/error.rs:143 from trait-impl:From::from for Error
+E src/error.rs:153 inner_error_is_invalid_status_code test:http::error::tests::inner_error_is_invalid_status_code
+E src/extensions.rs:15 write trait-impl:Hasher::write for IdHasher
+E src/extensions.rs:20 write_u64 trait-impl:Hasher::write_u64 for IdHasher
+E src/extensions.rs:25 finish trait-impl:Hasher::finish for IdHasher
+E src/extensions.rs:44 new export:http::Extensions::new
+E src/extensions.rs:62 insert export:http::Extensions::insert
+E src/extensions.rs:81 get export:http::Extensions::get
+E src/extensions.rs:100 get_mut export:http::Extensions::get_mut
+E src/extensions.rs:119 get_or_insert export:http::Extensions::get_or_insert
+E src/extensions.rs:135 get_or_insert_with export:http::Extensions::get_or_insert_with
+E src/extensions.rs:159 get_or_insert_default export:http::Extensions::get_or_insert_default
+E src/extensions.rs:176 remove export:http::Extensions::remove
+E src/extensions.rs:196 clear export:http::Extensions::clear
+E src/extensions.rs:214 is_empty export:http::Extensions::is_empty
+E src/extensions.rs:230 len export:http::Extensions::len
+E src/extensions.rs:257 extend export:http::Extensions::extend
+E src/extensions.rs:269 fmt trait-impl:Debug::fmt for Extensions
+E src/extensions.rs:272 fmt trait-impl:Debug::fmt for TypeName
+E src/extensions.rs:319 clone trait-impl:Clone::clone for Box
+E src/extensions.rs:325 test_extensions test:http::extensions::test_extensions
+E src/header/map.rs:507 new export:http::HeaderMap::new
+E src/header/map.rs:513 default trait-impl:Default::default for HeaderMap
+E src/header/map.rs:591 with_capacity export:http::HeaderMap::with_capacity
+E src/header/map.rs:617 try_with_capacity export:http::HeaderMap::try_with_capacity
+E src/header/map.rs:663 len export:http::HeaderMap::len
+E src/header/map.rs:690 keys_len export:http::HeaderMap::keys_len
+E src/header/map.rs:709 is_empty export:http::HeaderMap::is_empty
+E src/header/map.rs:728 clear export:http::HeaderMap::clear
+E src/header/map.rs:757 capacity export:http::HeaderMap::capacity
+E src/header/map.rs:786 reserve export:http::HeaderMap::reserve
+E src/header/map.rs:814 try_reserve export:http::HeaderMap::try_reserve
+E src/header/map.rs:865 get export:http::HeaderMap::get
+E src/header/map.rs:902 get_mut export:http::HeaderMap::get_mut
+E src/header/map.rs:940 get_all export:http::HeaderMap::get_all
+E src/header/map.rs:963 contains_key export:http::HeaderMap::contains_key
+E src/header/map.rs:991 iter export:http::HeaderMap::iter
+E src/header/map.rs:1020 iter_mut export:http::HeaderMap::iter_mut
+E src/header/map.rs:1052 keys export:http::HeaderMap::keys
+E src/header/map.rs:1078 values export:http::HeaderMap::values
+E src/header/map.rs:1102 values_mut export:http::HeaderMap::values_mut
+E src/header/map.rs:1137 drain export:http::HeaderMap::drain
+E src/header/map.rs:1239 entry export:http::HeaderMap::entry
+E src/header/map.rs:1260 try_entry export:http::HeaderMap::try_entry
+E src/header/map.rs:1343 insert export:http::HeaderMap::insert
+E src/header/map.rs:1381 try_insert export:http::HeaderMap::try_insert
+E src/header/map.rs:1482 append export:http::HeaderMap::append
+E src/header/map.rs:1520 try_append export:http::HeaderMap::try_append
+E src/header/map.rs:1643 remove export:http::HeaderMap::remove
+E src/header/map.rs:1691 retain export:http::HeaderMap::retain
+E src/header/map.rs:2129 into_iter trait-impl:IntoIterator::into_iter
+E src/header/map.rs:2138 into_iter trait-impl:IntoIterator::into_iter
+E src/header/map.rs:2196 into_iter trait-impl:IntoIterator::into_iter for HeaderMap
+E src/header/map.rs:2206 from_iter trait-impl:FromIterator::from_iter for HeaderMap
+E src/header/map.rs:2241 try_from trait-impl:TryFrom::try_from for HeaderMap
+E src/header/map.rs:2289 extend trait-impl:Extend::extend for HeaderMap
+E src/header/map.rs:2350 extend trait-impl:Extend::extend for HeaderMap
+E src/header/map.rs:2376 eq trait-impl:PartialEq::eq for HeaderMap
+E src/header/map.rs:2389 fmt trait-impl:Debug::fmt for HeaderMap
+E src/header/map.rs:2403 index trait-impl:Index::index for HeaderMap
+E src/header/map.rs:2474 next trait-impl:Iterator::next for Iter
+E src/header/map.rs:2506 size_hint trait-impl:Iterator::size_hint for Iter
+E src/header/map.rs:2591 next trait-impl:Iterator::next for IterMut
+E src/header/map.rs:2596 size_hint trait-impl:Iterator::size_hint for IterMut
+E src/header/map.rs:2622 next trait-impl:Iterator::next for Keys
+E src/header/map.rs:2626 size_hint trait-impl:Iterator::size_hint for Keys
+E src/header/map.rs:2630 nth trait-impl:Iterator::nth for Keys
+E src/header/map.rs:2634 count trait-impl:Iterator::count for Keys
+E src/header/map.rs:2638 last trait-impl:Iterator::last for Keys
+E src/header/map.rs:2651 next trait-impl:Iterator::next for Values
+E src/header/map.rs:2655 size_hint trait-impl:Iterator::size_hint for Values
+E src/header/map.rs:2667 next trait-impl:Iterator::next for ValuesMut
+E src/header/map.rs:2671 size_hint trait-impl:Iterator::size_hint for ValuesMut
+E src/header/map.rs:2683 next trait-impl:Iterator::next for Drain
+E src/header/map.rs:2718 size_hint trait-impl:Iterator::size_hint for Drain
+E src/header/map.rs:2733 drop trait-impl:Drop::drop for Drain
+E src/header/map.rs:2774 or_insert export:http::header::Entry::or_insert
+E src/header/map.rs:2810 or_try_insert export:http::header::Entry::or_try_insert
+E src/header/map.rs:2855 or_insert_with export:http::header::Entry::or_insert_with
+E src/header/map.rs:2896 or_try_insert_with export:http::header::Entry::or_try_insert_with
+E src/header/map.rs:2918 key export:http::header::Entry::key
+E src/header/map.rs:2941 key export:http::header::VacantEntry::key
+E src/header/map.rs:2957 into_key export:http::header::VacantEntry::into_key
+E src/header/map.rs:2978 insert export:http::header::VacantEntry::insert
+E src/header/map.rs:2999 try_insert export:http::header::VacantEntry::try_insert
+E src/header/map.rs:3026 insert_entry export:http::header::VacantEntry::insert_entry
+E src/header/map.rs:3049 try_insert_entry export:http::header::VacantEntry::try_insert_entry
+E src/header/map.rs:3085 iter export:http::header::GetAll::iter
+E src/header/map.rs:3097 eq trait-impl:PartialEq::eq for GetAll
+E src/header/map.rs:3106 into_iter trait-impl:IntoIterator::into_iter for GetAll
+E src/header/map.rs:3115 into_iter trait-impl:IntoIterator::into_iter
+E src/header/map.rs:3125 next trait-impl:Iterator::next for ValueIter
+E src/header/map.rs:3166 size_hint trait-impl:Iterator::size_hint for ValueIter
+E src/header/map.rs:3179 next_back trait-impl:DoubleEndedIterator::next_back for ValueIter
+E src/header/map.rs:3215 next trait-impl:Iterator::next for ValueIterMut
+E src/header/map.rs:3268 next_back trait-impl:DoubleEndedIterator::next_back for ValueIterMut
+E src/header/map.rs:3318 next trait-impl:Iterator::next for IntoIter
+E src/header/map.rs:3341 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/header/map.rs:3353 drop trait-impl:Drop::drop for IntoIter
+E src/header/map.rs:3357 drop trait-impl:Drop::drop for Guard
+E src/header/map.rs:3387 key export:http::header::OccupiedEntry::key
+E src/header/map.rs:3414 get export:http::header::OccupiedEntry::get
+E src/header/map.rs:3438 get_mut export:http::header::OccupiedEntry::get_mut
+E src/header/map.rs:3465 into_mut export:http::header::OccupiedEntry::into_mut
+E src/header/map.rs:3488 insert export:http::header::OccupiedEntry::insert
+E src/header/map.rs:3514 insert_mult export:http::header::OccupiedEntry::insert_mult
+E src/header/map.rs:3539 append export:http::header::OccupiedEntry::append
+E src/header/map.rs:3568 remove export:http::header::OccupiedEntry::remove
+E src/header/map.rs:3593 remove_entry export:http::header::OccupiedEntry::remove_entry
+E src/header/map.rs:3607 remove_entry_mult export:http::header::OccupiedEntry::remove_entry_mult
+E src/header/map.rs:3642 iter export:http::header::OccupiedEntry::iter
+E src/header/map.rs:3670 iter_mut export:http::header::OccupiedEntry::iter_mut
+E src/header/map.rs:3679 into_iter trait-impl:IntoIterator::into_iter for OccupiedEntry
+E src/header/map.rs:3688 into_iter trait-impl:IntoIterator::into_iter
+E src/header/map.rs:3697 into_iter trait-impl:IntoIterator::into_iter
+E src/header/map.rs:3707 next trait-impl:Iterator::next for ValueDrain
+E src/header/map.rs:3717 size_hint trait-impl:Iterator::size_hint for ValueDrain
+E src/header/map.rs:3737 drop trait-impl:Drop::drop for ValueDrain
+E src/header/map.rs:3748 clone trait-impl:Clone::clone for RawLinks
+E src/header/map.rs:3758 index trait-impl:Index::index for RawLinks
+E src/header/map.rs:3764 index_mut trait-impl:IndexMut::index_mut for RawLinks
+E src/header/map.rs:3844 fmt trait-impl:Debug::fmt for MaxSizeReached
+E src/header/map.rs:3852 fmt trait-impl:Display::fmt for MaxSizeReached
+E src/header/map.rs:3862 default trait-impl:Default::default for Cold
+E src/header/map.rs:3927 finish trait-impl:Hasher::finish for FnvHasher
+E src/header/map.rs:3932 write trait-impl:Hasher::write for FnvHasher
+E src/header/map.rs:4060 from trait-impl:From::from for TryEntryError
+E src/header/map.rs:4066 from trait-impl:From::from for TryEntryError
+E src/header/map.rs:4186 test_bounds test:http::header::map::test_bounds
+E src/header/map.rs:4206 skip_duplicates_during_key_iteration test:http::header::map::skip_duplicates_during_key_iteration
+E src/header/map.rs:4214 test_headermap_adaptive_hashing test:http::header::map::test_headermap_adaptive_hashing
+E src/header/name.rs:1110 from trait-impl:From::from for HdrName
+E src/header/name.rs:1121 from_bytes export:http::HeaderName::from_bytes
+E src/header/name.rs:1175 from_lowercase export:http::HeaderName::from_lowercase
+E src/header/name.rs:1240 from_static export:http::HeaderName::from_static
+E src/header/name.rs:1272 as_str export:http::HeaderName::as_str
+E src/header/name.rs:1287 from_str trait-impl:FromStr::from_str for HeaderName
+E src/header/name.rs:1293 as_ref trait-impl:AsRef::as_ref for HeaderName
+E src/header/name.rs:1299 as_ref trait-impl:AsRef::as_ref for HeaderName
+E src/header/name.rs:1305 borrow trait-impl:Borrow::borrow for HeaderName
+E src/header/name.rs:1311 fmt trait-impl:Debug::fmt for HeaderName
+E src/header/name.rs:1317 fmt trait-impl:Display::fmt for HeaderName
+E src/header/name.rs:1329 from trait-impl:From::from for HeaderName
+E src/header/name.rs:1339 from trait-impl:From::from for Bytes
+E src/header/name.rs:1349 from trait-impl:From::from for Bytes
+E src/header/name.rs:1357 try_from trait-impl:TryFrom::try_from for HeaderName
+E src/header/name.rs:1365 try_from trait-impl:TryFrom::try_from for HeaderName
+E src/header/name.rs:1373 try_from trait-impl:TryFrom::try_from for HeaderName
+E src/header/name.rs:1382 try_from trait-impl:TryFrom::try_from for HeaderName
+E src/header/name.rs:1391 try_from trait-impl:TryFrom::try_from for HeaderName
+E src/header/name.rs:1398 from trait-impl:From::from for HeaderName
+E src/header/name.rs:1407 from trait-impl:From::from for HeaderName
+E src/header/name.rs:1416 eq trait-impl:PartialEq::eq for HeaderName
+E src/header/name.rs:1423 eq trait-impl:PartialEq::eq
+E src/header/name.rs:1442 eq trait-impl:PartialEq::eq for HeaderName
+E src/header/name.rs:1461 eq trait-impl:PartialEq::eq
+E src/header/name.rs:1470 eq trait-impl:PartialEq::eq for HeaderName
+E src/header/name.rs:1479 eq trait-impl:PartialEq::eq
+E src/header/name.rs:1485 fmt trait-impl:Debug::fmt for InvalidHeaderName
+E src/header/name.rs:1493 fmt trait-impl:Display::fmt for InvalidHeaderName
+E src/header/name.rs:1535 from trait-impl:From::from for HeaderName
+E src/header/name.rs:1576 eq trait-impl:PartialEq::eq for HeaderName
+E src/header/name.rs:1600 hash trait-impl:Hash::hash for Custom
+E src/header/name.rs:1609 hash trait-impl:Hash::hash for MaybeLower
+E src/header/name.rs:1659 test_bounds test:http::header::name::tests::test_bounds
+E src/header/name.rs:1665 test_parse_invalid_headers test:http::header::name::tests::test_parse_invalid_headers
+E src/header/name.rs:1677 test_parse_invalid_long_headers test:http::header::name::tests::test_parse_invalid_long_headers
+E src/header/name.rs:1700 test_invalid_name_lengths test:http::header::name::tests::test_invalid_name_lengths
+E src/header/name.rs:1723 test_static_invalid_name_lengths test:http::header::name::tests::test_static_invalid_name_lengths
+E src/header/name.rs:1729 test_from_hdr_name test:http::header::name::tests::test_from_hdr_name
+E src/header/name.rs:1764 test_eq_hdr_name test:http::header::name::tests::test_eq_hdr_name
+E src/header/name.rs:1815 test_from_static_std test:http::header::name::tests::test_from_static_std
+E src/header/name.rs:1829 test_from_static_std_uppercase test:http::header::name::tests::test_from_static_std_uppercase
+E src/header/name.rs:1835 test_from_static_std_symbol test:http::header::name::tests::test_from_static_std_symbol
+E src/header/name.rs:1841 test_from_static_custom_short test:http::header::name::tests::test_from_static_custom_short
+E src/header/name.rs:1851 test_from_static_custom_short_uppercase test:http::header::name::tests::test_from_static_custom_short_uppercase
+E src/header/name.rs:1857 test_from_static_custom_short_symbol test:http::header::name::tests::test_from_static_custom_short_symbol
+E src/header/name.rs:1863 test_from_static_custom_long test:http::header::name::tests::test_from_static_custom_long
+E src/header/name.rs:1877 test_from_static_custom_long_uppercase test:http::header::name::tests::test_from_static_custom_long_uppercase
+E src/header/name.rs:1885 test_from_static_custom_long_symbol test:http::header::name::tests::test_from_static_custom_long_symbol
+E src/header/name.rs:1892 test_from_static_custom_single_char test:http::header::name::tests::test_from_static_custom_single_char
+E src/header/name.rs:1902 test_from_static_empty test:http::header::name::tests::test_from_static_empty
+E src/header/name.rs:1907 test_all_tokens test:http::header::name::tests::test_all_tokens
+E src/header/name.rs:1912 test_from_lowercase test:http::header::name::tests::test_from_lowercase
+E src/header/name.rs:1924 test_from_lowercase_rejects_double_quote test:http::header::name::tests::test_from_lowercase_rejects_double_quote
+E src/header/value.rs:61 from_static export:http::HeaderValue::from_static
+E src/header/value.rs:105 from_str export:http::HeaderValue::from_str
+E src/header/value.rs:126 from_name export:http::HeaderValue::from_name
+E src/header/value.rs:155 from_bytes export:http::HeaderValue::from_bytes
+E src/header/value.rs:163 from_maybe_shared export:http::HeaderValue::from_maybe_shared
+E src/header/value.rs:185 from_maybe_shared_unchecked export:http::HeaderValue::from_maybe_shared_unchecked
+E src/header/value.rs:248 to_str export:http::HeaderValue::to_str
+E src/header/value.rs:275 len export:http::HeaderValue::len
+E src/header/value.rs:292 is_empty export:http::HeaderValue::is_empty
+E src/header/value.rs:306 as_bytes export:http::HeaderValue::as_bytes
+E src/header/value.rs:325 set_sensitive export:http::HeaderValue::set_sensitive
+E src/header/value.rs:356 is_sensitive export:http::HeaderValue::is_sensitive
+E src/header/value.rs:363 as_ref trait-impl:AsRef::as_ref for HeaderValue
+E src/header/value.rs:369 fmt trait-impl:Debug::fmt for HeaderValue
+E src/header/value.rs:398 from trait-impl:From::from for HeaderValue
+E src/header/value.rs:449 it_can_insert_header_name_as_header_value test:http::header::value::from_header_name_tests::it_can_insert_header_name_as_header_value
+E src/header/value.rs:473 from_str trait-impl:FromStr::from_str for HeaderValue
+E src/header/value.rs:480 from trait-impl:From::from for HeaderValue
+E src/header/value.rs:489 try_from trait-impl:TryFrom::try_from for HeaderValue
+E src/header/value.rs:497 try_from trait-impl:TryFrom::try_from for HeaderValue
+E src/header/value.rs:506 try_from trait-impl:TryFrom::try_from for HeaderValue
+E src/header/value.rs:515 try_from trait-impl:TryFrom::try_from for HeaderValue
+E src/header/value.rs:524 try_from trait-impl:TryFrom::try_from for HeaderValue
+E src/header/value.rs:535 it_converts_using_try_from test:http::header::value::try_from_header_name_tests::it_converts_using_try_from
+E src/header/value.rs:556 fmt trait-impl:Debug::fmt for InvalidHeaderValue
+E src/header/value.rs:564 fmt trait-impl:Display::fmt for InvalidHeaderValue
+E src/header/value.rs:572 fmt trait-impl:Display::fmt for ToStrError
+E src/header/value.rs:582 hash trait-impl:Hash::hash for HeaderValue
+E src/header/value.rs:589 eq trait-impl:PartialEq::eq for HeaderValue
+E src/header/value.rs:598 partial_cmp trait-impl:PartialOrd::partial_cmp for HeaderValue
+E src/header/value.rs:605 cmp trait-impl:Ord::cmp for HeaderValue
+E src/header/value.rs:612 eq trait-impl:PartialEq::eq for HeaderValue
+E src/header/value.rs:619 eq trait-impl:PartialEq::eq for HeaderValue
+E src/header/value.rs:626 partial_cmp trait-impl:PartialOrd::partial_cmp for HeaderValue
+E src/header/value.rs:633 partial_cmp trait-impl:PartialOrd::partial_cmp for HeaderValue
+E src/header/value.rs:640 eq trait-impl:PartialEq::eq
+E src/header/value.rs:647 eq trait-impl:PartialEq::eq
+E src/header/value.rs:654 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/header/value.rs:661 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/header/value.rs:668 eq trait-impl:PartialEq::eq for HeaderValue
+E src/header/value.rs:675 partial_cmp trait-impl:PartialOrd::partial_cmp for HeaderValue
+E src/header/value.rs:682 eq trait-impl:PartialEq::eq for String
+E src/header/value.rs:689 partial_cmp trait-impl:PartialOrd::partial_cmp for String
+E src/header/value.rs:696 eq trait-impl:PartialEq::eq
+E src/header/value.rs:703 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/header/value.rs:713 eq trait-impl:PartialEq::eq for HeaderValue
+E src/header/value.rs:723 partial_cmp trait-impl:PartialOrd::partial_cmp for HeaderValue
+E src/header/value.rs:730 eq trait-impl:PartialEq::eq
+E src/header/value.rs:737 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/header/value.rs:743 test_try_from test:http::header::value::test_try_from
+E src/header/value.rs:748 test_string_constructors_reject_non_ascii test:http::header::value::test_string_constructors_reject_non_ascii
+E src/header/value.rs:758 test_byte_constructors_allow_opaque_bytes_but_reject_del test:http::header::value::test_byte_constructors_allow_opaque_bytes_but_reject_del
+E src/header/value.rs:767 test_string_and_byte_constructors_allow_horizontal_tab test:http::header::value::test_string_and_byte_constructors_allow_horizontal_tab
+E src/header/value.rs:774 test_static_constructor_rejects_non_ascii test:http::header::value::test_static_constructor_rejects_non_ascii
+E src/header/value.rs:779 test_debug test:http::header::value::test_debug
+E src/lib.rs:202 request_satisfies_send_sync test:http::tests::request_satisfies_send_sync
+E src/lib.rs:207 response_satisfies_send_sync test:http::tests::response_satisfies_send_sync
+E src/method.rs:102 from_bytes export:http::method::Method::from_bytes
+E src/method.rs:153 is_safe export:http::method::Method::is_safe
+E src/method.rs:162 is_idempotent export:http::method::Method::is_idempotent
+E src/method.rs:171 as_str export:http::method::Method::as_str
+E src/method.rs:191 as_ref trait-impl:AsRef::as_ref for Method
+E src/method.rs:198 cmp trait-impl:Ord::cmp for Method
+E src/method.rs:205 partial_cmp trait-impl:PartialOrd::partial_cmp for Method
+E src/method.rs:212 eq trait-impl:PartialEq::eq for Method
+E src/method.rs:219 eq trait-impl:PartialEq::eq
+E src/method.rs:226 eq trait-impl:PartialEq::eq for Method
+E src/method.rs:233 eq trait-impl:PartialEq::eq
+E src/method.rs:240 eq trait-impl:PartialEq::eq for Method
+E src/method.rs:247 eq trait-impl:PartialEq::eq
+E src/method.rs:253 fmt trait-impl:Debug::fmt for Method
+E src/method.rs:259 fmt trait-impl:Display::fmt for Method
+E src/method.rs:266 default trait-impl:Default::default for Method
+E src/method.rs:273 from trait-impl:From::from for Method
+E src/method.rs:282 try_from trait-impl:TryFrom::try_from for Method
+E src/method.rs:291 try_from trait-impl:TryFrom::try_from for Method
+E src/method.rs:300 from_str trait-impl:FromStr::from_str for Method
+E src/method.rs:312 fmt trait-impl:Debug::fmt for InvalidMethod
+E src/method.rs:320 fmt trait-impl:Display::fmt for InvalidMethod
+E src/method.rs:447 test_method_eq test:http::method::test::test_method_eq
+E src/method.rs:460 test_invalid_method test:http::method::test::test_invalid_method
+E src/method.rs:468 test_is_idempotent test:http::method::test::test_is_idempotent
+E src/method.rs:483 test_extension_method test:http::method::test::test_extension_method
+E src/method.rs:507 test_extension_method_chars test:http::method::test::test_extension_method_chars
+E src/request.rs:208 builder export:http::request::Request::builder
+E src/request.rs:226 get export:http::request::Request::get
+E src/request.rs:248 put export:http::request::Request::put
+E src/request.rs:270 post export:http::request::Request::post
+E src/request.rs:292 delete export:http::request::Request::delete
+E src/request.rs:315 options export:http::request::Request::options
+E src/request.rs:337 head export:http::request::Request::head
+E src/request.rs:359 connect export:http::request::Request::connect
+E src/request.rs:381 patch export:http::request::Request::patch
+E src/request.rs:403 trace export:http::request::Request::trace
+E src/request.rs:432 new export:http::request::Request::new
+E src/request.rs:452 from_parts export:http::request::Request::from_parts
+E src/request.rs:466 method export:http::request::Request::method
+E src/request.rs:481 method_mut export:http::request::Request::method_mut
+E src/request.rs:495 uri export:http::request::Request::uri
+E src/request.rs:510 uri_mut export:http::request::Request::uri_mut
+E src/request.rs:524 version export:http::request::Request::version
+E src/request.rs:539 version_mut export:http::request::Request::version_mut
+E src/request.rs:553 headers export:http::request::Request::headers
+E src/request.rs:569 headers_mut export:http::request::Request::headers_mut
+E src/request.rs:583 extensions export:http::request::Request::extensions
+E src/request.rs:599 extensions_mut export:http::request::Request::extensions_mut
+E src/request.rs:613 body export:http::request::Request::body
+E src/request.rs:628 body_mut export:http::request::Request::body_mut
+E src/request.rs:643 into_body export:http::request::Request::into_body
+E src/request.rs:658 into_parts export:http::request::Request::into_parts
+E src/request.rs:677 map export:http::request::Request::map
+E src/request.rs:689 default trait-impl:Default::default for Request
+E src/request.rs:695 fmt trait-impl:Debug::fmt for Request
+E src/request.rs:722 fmt trait-impl:Debug::fmt for Parts
+E src/request.rs:748 new export:http::request::Builder::new
+E src/request.rs:766 method export:http::request::Builder::method
+E src/request.rs:793 method_ref export:http::request::Builder::method_ref
+E src/request.rs:811 uri export:http::request::Builder::uri
+E src/request.rs:837 uri_ref export:http::request::Builder::uri_ref
+E src/request.rs:855 version export:http::request::Builder::version
+E src/request.rs:877 version_ref export:http::request::Builder::version_ref
+E src/request.rs:899 header export:http::request::Builder::header
+E src/request.rs:928 headers_ref export:http::request::Builder::headers_ref
+E src/request.rs:950 headers_mut export:http::request::Builder::headers_mut
+E src/request.rs:969 extension export:http::request::Builder::extension
+E src/request.rs:992 extensions_ref export:http::request::Builder::extensions_ref
+E src/request.rs:1010 extensions_mut export:http::request::Builder::extensions_mut
+E src/request.rs:1034 body export:http::request::Builder::body
+E src/request.rs:1052 default trait-impl:Default::default for Builder
+E src/request.rs:1064 it_can_map_a_body_from_one_type_to_another test:http::request::tests::it_can_map_a_body_from_one_type_to_another
+E src/response.rs:226 builder export:http::response::Response::builder
+E src/response.rs:247 new export:http::response::Response::new
+E src/response.rs:270 from_parts export:http::response::Response::from_parts
+E src/response.rs:284 status export:http::response::Response::status
+E src/response.rs:299 status_mut export:http::response::Response::status_mut
+E src/response.rs:313 version export:http::response::Response::version
+E src/response.rs:328 version_mut export:http::response::Response::version_mut
+E src/response.rs:342 headers export:http::response::Response::headers
+E src/response.rs:358 headers_mut export:http::response::Response::headers_mut
+E src/response.rs:372 extensions export:http::response::Response::extensions
+E src/response.rs:388 extensions_mut export:http::response::Response::extensions_mut
+E src/response.rs:402 body export:http::response::Response::body
+E src/response.rs:417 body_mut export:http::response::Response::body_mut
+E src/response.rs:432 into_body export:http::response::Response::into_body
+E src/response.rs:447 into_parts export:http::response::Response::into_parts
+E src/response.rs:466 map export:http::response::Response::map
+E src/response.rs:479 default trait-impl:Default::default for Response
+E src/response.rs:485 fmt trait-impl:Debug::fmt for Response
+E src/response.rs:510 fmt trait-impl:Debug::fmt for Parts
+E src/response.rs:536 new export:http::response::Builder::new
+E src/response.rs:554 status export:http::response::Builder::status
+E src/response.rs:579 version export:http::response::Builder::version
+E src/response.rs:605 header export:http::response::Builder::header
+E src/response.rs:636 headers_ref export:http::response::Builder::headers_ref
+E src/response.rs:659 headers_mut export:http::response::Builder::headers_mut
+E src/response.rs:678 extension export:http::response::Builder::extension
+E src/response.rs:701 extensions_ref export:http::response::Builder::extensions_ref
+E src/response.rs:719 extensions_mut export:http::response::Builder::extensions_mut
+E src/response.rs:743 body export:http::response::Builder::body
+E src/response.rs:761 default trait-impl:Default::default for Builder
+E src/response.rs:773 it_can_map_a_body_from_one_type_to_another test:http::response::tests::it_can_map_a_body_from_one_type_to_another
+E src/status.rs:73 from_u16 export:http::status::StatusCode::from_u16
+E src/status.rs:83 from_bytes export:http::status::StatusCode::from_bytes
+E src/status.rs:118 as_u16 export:http::status::StatusCode::as_u16
+E src/status.rs:134 as_str export:http::status::StatusCode::as_str
+E src/status.rs:170 canonical_reason export:http::status::StatusCode::canonical_reason
+E src/status.rs:176 is_informational export:http::status::StatusCode::is_informational
+E src/status.rs:182 is_success export:http::status::StatusCode::is_success
+E src/status.rs:188 is_redirection export:http::status::StatusCode::is_redirection
+E src/status.rs:194 is_client_error export:http::status::StatusCode::is_client_error
+E src/status.rs:200 is_server_error export:http::status::StatusCode::is_server_error
+E src/status.rs:206 fmt trait-impl:Debug::fmt for StatusCode
+E src/status.rs:220 fmt trait-impl:Display::fmt for StatusCode
+E src/status.rs:232 default trait-impl:Default::default for StatusCode
+E src/status.rs:239 eq trait-impl:PartialEq::eq for StatusCode
+E src/status.rs:246 eq trait-impl:PartialEq::eq
+E src/status.rs:253 from trait-impl:From::from
+E src/status.rs:261 from_str trait-impl:FromStr::from_str for StatusCode
+E src/status.rs:268 from trait-impl:From::from for StatusCode
+E src/status.rs:277 try_from trait-impl:TryFrom::try_from for StatusCode
+E src/status.rs:286 try_from trait-impl:TryFrom::try_from for StatusCode
+E src/status.rs:295 try_from trait-impl:TryFrom::try_from for StatusCode
+E src/status.rs:534 fmt trait-impl:Debug::fmt for InvalidStatusCode
+E src/status.rs:542 fmt trait-impl:Display::fmt for InvalidStatusCode
+E src/uri/authority.rs:61 from_static export:http::uri::Authority::from_static
+E src/uri/authority.rs:74 from_maybe_shared export:http::uri::Authority::from_maybe_shared
+E src/uri/authority.rs:140 host export:http::uri::Authority::host
+E src/uri/authority.rs:179 port export:http::uri::Authority::port
+E src/uri/authority.rs:196 port_u16 export:http::uri::Authority::port_u16
+E src/uri/authority.rs:202 as_str export:http::uri::Authority::as_str
+E src/uri/authority.rs:211 as_ref trait-impl:AsRef::as_ref for Authority
+E src/uri/authority.rs:217 eq trait-impl:PartialEq::eq for Authority
+E src/uri/authority.rs:235 eq trait-impl:PartialEq::eq for Authority
+E src/uri/authority.rs:241 eq trait-impl:PartialEq::eq
+E src/uri/authority.rs:247 eq trait-impl:PartialEq::eq
+E src/uri/authority.rs:253 eq trait-impl:PartialEq::eq for Authority
+E src/uri/authority.rs:259 eq trait-impl:PartialEq::eq for Authority
+E src/uri/authority.rs:265 eq trait-impl:PartialEq::eq for String
+E src/uri/authority.rs:281 partial_cmp trait-impl:PartialOrd::partial_cmp for Authority
+E src/uri/authority.rs:289 partial_cmp trait-impl:PartialOrd::partial_cmp for Authority
+E src/uri/authority.rs:297 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/uri/authority.rs:305 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/uri/authority.rs:313 partial_cmp trait-impl:PartialOrd::partial_cmp for Authority
+E src/uri/authority.rs:321 partial_cmp trait-impl:PartialOrd::partial_cmp for Authority
+E src/uri/authority.rs:329 partial_cmp trait-impl:PartialOrd::partial_cmp for String
+E src/uri/authority.rs:359 hash trait-impl:Hash::hash for Authority
+E src/uri/authority.rs:373 try_from trait-impl:TryFrom::try_from for Authority
+E src/uri/authority.rs:385 try_from trait-impl:TryFrom::try_from for Authority
+E src/uri/authority.rs:394 try_from trait-impl:TryFrom::try_from for Authority
+E src/uri/authority.rs:403 try_from trait-impl:TryFrom::try_from for Authority
+E src/uri/authority.rs:411 from_str trait-impl:FromStr::from_str for Authority
+E src/uri/authority.rs:417 fmt trait-impl:Debug::fmt for Authority
+E src/uri/authority.rs:423 fmt trait-impl:Display::fmt for Authority
+E src/uri/authority.rs:602 parse_empty_string_is_error test:http::uri::authority::tests::parse_empty_string_is_error
+E src/uri/authority.rs:608 equal_to_self_of_same_authority test:http::uri::authority::tests::equal_to_self_of_same_authority
+E src/uri/authority.rs:616 not_equal_to_self_of_different_authority test:http::uri::authority::tests::not_equal_to_self_of_different_authority
+E src/uri/authority.rs:624 equates_with_a_str test:http::uri::authority::tests::equates_with_a_str
+E src/uri/authority.rs:633 from_static_equates_with_a_str test:http::uri::authority::tests::from_static_equates_with_a_str
+E src/uri/authority.rs:639 not_equal_with_a_str_of_a_different_authority test:http::uri::authority::tests::not_equal_with_a_str_of_a_different_authority
+E src/uri/authority.rs:648 equates_with_a_string test:http::uri::authority::tests::equates_with_a_string
+E src/uri/authority.rs:655 equates_with_a_string_of_a_different_authority test:http::uri::authority::tests::equates_with_a_string_of_a_different_authority
+E src/uri/authority.rs:662 compares_to_self test:http::uri::authority::tests::compares_to_self
+E src/uri/authority.rs:670 compares_with_a_str test:http::uri::authority::tests::compares_with_a_str
+E src/uri/authority.rs:686 compares_with_a_string test:http::uri::authority::tests::compares_with_a_string
+E src/uri/authority.rs:695 allows_percent_in_userinfo test:http::uri::authority::tests::allows_percent_in_userinfo
+E src/uri/authority.rs:702 rejects_percent_in_hostname test:http::uri::authority::tests::rejects_percent_in_hostname
+E src/uri/authority.rs:711 allows_percent_in_ipv6_address test:http::uri::authority::tests::allows_percent_in_ipv6_address
+E src/uri/authority.rs:718 reject_obviously_invalid_ipv6_address test:http::uri::authority::tests::reject_obviously_invalid_ipv6_address
+E src/uri/authority.rs:724 rejects_percent_outside_ipv6_address test:http::uri::authority::tests::rejects_percent_outside_ipv6_address
+E src/uri/authority.rs:733 rejects_invalid_utf8 test:http::uri::authority::tests::rejects_invalid_utf8
+E src/uri/authority.rs:742 rejects_invalid_use_of_brackets test:http::uri::authority::tests::rejects_invalid_use_of_brackets
+E src/uri/authority.rs:753 from_static_rejects_scheme_prefix test:http::uri::authority::tests::from_static_rejects_scheme_prefix
+E src/uri/authority.rs:760 from_static_rejects_trailing_path test:http::uri::authority::tests::from_static_rejects_trailing_path
+E src/uri/authority.rs:767 from_static_rejects_trailing_query test:http::uri::authority::tests::from_static_rejects_trailing_query
+E src/uri/authority.rs:774 from_static_rejects_trailing_fragment test:http::uri::authority::tests::from_static_rejects_trailing_fragment
+E src/uri/builder.rs:31 new export:http::uri::Builder::new
+E src/uri/builder.rs:45 scheme export:http::uri::Builder::scheme
+E src/uri/builder.rs:69 authority export:http::uri::Builder::authority
+E src/uri/builder.rs:93 path_and_query export:http::uri::Builder::path_and_query
+E src/uri/builder.rs:139 build export:http::uri::Builder::build
+E src/uri/builder.rs:158 default trait-impl:Default::default for Builder
+E src/uri/builder.rs:166 from trait-impl:From::from for Builder
+E src/uri/builder.rs:178 build_from_str test:http::uri::builder::tests::build_from_str
+E src/uri/builder.rs:192 build_from_string test:http::uri::builder::tests::build_from_string
+E src/uri/builder.rs:205 build_from_string_ref test:http::uri::builder::tests::build_from_string_ref
+E src/uri/builder.rs:216 build_from_empty_path_and_query test:http::uri::builder::tests::build_from_empty_path_and_query
+E src/uri/builder.rs:229 empty_path_and_query_remains_strict test:http::uri::builder::tests::empty_path_and_query_remains_strict
+E src/uri/builder.rs:234 authority_form_path_and_query_remains_strict test:http::uri::builder::tests::authority_form_path_and_query_remains_strict
+E src/uri/builder.rs:242 build_from_uri test:http::uri::builder::tests::build_from_uri
+E src/uri/builder.rs:249 build_star_for_http2 test:http::uri::builder::tests::build_star_for_http2
+E src/uri/mod.rs:202 builder export:http::uri::Uri::builder
+E src/uri/mod.rs:240 from_parts export:http::uri::Uri::from_parts
+E src/uri/mod.rs:281 from_maybe_shared export:http::uri::Uri::from_maybe_shared
+E src/uri/mod.rs:361 from_static export:http::uri::Uri::from_static
+E src/uri/mod.rs:390 into_parts export:http::uri::Uri::into_parts
+E src/uri/mod.rs:396 path_and_query export:http::uri::Uri::path_and_query
+E src/uri/mod.rs:439 path export:http::uri::Uri::path
+E src/uri/mod.rs:483 scheme export:http::uri::Uri::scheme
+E src/uri/mod.rs:502 scheme_str export:http::uri::Uri::scheme_str
+E src/uri/mod.rs:548 authority export:http::uri::Uri::authority
+E src/uri/mod.rs:590 host export:http::uri::Uri::host
+E src/uri/mod.rs:637 port export:http::uri::Uri::port
+E src/uri/mod.rs:652 port_u16 export:http::uri::Uri::port_u16
+E src/uri/mod.rs:700 query export:http::uri::Uri::query
+E src/uri/mod.rs:713 try_from trait-impl:TryFrom::try_from for Uri
+E src/uri/mod.rs:722 try_from trait-impl:TryFrom::try_from for Uri
+E src/uri/mod.rs:731 try_from trait-impl:TryFrom::try_from for Uri
+E src/uri/mod.rs:740 try_from trait-impl:TryFrom::try_from for Uri
+E src/uri/mod.rs:749 try_from trait-impl:TryFrom::try_from for Uri
+E src/uri/mod.rs:758 try_from trait-impl:TryFrom::try_from for Uri
+E src/uri/mod.rs:767 try_from trait-impl:TryFrom::try_from for Uri
+E src/uri/mod.rs:774 from trait-impl:From::from for Uri
+E src/uri/mod.rs:785 from trait-impl:From::from for Uri
+E src/uri/mod.rs:796 from trait-impl:From::from for Parts
+E src/uri/mod.rs:893 from_str trait-impl:FromStr::from_str for Uri
+E src/uri/mod.rs:899 eq trait-impl:PartialEq::eq for Uri
+E src/uri/mod.rs:921 eq trait-impl:PartialEq::eq for Uri
+E src/uri/mod.rs:1000 eq trait-impl:PartialEq::eq
+E src/uri/mod.rs:1006 eq trait-impl:PartialEq::eq for Uri
+E src/uri/mod.rs:1012 eq trait-impl:PartialEq::eq
+E src/uri/mod.rs:1022 default trait-impl:Default::default for Uri
+E src/uri/mod.rs:1032 fmt trait-impl:Display::fmt for Uri
+E src/uri/mod.rs:1058 fmt trait-impl:Debug::fmt for Uri
+E src/uri/mod.rs:1064 from trait-impl:From::from for InvalidUri
+E src/uri/mod.rs:1070 from trait-impl:From::from for InvalidUriParts
+E src/uri/mod.rs:1099 fmt trait-impl:Display::fmt for InvalidUri
+E src/uri/mod.rs:1107 fmt trait-impl:Display::fmt for InvalidUriParts
+E src/uri/mod.rs:1115 hash trait-impl:Hash::hash for Uri
+E src/uri/path.rs:60 from_static export:http::uri::PathAndQuery::from_static
+E src/uri/path.rs:79 from_maybe_shared export:http::uri::PathAndQuery::from_maybe_shared
+E src/uri/path.rs:134 path export:http::uri::PathAndQuery::path
+E src/uri/path.rs:183 query export:http::uri::PathAndQuery::query
+E src/uri/path.rs:214 as_str export:http::uri::PathAndQuery::as_str
+E src/uri/path.rs:226 try_from trait-impl:TryFrom::try_from for PathAndQuery
+E src/uri/path.rs:234 try_from trait-impl:TryFrom::try_from for PathAndQuery
+E src/uri/path.rs:242 try_from trait-impl:TryFrom::try_from for PathAndQuery
+E src/uri/path.rs:250 try_from trait-impl:TryFrom::try_from for PathAndQuery
+E src/uri/path.rs:258 try_from trait-impl:TryFrom::try_from for PathAndQuery
+E src/uri/path.rs:266 from_str trait-impl:FromStr::from_str for PathAndQuery
+E src/uri/path.rs:272 fmt trait-impl:Debug::fmt for PathAndQuery
+E src/uri/path.rs:278 fmt trait-impl:Display::fmt for PathAndQuery
+E src/uri/path.rs:294 hash trait-impl:Hash::hash for PathAndQuery
+E src/uri/path.rs:303 eq trait-impl:PartialEq::eq for PathAndQuery
+E src/uri/path.rs:312 eq trait-impl:PartialEq::eq for PathAndQuery
+E src/uri/path.rs:319 eq trait-impl:PartialEq::eq
+E src/uri/path.rs:326 eq trait-impl:PartialEq::eq for PathAndQuery
+E src/uri/path.rs:333 eq trait-impl:PartialEq::eq
+E src/uri/path.rs:340 eq trait-impl:PartialEq::eq for PathAndQuery
+E src/uri/path.rs:347 eq trait-impl:PartialEq::eq for String
+E src/uri/path.rs:354 partial_cmp trait-impl:PartialOrd::partial_cmp for PathAndQuery
+E src/uri/path.rs:361 partial_cmp trait-impl:PartialOrd::partial_cmp for PathAndQuery
+E src/uri/path.rs:368 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/uri/path.rs:375 partial_cmp trait-impl:PartialOrd::partial_cmp for PathAndQuery
+E src/uri/path.rs:382 partial_cmp trait-impl:PartialOrd::partial_cmp
+E src/uri/path.rs:389 partial_cmp trait-impl:PartialOrd::partial_cmp for PathAndQuery
+E src/uri/path.rs:396 partial_cmp trait-impl:PartialOrd::partial_cmp for String
+E src/uri/path.rs:545 equal_to_self_of_same_path test:http::uri::path::tests::equal_to_self_of_same_path
+E src/uri/path.rs:553 not_equal_to_self_of_different_path test:http::uri::path::tests::not_equal_to_self_of_different_path
+E src/uri/path.rs:561 equates_with_a_str test:http::uri::path::tests::equates_with_a_str
+E src/uri/path.rs:570 not_equal_with_a_str_of_a_different_path test:http::uri::path::tests::not_equal_with_a_str_of_a_different_path
+E src/uri/path.rs:581 equates_with_a_string test:http::uri::path::tests::equates_with_a_string
+E src/uri/path.rs:588 not_equal_with_a_string_of_a_different_path test:http::uri::path::tests::not_equal_with_a_string_of_a_different_path
+E src/uri/path.rs:595 compares_to_self test:http::uri::path::tests::compares_to_self
+E src/uri/path.rs:603 compares_with_a_str test:http::uri::path::tests::compares_with_a_str
+E src/uri/path.rs:619 compares_with_a_string test:http::uri::path::tests::compares_with_a_string
+E src/uri/path.rs:628 ignores_valid_percent_encodings test:http::uri::path::tests::ignores_valid_percent_encodings
+E src/uri/path.rs:634 ignores_invalid_percent_encodings test:http::uri::path::tests::ignores_invalid_percent_encodings
+E src/uri/path.rs:644 allow_utf8_in_path test:http::uri::path::tests::allow_utf8_in_path
+E src/uri/path.rs:649 allow_utf8_in_query test:http::uri::path::tests::allow_utf8_in_query
+E src/uri/path.rs:654 rejects_invalid_utf8_in_path test:http::uri::path::tests::rejects_invalid_utf8_in_path
+E src/uri/path.rs:659 rejects_invalid_utf8_in_query test:http::uri::path::tests::rejects_invalid_utf8_in_query
+E src/uri/path.rs:664 rejects_empty_string test:http::uri::path::tests::rejects_empty_string
+E src/uri/path.rs:669 requires_starting_with_slash test:http::uri::path::tests::requires_starting_with_slash
+E src/uri/path.rs:674 rejects_del_in_path test:http::uri::path::tests::rejects_del_in_path
+E src/uri/path.rs:679 rejects_del_in_query test:http::uri::path::tests::rejects_del_in_query
+E src/uri/path.rs:684 rejects_too_long_path_and_query test:http::uri::path::tests::rejects_too_long_path_and_query
+E src/uri/path.rs:691 accepts_max_length_path_and_query test:http::uri::path::tests::accepts_max_length_path_and_query
+E src/uri/path.rs:699 json_is_fine test:http::uri::path::tests::json_is_fine
+E src/uri/port.rs:25 as_u16 export:http::uri::Port::as_u16
+E src/uri/port.rs:58 as_str export:http::uri::Port::as_str
+E src/uri/port.rs:67 fmt trait-impl:Debug::fmt for Port
+E src/uri/port.rs:73 fmt trait-impl:Display::fmt for Port
+E src/uri/port.rs:81 from trait-impl:From::from
+E src/uri/port.rs:90 as_ref trait-impl:AsRef::as_ref for Port
+E src/uri/port.rs:96 eq trait-impl:PartialEq::eq for Port
+E src/uri/port.rs:102 eq trait-impl:PartialEq::eq for Port
+E src/uri/port.rs:108 eq trait-impl:PartialEq::eq
+E src/uri/port.rs:118 partialeq_port test:http::uri::port::tests::partialeq_port
+E src/uri/port.rs:125 partialeq_port_different_reprs test:http::uri::port::tests::partialeq_port_different_reprs
+E src/uri/port.rs:139 partialeq_u16 test:http::uri::port::tests::partialeq_u16
+E src/uri/port.rs:147 u16_from_port test:http::uri::port::tests::u16_from_port
+E src/uri/scheme.rs:57 as_str export:http::uri::Scheme::as_str
+E src/uri/scheme.rs:73 try_from trait-impl:TryFrom::try_from for Scheme
+E src/uri/scheme.rs:95 try_from trait-impl:TryFrom::try_from for Scheme
+E src/uri/scheme.rs:103 from_str trait-impl:FromStr::from_str for Scheme
+E src/uri/scheme.rs:109 fmt trait-impl:Debug::fmt for Scheme
+E src/uri/scheme.rs:115 fmt trait-impl:Display::fmt for Scheme
+E src/uri/scheme.rs:122 as_ref trait-impl:AsRef::as_ref for Scheme
+E src/uri/scheme.rs:128 eq trait-impl:PartialEq::eq for Scheme
+E src/uri/scheme.rs:154 eq trait-impl:PartialEq::eq for Scheme
+E src/uri/scheme.rs:161 eq trait-impl:PartialEq::eq
+E src/uri/scheme.rs:168 hash trait-impl:Hash::hash for Scheme
+E src/uri/scheme.rs:326 from trait-impl:From::from for Scheme2
+E src/uri/scheme.rs:333 from trait-impl:From::from for Scheme
+E src/uri/scheme.rs:343 scheme_eq_to_str test:http::uri::scheme::test::scheme_eq_to_str
+E src/uri/scheme.rs:351 standard_scheme_is_case_insensitive test:http::uri::scheme::test::standard_scheme_is_case_insensitive
+E src/uri/scheme.rs:367 invalid_scheme_is_error test:http::uri::scheme::test::invalid_scheme_is_error
+E src/uri/tests.rs:6 test_char_table test:http::uri::tests::test_char_table
+E src/uri/tests.rs:417 test_uri_parse_error test:http::uri::tests::test_uri_parse_error
+E src/uri/tests.rs:444 test_max_uri_len test:http::uri::tests::test_max_uri_len
+E src/uri/tests.rs:456 test_overflowing_scheme test:http::uri::tests::test_overflowing_scheme
+E src/uri/tests.rs:468 test_max_length_scheme test:http::uri::tests::test_max_length_scheme
+E src/uri/tests.rs:480 test_uri_to_path_and_query test:http::uri::tests::test_uri_to_path_and_query
+E src/uri/tests.rs:501 test_authority_uri_parts_round_trip test:http::uri::tests::test_authority_uri_parts_round_trip
+E src/uri/tests.rs:514 test_partial_eq_path_with_terminating_questionmark test:http::uri::tests::test_partial_eq_path_with_terminating_questionmark
+E src/version.rs:57 default trait-impl:Default::default for Version
+E src/version.rs:63 fmt trait-impl:Debug::fmt for Version
+E tests/header_map.rs:5 smoke test:header_map::smoke
+E tests/header_map.rs:40 reserve_over_capacity test:header_map::reserve_over_capacity
+E tests/header_map.rs:47 with_capacity_max test:header_map::with_capacity_max
+E tests/header_map.rs:54 with_capacity_overflow test:header_map::with_capacity_overflow
+E tests/header_map.rs:59 extend_size_hint_above_capacity test:header_map::extend_size_hint_above_capacity
+E tests/header_map.rs:77 reserve_overflow test:header_map::reserve_overflow
+E tests/header_map.rs:84 reserve test:header_map::reserve
+E tests/header_map.rs:108 drain test:header_map::drain
+E tests/header_map.rs:162 drain_drop_immediately test:header_map::drain_drop_immediately
+E tests/header_map.rs:176 drain_forget test:header_map::drain_forget
+E tests/header_map.rs:196 drain_entry test:header_map::drain_entry
+E tests/header_map.rs:238 insert_mult_with_more_than_two_values test:header_map::insert_mult_with_more_than_two_values
+E tests/header_map.rs:268 eq test:header_map::eq
+E tests/header_map.rs:305 into_header_name test:header_map::into_header_name
+E tests/header_map.rs:319 as_header_name test:header_map::as_header_name
+E tests/header_map.rs:335 insert_all_std_headers test:header_map::insert_all_std_headers
+E tests/header_map.rs:359 insert_79_custom_std_headers test:header_map::insert_79_custom_std_headers
+E tests/header_map.rs:377 append_multiple_values test:header_map::append_multiple_values
+E tests/header_map.rs:480 get_invalid test:header_map::get_invalid
+E tests/header_map.rs:488 insert_invalid test:header_map::insert_invalid
+E tests/header_map.rs:494 value_htab test:header_map::value_htab
+E tests/header_map.rs:502 remove_multiple_a test:header_map::remove_multiple_a
+E tests/header_map.rs:527 remove_multiple_b test:header_map::remove_multiple_b
+E tests/header_map.rs:552 remove_entry_multi_0 test:header_map::remove_entry_multi_0
+E tests/header_map.rs:560 remove_entry_multi_0_others test:header_map::remove_entry_multi_0_others
+E tests/header_map.rs:571 remove_entry_multi_1 test:header_map::remove_entry_multi_1
+E tests/header_map.rs:581 remove_entry_multi_1_other test:header_map::remove_entry_multi_1_other
+E tests/header_map.rs:597 remove_entry_multi_2 test:header_map::remove_entry_multi_2
+E tests/header_map.rs:608 remove_entry_multi_3 test:header_map::remove_entry_multi_3
+E tests/header_map.rs:620 remove_entry_multi_3_others test:header_map::remove_entry_multi_3_others
+E tests/header_map.rs:653 remove_entry_3_others_a test:header_map::remove_entry_3_others_a
+E tests/header_map.rs:678 remove_entry_3_others_b test:header_map::remove_entry_3_others_b
+E tests/header_map.rs:713 ensure_miri_sharedreadonly_not_violated test:header_map::ensure_miri_sharedreadonly_not_violated
+E tests/header_map.rs:724 iter_size_hint test:header_map::iter_size_hint
+E tests/header_map.rs:755 ensure_miri_itermut_not_violated test:header_map::ensure_miri_itermut_not_violated
+E tests/header_map.rs:769 ensure_miri_valueitermut_not_violated test:header_map::ensure_miri_valueitermut_not_violated
+E tests/header_map.rs:789 into_iter_drop_panic_after_yielding_extra_value_double_drops test:header_map::into_iter_drop_panic_after_yielding_extra_value_double_drops
+E tests/header_map.rs:807 drop trait-impl:Drop::drop for ManuallyAllocated
+E tests/header_map.rs:846 retain_by_name test:header_map::retain_by_name
+E tests/header_map.rs:865 retain_drops_first_value test:header_map::retain_drops_first_value
+E tests/header_map.rs:879 retain_drops_middle_and_last_values test:header_map::retain_drops_middle_and_last_values
+E tests/header_map.rs:899 retain_drops_all_values_of_a_name test:header_map::retain_drops_all_values_of_a_name
+E tests/header_map.rs:918 retain_visits_every_value_once_and_allows_mutation test:header_map::retain_visits_every_value_once_and_allows_mutation
+E tests/header_map.rs:954 retain_all_and_none test:header_map::retain_all_and_none
+E tests/header_map.rs:982 retain_many_entries test:header_map::retain_many_entries
+E tests/header_map.rs:1026 retain_predicate_panic_leaves_map_consistent test:header_map::retain_predicate_panic_leaves_map_consistent
+E tests/header_map.rs:1062 retain_drop_panic_leaves_map_consistent test:header_map::retain_drop_panic_leaves_map_consistent
+E tests/header_map.rs:1073 drop trait-impl:Drop::drop for Tracked
+E tests/header_map_fuzz.rs:13 header_map_fuzz test:header_map_fuzz::header_map_fuzz
+E tests/header_map_fuzz.rs:120 arbitrary trait-impl:Arbitrary::arbitrary for Fuzz
+E tests/patterns.rs:8 method_constants test:patterns::method_constants
+E tests/patterns.rs:23 status_code_constants test:patterns::status_code_constants
+E tests/patterns.rs:41 version_constants test:patterns::version_constants
+E tests/patterns.rs:64 header_name_constants test:patterns::header_name_constants
+E tests/status_code.rs:4 from_bytes test:status_code::from_bytes
+E tests/status_code.rs:19 equates_with_u16 test:status_code::equates_with_u16
+E tests/status_code.rs:26 roundtrip test:status_code::roundtrip
+E tests/status_code.rs:36 is_informational test:status_code::is_informational
+E tests/status_code.rs:44 is_success test:status_code::is_success
+E tests/status_code.rs:53 is_redirection test:status_code::is_redirection
+E tests/status_code.rs:62 is_client_error test:status_code::is_client_error
+E tests/status_code.rs:71 is_server_error test:status_code::is_server_error
+TIMING {"queriesMs":26832,"entryMs":15240,"totalMs":42072}
+Done
+# WALL 42.145407375 s  EXIT 0

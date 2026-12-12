@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 44 (6 more, on 06c07e503) is **59 right of 60**, with no new finding; the one miss is T7 in serve-static (magicast, serve-static, finalhandler, h11, tinycss2, http). See `wave44.md`.
+
 > Wave 43 (6 more, on 06c07e503) is **54 right of 60**, with one new finding, **T42**: in JavaScript and TypeScript, `export default <expression>` (`export default new Mime(...)._freeze()`, even `export default new C()`) gives the imported binding no type, so method calls on it have no `callers` or `def` (mime 7 of 10). The other misses are T31 x2 and T32 in negotiator. See `wave43.md`.
 
 > Wave 42 (6 more, on 06c07e503) is **60 right of 60**, with no finding (jose, polka, cors, prettytable, mccabe, hyperfine). See `wave42.md`.
@@ -3993,3 +3995,50 @@ other 3 misses are known: T31 twice and T32 once, all in negotiator.
   `F: Colorable`; q7 `callees` of `style_for` lists both `file_name` impls (DirEntry and the local
   `PathWithMetadata`).
 - docopt q6: `callees` of `parse_expr` lists the `Required(...)`/`Either(...)` constructors.
+
+# Forty-fourth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w44/`. Specs in
+`specs/{magicast,serve-static,finalhandler,h11,tinycss2,http}.json`.
+
+**Result: 59 right of 60**, with no new finding. The one miss is the known T7 in serve-static.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| magicast | ts | e388851 | 10/10 | | 0.4s |
+| serve-static | js (CJS) | 6e3606f | 9/10 | T7 | 0.1s |
+| finalhandler | js (CJS) | 17a4350 | 10/10 | | 0.1s |
+| h11 | py | 62c5068 | 10/10 | | 0.2s |
+| tinycss2 | py | 2cab270 | 10/10 | | 0.1s |
+| http | rust | e8e7ef1 | 10/10 | | 42s |
+
+## New findings
+
+None.
+
+## Known findings seen again
+
+- **T7 (serve-static q7).** `sources` of `path` at index.js:95 (`send(req, path, opts)`) answers only
+  `var path = parseUrl(req).pathname` (:87) and misses the reassignment `path = ''` (:91, inside an `if`).
+
+## Notes on judging
+
+- finalhandler: every helper is called from the anonymous `function (err)` that `finalhandler` returns
+  (index.js:78), so that function is the expected caller, and `createHtmlDocument` is called from the nested
+  `write` inside `send`.
+- tinycss2 q8: `node._serialize_to(write)` (serializer.py:122) calls the node method, not the module
+  function, so leaving it out is right.
+
+## Cases that worked (no fixture)
+
+- http q3 and q4: `callers` of `Authority::from_shared` and `PathAndQuery::from_shared`, two associated
+  functions with the same name, keep their call sites apart across uri/mod.rs, authority.rs and path.rs.
+- http q10: `callers` of `Authority::port` finds `a.port()` inside the closure `|a| a.port()` in
+  `self.authority().and_then(...)` (uri/mod.rs:638).
+- h11 q5: `self._cstate.process_error(role)` resolves through an attribute assigned `ConnectionState()` in
+  `__init__`; q8 lists 9 callees of `_process_event`, including `self._cstate.*` methods in another file.
+- finalhandler q8: `callers` of the nested `write` lists the direct call and `onFinished(req, write)` as a
+  callback edge.
+- magicast q6: `callers` of `detectCodeFormat` includes test call sites inside nested `it(...)` callbacks.
+- serve-static q6: `callers` of `serveStatic` (`module.exports = serveStatic`) finds test.js through
+  `require('..')`, including `serveStatic.bind(...)`.
