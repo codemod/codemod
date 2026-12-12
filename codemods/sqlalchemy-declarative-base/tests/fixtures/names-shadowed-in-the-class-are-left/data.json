@@ -1,0 +1,29 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "declarative_base"
+      },
+      {
+        "line": 12,
+        "rule": "Column"
+      },
+      {
+        "line": 13,
+        "rule": "Column",
+        "skipped": "name-date-shadowed-in-class"
+      },
+      {
+        "line": 14,
+        "rule": "Column",
+        "skipped": "name-date-shadowed-in-class"
+      },
+      {
+        "line": 15,
+        "rule": "Column"
+      }
+    ],
+    "file": "models.py"
+  }
+]

@@ -1,0 +1,40 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "declarative_base"
+      },
+      {
+        "line": 19,
+        "rule": "Column"
+      },
+      {
+        "line": 20,
+        "rule": "Column",
+        "skipped": "type JSON"
+      },
+      {
+        "line": 21,
+        "rule": "Column",
+        "skipped": "type JSONB"
+      },
+      {
+        "line": 22,
+        "rule": "Column",
+        "skipped": "type ARRAY"
+      },
+      {
+        "line": 23,
+        "rule": "Column",
+        "skipped": "type PickleType"
+      },
+      {
+        "line": 24,
+        "rule": "Column",
+        "skipped": "type-not-from-sqlalchemy"
+      }
+    ],
+    "file": "models.py"
+  }
+]

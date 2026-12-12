@@ -1,0 +1,44 @@
+[
+  {
+    "data": [
+      {
+        "line": 9,
+        "rule": "declarative_base"
+      },
+      {
+        "line": 15,
+        "rule": "Column"
+      },
+      {
+        "line": 16,
+        "rule": "Column"
+      },
+      {
+        "line": 17,
+        "rule": "Column"
+      },
+      {
+        "line": 18,
+        "rule": "Column"
+      },
+      {
+        "line": 19,
+        "rule": "Column"
+      },
+      {
+        "line": 20,
+        "rule": "Column"
+      },
+      {
+        "line": 26,
+        "rule": "Column"
+      },
+      {
+        "line": 27,
+        "rule": "relationship",
+        "skipped": "not-annotated"
+      }
+    ],
+    "file": "models.py"
+  }
+]

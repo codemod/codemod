@@ -1,0 +1,15 @@
+[
+  {
+    "data": [
+      {
+        "line": 12,
+        "rule": "Column"
+      },
+      {
+        "line": 13,
+        "rule": "Column"
+      }
+    ],
+    "file": "models.py"
+  }
+]

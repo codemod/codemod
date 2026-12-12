@@ -1,0 +1,20 @@
+[
+  {
+    "data": [
+      {
+        "line": 7,
+        "rule": "as_declarative"
+      },
+      {
+        "line": 11,
+        "rule": "Column",
+        "skipped": "on-the-base-class"
+      },
+      {
+        "line": 19,
+        "rule": "Column"
+      }
+    ],
+    "file": "models.py"
+  }
+]

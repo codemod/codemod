@@ -1,0 +1,29 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "declarative_base"
+      },
+      {
+        "line": 10,
+        "rule": "Column",
+        "skipped": "on-a-class-that-is-not-mapped"
+      },
+      {
+        "line": 24,
+        "rule": "Column"
+      },
+      {
+        "line": 25,
+        "rule": "Column"
+      },
+      {
+        "line": 29,
+        "rule": "__table__",
+        "skipped": "imperative-table"
+      }
+    ],
+    "file": "models.py"
+  }
+]

@@ -1,0 +1,20 @@
+[
+  {
+    "data": [
+      {
+        "line": 6,
+        "rule": "declarative_base"
+      },
+      {
+        "line": 12,
+        "rule": "Column"
+      },
+      {
+        "line": 17,
+        "rule": "DeclarativeMeta",
+        "skipped": "DeclarativeBase-classes-are-not-DeclarativeMeta"
+      }
+    ],
+    "file": "models.py"
+  }
+]

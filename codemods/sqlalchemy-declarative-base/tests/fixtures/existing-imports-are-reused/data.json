@@ -1,0 +1,27 @@
+[
+  {
+    "data": [
+      {
+        "line": 8,
+        "rule": "declarative_base"
+      },
+      {
+        "line": 15,
+        "rule": "Column"
+      },
+      {
+        "line": 16,
+        "rule": "Column"
+      },
+      {
+        "line": 17,
+        "rule": "Column"
+      },
+      {
+        "line": 18,
+        "rule": "Column"
+      }
+    ],
+    "file": "models.py"
+  }
+]

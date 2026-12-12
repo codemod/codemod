@@ -1,0 +1,26 @@
+[
+  {
+    "data": [
+      {
+        "line": 10,
+        "rule": "declarative_base",
+        "skipped": "keyword cls"
+      },
+      {
+        "line": 11,
+        "rule": "declarative_base",
+        "skipped": "keyword name"
+      },
+      {
+        "line": 15,
+        "rule": "declarative_base",
+        "skipped": "not-a-module-level-assignment"
+      },
+      {
+        "line": 21,
+        "rule": "Column"
+      }
+    ],
+    "file": "models.py"
+  }
+]

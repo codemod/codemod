@@ -1,0 +1,61 @@
+[
+  {
+    "data": [
+      {
+        "line": 5,
+        "rule": "declarative_base"
+      },
+      {
+        "line": 11,
+        "rule": "Column"
+      },
+      {
+        "line": 12,
+        "rule": "Column"
+      },
+      {
+        "line": 13,
+        "rule": "Column"
+      },
+      {
+        "line": 14,
+        "rule": "column_property",
+        "skipped": "not-annotated"
+      },
+      {
+        "line": 15,
+        "rule": "deferred",
+        "skipped": "not-annotated"
+      },
+      {
+        "line": 16,
+        "rule": "relationship",
+        "skipped": "not-annotated"
+      },
+      {
+        "line": 17,
+        "rule": "synonym",
+        "skipped": "not-annotated"
+      },
+      {
+        "line": 27,
+        "rule": "Column"
+      },
+      {
+        "line": 28,
+        "rule": "Column"
+      },
+      {
+        "line": 29,
+        "rule": "relationship",
+        "skipped": "not-annotated"
+      },
+      {
+        "line": 30,
+        "rule": "column_property",
+        "skipped": "not-annotated"
+      }
+    ],
+    "file": "models.py"
+  }
+]

@@ -1,0 +1,40 @@
+[
+  {
+    "data": [
+      {
+        "line": 4,
+        "rule": "declarative_base"
+      },
+      {
+        "line": 10,
+        "rule": "Column"
+      },
+      {
+        "line": 11,
+        "rule": "Column"
+      },
+      {
+        "line": 17,
+        "rule": "Column"
+      },
+      {
+        "line": 19,
+        "rule": "Column"
+      },
+      {
+        "line": 21,
+        "rule": "Column"
+      },
+      {
+        "line": 22,
+        "rule": "Column"
+      },
+      {
+        "line": 23,
+        "rule": "Column",
+        "skipped": "foreign-key-type-unknown"
+      }
+    ],
+    "file": "models.py"
+  }
+]
