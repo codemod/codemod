@@ -1,0 +1,6 @@
+mime mime mime
+html-entities html-entities html-entities
+negotiator negotiator negotiator
+docopt docopt docopt
+cachelib cachelib cachelib
+lscolors lscolors lscolors

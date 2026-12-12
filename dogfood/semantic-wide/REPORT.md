@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 43 (6 more, on 06c07e503) is **54 right of 60**, with one new finding, **T42**: in JavaScript and TypeScript, `export default <expression>` (`export default new Mime(...)._freeze()`, even `export default new C()`) gives the imported binding no type, so method calls on it have no `callers` or `def` (mime 7 of 10). The other misses are T31 x2 and T32 in negotiator. See `wave43.md`.
+
 > Wave 42 (6 more, on 06c07e503) is **60 right of 60**, with no finding (jose, polka, cors, prettytable, mccabe, hyperfine). See `wave42.md`.
 
 > Wave 41 (6 more, on 06c07e503) is **58 right of 60** with no new findings: superjson, apscheduler, environs, destr and indicatif are 10/10; micromatch loses 2 to the known T35. See `wave41.md`.
@@ -3928,3 +3930,66 @@ None.
   (:80), not the `ExportManager::add_exporter` method.
 - hyperfine q10: `callers` of the `Executor::time_overhead` trait declaration finds calls through
   `self.executor` (a trait object).
+
+# Forty-third wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w43/`; fixture runs in
+`logs-w43fx/`. Specs in `specs/{mime,html-entities,negotiator,docopt,cachelib,lscolors}.json`.
+
+**Result: 54 right of 60**, with one new finding, **T42**: in JavaScript and TypeScript, a module whose
+default export is an expression (`export default new Mime(...)._freeze()`, even `export default new C()`)
+gives the importer's binding no type, so method calls on it have no edges. That costs mime 3 answers. The
+other 3 misses are known: T31 twice and T32 once, all in negotiator.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| mime | ts | ddc25d2 | 7/10 | **T42** x3 | 0.1s |
+| html-entities | ts | 9ee63a1 | 10/10 | | 0.1s |
+| negotiator | js (CJS) | 14b0a7b | 7/10 | T31 x2, T32 | 0.1s |
+| docopt | py | 8fea867 | 10/10 | | 0.2s |
+| cachelib | py | e40b2e3 | 10/10 | | 0.2s |
+| lscolors | rust | d080abd | 10/10 | | 21s |
+
+## New findings
+
+| ID | Repro |
+|---|---|
+| T42 | `fixtures/ts-default-export-expr` (use.ts): `def use.ts:7 get` (`a.get`, where a.ts is `export default new C().freeze()`), `def use.ts:10 get` (b.ts: `export default new C()`) and `def use.ts:13 get` (c.ts: `export default new C().freezeTyped()`, return type `this`) are empty, expected C.ts:2; `callers C.ts:2 get` misses all three. The same object through `export const named = new C()` or `const inst = new C(); export default inst` works (:21, :24), and so does a local `new C().freeze()` (:17). `fixtures/js-default-export-expr` shows the same in plain JavaScript. |
+
+- **T42 medium. A default export that is an expression has no type on the import side.** mime q1 and q2:
+  `callers` of `Mime#getType` (src/Mime.ts:73) and `Mime#getExtension` (:94) are 0, expected
+  src/mime_cli.ts:80 and :71 (`mime.getType(file)`, `mime.getExtension(mimeType)`), where `mime` is the
+  default import of src/index.ts, `export default new Mime(standardTypes, otherTypes)._freeze()`. q5:
+  `def` of `getType` at mime_cli.ts:80 is empty. `export default <expression>` is the usual way to ship a
+  ready-made instance (mime, axios-style clients, loggers), so every method call on such an import is missed.
+
+## Known findings seen again
+
+- **T31 x2 (negotiator q7, q8).** `def` of `preferredCharsets` at index.js:44 stops at
+  `var preferredCharsets = require('./lib/charset')` (index.js:11), expected lib/charset.js:98. `def` of
+  `parseAcceptHeader` at lib/mediaType.js:28 stops at its `require('./accept')` (:12), expected
+  lib/accept.js:23. `callers` across the same requires works (q1, q5).
+- **T32 (negotiator q10).** `callers` of `Negotiator.prototype.charsets` (index.js:43) is 0, expected
+  index.js:39 (`this.charsets(available)` inside `Negotiator.prototype.charset`).
+
+## Notes on judging
+
+- mime: the tests import `../dist/src/...`, which is not built, so test call sites are not required.
+- docopt q8: `child.fix_identities(uniq)` (docopt.py:55) is on an element of the untyped `self.children`
+  list, so it is not required.
+- cachelib q5: the test call `cache._get_filename(k)` is on a pytest fixture with no annotation; not required.
+- prettytable-style decorator lines (`@staticmethod` in cachelib q4) are accepted callback edges.
+
+## Cases that worked (no fixture)
+
+- cachelib q8: `callers` of `BaseCache._normalize_timeout` lists the explicit `BaseCache._normalize_timeout(self, ...)`
+  calls and `self._normalize_timeout(...)` in subclasses that don't override it (dynamodb, mongodb, uwsgi,
+  googlecloudstorage), and leaves out `self._normalize_timeout` in FileSystemCache, MemcachedCache and
+  RedisCache, which override it. q9: `def` of that explicit call lands on base.py:66.
+- html-entities q2, q9: `import {encode} from '../src'` (a directory import) resolves to src/index.ts.
+- html-entities q8: `refs` of `namedReferences` across the module, index.ts and the test import.
+- negotiator q1: `callers` of `parseAccept` includes the call through the renamed `parseAcceptHeader` require.
+- lscolors q6: `callers` of the trait method `Colorable::metadata` finds `file.metadata()` on a generic
+  `F: Colorable`; q7 `callees` of `style_for` lists both `file_name` impls (DirEntry and the local
+  `PathWithMetadata`).
+- docopt q6: `callees` of `parse_expr` lists the `Required(...)`/`Either(...)` constructors.

@@ -1,0 +1,15 @@
+# 2026-12-12T11:51:18Z codemod 2.2.2 target=/home/user/wide/targets/fx/js-default-expr commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/js-default-expr --param spec=@specs/fx-js-default-expr.json --no-interactive --allow-dirty --disable-analytics
+Run b43c886b-7562-4391-b559-d2eb6d1b600e
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"C.js:2 get","node":"C.js:2:3 <property_identifier>","fn":"C.js:2:3 get","count":1,"ans":["method viaVar @use.js:7:8 site=use.js:8:10 b.get('2')"],"ms":5}
+Q {"id":"q2","api":"def","at":"use.js:5 get","node":"use.js:5:12 <property_identifier>","ans":[],"ms":1}
+Q {"id":"q3","api":"def","at":"use.js:8 get","node":"use.js:8:12 <property_identifier>","ans":["C.js:2:3 kind=external name=C.js:2:3 get export=null | get"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":2}
+TIMING {"queriesMs":45,"entryMs":7,"totalMs":52}
+Done
+# WALL .068135101 s  EXIT 0

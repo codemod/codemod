@@ -1,0 +1,82 @@
+# 2026-12-12T11:48:50Z codemod 2.2.2 target=/home/user/wide/targets/lscolors commit=d080abd329c166556118c17c50bac9fceb792709
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/lscolors --param spec=@specs/lscolors.json --no-interactive --allow-dirty --disable-analytics
+Run 87c83623-b546-4b4d-b0b3-16a4e7650f17
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (20.9s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:356 indicator_for","node":"src/lib.rs:356:8 <identifier>","fn":"src/lib.rs:356:5 indicator_for","count":1,"ans":["method style_for @src/lib.rs:445:5 site=src/lib.rs:446:25 self.indicator_for(file)"],"ms":20112}
+Q {"id":"q10","api":"callers","at":"src/lib.rs:656 get_default_style","node":"src/lib.rs:656:8 <identifier>","fn":"src/lib.rs:656:5 get_default_style","count":5,"ans":["direct style_for_directory @src/lib.rs:692:5 site=src/lib.rs:694:21 get_default_style(tmp_dir.path())","direct style_for_file @src/lib.rs:699:5 site=src/lib.rs:702:21 get_default_style(tmp_file_path)","direct style_for_symlink @src/lib.rs:707:5 site=src/lib.rs:714:21 get_default_style(tmp_symlink_path)","direct style_for_setid @src/lib.rs:757:5 site=src/lib.rs:766:26 get_default_style(&tmp_file)","direct style_for_sticky_other_writable @src/lib.rs:788:5 site=src/lib.rs:797:24 get_default_style(&tmp_dir)"],"ms":3}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:242 add_from_string","node":"src/lib.rs:242:8 <identifier>","fn":"src/lib.rs:242:5 add_from_string","count":2,"ans":["method default @src/lib.rs:276:5 site=src/lib.rs:278:9 builder.add_from_string(LS_COLORS_DEFAULT)","method from_string @src/lib.rs:320:5 site=src/lib.rs:322:9 builder.add_from_string(input)"],"ms":7}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:525 style_for_indicator","node":"src/lib.rs:525:12 <identifier>","fn":"src/lib.rs:525:5 style_for_indicator","count":7,"ans":["method style_for @src/lib.rs:445:5 site=src/lib.rs:457:9 self.style_for_indicator(indicator)","method basic_usage @src/lib.rs:565:5 site=src/lib.rs:568:25 lscolors.style_for_indicator(Indicator::Directory)","method basic_usage @src/lib.rs:565:5 site=src/lib.rs:573:29 lscolors .style_for_indicator(Indicator::SymbolicLink)","method default_styles_should_be_preserved @src/lib.rs:631:5 site=src/lib.rs:636:25 lscolors.style_for_indicator(Indicator::Directory)","method style_for_missing_file @src/lib.rs:732:5 site=src/lib.rs:735:29 lscolors1 .style_for_indicator(Indicator::MissingFile)","method style_for_missing_file @src/lib.rs:732:5 site=src/lib.rs:742:29 lscolors2 .style_for_indicator(Indicator::MissingFile)","method style_for_missing_file @src/lib.rs:732:5 site=src/lib.rs:749:29 lscolors3 .style_for_indicator(Indicator::MissingFile)"],"ms":12}
+Q {"id":"q4","api":"callers","at":"src/style.rs:275 from_ansi_sequence","node":"src/style.rs:275:12 <identifier>","fn":"src/style.rs:275:5 from_ansi_sequence","count":6,"ans":["direct add_from_string @src/lib.rs:242:5 site=src/lib.rs:247:29 Style::from_ansi_sequence(ansi_style)","direct assert_style @src/style.rs:556:5 site=src/style.rs:563:21 Style::from_ansi_sequence(code)","direct parse_reject @src/style.rs:598:5 site=src/style.rs:599:33 from_ansi_sequence","direct parse_reject @src/style.rs:598:5 site=src/style.rs:600:33 from_ansi_sequence","direct parse_reject @src/style.rs:598:5 site=src/style.rs:601:33 from_ansi_sequence","direct ignore_unsupported_styles @src/style.rs:625:5 site=src/style.rs:626:21 Style::from_ansi_sequence(\"14;31\")"],"ms":20114}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:445 style_for","node":"src/lib.rs:445:12 <identifier>","fn":"src/lib.rs:445:5 style_for","count":2,"ans":["method style_for_path_with_metadata @src/lib.rs:469:5 site=src/lib.rs:506:9 self.style_for(&PathWithMetadata { path, metadata })","method style_for_dir_entry @src/lib.rs:849:5 site=src/lib.rs:858:25 lscolors.style_for(&entry.unwrap())"],"ms":5}
+Q {"id":"q6","api":"callers","at":"src/lib.rs:201 metadata","node":"src/lib.rs:201:8 <identifier>","fn":"src/lib.rs:201:5 metadata","count":2,"ans":["type indicator_for @src/lib.rs:356:5 site=src/lib.rs:362:45 file.metadata()","type indicator_for @src/lib.rs:356:5 site=src/lib.rs:387:45 file.metadata()"],"ms":3}
+Q {"id":"q7","api":"callees","at":"src/lib.rs:445 style_for","node":"src/lib.rs:445:12 <identifier>","fn":"src/lib.rs:445:5 style_for","count":5,"ans":["method indicator_for @src/lib.rs:356:5 site=src/lib.rs:446:25 self.indicator_for(file)","type file_name @src/lib.rs:209:5 site=src/lib.rs:451:28 file.file_name()","type file_name @src/lib.rs:484:13 site=src/lib.rs:451:28 file.file_name()","method style_for_str @src/lib.rs:461:5 site=src/lib.rs:452:34 self.style_for_str(filename.to_str()?)","method style_for_indicator @src/lib.rs:525:5 site=src/lib.rs:457:9 self.style_for_indicator(indicator)"],"ms":3}
+Q {"id":"q8","api":"def","at":"src/lib.rs:332 style_for_path_with_metadata","node":"src/lib.rs:332:14 <field_identifier>","ans":["src/lib.rs:469:12 kind=local name=src/lib.rs:469:12 style_for_path_with_metadata export=null | style_for_path_with_metadata"],"ms":8}
+Q {"id":"q9","api":"callers","at":"src/lib.rs:469 style_for_path_with_metadata","node":"src/lib.rs:469:12 <identifier>","fn":"src/lib.rs:469:5 style_for_path_with_metadata","count":1,"ans":["method style_for_path @src/lib.rs:330:5 site=src/lib.rs:332:9 self.style_for_path_with_metadata(path, metadata.as_ref())"],"ms":2}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":60,"byKind":{"main":1,"export":27,"trait-impl":4,"test":28},"ms":29}
+E src/bin.rs:86 main main:lscolors main
+E src/lib.rs:117 from export:lscolors::Indicator::from
+E src/lib.rs:163 next trait-impl:Iterator::next for StyledComponents
+E src/lib.rs:192 path export:lscolors::Colorable::path
+E src/lib.rs:195 file_name export:lscolors::Colorable::file_name
+E src/lib.rs:198 file_type export:lscolors::Colorable::file_type
+E src/lib.rs:201 metadata export:lscolors::Colorable::metadata
+E src/lib.rs:276 default trait-impl:Default::default for LsColorsBuilder
+E src/lib.rs:298 default trait-impl:Default::default for LsColors
+E src/lib.rs:305 empty export:lscolors::LsColors::empty
+E src/lib.rs:312 from_env export:lscolors::LsColors::from_env
+E src/lib.rs:320 from_string export:lscolors::LsColors::from_string
+E src/lib.rs:330 style_for_path export:lscolors::LsColors::style_for_path
+E src/lib.rs:336 has_explicit_style_for export:lscolors::LsColors::has_explicit_style_for
+E src/lib.rs:445 style_for export:lscolors::LsColors::style_for
+E src/lib.rs:461 style_for_str export:lscolors::LsColors::style_for_str
+E src/lib.rs:469 style_for_path_with_metadata export:lscolors::LsColors::style_for_path_with_metadata
+E src/lib.rs:513 style_for_path_components export:lscolors::LsColors::style_for_path_components
+E src/lib.rs:525 style_for_indicator export:lscolors::LsColors::style_for_indicator
+E src/lib.rs:565 basic_usage test:lscolors::tests::basic_usage
+E src/lib.rs:587 style_for_path_uses_correct_ordering test:lscolors::tests::style_for_path_uses_correct_ordering
+E src/lib.rs:621 style_for_path_uses_lowercase_matching test:lscolors::tests::style_for_path_uses_lowercase_matching
+E src/lib.rs:631 default_styles_should_be_preserved test:lscolors::tests::default_styles_should_be_preserved
+E src/lib.rs:676 style_for_str test:lscolors::tests::style_for_str
+E src/lib.rs:692 style_for_directory test:lscolors::tests::style_for_directory
+E src/lib.rs:699 style_for_file test:lscolors::tests::style_for_file
+E src/lib.rs:707 style_for_symlink test:lscolors::tests::style_for_symlink
+E src/lib.rs:719 style_for_broken_symlink test:lscolors::tests::style_for_broken_symlink
+E src/lib.rs:732 style_for_missing_file test:lscolors::tests::style_for_missing_file
+E src/lib.rs:757 style_for_setid test:lscolors::tests::style_for_setid
+E src/lib.rs:776 style_for_multi_hard_links test:lscolors::tests::style_for_multi_hard_links
+E src/lib.rs:788 style_for_sticky_other_writable test:lscolors::tests::style_for_sticky_other_writable
+E src/lib.rs:813 style_for_path_components test:lscolors::tests::style_for_path_components
+E src/lib.rs:849 style_for_dir_entry test:lscolors::tests::style_for_dir_entry
+E src/lib.rs:864 override_disable_suffix test:lscolors::tests::override_disable_suffix
+E src/lib.rs:874 file_normal_fallback test:lscolors::tests::file_normal_fallback
+E src/lib.rs:888 file_suffix_case test:lscolors::tests::file_suffix_case
+E src/style.rs:64 to_nu_ansi_term_color export:lscolors::style::Color::to_nu_ansi_term_color
+E src/style.rs:166 bold export:lscolors::style::FontStyle::bold
+E src/style.rs:173 dimmed export:lscolors::style::FontStyle::dimmed
+E src/style.rs:180 italic export:lscolors::style::FontStyle::italic
+E src/style.rs:187 underline export:lscolors::style::FontStyle::underline
+E src/style.rs:194 slow_blink export:lscolors::style::FontStyle::slow_blink
+E src/style.rs:201 rapid_blink export:lscolors::style::FontStyle::rapid_blink
+E src/style.rs:208 reverse export:lscolors::style::FontStyle::reverse
+E src/style.rs:215 hidden export:lscolors::style::FontStyle::hidden
+E src/style.rs:222 strikethrough export:lscolors::style::FontStyle::strikethrough
+E src/style.rs:275 from_ansi_sequence export:lscolors::style::Style::from_ansi_sequence
+E src/style.rs:479 to_nu_ansi_term_style export:lscolors::style::Style::to_nu_ansi_term_style
+E src/style.rs:571 parse_simple test:lscolors::style::tests::parse_simple
+E src/style.rs:598 parse_reject test:lscolors::style::tests::parse_reject
+E src/style.rs:605 parse_font_style test:lscolors::style::tests::parse_font_style
+E src/style.rs:625 ignore_unsupported_styles test:lscolors::style::tests::ignore_unsupported_styles
+E src/style.rs:631 support_reset_of_styles test:lscolors::style::tests::support_reset_of_styles
+E src/style.rs:643 parse_font_style_backwards test:lscolors::style::tests::parse_font_style_backwards
+E src/style.rs:650 parse_8_bit_colors test:lscolors::style::tests::parse_8_bit_colors
+E src/style.rs:703 parse_24_bit_colors test:lscolors::style::tests::parse_24_bit_colors
+E src/style.rs:736 coloring_nu_ansi_term test:lscolors::style::tests::coloring_nu_ansi_term
+E src/style.rs:751 coloring_nu_ansi_term_with_reset test:lscolors::style::tests::coloring_nu_ansi_term_with_reset
+E src/suffix.rs:55 as_ref trait-impl:AsRef::as_ref for SuffixKey
+TIMING {"queriesMs":20931,"entryMs":37,"totalMs":20968}
+Done
+# WALL 21.003936319 s  EXIT 0

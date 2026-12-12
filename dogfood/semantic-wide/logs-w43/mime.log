@@ -1,0 +1,23 @@
+# 2026-12-12T11:48:49Z codemod 2.2.2 target=/home/user/wide/targets/mime commit=ddc25d2276759df702a8e91b257bc7b8738f5f4b
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/mime --param spec=@specs/mime.json --no-interactive --allow-dirty --disable-analytics
+Run 54416701-0fe3-4087-ae11-4f07d4bd4ef6
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"src/Mime.ts:73 getType","node":"src/Mime.ts:73:3 <property_identifier>","fn":"src/Mime.ts:73:3 getType","count":0,"ans":[],"ms":9}
+Q {"id":"q10","api":"callers","at":"test/test_util.js:3 testGetType","node":"test/test_util.js:3:17 <identifier>","fn":"test/test_util.js:3:8 testGetType","count":6,"ans":["direct (t) => { const mime = new Mime({ 'text/a': ['a', 'a1'] }, { 'text/b':  @test/mime.test.js:14:27 site=test/mime.test.js:17:5 testGetType( t, mime, [ { input: 'a', expected: 'text/a' }, { input: '","direct (t) => { const mime = new Mime({ 'text/a': ['a'] }, { 'text/b': ['b']  @test/mime.test.js:40:18 site=test/mime.test.js:49:5 testGetType(t, mime, [ { input: 'a', expected: 'text/a' }, { input: 'b","direct (t) => { const mime = new Mime({ 'text/a': ['*b'] }, { 'text/b': ['b'] @test/mime.test.js:62:29 site=test/mime.test.js:65:5 testGetType(t, mime, [{ input: 'b', expected: 'text/b' }])","direct (t) => { const mime = new Mime({ 'TEXT/UPPER': ['UP'], 'text/lower': [ @test/mime.test.js:73:26 site=test/mime.test.js:76:5 testGetType(t, mime, [ { input: 'up', expected: 'text/upper' }, { inpu","direct function () { testGetType(t, mime, [ // Upper/lower case { input: 'tex @test/mime.test.js:91:19 site=test/mime.test.js:92:5 testGetType(t, mime, [ // Upper/lower case { input: 'text.txt', expect","direct (t) => { testGetType(t, mime, [ { input: 'html', expected: 'text/html' @test/mime.test.js:210:24 site=test/mime.test.js:211:5 testGetType(t, mime, [ { input: 'html', expected: 'text/html' }, { inp"],"ms":15}
+Q {"id":"q2","api":"callers","at":"src/Mime.ts:94 getExtension","node":"src/Mime.ts:94:3 <property_identifier>","fn":"src/Mime.ts:94:3 getExtension","count":0,"ans":[],"ms":1}
+Q {"id":"q3","api":"callers","at":"src/Mime.ts:26 define","node":"src/Mime.ts:26:3 <property_identifier>","fn":"src/Mime.ts:26:3 define","count":1,"ans":["method constructor @src/Mime.ts:8:3 site=src/Mime.ts:10:7 this.define(arg)"],"ms":0}
+Q {"id":"q4","api":"callers","at":"src/Mime.ts:118 _freeze","node":"src/Mime.ts:118:3 <property_identifier>","fn":"src/Mime.ts:118:3 _freeze","count":2,"ans":["method new Mime(standardTypes, otherTypes)._freeze() @src/index.ts:7:16 site=src/index.ts:7:16 new Mime(standardTypes, otherTypes)._freeze()","method new Mime(standardTypes)._freeze() @src/index_lite.ts:6:16 site=src/index_lite.ts:6:16 new Mime(standardTypes)._freeze()"],"ms":0}
+Q {"id":"q5","api":"def","at":"src/mime_cli.ts:80 getType","node":"src/mime_cli.ts:80:21 <property_identifier>","ans":[],"ms":3}
+Q {"id":"q6","api":"def","at":"src/index.ts:7 Mime","node":"src/index.ts:7:20 <identifier>","ans":["src/Mime.ts:3:22 kind=external name=src/Mime.ts:3:22 Mime export=default | Mime"],"ms":3}
+Q {"id":"q7","api":"callees","at":"src/Mime.ts:8 constructor","node":"src/Mime.ts:8:3 <property_identifier>","fn":"src/Mime.ts:8:3 constructor","count":1,"ans":["method define @src/Mime.ts:26:3 site=src/Mime.ts:10:7 this.define(arg)"],"ms":1}
+Q {"id":"q8","api":"refs","at":"src/Mime.ts:3 Mime","node":"src/Mime.ts:3:22 <type_identifier>","count":6,"ans":["src/index_lite.ts:2:8 Mime","src/index_lite.ts:6:20 Mime","src/index_lite.ts:4:10 default","src/index.ts:3:8 Mime","src/index.ts:7:20 Mime","src/index.ts:5:10 default"],"ms":3}
+Q {"id":"q9","api":"sources","at":"src/mime_cli.ts:80 file","node":"src/mime_cli.ts:80:29 <identifier>","ans":["variable/read name=file src/mime_cli.ts:79:9 file"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":5}
+TIMING {"queriesMs":71,"entryMs":11,"totalMs":82}
+Done
+# WALL .121040149 s  EXIT 0

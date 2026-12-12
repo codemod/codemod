@@ -1,0 +1,19 @@
+# 2026-12-12T11:51:18Z codemod 2.2.2 target=/home/user/wide/targets/fx/mime-this commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/mime-this --param spec=@specs/fx-mime-this.json --no-interactive --allow-dirty --disable-analytics
+Run e7d9886a-2556-4070-8b19-eca7d9bcec36
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"C.ts:2 get","node":"C.ts:2:3 <property_identifier>","fn":"C.ts:2:3 get","count":3,"ans":["method local @use.ts:15:8 site=use.ts:17:10 d.get('4')","method viaNamed @use.ts:20:8 site=use.ts:21:10 named.get('5')","method viaDefaultVar @use.ts:23:8 site=use.ts:24:10 dflt.get('6')"],"ms":5}
+Q {"id":"q2","api":"def","at":"use.ts:7 get","node":"use.ts:7:12 <property_identifier>","ans":[],"ms":1}
+Q {"id":"q3","api":"def","at":"use.ts:10 get","node":"use.ts:10:12 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q4","api":"def","at":"use.ts:13 get","node":"use.ts:13:12 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q5","api":"def","at":"use.ts:17 get","node":"use.ts:17:12 <property_identifier>","ans":["C.ts:2:3 kind=external name=C.ts:2:3 get export=null | get"],"ms":1}
+Q {"id":"q6","api":"def","at":"use.ts:21 get","node":"use.ts:21:16 <property_identifier>","ans":["C.ts:2:3 kind=external name=C.ts:2:3 get export=null | get"],"ms":0}
+Q {"id":"q7","api":"def","at":"use.ts:24 get","node":"use.ts:24:15 <property_identifier>","ans":["C.ts:2:3 kind=external name=C.ts:2:3 get export=null | get"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":2}
+TIMING {"queriesMs":39,"entryMs":10,"totalMs":49}
+Done
+# WALL .066557601 s  EXIT 0
