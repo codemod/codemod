@@ -403,7 +403,13 @@ pub(crate) fn imported_analyses(code: &str) -> Vec<&'static str> {
             .filter(|n| !n.is_empty());
         if let Some(namespace) = namespace {
             for analysis in ANALYSES {
-                if code.contains(&format!("{namespace}.{analysis}(")) {
+                let read = [
+                    format!("{namespace}.{analysis}("),
+                    format!("{namespace}?.{analysis}("),
+                    format!("{namespace}[\"{analysis}\"]"),
+                    format!("{namespace}['{analysis}']"),
+                ];
+                if read.iter().any(|read| code.contains(read.as_str())) {
                     found.push(*analysis);
                 }
             }

@@ -890,6 +890,7 @@ pub fn mcs_install_files_to_overwrite(
     )
 }
 
+#[cfg(test)]
 fn upsert_periodic_update_trigger_with_runtime(
     harness: Harness,
     scope: InstallScope,
@@ -2871,6 +2872,7 @@ pub fn read_managed_install_state(
     read_managed_install_state_with_runtime(harness, scope, &runtime_paths)
 }
 
+#[cfg(test)]
 fn persist_managed_install_state_with_runtime(
     harness: Harness,
     scope: InstallScope,

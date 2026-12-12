@@ -2303,8 +2303,9 @@ fn callback_call(path: &Path, text: &str) -> Option<&'static str> {
 
 /// Every module a JavaScript or TypeScript file imports, re-exports,
 /// imports dynamically (with a string) or `require`s.
-/// The analyses a callback reaches only through the relative files it
-/// imports (`files`, or read here from the module's relative imports), as
+/// The analyses a callback reaches only through the files it imports
+/// (`files`, or read here from the module's relative imports, and the
+/// helpers in packages it imports), as
 /// an import line for the module. The step's scope and the TypeScript
 /// checker follow the analyses a callback's module imports, so a helper
 /// file that imports `types` turns types on for the step that calls it.
@@ -2325,6 +2326,12 @@ fn helper_analyses(base: &Path, module: &str, files: Option<&str>) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
     };
+    // Helpers in packages too, and the files those import.
+    let mut text = text;
+    for helper in crate::api_compat::semantic_helpers(&base.join("callback.ts"), module) {
+        text.push('\n');
+        text.push_str(&helper);
+    }
     let own = crate::tasks::isolate::imported_analyses(module);
     let names: Vec<String> = crate::tasks::isolate::imported_analyses(&text)
         .into_iter()
@@ -2332,7 +2339,16 @@ fn helper_analyses(base: &Path, module: &str, files: Option<&str>) -> String {
         .map(|analysis| format!("{analysis} as __helper_{analysis}"))
         .collect();
     if names.is_empty() {
-        String::new()
+        // A helper that uses codemod/semantic in a way not read above: the
+        // module says it uses it, so 2.1 compatibility mode keeps 2.2's
+        // resolution for it.
+        let reached = !crate::api_compat::imports_semantic(module)
+            && crate::api_compat::imports_semantic(&text);
+        if reached {
+            "import \"codemod/semantic\";\n".to_string()
+        } else {
+            String::new()
+        }
     } else {
         format!(
             "import {{ {} }} from \"codemod/semantic\";\n",
