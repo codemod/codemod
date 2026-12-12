@@ -271,6 +271,7 @@ pub fn analyze(
     file_symbols.dynamic_imports = destructured_dynamic_imports(&semantic);
 
     let flow = with_flow.then(|| facts_from_semantic(&semantic, content, legacy_syntax));
+    file_symbols.call_sites = flow.as_ref().map(Into::into);
     Ok((file_symbols, flow))
 }
 

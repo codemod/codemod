@@ -85,6 +85,18 @@ pub trait FlowHost: Sync {
     }
     /// Every file a "who calls this" query has to look at.
     fn workspace_files(&self) -> Vec<PathBuf>;
+
+    /// Skip loading facts only when a host can prove the file contributes
+    /// no sites, function keys or aliases to the caller table.
+    fn may_have_caller_sites(&self, _path: &Path) -> bool {
+        true
+    }
+
+    /// Skip resolving calls only when a host can prove the file contributes
+    /// no invocations, deferred bindings or object stores to the input table.
+    fn may_have_incoming_sites(&self, _path: &Path) -> bool {
+        true
+    }
     /// Whether to exclude this file as an installed dependency. Providers
     /// that already distinguish workspace code can override the directory heuristic.
     fn is_installed_file(&self, path: &Path) -> bool {
@@ -3774,7 +3786,7 @@ impl CallerIndex {
         // who in a dependency calls its function, and a dependency's
         // bundled files (react-dom's minified build) take long to resolve.
         let mut files = host.workspace_files();
-        files.retain(|file| !host.is_installed_file(file));
+        files.retain(|file| !host.is_installed_file(file) && host.may_have_caller_sites(file));
         files.sort();
         // Each file's calls are resolved on their own, in parallel; the
         // table is then put together in file order. Only the compact sites

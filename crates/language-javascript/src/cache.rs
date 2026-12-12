@@ -95,8 +95,28 @@ pub struct FileSymbols {
     /// Executable function range -> canonical OXC binding, when the
     /// function's syntax name is not the binding used by package exports.
     pub(crate) entry_function_bindings: HashMap<ByteRange, u32>,
+    /// Exact emptiness proofs from the same flow facts the tables consume.
+    /// Unknown for files indexed without flow.
+    pub(crate) call_sites: Option<CallSites>,
     /// Source content hash (for invalidation)
     pub content_hash: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CallSites {
+    pub(crate) callers: bool,
+    pub(crate) incoming: bool,
+}
+
+impl From<&crate::dataflow::FileFlow> for CallSites {
+    fn from(flow: &crate::dataflow::FileFlow) -> Self {
+        Self {
+            callers: !flow.functions.is_empty()
+                || !flow.calls.is_empty()
+                || !flow.getter_reads.is_empty(),
+            incoming: !flow.binding_stores.is_empty() || flow.calls.iter().any(|call| !call.is_jsx),
+        }
+    }
 }
 
 impl FileSymbols {
@@ -356,6 +376,10 @@ impl SymbolCache {
         let binding =
             symbols.find_symbol_by_id(*symbols.entry_function_bindings.get(&function)?)?;
         Some((binding.range, binding.name.clone()))
+    }
+
+    pub(crate) fn call_sites(&self, path: &Path) -> Option<CallSites> {
+        self.files.read().get(path)?.symbols.call_sites
     }
 
     pub fn content_hash(&self, path: &Path) -> Option<u64> {

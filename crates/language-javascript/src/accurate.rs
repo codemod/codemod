@@ -225,6 +225,11 @@ pub struct AccurateAnalyzer {
     /// it was when the step started, so a file written later is not walked
     /// to (it is still read when a lookup reaches it).
     catalog: Option<Arc<Vec<PathBuf>>>,
+    /// Complete once all catalog paths have been tried. The live symbol
+    /// cache still supplies the domain (including dependencies added later).
+    catalog_indexed: parking_lot::Mutex<bool>,
+    #[cfg(test)]
+    exhaustive_calls: bool,
     /// The cache generation at which every re-export source of the cached
     /// files was last known to be cached (see `index_reexport_sources`).
     reexports_closed_at: std::sync::atomic::AtomicU64,
@@ -330,6 +335,9 @@ impl AccurateAnalyzer {
             kept: None,
             pool: Default::default(),
             catalog: None,
+            catalog_indexed: Default::default(),
+            #[cfg(test)]
+            exhaustive_calls: false,
             reexports_closed_at: std::sync::atomic::AtomicU64::new(u64::MAX),
         }
     }
@@ -909,12 +917,17 @@ impl AccurateAnalyzer {
         }
 
         PARSES.fetch_add(1, Ordering::Relaxed);
-        let (file_symbols, flow) = analyze(
+        let (mut file_symbols, flow) = analyze(
             file_path,
             content,
             with_flow,
             self.resolver.is_2_1_compatible(),
         )?;
+        // A symlink can have a different extension. If cached flow facts
+        // are evicted, the rebuild uses the canonical file's syntax.
+        if file_path.extension() != canonical.extension() {
+            file_symbols.call_sites = None;
+        }
         self.parse_errors.write().remove(&canonical);
         if let Some(flow) = flow {
             self.flows
@@ -1392,7 +1405,23 @@ impl AccurateAnalyzer {
     /// a PhysicalFS whose tree matches `self.workspace_root` on disk.
     fn index_workspace_files_ignore(&self) -> SemanticResult<()> {
         if let Some(files) = &self.catalog {
-            self.index_files(files);
+            let mut indexed = self.catalog_indexed.lock();
+            if !*indexed {
+                // Do not ask the calling rayon pool to help: another job
+                // on it can be waiting for the same catalog.
+                let workers = std::thread::available_parallelism().map_or(1, usize::from);
+                let chunk_size = files.len().div_ceil(workers).max(1);
+                std::thread::scope(|scope| {
+                    for chunk in files.chunks(chunk_size) {
+                        scope.spawn(move || {
+                            for path in chunk {
+                                let _ = self.ensure_indexed(path);
+                            }
+                        });
+                    }
+                });
+                *indexed = true;
+            }
             return Ok(());
         }
         // The same walk, on several threads: directories are read in
@@ -1627,13 +1656,15 @@ impl AccurateAnalyzer {
             .get(&target)
             .map(|refs| {
                 let mut by_file: Vec<language_core::ImportersFile> = Vec::new();
-                for (file, importer) in refs {
+                for (file, ordinal) in refs {
+                    let file: &Path = file;
+                    let (_, importer) = &index.by_file[file][*ordinal];
                     match by_file.last_mut() {
-                        Some(last) if &last.file_path == file => {
+                        Some(last) if last.file_path == file => {
                             last.importers.push(importer.clone())
                         }
                         _ => by_file.push(language_core::ImportersFile {
-                            file_path: file.clone(),
+                            file_path: file.to_path_buf(),
                             content: index
                                 .contents
                                 .get(file)
@@ -1812,12 +1843,13 @@ impl AccurateAnalyzer {
             if refs.is_empty() {
                 continue;
             }
-            for (target, importer) in &refs {
+            let file_key: Arc<Path> = Arc::from(file.as_path());
+            for (ordinal, (target, _)) in refs.iter().enumerate() {
                 index
                     .by_target
                     .entry(target.clone())
                     .or_default()
-                    .push((file.clone(), importer.clone()));
+                    .push((Arc::clone(&file_key), ordinal));
             }
             index.by_file.insert(file.clone(), refs);
             index.contents.insert(file, content);
@@ -2318,6 +2350,8 @@ impl AccurateAnalyzer {
 
     /// Clear all caches and indexed files.
     pub fn clear(&self) {
+        let mut indexed = self.catalog_indexed.lock();
+        *indexed = false;
         self.cache.clear();
         self.indexed_files.write().clear();
         self.indexing_in_progress.write().clear();
@@ -2885,6 +2919,26 @@ impl FlowHost for AccurateAnalyzer {
         self.cache.files()
     }
 
+    fn may_have_caller_sites(&self, path: &Path) -> bool {
+        #[cfg(test)]
+        if self.exhaustive_calls {
+            return true;
+        }
+        self.cache
+            .call_sites(path)
+            .is_none_or(|sites| sites.callers)
+    }
+
+    fn may_have_incoming_sites(&self, path: &Path) -> bool {
+        #[cfg(test)]
+        if self.exhaustive_calls {
+            return true;
+        }
+        self.cache
+            .call_sites(path)
+            .is_none_or(|sites| sites.incoming)
+    }
+
     fn import_parse_error(&self, from: &Path, specifier: &str) -> Option<UnparsedFile> {
         let module = self.resolve_module(specifier, from).ok()?;
         let path = self.canonical(&module);
@@ -3402,7 +3456,9 @@ type FileRefs = (PathBuf, Arc<str>, Vec<(PathBuf, language_core::Importer)>);
 
 #[derive(Default)]
 pub(crate) struct ImportersIndex {
-    by_target: HashMap<PathBuf, Vec<(PathBuf, language_core::Importer)>>,
+    /// Canonical resolution target -> (source file, ordinal in by_file).
+    /// Importer records are stored once, shared with the forward query.
+    by_target: HashMap<PathBuf, Vec<(Arc<Path>, usize)>>,
     /// The same references by the file that makes them, with their targets.
     by_file: HashMap<PathBuf, Vec<(PathBuf, language_core::Importer)>>,
     contents: HashMap<PathBuf, Arc<str>>,
@@ -5457,6 +5513,107 @@ console.log(x);
     fn range_of(source: &str, needle: &str) -> ByteRange {
         let start = source.find(needle).unwrap() as u32;
         ByteRange::new(start, start + needle.len() as u32)
+    }
+
+    #[test]
+    fn caller_candidates_match_the_full_scan() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let source = "export function target(value: number) { return value; }\nexport default target;\nexport class Box { run() { return target(1); } }\ntarget(0);";
+        let fixtures = [
+            ("source.ts", source),
+            (
+                "barrel.ts",
+                "export { target as renamed, default } from './source';",
+            ),
+            ("star.ts", "export * from './barrel';"),
+            (
+                "alias.ts",
+                "import { renamed as alias } from './star'; alias(2);",
+            ),
+            (
+                "namespace.ts",
+                "import * as ns from './source'; ns['target'](3); new ns.Box().run();",
+            ),
+            ("default.ts", "import t from './barrel'; t(4);"),
+            (
+                "legacy.cjs",
+                "const { target } = require('./source'); module.exports = target;",
+            ),
+            (
+                "require.cjs",
+                "const run = require('./legacy.cjs'); run(5);",
+            ),
+            (
+                "dynamic.ts",
+                "async function run() { const { target } = await import('./source'); target(6); }",
+            ),
+            (
+                "member.ts",
+                "import { target } from './source'; const obj = { run: target }; obj.run(7);",
+            ),
+            ("store.ts", "const obj: any = {}; obj.run = 123;"),
+            ("empty.ts", "export interface Unrelated { p: string };"),
+            ("broken.ts", "export const = ;"),
+        ];
+        for (path, text) in fixtures {
+            fs::write(root.join(path), text).unwrap();
+        }
+        // A deterministic mix of irrelevant files, some of which still
+        // contain call sites and must remain candidates despite their name.
+        for n in 0..16 {
+            let text = if (n * 31 + 7) % 11 < 4 {
+                "const f = (n: number) => n; f(0);"
+            } else {
+                "export type Unrelated = string;"
+            };
+            fs::write(root.join(format!("noise{n}.ts")), text).unwrap();
+        }
+        let narrowed = AccurateAnalyzer::new(root.clone());
+        let mut full = AccurateAnalyzer::new(root.clone());
+        full.exhaustive_calls = true;
+        let answer = |analyzer: &AccurateAnalyzer| {
+            let path = root.join("source.ts");
+            let calls = analyzer
+                .call_graph(
+                    &path,
+                    source,
+                    range_of(source, "target"),
+                    CallGraphOptions {
+                        direction: language_core::CallGraphDirection::Callers,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let flow = analyzer
+                .data_flow(
+                    &path,
+                    source,
+                    range_of(source, "value"),
+                    FlowOptions {
+                        interprocedural: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            (calls, flow, analyzer.importers(&path))
+        };
+        let indexed = answer(&narrowed);
+        assert_eq!(indexed, answer(&full));
+        assert!(indexed
+            .0
+            .files
+            .iter()
+            .any(|file| file.file_path.ends_with("alias.ts")));
+        assert!(indexed
+            .0
+            .unparsed
+            .iter()
+            .any(|file| file.file_path.ends_with("broken.ts")));
+        assert!(!narrowed.may_have_caller_sites(&root.join("empty.ts")));
+        assert!(!narrowed.may_have_incoming_sites(&root.join("empty.ts")));
+        // A store is not a call, but incoming-input projection needs it.
+        assert!(narrowed.may_have_incoming_sites(&root.join("store.ts")));
     }
 
     #[test]

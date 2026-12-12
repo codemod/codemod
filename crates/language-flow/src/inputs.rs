@@ -240,13 +240,20 @@ impl IncomingIndex {
         files.retain(|file| !host.is_installed_file(file));
         files.sort();
         let contributions: Vec<_> = if only.is_some() {
-            files.iter().map(|path| contribution(path)).collect()
+            files
+                .iter()
+                .map(|path| (path, contribution(path)))
+                .collect()
         } else {
-            files.par_iter().map(|path| contribution(path)).collect()
+            files
+                .par_iter()
+                .filter(|path| host.may_have_incoming_sites(path))
+                .map(|path| (path, contribution(path)))
+                .collect()
         };
         let mut writers = Vec::new();
         let mut deferred = Vec::new();
-        let mut index = Self::from_sites(files.iter().zip(contributions).flat_map(
+        let mut index = Self::from_sites(contributions.into_iter().flat_map(
             |(path, (calls, writes, inputs))| {
                 if writes {
                     writers.push(path.clone());
