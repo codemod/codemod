@@ -1,0 +1,12 @@
+# 2026-12-12T10:07:13Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-typevar-bound-plain commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-typevar-bound-plain --param spec=@specs/fx-py-typevar-bound-plain.json --no-interactive --allow-dirty --disable-analytics
+Run 923c334b-741c-4c6c-89e2-a2c145bd4b08
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"m.py:5 validate","node":"m.py:5:9 <identifier>","fn":"m.py:5:5 validate","count":1,"ans":["method direct @m.py:16:1 site=m.py:17:5 y.validate(2)"],"ms":1}
+Q {"id":"q2","api":"def","at":"m.py:13 validate","node":"m.py:13:7 <identifier>","ans":["m.py:5:9 kind=local name=m.py:5:9 validate export=null | validate"],"ms":30}
+Q {"id":"q3","api":"callees","at":"m.py:12 plain","node":"m.py:12:5 <identifier>","fn":"m.py:12:1 plain","count":0,"ans":[],"ms":1}
+TIMING {"queriesMs":63,"entryMs":0,"totalMs":63}
+Done
+# WALL .081886495 s  EXIT 0

@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/lib.rs","line":299,"name":"construct"},
+{"id":"q2","api":"callers","file":"src/lib.rs","line":377,"name":"capturing_put"},
+{"id":"q3","api":"callers","file":"src/lib.rs","line":2322,"name":"remove_last"},
+{"id":"q4","api":"callers","file":"src/lib.rs","line":321,"name":"is_unbounded"},
+{"id":"q5","api":"callees","file":"src/lib.rs","line":342,"name":"put"},
+{"id":"q6","api":"callers","file":"src/lib.rs","line":117,"name":"from_ref"},
+{"id":"q7","api":"callees","file":"src/lib.rs","line":377,"name":"capturing_put"},
+{"id":"q8","api":"def","file":"src/lib.rs","line":391,"name":"detach"},
+{"id":"q9","api":"callers","file":"src/lib.rs","line":2356,"name":"attach_last"},
+{"id":"q10","api":"sources","file":"src/lib.rs","line":389,"name":"node_ref"}
+]}

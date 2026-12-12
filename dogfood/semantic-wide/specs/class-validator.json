@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/validation/ValidationExecutor.ts","line":39,"name":"execute"},
+{"id":"q2","api":"callers","file":"src/validation/ValidationExecutor.ts","line":148,"name":"stripEmptyErrors"},
+{"id":"q3","api":"callers","file":"src/validation/ValidationExecutor.ts","line":403,"name":"createValidationError"},
+{"id":"q4","api":"callers","file":"src/validation/ValidationExecutor.ts","line":170,"name":"performValidations"},
+{"id":"q5","api":"callees","file":"src/validation/Validator.ts","line":95,"name":"coreValidate"},
+{"id":"q6","api":"callers","file":"src/validation/Validator.ts","line":95,"name":"coreValidate"},
+{"id":"q7","api":"def","file":"src/validation/Validator.ts","line":105,"name":"ValidationExecutor"},
+{"id":"q8","api":"callers","file":"src/validation/ValidationExecutor.ts","line":433,"name":"getConstraintType"},
+{"id":"q9","api":"callers","file":"src/register-decorator.ts","line":51,"name":"registerDecorator"},
+{"id":"q10","api":"def","file":"src/validation/ValidationExecutor.ts","line":54,"name":"validatorOptions"}
+]}

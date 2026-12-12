@@ -38,11 +38,12 @@ harder code on purpose: dynamic Python, CommonJS with prototypes, a TS DI contai
   View.prototype.resolve = function resolve(dir, file) { return dir + file; };
   ```
 
-- **T33 medium. TypeScript constructor parameter properties are not class members.** tsyringe
+- **T33 medium. The type of a TypeScript constructor parameter property is not used for calls through it.** tsyringe
   `constructor(private parent?: InternalDependencyContainer)`: callers of `getRegistration` miss
   `this.parent.getRegistration(token)` (dependency-container.ts:499) and callers of `isRegistered` miss
-  `this.parent.isRegistered(token, true)` (:394). The same call through a declared field is found. Fixture
-  `ts-param-property`: `def` of `this.parent.get()` and `this.peer.get()` is empty, `this.other.get()` works.
+  `this.parent.isRegistered(token, true)` (:394). The same call through a declared field is found. `def` of `this.parent` itself is right (the
+  parameter). Fixture `ts-param-property`: `def` of `this.parent.get()` and `this.peer.get()` is empty,
+  `this.other.get()` works.
 
 - **R23 low. Rust `callees` of a call on a generic bound lists only the impls written out in the crate, never the
   trait method.** slotmap `callees` of `SlotMap::remove` misses `key.data()` (`K: Key`), because every `Key` impl

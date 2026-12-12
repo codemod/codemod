@@ -1,0 +1,5 @@
+{"lang":"python","queries":[
+{"id":"q1","api":"callers","file":"m.py","line":5,"name":"validate"},
+{"id":"q2","api":"def","file":"m.py","line":13,"name":"validate"},
+{"id":"q3","api":"callees","file":"m.py","line":12,"name":"plain"}
+]}

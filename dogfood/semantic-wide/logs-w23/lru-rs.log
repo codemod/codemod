@@ -1,0 +1,184 @@
+# 2026-12-12T10:05:42Z codemod 2.2.2 target=/home/user/wide/targets/lru-rs commit=ada9aaf95a65cf5c9377311952c61729ea5178c3
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/lru-rs --param spec=@specs/lru-rs.json --no-interactive --allow-dirty --disable-analytics
+Run 180fb690-8bbd-4fb0-9ecd-a1da07e2675c
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (20.0s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:299 construct","node":"src/lib.rs:299:8 <identifier>","fn":"src/lib.rs:299:5 construct","count":6,"ans":["direct clone @src/lib.rs:202:5 site=src/lib.rs:208:27 LruCache::construct( self.cap(), HashMap::with_capacity_and_hasher(map","direct new @src/lib.rs:231:5 site=src/lib.rs:232:9 LruCache::construct(cap, HashMap::with_capacity(cap.get()))","direct sparse @src/lib.rs:245:5 site=src/lib.rs:246:9 LruCache::construct(cap, HashMap::default())","direct unbounded @src/lib.rs:258:5 site=src/lib.rs:259:9 LruCache::construct(NonZeroUsize::MAX, HashMap::default())","direct with_hasher @src/lib.rs:276:5 site=src/lib.rs:277:9 LruCache::construct( cap, HashMap::with_capacity_and_hasher(cap.into()","direct unbounded_with_hasher @src/lib.rs:294:5 site=src/lib.rs:295:9 LruCache::construct(NonZeroUsize::MAX, HashMap::with_hasher(hash_build"],"ms":19398}
+Q {"id":"q10","api":"sources","at":"src/lib.rs:389 node_ref","node":"src/lib.rs:389:25 <identifier>","ans":["variable/read name=node_ref src/lib.rs:387:21 node_ref"],"ms":6}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:377 capturing_put","node":"src/lib.rs:377:8 <identifier>","fn":"src/lib.rs:377:5 capturing_put","count":2,"ans":["method put @src/lib.rs:342:5 site=src/lib.rs:343:9 self.capturing_put(k, v, false)","method push @src/lib.rs:370:5 site=src/lib.rs:371:9 self.capturing_put(k, v, true)"],"ms":8}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:2322 remove_last","node":"src/lib.rs:2322:8 <identifier>","fn":"src/lib.rs:2322:5 remove_last","count":1,"ans":["method pop_lru @src/lib.rs:1903:5 site=src/lib.rs:1904:20 self.remove_last()"],"ms":6}
+Q {"id":"q4","api":"callers","at":"src/lib.rs:321 is_unbounded","node":"src/lib.rs:321:8 <identifier>","fn":"src/lib.rs:321:5 is_unbounded","count":1,"ans":["method clone @src/lib.rs:202:5 site=src/lib.rs:203:26 self.is_unbounded()"],"ms":5}
+Q {"id":"q5","api":"callees","at":"src/lib.rs:342 put","node":"src/lib.rs:342:12 <identifier>","fn":"src/lib.rs:342:5 put","count":2,"ans":["method capturing_put @src/lib.rs:377:5 site=src/lib.rs:343:9 self.capturing_put(k, v, false)","callback |(_, v)| v @src/lib.rs:343:45 site=src/lib.rs:343:9 self.capturing_put(k, v, false).map(|(_, v)| v)"],"ms":6}
+Q {"id":"q6","api":"callers","at":"src/lib.rs:117 from_ref","node":"src/lib.rs:117:8 <identifier>","fn":"src/lib.rs:117:5 from_ref","count":16,"ans":["direct borrow @src/lib.rs:146:5 site=src/lib.rs:148:9 KeyWrapper::from_ref(key)","direct get @src/lib.rs:499:5 site=src/lib.rs:504:46 KeyWrapper::from_ref(k)","direct get_mut @src/lib.rs:535:5 site=src/lib.rs:540:46 KeyWrapper::from_ref(k)","direct get_key_value @src/lib.rs:571:5 site=src/lib.rs:576:46 KeyWrapper::from_ref(k)","direct get_key_value_mut @src/lib.rs:610:5 site=src/lib.rs:615:46 KeyWrapper::from_ref(k)","direct get_or_push_ref @src/lib.rs:849:5 site=src/lib.rs:855:46 KeyWrapper::from_ref(k)","direct try_get_or_push_ref @src/lib.rs:1111:5 site=src/lib.rs:1121:46 KeyWrapper::from_ref(k)","direct get_or_push_mut_ref @src/lib.rs:1356:5 site=src/lib.rs:1366:46 KeyWrapper::from_ref(k)","direct try_get_or_push_mut_ref @src/lib.rs:1631:5 site=src/lib.rs:1641:46 KeyWrapper::from_ref(k)","direct peek @src/lib.rs:1675:5 site=src/lib.rs:1681:18 KeyWrapper::from_ref(k)","direct peek_mut @src/lib.rs:1702:5 site=src/lib.rs:1707:32 KeyWrapper::from_ref(k)","direct contains @src/lib.rs:1793:5 site=src/lib.rs:1798:31 KeyWrapper::from_ref(k)","direct pop @src/lib.rs:1818:5 site=src/lib.rs:1823:31 KeyWrapper::from_ref(k)","direct pop_entry @src/lib.rs:1865:5 site=src/lib.rs:1870:31 KeyWrapper::from_ref(k)","direct promote @src/lib.rs:1965:5 site=src/lib.rs:1970:46 KeyWrapper::from_ref(k)","direct demote @src/lib.rs:2008:5 site=src/lib.rs:2013:46 KeyWrapper::from_ref(k)"],"ms":8}
+Q {"id":"q7","api":"callees","at":"src/lib.rs:377 capturing_put","node":"src/lib.rs:377:8 <identifier>","fn":"src/lib.rs:377:5 capturing_put","count":5,"ans":["method detach @src/lib.rs:2338:5 site=src/lib.rs:391:17 self.detach(node_ptr)","method attach @src/lib.rs:2346:5 site=src/lib.rs:392:17 self.attach(node_ptr)","method replace_or_create_node @src/lib.rs:407:5 site=src/lib.rs:396:40 self.replace_or_create_node(k, v)","method insert_and_attach @src/lib.rs:451:5 site=src/lib.rs:397:17 self.insert_and_attach(node)","callback |_| capture @src/lib.rs:399:33 site=src/lib.rs:399:17 replaced.filter(|_| capture)"],"ms":7}
+Q {"id":"q8","api":"def","at":"src/lib.rs:391 detach","node":"src/lib.rs:391:22 <field_identifier>","ans":["src/lib.rs:2338:8 kind=local name=src/lib.rs:2338:8 detach export=null | detach"],"ms":8}
+Q {"id":"q9","api":"callers","at":"src/lib.rs:2356 attach_last","node":"src/lib.rs:2356:8 <identifier>","fn":"src/lib.rs:2356:5 attach_last","count":1,"ans":["method demote @src/lib.rs:2008:5 site=src/lib.rs:2016:13 self.attach_last(node_ptr)"],"ms":6}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":162,"byKind":{"trait-impl":32,"export":55,"test":75},"ms":103}
+E src/lib.rs:94 hash trait-impl:Hash::hash for KeyRef
+E src/lib.rs:104 eq trait-impl:PartialEq::eq for KeyRef
+E src/lib.rs:124 hash trait-impl:Hash::hash for KeyWrapper
+E src/lib.rs:134 eq trait-impl:PartialEq::eq for KeyWrapper
+E src/lib.rs:146 borrow trait-impl:Borrow::borrow for KeyRef
+E src/lib.rs:202 clone trait-impl:Clone::clone for LruCache
+E src/lib.rs:231 new export:lru::LruCache::new
+E src/lib.rs:245 sparse export:lru::LruCache::sparse
+E src/lib.rs:258 unbounded export:lru::LruCache::unbounded
+E src/lib.rs:276 with_hasher export:lru::LruCache::with_hasher
+E src/lib.rs:294 unbounded_with_hasher export:lru::LruCache::unbounded_with_hasher
+E src/lib.rs:342 put export:lru::LruCache::put
+E src/lib.rs:370 push export:lru::LruCache::push
+E src/lib.rs:458 drop trait-impl:Drop::drop for Guard
+E src/lib.rs:499 get export:lru::LruCache::get
+E src/lib.rs:535 get_mut export:lru::LruCache::get_mut
+E src/lib.rs:571 get_key_value export:lru::LruCache::get_key_value
+E src/lib.rs:610 get_key_value_mut export:lru::LruCache::get_key_value_mut
+E src/lib.rs:655 get_or_insert export:lru::LruCache::get_or_insert
+E src/lib.rs:683 get_or_push export:lru::LruCache::get_or_push
+E src/lib.rs:713 get_or_insert_with_key export:lru::LruCache::get_or_insert_with_key
+E src/lib.rs:740 get_or_push_with_key export:lru::LruCache::get_or_push_with_key
+E src/lib.rs:789 get_or_insert_ref export:lru::LruCache::get_or_insert_ref
+E src/lib.rs:849 get_or_push_ref export:lru::LruCache::get_or_push_ref
+E src/lib.rs:900 try_get_or_insert export:lru::LruCache::try_get_or_insert
+E src/lib.rs:933 try_get_or_push export:lru::LruCache::try_get_or_push
+E src/lib.rs:968 try_get_or_insert_with_key export:lru::LruCache::try_get_or_insert_with_key
+E src/lib.rs:1000 try_get_or_push_with_key export:lru::LruCache::try_get_or_push_with_key
+E src/lib.rs:1053 try_get_or_insert_ref export:lru::LruCache::try_get_or_insert_ref
+E src/lib.rs:1111 try_get_or_push_ref export:lru::LruCache::try_get_or_push_ref
+E src/lib.rs:1161 get_or_insert_mut export:lru::LruCache::get_or_insert_mut
+E src/lib.rs:1190 get_or_push_mut export:lru::LruCache::get_or_push_mut
+E src/lib.rs:1221 get_or_insert_mut_with_key export:lru::LruCache::get_or_insert_mut_with_key
+E src/lib.rs:1249 get_or_push_mut_with_key export:lru::LruCache::get_or_push_mut_with_key
+E src/lib.rs:1295 get_or_insert_mut_ref export:lru::LruCache::get_or_insert_mut_ref
+E src/lib.rs:1356 get_or_push_mut_ref export:lru::LruCache::get_or_push_mut_ref
+E src/lib.rs:1412 try_get_or_insert_mut export:lru::LruCache::try_get_or_insert_mut
+E src/lib.rs:1445 try_get_or_push_mut export:lru::LruCache::try_get_or_push_mut
+E src/lib.rs:1480 try_get_or_insert_mut_with_key export:lru::LruCache::try_get_or_insert_mut_with_key
+E src/lib.rs:1512 try_get_or_push_mut_with_key export:lru::LruCache::try_get_or_push_mut_with_key
+E src/lib.rs:1569 try_get_or_insert_mut_ref export:lru::LruCache::try_get_or_insert_mut_ref
+E src/lib.rs:1631 try_get_or_push_mut_ref export:lru::LruCache::try_get_or_push_mut_ref
+E src/lib.rs:1675 peek export:lru::LruCache::peek
+E src/lib.rs:1702 peek_mut export:lru::LruCache::peek_mut
+E src/lib.rs:1729 peek_lru export:lru::LruCache::peek_lru
+E src/lib.rs:1760 peek_mru export:lru::LruCache::peek_mru
+E src/lib.rs:1793 contains export:lru::LruCache::contains
+E src/lib.rs:1818 pop export:lru::LruCache::pop
+E src/lib.rs:1865 pop_entry export:lru::LruCache::pop_entry
+E src/lib.rs:1903 pop_lru export:lru::LruCache::pop_lru
+E src/lib.rs:1931 pop_mru export:lru::LruCache::pop_mru
+E src/lib.rs:1965 promote export:lru::LruCache::promote
+E src/lib.rs:2008 demote export:lru::LruCache::demote
+E src/lib.rs:2043 find_and_promote export:lru::LruCache::find_and_promote
+E src/lib.rs:2093 retain export:lru::LruCache::retain
+E src/lib.rs:2149 len export:lru::LruCache::len
+E src/lib.rs:2166 is_empty export:lru::LruCache::is_empty
+E src/lib.rs:2180 cap export:lru::LruCache::cap
+E src/lib.rs:2206 resize export:lru::LruCache::resize
+E src/lib.rs:2239 clear export:lru::LruCache::clear
+E src/lib.rs:2261 iter export:lru::LruCache::iter
+E src/lib.rs:2297 iter_mut export:lru::LruCache::iter_mut
+E src/lib.rs:2367 drop trait-impl:Drop::drop for LruCache
+E src/lib.rs:2385 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:2394 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:2406 fmt trait-impl:Debug::fmt for LruCache
+E src/lib.rs:2447 next trait-impl:Iterator::next for Iter
+E src/lib.rs:2461 size_hint trait-impl:Iterator::size_hint for Iter
+E src/lib.rs:2465 count trait-impl:Iterator::count for Iter
+E src/lib.rs:2471 next_back trait-impl:DoubleEndedIterator::next_back for Iter
+E src/lib.rs:2490 clone trait-impl:Clone::clone for Iter
+E src/lib.rs:2521 next trait-impl:Iterator::next for IterMut
+E src/lib.rs:2535 size_hint trait-impl:Iterator::size_hint for IterMut
+E src/lib.rs:2539 count trait-impl:Iterator::count for IterMut
+E src/lib.rs:2545 next_back trait-impl:DoubleEndedIterator::next_back for IterMut
+E src/lib.rs:2585 next trait-impl:Iterator::next for IntoIter
+E src/lib.rs:2589 size_hint trait-impl:Iterator::size_hint for IntoIter
+E src/lib.rs:2594 count trait-impl:Iterator::count for IntoIter
+E src/lib.rs:2606 into_iter trait-impl:IntoIterator::into_iter for LruCache
+E src/lib.rs:2664 test_unbounded test:lru::tests::test_unbounded
+E src/lib.rs:2674 test_with_hasher test:lru::tests::test_with_hasher
+E src/lib.rs:2689 test_put_and_get test:lru::tests::test_put_and_get
+E src/lib.rs:2704 test_put_and_get_or_insert test:lru::tests::test_put_and_get_or_insert
+E src/lib.rs:2721 test_put_and_get_or_push test:lru::tests::test_put_and_get_or_push
+E src/lib.rs:2741 test_put_and_get_or_insert_with_key test:lru::tests::test_put_and_get_or_insert_with_key
+E src/lib.rs:2758 test_put_and_get_or_push_with_key test:lru::tests::test_put_and_get_or_push_with_key
+E src/lib.rs:2784 test_get_or_insert_ref test:lru::tests::test_get_or_insert_ref
+E src/lib.rs:2809 test_get_or_push_ref test:lru::tests::test_get_or_push_ref
+E src/lib.rs:2853 test_try_get_or_insert test:lru::tests::test_try_get_or_insert
+E src/lib.rs:2879 test_try_get_or_push test:lru::tests::test_try_get_or_push
+E src/lib.rs:2909 test_try_get_or_insert_with_key test:lru::tests::test_try_get_or_insert_with_key
+E src/lib.rs:2935 test_try_get_or_push_with_key test:lru::tests::test_try_get_or_push_with_key
+E src/lib.rs:2965 test_try_get_or_insert_ref test:lru::tests::test_try_get_or_insert_ref
+E src/lib.rs:2985 test_try_get_or_push_ref test:lru::tests::test_try_get_or_push_ref
+E src/lib.rs:3021 test_put_and_get_or_insert_mut test:lru::tests::test_put_and_get_or_insert_mut
+E src/lib.rs:3042 test_put_and_get_or_push_mut test:lru::tests::test_put_and_get_or_push_mut
+E src/lib.rs:3076 test_put_and_get_or_insert_mut_with_key test:lru::tests::test_put_and_get_or_insert_mut_with_key
+E src/lib.rs:3097 test_put_and_get_or_push_mut_with_key test:lru::tests::test_put_and_get_or_push_mut_with_key
+E src/lib.rs:3131 test_get_or_insert_mut_ref test:lru::tests::test_get_or_insert_mut_ref
+E src/lib.rs:3147 test_get_or_push_mut_ref test:lru::tests::test_get_or_push_mut_ref
+E src/lib.rs:3176 test_try_get_or_insert_mut test:lru::tests::test_try_get_or_insert_mut
+E src/lib.rs:3196 test_try_get_or_push_mut test:lru::tests::test_try_get_or_push_mut
+E src/lib.rs:3220 test_try_get_or_insert_mut_with_key test:lru::tests::test_try_get_or_insert_mut_with_key
+E src/lib.rs:3249 test_try_get_or_push_mut_with_key test:lru::tests::test_try_get_or_push_mut_with_key
+E src/lib.rs:3282 test_try_get_or_insert_mut_ref test:lru::tests::test_try_get_or_insert_mut_ref
+E src/lib.rs:3310 test_try_get_or_push_mut_ref test:lru::tests::test_try_get_or_push_mut_ref
+E src/lib.rs:3349 test_put_and_get_mut test:lru::tests::test_put_and_get_mut
+E src/lib.rs:3362 test_get_mut_and_update test:lru::tests::test_get_mut_and_update
+E src/lib.rs:3380 test_put_update test:lru::tests::test_put_update
+E src/lib.rs:3391 test_put_removes_oldest test:lru::tests::test_put_removes_oldest
+E src/lib.rs:3413 test_peek test:lru::tests::test_peek
+E src/lib.rs:3430 test_peek_mut test:lru::tests::test_peek_mut
+E src/lib.rs:3455 test_peek_lru test:lru::tests::test_peek_lru
+E src/lib.rs:3472 test_peek_mru test:lru::tests::test_peek_mru
+E src/lib.rs:3489 test_contains test:lru::tests::test_contains
+E src/lib.rs:3502 test_pop test:lru::tests::test_pop
+E src/lib.rs:3521 test_pop_entry test:lru::tests::test_pop_entry
+E src/lib.rs:3539 test_pop_lru test:lru::tests::test_pop_lru
+E src/lib.rs:3574 test_pop_mru test:lru::tests::test_pop_mru
+E src/lib.rs:3609 test_clear test:lru::tests::test_clear
+E src/lib.rs:3624 test_resize_larger test:lru::tests::test_resize_larger
+E src/lib.rs:3641 test_resize_smaller test:lru::tests::test_resize_smaller
+E src/lib.rs:3659 test_send test:lru::tests::test_send
+E src/lib.rs:3673 test_multiple_threads test:lru::tests::test_multiple_threads
+E src/lib.rs:3689 test_iter_forwards test:lru::tests::test_iter_forwards
+E src/lib.rs:3728 test_iter_backwards test:lru::tests::test_iter_backwards
+E src/lib.rs:3768 test_iter_forwards_and_backwards test:lru::tests::test_iter_forwards_and_backwards
+E src/lib.rs:3807 test_iter_multiple_threads test:lru::tests::test_iter_multiple_threads
+E src/lib.rs:3836 test_iter_send_sync_not_send test:lru::tests::test_iter_send_sync_not_send
+E src/lib.rs:3856 test_iter_clone test:lru::tests::test_iter_clone
+E src/lib.rs:3881 test_into_iter test:lru::tests::test_into_iter
+E src/lib.rs:3902 test_that_pop_actually_detaches_node test:lru::tests::test_that_pop_actually_detaches_node
+E src/lib.rs:3925 test_retain test:lru::tests::test_retain
+E src/lib.rs:3967 test_retain_all_and_none test:lru::tests::test_retain_all_and_none
+E src/lib.rs:3981 test_no_memory_leaks_with_retain test:lru::tests::test_no_memory_leaks_with_retain
+E src/lib.rs:3987 drop trait-impl:Drop::drop for DropCounter
+E src/lib.rs:4005 test_get_with_borrow test:lru::tests::test_get_with_borrow
+E src/lib.rs:4017 test_get_mut_with_borrow test:lru::tests::test_get_mut_with_borrow
+E src/lib.rs:4029 test_no_memory_leaks test:lru::tests::test_no_memory_leaks
+E src/lib.rs:4035 drop trait-impl:Drop::drop for DropCounter
+E src/lib.rs:4051 test_no_memory_leaks_with_clear test:lru::tests::test_no_memory_leaks_with_clear
+E src/lib.rs:4057 drop trait-impl:Drop::drop for DropCounter
+E src/lib.rs:4074 test_no_memory_leaks_with_resize test:lru::tests::test_no_memory_leaks_with_resize
+E src/lib.rs:4080 drop trait-impl:Drop::drop for DropCounter
+E src/lib.rs:4097 test_no_memory_leaks_with_pop test:lru::tests::test_no_memory_leaks_with_pop
+E src/lib.rs:4104 drop trait-impl:Drop::drop for KeyDropCounter
+E src/lib.rs:4123 test_find_and_promote test:lru::tests::test_find_and_promote
+E src/lib.rs:4138 test_find_and_promote_no_match test:lru::tests::test_find_and_promote_no_match
+E src/lib.rs:4153 test_find_and_promote_multiple_matches_picks_first_in_mru_order test:lru::tests::test_find_and_promote_multiple_matches_picks_first_in_mru_order
+E src/lib.rs:4168 test_promote_and_demote test:lru::tests::test_promote_and_demote
+E src/lib.rs:4186 test_get_key_value test:lru::tests::test_get_key_value
+E src/lib.rs:4202 test_get_key_value_mut test:lru::tests::test_get_key_value_mut
+E src/lib.rs:4223 test_clone test:lru::tests::test_clone
+E src/lib.rs:4245 test_clone_unbounded test:lru::tests::test_clone_unbounded
+E src/lib.rs:4267 iter_mut_stacked_borrows_violation test:lru::tests::iter_mut_stacked_borrows_violation
+E src/lib.rs:4283 test_pop_panicking_key_drop_keeps_list_consistent test:lru::tests::test_pop_panicking_key_drop_keeps_list_consistent
+E src/lib.rs:4292 drop trait-impl:Drop::drop for PanicKey
+E src/lib.rs:4325 hash trait-impl:Hash::hash for PanicHashKey
+E src/lib.rs:4337 drop trait-impl:Drop::drop for PanicHashVal
+E src/lib.rs:4390 test_put_hash_panic_during_rehash_keeps_list_and_map_consistent test:lru::tests::test_put_hash_panic_during_rehash_keeps_list_and_map_consistent
+E src/lib.rs:4397 test_get_or_insert_hash_panic_during_rehash_keeps_list_and_map_consistent test:lru::tests::test_get_or_insert_hash_panic_during_rehash_keeps_list_and_map_consistent
+E src/lib.rs:4404 test_get_or_insert_mut_hash_panic_during_rehash_keeps_list_and_map_consistent test:lru::tests::test_get_or_insert_mut_hash_panic_during_rehash_keeps_list_and_map_consistent
+TIMING {"queriesMs":20069,"entryMs":122,"totalMs":20191}
+Done
+# WALL 20.226589954 s  EXIT 0

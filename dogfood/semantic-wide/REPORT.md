@@ -1,12 +1,13 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
-> Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: TypeScript constructor parameter properties are not class members; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
+> Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
+> Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
 > **On 06c07e503 (Dec 12, integration after the recursive-dataflow fix):** every answer of waves 3 to 10, 19 and 20 and the 24 Rust repos as cloned is the same as on 666ca9d44 (153 runs, nothing regressed); memchr peaks at 6.4 GB and takes 313s, as before. See "Reruns on 06c07e503".
 > **On 666ca9d44 (Dec 12):** waves 3 to 10 give the same answers as on 24b7326 (482 of 550, nothing regressed, no new
 > wrong answers), and regex's peak memory (M1) drops from 11.3 GB to 3.5 GB. See "Reruns of waves 3 to 10 on 666ca9d44".
@@ -2654,11 +2655,12 @@ harder code on purpose: dynamic Python, CommonJS with prototypes, a TS DI contai
   View.prototype.resolve = function resolve(dir, file) { return dir + file; };
   ```
 
-- **T33 medium. TypeScript constructor parameter properties are not class members.** tsyringe
+- **T33 medium. The type of a TypeScript constructor parameter property is not used for calls through it.** tsyringe
   `constructor(private parent?: InternalDependencyContainer)`: callers of `getRegistration` miss
   `this.parent.getRegistration(token)` (dependency-container.ts:499) and callers of `isRegistered` miss
-  `this.parent.isRegistered(token, true)` (:394). The same call through a declared field is found. Fixture
-  `ts-param-property`: `def` of `this.parent.get()` and `this.peer.get()` is empty, `this.other.get()` works.
+  `this.parent.isRegistered(token, true)` (:394). The same call through a declared field is found. `def` of `this.parent` itself is right (the
+  parameter). Fixture `ts-param-property`: `def` of `this.parent.get()` and `this.peer.get()` is empty,
+  `this.other.get()` works.
 
 - **R23 low. Rust `callees` of a call on a generic bound lists only the impls written out in the crate, never the
   trait method.** slotmap `callees` of `SlotMap::remove` misses `key.data()` (`K: Key`), because every `Key` impl
@@ -2704,3 +2706,76 @@ a function, and `lambda`, now count) and reran express, peewee and the fixtures;
 | T33 | `fixtures/ts-param-property`: `def a.ts:8 get` (`this.parent.get()`) is empty, expected a.ts:6 |
 | R23 | `fixtures/rs-impl-bound-method`: `callees src/lib.rs:20 remove2` is 0, expected `Plain::data2` (src/lib.rs:6) |
 | P21 wider | `fixtures/py-star-module-all`: `callers mod.py:4 chunked` is 0, expected tests/test_star.py:5 |
+
+# Twenty-third wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w23/`, fixture runs in `logs-w22fx/`.
+Specs in `specs/{invoke,schema,koa,axios,class-validator,lru-rs}.json`.
+
+**Result: 51 right of 60**, with 1 new finding (P44). T32 turns out wider than wave 22 said: `this` has no type
+in any object-literal method, in TypeScript too. The other misses are T31, T7, P2 and P19.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| invoke | py | 6a71e68 | 9/10 | P19 | 0.4s |
+| schema | py | 310a123 | 8/10 | **P44**, P2 | 0.2s |
+| koa | js (CommonJS) | cac592c | 4/10 | T32 x4, T31, T7 | 0.1s |
+| axios | js (ESM) | 26fd9fd | 10/10 | | 0.5s |
+| class-validator | ts | 2e1a5c2 | 10/10 | | 0.3s |
+| lru-rs | rust | ada9aaf | 10/10 | | 20s |
+
+## New finding
+
+- **P44 medium. Python `callers` and `callees` ignore a receiver typed by a TypeVar bound, though `def` uses it.**
+  schema `And.validate` iterates `for sub_schema in self._build_schemas()` (`-> List[TSchema]`,
+  `TSchema = TypeVar("TSchema", bound="Schema")`), so `sub_schema.validate(...)` is `Schema.validate`; `callees` of
+  `And.validate` lists only `_build_schemas`. Fixture `py-typevar-bound-plain`:
+
+  ```python
+  T = TypeVar("T", bound=Schema)
+  def plain(x: T) -> None:
+      x.validate(1)      # def -> Schema.validate, right; not in callers of Schema.validate, callees of plain is 0
+  ```
+
+  When the TypeVar comes back from a method of a `Generic[TSchema]` class (`self.one().validate()` or the loop
+  above), even `def` is empty (fixture `py-typevar-bound-iter` q2, q3); that part is P13.
+
+## Known findings, wider or seen again
+
+- **T32 is wider: `this` has no type in any object-literal method, JavaScript or TypeScript.** koa's response.js and
+  context.js are `module.exports = { remove(field) {...}, set(field) { this.remove(...) } }`: callers of `remove`,
+  `redirect` and context `toJSON` are 0 (9 + 2 + 1 calls through `this`), and callees of `back` is 0. Fixture
+  `js-object-literal-this`: callers of `remove` is 0 in response.js (CommonJS) and in esm.mjs; in lit.ts (the same
+  code as TypeScript) callers finds only `proto.remove(field)` and `def` of `this.remove` is empty. TypeScript gives
+  `this` the object literal's type here.
+- **T31 again.** koa `def` of `isStream` at application.js:347 answers the local `require('./is-stream.js')` (:22).
+- **T7 in JavaScript again.** koa `sources` of `stream` at application.js:349 gives only `let stream` (:343) and
+  misses the three `else if` assignments (:345, :346, :347).
+- **P2 (loop).** schema `sources` of `data` at :162 gives the parameter only, not `data = sub_schema.validate(...)` in
+  the `for` body (:161). Repro: `fixtures/py-sources-loop-kill`.
+- **P19.** invoke `callers` of `Loader.load` misses program.py:716 `loader.load(coll_name)`, where
+  `loader = self.loader_class(...)` and `self.loader_class = loader_class or FilesystemLoader`.
+
+## T33 narrowed
+
+class-validator `def` of `this.validatorOptions` (a `private validatorOptions?` constructor parameter) lands on the
+parameter, right. Rerunning `ts-param-property` with that query shows the same: `def` of `this.parent` is right, and
+only calls through it (`this.parent.get()`) are lost. Wave 22's text is updated to say so.
+
+## Cases that worked
+
+- axios (ESM JavaScript): 104 callers of `mergeConfig` across lib and tests, callers through
+  `const merge = mergeMap[prop] || mergeDeepProperties; merge(...)`, callees through an arrow passed as an argument.
+- class-validator: TypeScript overloads (`validate`, `validateSync` both reach `coreValidate`), callers of
+  `registerDecorator` from sample and test decorators, callees inside `Promise.all(...).then(() => ...)`.
+- invoke: callers through `map(self.transform, ...)` and `map(coll.transform, ...)` (as `callback`), string
+  annotations (`runner: "Runner"` gives `Runner.run`).
+- lru-rs: `LruCache::construct` from 6 constructors, 16 callers of `KeyWrapper::from_ref` in `Borrow` impls and
+  generic methods, a shadowed `let node_ref` in `sources`.
+
+## Repros (one line each)
+
+| Finding | Repro |
+|---|---|
+| P44 | `fixtures/py-typevar-bound-plain`: `callers m.py:5 validate` lists only m.py:17, expected m.py:13 too |
+| T32 (object literal) | `fixtures/js-object-literal-this`: `callers response.js:3 remove` is 0, expected response.js:8 |

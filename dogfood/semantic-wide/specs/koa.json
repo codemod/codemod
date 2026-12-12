@@ -1,0 +1,12 @@
+{"lang":"javascript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"lib/application.js","line":292,"name":"respond"},
+{"id":"q2","api":"callers","file":"lib/application.js","line":237,"name":"createContext"},
+{"id":"q3","api":"callers","file":"lib/application.js","line":219,"name":"handleRequest"},
+{"id":"q4","api":"callers","file":"lib/application.js","line":25,"name":"isHttpErrorLike"},
+{"id":"q5","api":"def","file":"lib/application.js","line":347,"name":"isStream"},
+{"id":"q6","api":"sources","file":"lib/application.js","line":349,"name":"stream"},
+{"id":"q7","api":"callers","file":"lib/context.js","line":47,"name":"toJSON"},
+{"id":"q8","api":"callers","file":"lib/response.js","line":600,"name":"remove"},
+{"id":"q9","api":"callers","file":"lib/response.js","line":324,"name":"redirect"},
+{"id":"q10","api":"callees","file":"lib/response.js","line":360,"name":"back"}
+]}

@@ -1,0 +1,13 @@
+# 2026-12-12T10:07:33Z codemod 2.2.2 target=/home/user/wide/targets/fx/js-object-literal-this commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/js-object-literal-this --param spec=@specs/fx-js-object-literal-this.json --no-interactive --allow-dirty --disable-analytics
+Run a7c62273-3537-47da-92ca-2d4addbe34bc
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"response.js:3 remove","node":"response.js:3:3 <property_identifier>","fn":"response.js:3:3 remove","count":0,"ans":[],"ms":5}
+Q {"id":"q2","api":"callees","at":"response.js:7 set","node":"response.js:7:3 <property_identifier>","fn":"response.js:7:3 set","count":0,"ans":[],"ms":0}
+Q {"id":"q3","api":"callers","at":"esm.mjs:2 remove","node":"esm.mjs:2:3 <property_identifier>","fn":"esm.mjs:2:3 remove","count":1,"ans":["method set @esm.mjs:6:3 site=esm.mjs:8:5 proto.remove(field)"],"ms":5}
+Q {"id":"q4","api":"def","at":"esm.mjs:7 remove","node":"esm.mjs:7:10 <property_identifier>","ans":[],"ms":0}
+TIMING {"queriesMs":40,"entryMs":0,"totalMs":40}
+Done
+# WALL .058078155 s  EXIT 0

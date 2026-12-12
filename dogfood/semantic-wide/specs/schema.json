@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"schema/__init__.py","line":334,"name":"_priority"},
+{"id":"q2","api":"callers","file":"schema/__init__.py","line":428,"name":"_prepend_schema_name"},
+{"id":"q3","api":"callers","file":"schema/__init__.py","line":352,"name":"_invoke_with_optional_kwargs"},
+{"id":"q4","api":"callees","file":"schema/__init__.py","line":152,"name":"validate"},
+{"id":"q5","api":"callers","file":"schema/__init__.py","line":167,"name":"_build_schema"},
+{"id":"q6","api":"callers","file":"schema/__init__.py","line":413,"name":"_is_optional_type"},
+{"id":"q7","api":"sources","file":"schema/__init__.py","line":162,"name":"data"},
+{"id":"q8","api":"def","file":"schema/__init__.py","line":446,"name":"_priority"},
+{"id":"q9","api":"callers","file":"schema/__init__.py","line":417,"name":"is_valid"},
+{"id":"q10","api":"refs","file":"schema/__init__.py","line":226,"name":"Regex"}
+]}

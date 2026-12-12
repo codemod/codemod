@@ -1,0 +1,6 @@
+{"lang":"javascript","queries":[
+{"id":"q1","api":"callers","file":"response.js","line":3,"name":"remove"},
+{"id":"q2","api":"callees","file":"response.js","line":7,"name":"set"},
+{"id":"q3","api":"callers","file":"esm.mjs","line":2,"name":"remove"},
+{"id":"q4","api":"def","file":"esm.mjs","line":7,"name":"remove"}
+]}

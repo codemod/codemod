@@ -1,0 +1,11 @@
+# 2026-12-12T10:07:37Z codemod 2.2.2 target=/home/user/wide/targets/fx/js-object-literal-this commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/js-object-literal-this --param spec=@specs/fx-ts-object-literal-this.json --no-interactive --allow-dirty --disable-analytics
+Run a86d43c3-8ab2-4d6b-bfd4-79fcc92c6108
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"lit.ts:2 remove","node":"lit.ts:2:3 <property_identifier>","fn":"lit.ts:2:3 remove","count":1,"ans":["method set @lit.ts:6:3 site=lit.ts:8:5 proto.remove(field)"],"ms":6}
+Q {"id":"q2","api":"def","at":"lit.ts:7 remove","node":"lit.ts:7:10 <property_identifier>","ans":[],"ms":0}
+TIMING {"queriesMs":36,"entryMs":0,"totalMs":36}
+Done
+# WALL .055685861 s  EXIT 0

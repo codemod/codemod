@@ -1,0 +1,13 @@
+# 2026-12-12T10:07:04Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-typevar-bound-iter commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-typevar-bound-iter --param spec=@specs/fx-py-typevar-bound-iter.json --no-interactive --allow-dirty --disable-analytics
+Run 78965d9d-a081-4d41-98be-e92a68ff7405
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"m.py:7 validate","node":"m.py:7:9 <identifier>","fn":"m.py:7:5 validate","count":0,"ans":[],"ms":3}
+Q {"id":"q2","api":"def","at":"m.py:20 validate","node":"m.py:20:31 <identifier>","ans":[],"ms":10}
+Q {"id":"q3","api":"def","at":"m.py:21 validate","node":"m.py:21:27 <identifier>","ans":[],"ms":1}
+Q {"id":"q4","api":"def","at":"m.py:25 validate","node":"m.py:25:7 <identifier>","ans":["m.py:7:9 kind=local name=m.py:7:9 validate export=null | validate"],"ms":28}
+TIMING {"queriesMs":98,"entryMs":0,"totalMs":98}
+Done
+# WALL .133193519 s  EXIT 0

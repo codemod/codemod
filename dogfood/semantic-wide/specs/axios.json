@@ -1,0 +1,12 @@
+{"lang":"javascript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"lib/core/mergeConfig.js","line":218,"name":"mergeConfig"},
+{"id":"q2","api":"callers","file":"lib/core/mergeConfig.js","line":87,"name":"getMergedValue"},
+{"id":"q3","api":"callers","file":"lib/core/dispatchRequest.js","line":19,"name":"throwIfCancellationRequested"},
+{"id":"q4","api":"callers","file":"lib/core/buildFullPath.js","line":68,"name":"buildFullPath"},
+{"id":"q5","api":"callers","file":"lib/core/Axios.js","line":128,"name":"_request"},
+{"id":"q6","api":"callees","file":"lib/core/Axios.js","line":316,"name":"getUri"},
+{"id":"q7","api":"def","file":"lib/core/Axios.js","line":138,"name":"mergeConfig"},
+{"id":"q8","api":"callers","file":"lib/core/buildFullPath.js","line":18,"name":"redactFragment"},
+{"id":"q9","api":"callers","file":"lib/core/mergeConfig.js","line":98,"name":"mergeDeepProperties"},
+{"id":"q10","api":"refs","file":"lib/core/Axios.js","line":23,"name":"isHeadersBucket"}
+]}

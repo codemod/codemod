@@ -1,0 +1,22 @@
+# 2026-12-12T10:01:09Z codemod 2.2.2 target=/home/user/wide/targets/express commit=43fca52d28a422c8be48fd489cbd4f2d6152bab6
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/express --param spec=@specs/express.json --no-interactive --allow-dirty --disable-analytics
+Run ee9f63a6-3b54-40e5-9254-267894970b5a
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"lib/application.js:625 tryRender","node":"lib/application.js:625:10 <identifier>","fn":"lib/application.js:625:1 tryRender","count":1,"ans":["direct render @lib/application.js:522:14 site=lib/application.js:574:3 tryRender(view, renderOptions, done)"],"ms":102}
+Q {"id":"q10","api":"callers","at":"lib/view.js:169 resolve","node":"lib/view.js:169:16 <property_identifier>","fn":"lib/view.js:169:26 resolve","count":0,"ans":[],"ms":1}
+Q {"id":"q2","api":"callers","at":"lib/application.js:420 enabled","node":"lib/application.js:420:5 <property_identifier>","fn":"lib/application.js:420:15 enabled","count":0,"ans":[],"ms":0}
+Q {"id":"q3","api":"callees","at":"lib/application.js:451 enable","node":"lib/application.js:451:5 <property_identifier>","fn":"lib/application.js:451:14 enable","count":0,"ans":[],"ms":1}
+Q {"id":"q4","api":"callees","at":"lib/application.js:90 defaultConfiguration","node":"lib/application.js:90:5 <property_identifier>","fn":"lib/application.js:90:28 defaultConfiguration","count":2,"ans":["callback onmount @lib/application.js:109:20 site=lib/application.js:109:3 this.on('mount', function onmount(parent) { // inherit trust proxy if ","callback View @lib/view.js:52:1 site=lib/application.js:134:3 this.set('view', View)"],"ms":1}
+Q {"id":"q5","api":"callers","at":"lib/application.js:90 defaultConfiguration","node":"lib/application.js:90:5 <property_identifier>","fn":"lib/application.js:90:28 defaultConfiguration","count":0,"ans":[],"ms":1}
+Q {"id":"q6","api":"def","at":"lib/application.js:134 View","node":"lib/application.js:134:20 <identifier>","ans":["lib/application.js:18:5 kind=local name=lib/application.js:18:5 View export=null | View"],"ms":0}
+Q {"id":"q7","api":"sources","at":"lib/application.js:574 view","node":"lib/application.js:574:13 <identifier>","ans":["variable/read name=view lib/application.js:527:7 view"],"ms":1}
+Q {"id":"q8","api":"def","at":"lib/application.js:365 compileETag","node":"lib/application.js:365:27 <identifier>","ans":["lib/application.js:21:5 kind=local name=lib/application.js:21:5 compileETag export=null | compileETag"],"ms":0}
+Q {"id":"q9","api":"callers","at":"lib/view.js:104 lookup","node":"lib/view.js:104:16 <property_identifier>","fn":"lib/view.js:104:25 lookup","count":0,"ans":[],"ms":102}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":18}
+TIMING {"queriesMs":151,"entryMs":28,"totalMs":179}
+Done
+# WALL .197145933 s  EXIT 0

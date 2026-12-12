@@ -1,0 +1,22 @@
+# 2026-12-12T10:05:41Z codemod 2.2.2 target=/home/user/wide/targets/koa commit=cac592cce0becb9ac6566897cbb63122c951773d
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/koa --param spec=@specs/koa.json --no-interactive --allow-dirty --disable-analytics
+Run 8c00757d-739b-4382-b5de-2a68ee9ee4ac
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"lib/application.js:292 respond","node":"lib/application.js:292:10 <identifier>","fn":"lib/application.js:292:1 respond","count":1,"ans":["direct () => respond(ctx) @lib/application.js:223:28 site=lib/application.js:223:34 respond(ctx)"],"ms":45}
+Q {"id":"q10","api":"callees","at":"lib/response.js:360 back","node":"lib/response.js:360:3 <property_identifier>","fn":"lib/response.js:360:3 back","count":0,"ans":[],"ms":0}
+Q {"id":"q2","api":"callers","at":"lib/application.js:237 createContext","node":"lib/application.js:237:3 <property_identifier>","fn":"lib/application.js:237:3 createContext","count":3,"ans":["method (req, res) => { const ctx = this.createContext(req, res) if (!this.ctx @lib/application.js:193:27 site=lib/application.js:194:19 this.createContext(req, res)","method () => { const app = new Koa({ subdomainOffset: 0 }) const ctx = app.cr @tests/unit/application/index.test.js:70:69 site=tests/unit/application/index.test.js:72:17 app.createContext({ headers: { host: 'tobi.ferrets.example.com' } }, {","method (req, res, app) => { const socket = new Stream.Duplex() req = Object.a @tests/utils/context.js:6:18 site=tests/utils/context.js:15:10 app.createContext(req, res)"],"ms":2}
+Q {"id":"q3","api":"callers","at":"lib/application.js:219 handleRequest","node":"lib/application.js:219:3 <property_identifier>","fn":"lib/application.js:219:3 handleRequest","count":2,"ans":["method (req, res) => { const ctx = this.createContext(req, res) if (!this.ctx @lib/application.js:193:27 site=lib/application.js:196:16 this.handleRequest(ctx, fn)","method async () => { return await this.handleRequest(ctx, fn) } @lib/application.js:198:39 site=lib/application.js:199:22 this.handleRequest(ctx, fn)"],"ms":1}
+Q {"id":"q4","api":"callers","at":"lib/application.js:25 isHttpErrorLike","node":"lib/application.js:25:10 <identifier>","fn":"lib/application.js:25:1 isHttpErrorLike","count":1,"ans":["direct value @lib/application.js:37:3 site=lib/application.js:41:12 isHttpErrorLike(err)"],"ms":0}
+Q {"id":"q5","api":"def","at":"lib/application.js:347 isStream","node":"lib/application.js:347:12 <identifier>","ans":["lib/application.js:22:7 kind=local name=lib/application.js:22:7 isStream export=null | isStream"],"ms":1}
+Q {"id":"q6","api":"sources","at":"lib/application.js:349 stream","node":"lib/application.js:349:7 <identifier>","ans":["variable/read name=stream lib/application.js:343:7 stream"],"ms":0}
+Q {"id":"q7","api":"callers","at":"lib/context.js:47 toJSON","node":"lib/context.js:47:3 <property_identifier>","fn":"lib/context.js:47:3 toJSON","count":0,"ans":[],"ms":45}
+Q {"id":"q8","api":"callers","at":"lib/response.js:600 remove","node":"lib/response.js:600:3 <property_identifier>","fn":"lib/response.js:600:3 remove","count":0,"ans":[],"ms":43}
+Q {"id":"q9","api":"callers","at":"lib/response.js:324 redirect","node":"lib/response.js:324:3 <property_identifier>","fn":"lib/response.js:324:3 redirect","count":0,"ans":[],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":11}
+TIMING {"queriesMs":101,"entryMs":19,"totalMs":120}
+Done
+# WALL .141806403 s  EXIT 0
