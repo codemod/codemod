@@ -1,0 +1,1 @@
+{"lang": "typescript", "entry": true, "queries": [{"id": "q1", "api": "callers", "file": "a.ts", "line": 2, "name": "run"}, {"id": "q2", "api": "callees", "file": "a.ts", "line": 11, "name": "runAll"}]}

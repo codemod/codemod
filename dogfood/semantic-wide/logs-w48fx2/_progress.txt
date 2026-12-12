@@ -1,0 +1,2 @@
+fx-py-modattr-sub # WALL .072995678 s  EXIT 0
+ALLDONE

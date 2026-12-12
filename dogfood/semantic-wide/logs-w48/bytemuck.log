@@ -1,0 +1,115 @@
+# 2026-12-12T12:15:41Z codemod 2.2.2 target=/home/user/wide/targets/bytemuck commit=ea3616110b0134e9991fdb66be8892dbc427c5ac
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/bytemuck --param spec=@specs/bytemuck.json --no-interactive --allow-dirty --disable-analytics
+Run 60babc35-2267-4020-81a3-41e483935ca3
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (17.1s)
+Q {"id":"q1","api":"def","at":"src/lib.rs:305 from_bytes","node":"src/lib.rs:305:22 <identifier>","ans":["src/internal.rs:80:22 kind=external name=src/internal.rs:80:22 from_bytes export=null | from_bytes"],"ms":2714}
+Q {"id":"q10","api":"def","at":"src/checked.rs:428 something_went_wrong","node":"src/checked.rs:428:15 <identifier>","ans":["src/internal.rs:27:15 kind=external name=src/internal.rs:27:15 something_went_wrong export=null | something_went_wrong"],"ms":1}
+Q {"id":"q2","api":"def","at":"src/checked.rs:426 try_from_bytes","node":"src/checked.rs:426:9 <identifier>","ans":["src/checked.rs:253:8 kind=local name=src/checked.rs:253:8 try_from_bytes export=null | try_from_bytes"],"ms":2714}
+Q {"id":"q3","api":"callers","at":"src/internal.rs:80 from_bytes","node":"src/internal.rs:80:22 <identifier>","fn":"src/internal.rs:80:1 from_bytes","count":1,"ans":["direct from_bytes @src/lib.rs:304:1 site=src/lib.rs:305:12 internal::from_bytes(s)"],"ms":16507}
+Q {"id":"q4","api":"callers","at":"src/checked.rs:425 from_bytes","node":"src/checked.rs:425:8 <identifier>","fn":"src/checked.rs:425:1 from_bytes","count":6,"ans":["direct test_from_bytes @tests/checked_tests.rs:281:1 site=tests/checked_tests.rs:285:14 from_bytes","direct test_from_bytes @tests/checked_tests.rs:281:1 site=tests/checked_tests.rs:289:14 from_bytes","direct test_panics @tests/checked_tests.rs:325:1 site=tests/checked_tests.rs:331:26 from_bytes","direct test_panics @tests/checked_tests.rs:325:1 site=tests/checked_tests.rs:332:26 from_bytes","direct test_panics @tests/checked_tests.rs:325:1 site=tests/checked_tests.rs:338:26 from_bytes","direct test_panics @tests/checked_tests.rs:325:1 site=tests/checked_tests.rs:339:26 from_bytes"],"ms":13793}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:304 from_bytes","node":"src/lib.rs:304:8 <identifier>","fn":"src/lib.rs:304:1 from_bytes","count":6,"ans":["direct test_from_bytes @tests/cast_slice_tests.rs:168:1 site=tests/cast_slice_tests.rs:171:14 from_bytes","direct test_from_bytes @tests/cast_slice_tests.rs:168:1 site=tests/cast_slice_tests.rs:172:25 from_bytes","direct test_panics @tests/cast_slice_tests.rs:202:1 site=tests/cast_slice_tests.rs:205:17 from_bytes","direct test_panics @tests/cast_slice_tests.rs:202:1 site=tests/cast_slice_tests.rs:206:17 from_bytes","direct test_panics @tests/cast_slice_tests.rs:202:1 site=tests/cast_slice_tests.rs:212:17 from_bytes","direct test_transparent_wrapper @tests/transparent.rs:6:1 site=tests/transparent.rs:59:39 bytemuck::from_bytes(&[u8::default()])"],"ms":13794}
+Q {"id":"q6","api":"callees","at":"src/checked.rs:466 cast","node":"src/checked.rs:466:8 <identifier>","fn":"src/checked.rs:466:1 cast","count":3,"ans":["direct try_cast @src/checked.rs:315:1 site=src/checked.rs:467:9 try_cast(a)","direct something_went_wrong @src/internal.rs:27:1 site=src/checked.rs:469:15 something_went_wrong(\"cast\", e)","direct something_went_wrong @src/internal.rs:40:1 site=src/checked.rs:469:15 something_went_wrong(\"cast\", e)"],"ms":1}
+Q {"id":"q7","api":"callers","at":"src/internal.rs:135 is_aligned_to","node":"src/internal.rs:135:15 <identifier>","fn":"src/internal.rs:135:1 is_aligned_to","count":6,"ans":["direct try_from_bytes @src/internal.rs:157:1 site=src/internal.rs:162:14 is_aligned_to(s.as_ptr() as *const (), align_of::<T>())","direct try_from_bytes_mut @src/internal.rs:176:1 site=src/internal.rs:181:14 is_aligned_to(s.as_ptr() as *const (), align_of::<T>())","direct try_cast_ref @src/internal.rs:303:1 site=src/internal.rs:309:9 is_aligned_to(a as *const A as *const (), align_of::<B>())","direct try_cast_mut @src/internal.rs:323:1 site=src/internal.rs:329:9 is_aligned_to(a as *const A as *const (), align_of::<B>())","direct try_cast_slice @src/internal.rs:353:1 site=src/internal.rs:360:9 is_aligned_to(a.as_ptr() as *const (), align_of::<B>())","direct try_cast_slice_mut @src/internal.rs:381:1 site=src/internal.rs:388:9 is_aligned_to(a.as_ptr() as *const (), align_of::<B>())"],"ms":2}
+Q {"id":"q8","api":"callees","at":"src/internal.rs:157 try_from_bytes","node":"src/internal.rs:157:22 <identifier>","fn":"src/internal.rs:157:1 try_from_bytes","count":1,"ans":["direct is_aligned_to @src/internal.rs:135:1 site=src/internal.rs:162:14 is_aligned_to(s.as_ptr() as *const (), align_of::<T>())"],"ms":0}
+Q {"id":"q9","api":"callers","at":"src/internal.rs:27 something_went_wrong","node":"src/internal.rs:27:15 <identifier>","fn":"src/internal.rs:27:1 something_went_wrong","count":16,"ans":["direct from_bytes @src/checked.rs:425:1 site=src/checked.rs:428:15 something_went_wrong(\"from_bytes\", e)","direct from_bytes_mut @src/checked.rs:439:1 site=src/checked.rs:442:15 something_went_wrong(\"from_bytes_mut\", e)","direct pod_read_unaligned @src/checked.rs:452:1 site=src/checked.rs:455:15 something_went_wrong(\"pod_read_unaligned\", e)","direct cast @src/checked.rs:466:1 site=src/checked.rs:469:15 something_went_wrong(\"cast\", e)","direct cast_mut @src/checked.rs:480:1 site=src/checked.rs:488:15 something_went_wrong(\"cast_mut\", e)","direct cast_ref @src/checked.rs:499:1 site=src/checked.rs:502:15 something_went_wrong(\"cast_ref\", e)","direct cast_slice @src/checked.rs:513:1 site=src/checked.rs:516:15 something_went_wrong(\"cast_slice\", e)","direct cast_slice_mut @src/checked.rs:527:1 site=src/checked.rs:535:15 something_went_wrong(\"cast_slice_mut\", e)","direct from_bytes @src/internal.rs:80:1 site=src/internal.rs:83:15 something_went_wrong(\"from_bytes\", e)","direct from_bytes_mut @src/internal.rs:94:1 site=src/internal.rs:97:15 something_went_wrong(\"from_bytes_mut\", e)","direct pod_read_unaligned @src/internal.rs:122:1 site=src/internal.rs:125:15 something_went_wrong(\"pod_read_unaligned\", e)","direct cast @src/internal.rs:195:1 site=src/internal.rs:199:5 something_went_wrong(\"cast\", PodCastError::SizeMismatch)","direct cast_mut @src/internal.rs:210:1 site=src/internal.rs:220:17 something_went_wrong(\"cast_mut\", e)","direct cast_ref @src/internal.rs:232:1 site=src/internal.rs:242:17 something_went_wrong(\"cast_ref\", e)","direct cast_slice @src/internal.rs:254:1 site=src/internal.rs:257:15 something_went_wrong(\"cast_slice\", e)","direct cast_slice_mut @src/internal.rs:268:1 site=src/internal.rs:271:15 something_went_wrong(\"cast_slice_mut\", e)"],"ms":4}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":93,"byKind":{"export":53,"trait-impl":7,"test":33,"main":1},"ms":50}
+E src/checked.rs:140 is_valid_bit_pattern export:bytemuck::checked::CheckedBitPattern::is_valid_bit_pattern
+E src/checked.rs:223 fmt trait-impl:Display::fmt for CheckedCastError
+E src/checked.rs:240 from trait-impl:From::from for CheckedCastError
+E src/checked.rs:253 try_from_bytes export:bytemuck::checked::try_from_bytes
+E src/checked.rs:273 try_from_bytes_mut export:bytemuck::checked::try_from_bytes_mut
+E src/checked.rs:291 try_pod_read_unaligned export:bytemuck::checked::try_pod_read_unaligned
+E src/checked.rs:315 try_cast export:bytemuck::checked::try_cast
+E src/checked.rs:335 try_cast_ref export:bytemuck::checked::try_cast_ref
+E src/checked.rs:351 try_cast_mut export:bytemuck::checked::try_cast_mut
+E src/checked.rs:382 try_cast_slice export:bytemuck::checked::try_cast_slice
+E src/checked.rs:401 try_cast_slice_mut export:bytemuck::checked::try_cast_slice_mut
+E src/checked.rs:425 from_bytes export:bytemuck::checked::from_bytes
+E src/checked.rs:439 from_bytes_mut export:bytemuck::checked::from_bytes_mut
+E src/checked.rs:452 pod_read_unaligned export:bytemuck::checked::pod_read_unaligned
+E src/checked.rs:466 cast export:bytemuck::checked::cast
+E src/checked.rs:480 cast_mut export:bytemuck::checked::cast_mut
+E src/checked.rs:499 cast_ref export:bytemuck::checked::cast_ref
+E src/checked.rs:513 cast_slice export:bytemuck::checked::cast_slice
+E src/checked.rs:527 cast_slice_mut export:bytemuck::checked::cast_slice_mut
+E src/contiguous.rs:122 from_integer export:bytemuck::Contiguous::from_integer
+E src/contiguous.rs:158 into_integer export:bytemuck::Contiguous::into_integer
+E src/lib.rs:263 fmt trait-impl:Display::fmt for PodCastError
+E src/lib.rs:284 bytes_of export:bytemuck::bytes_of
+E src/lib.rs:293 bytes_of_mut export:bytemuck::bytes_of_mut
+E src/lib.rs:304 from_bytes export:bytemuck::from_bytes
+E src/lib.rs:315 from_bytes_mut export:bytemuck::from_bytes_mut
+E src/lib.rs:327 try_pod_read_unaligned export:bytemuck::try_pod_read_unaligned
+E src/lib.rs:342 pod_read_unaligned export:bytemuck::pod_read_unaligned
+E src/lib.rs:353 try_from_bytes export:bytemuck::try_from_bytes
+E src/lib.rs:364 try_from_bytes_mut export:bytemuck::try_from_bytes_mut
+E src/lib.rs:377 cast export:bytemuck::cast
+E src/lib.rs:388 cast_mut export:bytemuck::cast_mut
+E src/lib.rs:401 cast_ref export:bytemuck::cast_ref
+E src/lib.rs:412 cast_slice export:bytemuck::cast_slice
+E src/lib.rs:423 cast_slice_mut export:bytemuck::cast_slice_mut
+E src/lib.rs:435 pod_align_to export:bytemuck::pod_align_to
+E src/lib.rs:444 pod_align_to_mut export:bytemuck::pod_align_to_mut
+E src/lib.rs:464 try_cast export:bytemuck::try_cast
+E src/lib.rs:477 try_cast_ref export:bytemuck::try_cast_ref
+E src/lib.rs:487 try_cast_mut export:bytemuck::try_cast_mut
+E src/lib.rs:512 try_cast_slice export:bytemuck::try_cast_slice
+E src/lib.rs:523 try_cast_slice_mut export:bytemuck::try_cast_slice_mut
+E src/lib.rs:539 write_zeroes export:bytemuck::write_zeroes
+E src/lib.rs:543 drop trait-impl:Drop::drop for EnsureZeroWrite
+E src/lib.rs:564 fill_zeroes export:bytemuck::fill_zeroes
+E src/transparent.rs:129 wrap export:bytemuck::TransparentWrapper::wrap
+E src/transparent.rs:144 wrap_ref export:bytemuck::TransparentWrapper::wrap_ref
+E src/transparent.rs:167 wrap_mut export:bytemuck::TransparentWrapper::wrap_mut
+E src/transparent.rs:188 wrap_slice export:bytemuck::TransparentWrapper::wrap_slice
+E src/transparent.rs:203 wrap_slice_mut export:bytemuck::TransparentWrapper::wrap_slice_mut
+E src/transparent.rs:219 peel export:bytemuck::TransparentWrapper::peel
+E src/transparent.rs:234 peel_ref export:bytemuck::TransparentWrapper::peel_ref
+E src/transparent.rs:256 peel_mut export:bytemuck::TransparentWrapper::peel_mut
+E src/transparent.rs:277 peel_slice export:bytemuck::TransparentWrapper::peel_slice
+E src/transparent.rs:292 peel_slice_mut export:bytemuck::TransparentWrapper::peel_slice_mut
+E src/zeroable.rs:32 zeroed export:bytemuck::Zeroable::zeroed
+E tests/array_tests.rs:2 test_cast_array export:array_tests::test_cast_array,test:array_tests::test_cast_array
+E tests/cast_slice_tests.rs:9 test_try_cast_slice test:cast_slice_tests::test_try_cast_slice
+E tests/cast_slice_tests.rs:45 test_cast_slice_empty_alignment test:cast_slice_tests::test_cast_slice_empty_alignment
+E tests/cast_slice_tests.rs:61 test_try_cast_slice_mut test:cast_slice_tests::test_try_cast_slice_mut
+E tests/cast_slice_tests.rs:99 test_types test:cast_slice_tests::test_types
+E tests/cast_slice_tests.rs:114 test_bytes_of test:cast_slice_tests::test_bytes_of
+E tests/cast_slice_tests.rs:128 test_try_from_bytes test:cast_slice_tests::test_try_from_bytes
+E tests/cast_slice_tests.rs:147 test_try_from_bytes_mut test:cast_slice_tests::test_try_from_bytes_mut
+E tests/cast_slice_tests.rs:168 test_from_bytes test:cast_slice_tests::test_from_bytes
+E tests/cast_slice_tests.rs:176 test_from_bytes_mut test:cast_slice_tests::test_from_bytes_mut
+E tests/cast_slice_tests.rs:202 test_panics test:cast_slice_tests::test_panics
+E tests/cast_slice_tests.rs:216 test_zsts test:cast_slice_tests::test_zsts
+E tests/checked_tests.rs:12 test_try_cast_slice test:checked_tests::test_try_cast_slice
+E tests/checked_tests.rs:62 test_try_cast_slice_mut test:checked_tests::test_try_cast_slice_mut
+E tests/checked_tests.rs:130 test_types test:checked_tests::test_types
+E tests/checked_tests.rs:149 test_try_pod_read_unaligned test:checked_tests::test_try_pod_read_unaligned
+E tests/checked_tests.rs:174 test_try_from_bytes test:checked_tests::test_try_from_bytes
+E tests/checked_tests.rs:226 test_try_from_bytes_mut test:checked_tests::test_try_from_bytes_mut
+E tests/checked_tests.rs:281 test_from_bytes test:checked_tests::test_from_bytes
+E tests/checked_tests.rs:295 test_from_bytes_mut test:checked_tests::test_from_bytes_mut
+E tests/checked_tests.rs:325 test_panics test:checked_tests::test_panics
+E tests/checked_tests.rs:346 test_char test:checked_tests::test_char
+E tests/checked_tests.rs:370 test_bool test:checked_tests::test_bool
+E tests/checked_tests.rs:392 test_all_nonzero test:checked_tests::test_all_nonzero
+E tests/doc_tests.rs:11 test_transparent_slice test:doc_tests::test_transparent_slice
+E tests/doc_tests.rs:25 test_transparent_basic test:doc_tests::test_transparent_basic
+E tests/doc_tests.rs:46 test_contiguous_doc test:doc_tests::test_contiguous_doc
+E tests/doc_tests.rs:69 test_offsetof_vertex test:doc_tests::test_offsetof_vertex
+E tests/doc_tests.rs:88 test_offsetof_nonpod test:doc_tests::test_offsetof_nonpod
+E tests/offset_of_tests.rs:5 test_offset_of_vertex test:offset_of_tests::test_offset_of_vertex
+E tests/offset_of_tests.rs:24 test_offset_of_foo test:offset_of_tests::test_offset_of_foo
+E tests/std_tests.rs:10 test_transparent_vtabled test:std_tests::test_transparent_vtabled
+E tests/std_tests.rs:19 fmt trait-impl:Display::fmt for DisplayTraitObj
+E tests/transparent.rs:6 test_transparent_wrapper test:transparent::test_transparent_wrapper
+E tests/transparent.rs:24 eq trait-impl:PartialEq::eq for Foreign
+E tests/transparent.rs:30 eq trait-impl:PartialEq::eq for Wrapper
+E tests/wrapper_forgets.rs:9 main main:wrapper_forgets main
+TIMING {"queriesMs":17105,"entryMs":65,"totalMs":17170}
+Done
+# WALL 17.207821165 s  EXIT 0
