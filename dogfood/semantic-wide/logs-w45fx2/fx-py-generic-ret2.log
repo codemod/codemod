@@ -1,0 +1,12 @@
+# 2026-12-12T12:01:11Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-generic-ret commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-generic-ret --param spec=@specs/fx-py-generic-ret2.json --no-interactive --allow-dirty --disable-analytics
+Run fa53781c-261d-4129-a68e-f3721c1ff7e5
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callees","at":"n.py:37 use","node":"n.py:37:5 <identifier>","fn":"n.py:37:1 use","count":8,"ans":["method step @n.py:11:5 site=n.py:38:5 GenImp().step()","method done @n.py:14:5 site=n.py:38:5 GenImp().step().done()","method step @n.py:19:5 site=n.py:39:5 Map().step()","method done @n.py:25:5 site=n.py:39:5 Map().step().done()","method step_g @n.py:22:5 site=n.py:40:5 Map().step_g()","method done @n.py:25:5 site=n.py:40:5 Map().step_g().done()","method step @n.py:30:5 site=n.py:41:5 TMap().step()","method done @n.py:33:5 site=n.py:41:5 TMap().step().done()"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":1}
+TIMING {"queriesMs":26,"entryMs":7,"totalMs":33}
+Done
+# WALL .052111793 s  EXIT 0

@@ -1,0 +1,2 @@
+fx-py-raise-def3 # WALL .099019063 s  EXIT 0
+ALLDONE

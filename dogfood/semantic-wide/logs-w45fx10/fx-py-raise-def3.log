@@ -1,0 +1,14 @@
+# 2026-12-12T12:03:26Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-raise-def commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-raise-def --param spec=@specs/fx-py-raise-def3.json --no-interactive --allow-dirty --disable-analytics
+Run a98cda3a-6096-49df-a44a-cf1ac94196c1
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"w.py:11 WithInit","node":"w.py:11:9 <identifier>","ans":["w.py:1:7 kind=local name=w.py:1:7 WithInit export=null | WithInit"],"ms":30}
+Q {"id":"q2","api":"def","at":"w.py:12 Child","node":"w.py:12:9 <identifier>","ans":["w.py:2:9 kind=local name=w.py:2:9 __init__ export=null | __init__"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":1}
+TIMING {"queriesMs":75,"entryMs":5,"totalMs":80}
+Done
+# WALL .099019063 s  EXIT 0

@@ -1,0 +1,6 @@
+rou3 rou3 rou3
+accepts accepts accepts
+router router router
+referencing referencing referencing
+parsimonious parsimonious parsimonious
+console console console

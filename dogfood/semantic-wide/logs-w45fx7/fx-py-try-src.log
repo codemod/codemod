@@ -1,0 +1,15 @@
+# 2026-12-12T12:02:56Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-try-src commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-try-src --param spec=@specs/fx-py-try-src.json --no-interactive --allow-dirty --disable-analytics
+Run aa9f960d-af13-46af-af45-ec4907eddbde
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"t.py:8 x","node":"t.py:8:11 <identifier>","ans":["variable/read name=x t.py:7:5 x"],"ms":0}
+Q {"id":"q2","api":"sources","at":"t.py:17 x","node":"t.py:17:11 <identifier>","ans":["variable/read name=x t.py:12:5 x"],"ms":0}
+Q {"id":"q3","api":"sources","at":"t.py:27 x","node":"t.py:27:15 <identifier>","ans":["variable/read name=x t.py:21:5 x"],"ms":0}
+Q {"id":"q4","api":"sources","at":"t.py:34 x","node":"t.py:34:11 <identifier>","ans":["variable/read name=x t.py:31:5 x","variable/read name=x t.py:33:9 x"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":0}
+TIMING {"queriesMs":30,"entryMs":5,"totalMs":35}
+Done
+# WALL .052074168 s  EXIT 0

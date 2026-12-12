@@ -1,0 +1,217 @@
+# 2026-12-12T11:58:06Z codemod 2.2.2 target=/home/user/wide/targets/console commit=153268352afa07c0bc89d25f75668b2cab2221a8
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/console --param spec=@specs/console.json --no-interactive --allow-dirty --disable-analytics
+Run 76607e27-f78e-4cf3-b739-18611abff771
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (16.1s)
+Q {"id":"q1","api":"callers","at":"src/utils.rs:15 default_colors_enabled","node":"src/utils.rs:15:4 <identifier>","fn":"src/utils.rs:15:1 default_colors_enabled","count":2,"ans":["direct || AtomicBool::new(default_colors_enabled(&Term::stdout())) @src/utils.rs:27:25 site=src/utils.rs:27:44 default_colors_enabled(&Term::stdout())","direct || AtomicBool::new(default_colors_enabled(&Term::stderr())) @src/utils.rs:35:25 site=src/utils.rs:35:44 default_colors_enabled(&Term::stderr())"],"ms":15529}
+Q {"id":"q10","api":"def","at":"src/term.rs:176 new","node":"src/term.rs:176:37 <identifier>","ans":["src/term.rs:50:8 kind=local name=src/term.rs:50:8 new export=null | new"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/utils.rs:25 stdout_colors","node":"src/utils.rs:25:4 <identifier>","fn":"src/utils.rs:25:1 stdout_colors","count":2,"ans":["direct colors_enabled @src/utils.rs:50:1 site=src/utils.rs:51:5 stdout_colors()","direct set_colors_enabled @src/utils.rs:65:1 site=src/utils.rs:66:5 stdout_colors()"],"ms":2}
+Q {"id":"q3","api":"callers","at":"src/term.rs:161 with_inner","node":"src/term.rs:161:8 <identifier>","fn":"src/term.rs:161:5 with_inner","count":5,"ans":["direct stdout @src/term.rs:175:5 site=src/term.rs:176:9 Term::with_inner(TermInner::new(TermTarget::Stdout))","direct stderr @src/term.rs:181:5 site=src/term.rs:182:9 Term::with_inner(TermInner::new(TermTarget::Stderr))","direct buffered_stdout @src/term.rs:186:5 site=src/term.rs:187:9 Term::with_inner(TermInner::new_buffered(TermTarget::Stdout))","direct buffered_stderr @src/term.rs:191:5 site=src/term.rs:192:9 Term::with_inner(TermInner::new_buffered(TermTarget::Stderr))","direct read_write_pair_with_style @src/term.rs:207:5 site=src/term.rs:212:9 Term::with_inner(TermInner::new(TermTarget::ReadWritePair(ReadWritePai"],"ms":15531}
+Q {"id":"q4","api":"callers","at":"src/term.rs:578 is_dumb","node":"src/term.rs:578:8 <identifier>","fn":"src/term.rs:578:1 is_dumb","count":2,"ans":["direct is_a_color_terminal @src/unix_term.rs:25:1 site=src/unix_term.rs:34:6 is_dumb()","direct is_a_color_terminal @src/windows_term/mod.rs:67:1 site=src/windows_term/mod.rs:75:17 is_dumb()"],"ms":5}
+Q {"id":"q5","api":"callees","at":"src/term.rs:480 clear_last_lines","node":"src/term.rs:480:12 <identifier>","fn":"src/term.rs:480:5 clear_last_lines","count":4,"ans":["method move_cursor_up @src/term.rs:438:5 site=src/term.rs:481:9 self.move_cursor_up(n)","method clear_line @src/term.rs:473:5 site=src/term.rs:483:13 self.clear_line()","method move_cursor_down @src/term.rs:447:5 site=src/term.rs:484:13 self.move_cursor_down(1)","method move_cursor_up @src/term.rs:438:5 site=src/term.rs:486:9 self.move_cursor_up(n)"],"ms":1}
+Q {"id":"q6","api":"def","at":"src/term.rs:439 move_cursor_up","node":"src/term.rs:439:9 <identifier>","ans":["src/common_term.rs:26:15 kind=external name=src/common_term.rs:26:15 move_cursor_up export=null | move_cursor_up"],"ms":3}
+Q {"id":"q7","api":"def","at":"src/term.rs:240 write_through","node":"src/term.rs:240:26 <field_identifier>","ans":["src/term.rs:546:8 kind=local name=src/term.rs:546:8 write_through export=null | write_through"],"ms":1}
+Q {"id":"q8","api":"callees","at":"src/term.rs:245 write_line","node":"src/term.rs:245:12 <identifier>","fn":"src/term.rs:245:5 write_line","count":3,"ans":["method clear_line @src/term.rs:473:5 site=src/term.rs:248:13 self.clear_line()","method write_through @src/term.rs:546:5 site=src/term.rs:258:21 self.write_through(format!(\"{}\\n{}\", s, prompt.as_str()).as_bytes())","method write_through @src/term.rs:534:5 site=src/term.rs:258:21 self.write_through(format!(\"{}\\n{}\", s, prompt.as_str()).as_bytes())"],"ms":1}
+Q {"id":"q9","api":"callers","at":"src/term.rs:473 clear_line","node":"src/term.rs:473:12 <identifier>","fn":"src/term.rs:473:5 clear_line","count":2,"ans":["method write_line @src/term.rs:245:5 site=src/term.rs:248:13 self.clear_line()","method clear_last_lines @src/term.rs:480:5 site=src/term.rs:483:13 self.clear_line()"],"ms":1}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":195,"byKind":{"export":140,"main":5,"trait-impl":19,"test":31},"ms":61}
+E benches/ansi_parser.rs:6 parse_throughput export:ansi_parser::parse_throughput
+E examples/colors.rs:3 main main:colors main
+E examples/colors256.rs:3 main main:colors256 main
+E examples/cursor_at.rs:28 main main:cursor_at main
+E examples/keyboard.rs:5 main main:keyboard main
+E examples/term.rs:31 main main:term main
+E src/ansi.rs:261 next trait-impl:Iterator::next for Matches
+E src/ansi.rs:309 strip_ansi_codes export:console::strip_ansi_codes
+E src/ansi.rs:328 new export:console::WithoutAnsi::new
+E src/ansi.rs:334 fmt trait-impl:Display::fmt for WithoutAnsi
+E src/ansi.rs:360 new export:console::AnsiCodeIterator::new
+E src/ansi.rs:371 current_slice export:console::AnsiCodeIterator::current_slice
+E src/ansi.rs:376 rest_slice export:console::AnsiCodeIterator::rest_slice
+E src/ansi.rs:384 next trait-impl:Iterator::next for AnsiCodeIterator
+E src/ansi.rs:440 eq trait-impl:PartialEq::eq
+E src/ansi.rs:455 dfa_matches_regex_on_dcs_escape_before_st test:console::ansi::tests::dfa_matches_regex_on_dcs_escape_before_st
+E src/ansi.rs:463 dfa_matches_regex_on_small_strings test:console::ansi::tests::dfa_matches_regex_on_small_strings
+E src/ansi.rs:497 complex_data test:console::ansi::tests::complex_data
+E src/ansi.rs:511 state_machine test:console::ansi::tests::state_machine
+E src/ansi.rs:526 back_to_back_entry_char test:console::ansi::tests::back_to_back_entry_char
+E src/ansi.rs:533 early_paren_can_use_many_chars test:console::ansi::tests::early_paren_can_use_many_chars
+E src/ansi.rs:540 long_run_of_digits test:console::ansi::tests::long_run_of_digits
+E src/ansi.rs:547 test_without_ansi test:console::ansi::tests::test_without_ansi
+E src/ansi.rs:558 strip_osc8_hyperlink_st test:console::ansi::tests::strip_osc8_hyperlink_st
+E src/ansi.rs:564 strip_osc8_hyperlink_bel test:console::ansi::tests::strip_osc8_hyperlink_bel
+E src/ansi.rs:570 strip_tmux_passthrough_dcs test:console::ansi::tests::strip_tmux_passthrough_dcs
+E src/ansi.rs:580 strip_sgr_with_colon_separated_params test:console::ansi::tests::strip_sgr_with_colon_separated_params
+E src/ansi.rs:587 strip_csi_with_any_final_byte test:console::ansi::tests::strip_csi_with_any_final_byte
+E src/ansi.rs:596 test_ansi_iter_re_vt100 test:console::ansi::tests::test_ansi_iter_re_vt100
+E src/ansi.rs:606 test_ansi_iter_re test:console::ansi::tests::test_ansi_iter_re
+E src/ansi.rs:629 test_ansi_iter_re_on_multi test:console::ansi::tests::test_ansi_iter_re_on_multi
+E src/common_term.rs:93 no_color_requires_a_non_empty_value test:console::common_term::tests::no_color_requires_a_non_empty_value
+E src/term.rs:88 is_attended export:console::TermFeatures::is_attended
+E src/term.rs:97 colors_supported export:console::TermFeatures::colors_supported
+E src/term.rs:102 true_colors_supported export:console::TermFeatures::true_colors_supported
+E src/term.rs:111 is_msys_tty export:console::TermFeatures::is_msys_tty
+E src/term.rs:124 wants_emoji export:console::TermFeatures::wants_emoji
+E src/term.rs:130 family export:console::TermFeatures::family
+E src/term.rs:175 stdout export:console::Term::stdout
+E src/term.rs:181 stderr export:console::Term::stderr
+E src/term.rs:186 buffered_stdout export:console::Term::buffered_stdout
+E src/term.rs:191 buffered_stderr export:console::Term::buffered_stderr
+E src/term.rs:197 read_write_pair export:console::Term::read_write_pair
+E src/term.rs:207 read_write_pair_with_style export:console::Term::read_write_pair_with_style
+E src/term.rs:221 style export:console::Term::style
+E src/term.rs:232 target export:console::Term::target
+E src/term.rs:237 write_str export:console::Term::write_str
+E src/term.rs:245 write_line export:console::Term::write_line
+E src/term.rs:267 read_char export:console::Term::read_char
+E src/term.rs:291 read_key export:console::Term::read_key
+E src/term.rs:299 read_key_raw export:console::Term::read_key_raw
+E src/term.rs:311 read_line export:console::Term::read_line
+E src/term.rs:321 read_line_initial_text export:console::Term::read_line_initial_text
+E src/term.rs:372 read_secure_line export:console::Term::read_secure_line
+E src/term.rs:390 flush export:console::Term::flush
+E src/term.rs:403 is_term export:console::Term::is_term
+E src/term.rs:409 features export:console::Term::features
+E src/term.rs:415 size export:console::Term::size
+E src/term.rs:423 size_checked export:console::Term::size_checked
+E src/term.rs:429 move_cursor_to export:console::Term::move_cursor_to
+E src/term.rs:438 move_cursor_up export:console::Term::move_cursor_up
+E src/term.rs:447 move_cursor_down export:console::Term::move_cursor_down
+E src/term.rs:456 move_cursor_left export:console::Term::move_cursor_left
+E src/term.rs:465 move_cursor_right export:console::Term::move_cursor_right
+E src/term.rs:473 clear_line export:console::Term::clear_line
+E src/term.rs:480 clear_last_lines export:console::Term::clear_last_lines
+E src/term.rs:494 clear_screen export:console::Term::clear_screen
+E src/term.rs:501 clear_to_end_of_screen export:console::Term::clear_to_end_of_screen
+E src/term.rs:507 clear_chars export:console::Term::clear_chars
+E src/term.rs:512 set_title export:console::Term::set_title
+E src/term.rs:521 show_cursor export:console::Term::show_cursor
+E src/term.rs:527 hide_cursor export:console::Term::hide_cursor
+E src/term.rs:578 is_dumb export:console::is_dumb
+E src/term.rs:597 user_attended export:console::user_attended
+E src/term.rs:607 user_attended_stderr export:console::user_attended_stderr
+E src/term.rs:613 as_raw_fd trait-impl:AsRawFd::as_raw_fd for Term
+E src/term.rs:640 write trait-impl:Write::write for Term
+E src/term.rs:648 flush trait-impl:Write::flush for Term
+E src/term.rs:654 write trait-impl:Write::write
+E src/term.rs:662 flush trait-impl:Write::flush
+E src/term.rs:668 read trait-impl:Read::read for Term
+E src/term.rs:674 read trait-impl:Read::read
+E src/unix_term.rs:113 as_raw_fd trait-impl:AsRawFd::as_raw_fd for Input
+E src/unix_term.rs:122 as_raw_fd trait-impl:AsRawFd::as_raw_fd for Input
+E src/utils.rs:50 colors_enabled export:console::colors_enabled
+E src/utils.rs:56 true_colors_enabled export:console::true_colors_enabled
+E src/utils.rs:65 set_colors_enabled export:console::set_colors_enabled
+E src/utils.rs:74 set_true_colors_enabled export:console::set_true_colors_enabled
+E src/utils.rs:86 colors_enabled_stderr export:console::colors_enabled_stderr
+E src/utils.rs:92 true_colors_enabled_stderr export:console::true_colors_enabled_stderr
+E src/utils.rs:101 set_colors_enabled_stderr export:console::set_colors_enabled_stderr
+E src/utils.rs:110 set_true_colors_enabled_stderr export:console::set_true_colors_enabled_stderr
+E src/utils.rs:115 measure_text_width export:console::measure_text_width
+E src/utils.rs:244 fmt trait-impl:Display::fmt for Attributes
+E src/utils.rs:257 next trait-impl:Iterator::next for BitsIter
+E src/utils.rs:268 fmt trait-impl:Debug::fmt for Attributes
+E src/utils.rs:294 default trait-impl:Default::default for Style
+E src/utils.rs:301 new export:console::Style::new
+E src/utils.rs:320 from_dotted_str export:console::Style::from_dotted_str
+E src/utils.rs:401 apply_to export:console::Style::apply_to
+E src/utils.rs:412 force_styling export:console::Style::force_styling
+E src/utils.rs:419 for_stderr export:console::Style::for_stderr
+E src/utils.rs:428 for_stdout export:console::Style::for_stdout
+E src/utils.rs:435 fg export:console::Style::fg
+E src/utils.rs:442 bg export:console::Style::bg
+E src/utils.rs:449 attr export:console::Style::attr
+E src/utils.rs:455 black export:console::Style::black
+E src/utils.rs:459 red export:console::Style::red
+E src/utils.rs:463 green export:console::Style::green
+E src/utils.rs:467 yellow export:console::Style::yellow
+E src/utils.rs:471 blue export:console::Style::blue
+E src/utils.rs:475 magenta export:console::Style::magenta
+E src/utils.rs:479 cyan export:console::Style::cyan
+E src/utils.rs:483 white export:console::Style::white
+E src/utils.rs:487 color256 export:console::Style::color256
+E src/utils.rs:491 true_color export:console::Style::true_color
+E src/utils.rs:496 bright export:console::Style::bright
+E src/utils.rs:502 on_black export:console::Style::on_black
+E src/utils.rs:506 on_red export:console::Style::on_red
+E src/utils.rs:510 on_green export:console::Style::on_green
+E src/utils.rs:514 on_yellow export:console::Style::on_yellow
+E src/utils.rs:518 on_blue export:console::Style::on_blue
+E src/utils.rs:522 on_magenta export:console::Style::on_magenta
+E src/utils.rs:526 on_cyan export:console::Style::on_cyan
+E src/utils.rs:530 on_white export:console::Style::on_white
+E src/utils.rs:534 on_color256 export:console::Style::on_color256
+E src/utils.rs:538 on_true_color export:console::Style::on_true_color
+E src/utils.rs:543 on_bright export:console::Style::on_bright
+E src/utils.rs:549 bold export:console::Style::bold
+E src/utils.rs:553 dim export:console::Style::dim
+E src/utils.rs:557 italic export:console::Style::italic
+E src/utils.rs:561 underlined export:console::Style::underlined
+E src/utils.rs:565 blink export:console::Style::blink
+E src/utils.rs:569 blink_fast export:console::Style::blink_fast
+E src/utils.rs:573 reverse export:console::Style::reverse
+E src/utils.rs:577 hidden export:console::Style::hidden
+E src/utils.rs:581 strikethrough export:console::Style::strikethrough
+E src/utils.rs:602 style export:console::style
+E src/utils.rs:618 force_styling export:console::StyledObject::force_styling
+E src/utils.rs:625 for_stderr export:console::StyledObject::for_stderr
+E src/utils.rs:634 for_stdout export:console::StyledObject::for_stdout
+E src/utils.rs:641 fg export:console::StyledObject::fg
+E src/utils.rs:648 bg export:console::StyledObject::bg
+E src/utils.rs:655 attr export:console::StyledObject::attr
+E src/utils.rs:661 black export:console::StyledObject::black
+E src/utils.rs:665 red export:console::StyledObject::red
+E src/utils.rs:669 green export:console::StyledObject::green
+E src/utils.rs:673 yellow export:console::StyledObject::yellow
+E src/utils.rs:677 blue export:console::StyledObject::blue
+E src/utils.rs:681 magenta export:console::StyledObject::magenta
+E src/utils.rs:685 cyan export:console::StyledObject::cyan
+E src/utils.rs:689 white export:console::StyledObject::white
+E src/utils.rs:693 color256 export:console::StyledObject::color256
+E src/utils.rs:697 true_color export:console::StyledObject::true_color
+E src/utils.rs:702 bright export:console::StyledObject::bright
+E src/utils.rs:708 on_black export:console::StyledObject::on_black
+E src/utils.rs:712 on_red export:console::StyledObject::on_red
+E src/utils.rs:716 on_green export:console::StyledObject::on_green
+E src/utils.rs:720 on_yellow export:console::StyledObject::on_yellow
+E src/utils.rs:724 on_blue export:console::StyledObject::on_blue
+E src/utils.rs:728 on_magenta export:console::StyledObject::on_magenta
+E src/utils.rs:732 on_cyan export:console::StyledObject::on_cyan
+E src/utils.rs:736 on_white export:console::StyledObject::on_white
+E src/utils.rs:740 on_color256 export:console::StyledObject::on_color256
+E src/utils.rs:744 on_true_color export:console::StyledObject::on_true_color
+E src/utils.rs:749 on_bright export:console::StyledObject::on_bright
+E src/utils.rs:755 bold export:console::StyledObject::bold
+E src/utils.rs:759 dim export:console::StyledObject::dim
+E src/utils.rs:763 italic export:console::StyledObject::italic
+E src/utils.rs:767 underlined export:console::StyledObject::underlined
+E src/utils.rs:771 blink export:console::StyledObject::blink
+E src/utils.rs:775 blink_fast export:console::StyledObject::blink_fast
+E src/utils.rs:779 reverse export:console::StyledObject::reverse
+E src/utils.rs:783 hidden export:console::StyledObject::hidden
+E src/utils.rs:787 strikethrough export:console::StyledObject::strikethrough
+E src/utils.rs:870 new export:console::Emoji::new
+E src/utils.rs:876 fmt trait-impl:Display::fmt for Emoji
+E src/utils.rs:957 truncate_str export:console::truncate_str
+E src/utils.rs:1022 pad_str export:console::pad_str
+E src/utils.rs:1041 pad_str_with export:console::pad_str_with
+E src/utils.rs:1081 test_text_width test:console::utils::tests::test_text_width
+E src/utils.rs:1210 test_truncate_str_ansi_tail test:console::utils::tests::test_truncate_str_ansi_tail
+E src/utils.rs:1223 test_truncate_str_no_ansi test:console::utils::tests::test_truncate_str_no_ansi
+E src/utils.rs:1235 test_pad_str test:console::utils::tests::test_pad_str
+E src/utils.rs:1249 test_pad_str_with test:console::utils::tests::test_pad_str_with
+E src/utils.rs:1338 test_pad_str_with_without_unicode_width test:console::utils::tests::test_pad_str_with_without_unicode_width
+E src/utils.rs:1345 test_attributes_single test:console::utils::tests::test_attributes_single
+E src/utils.rs:1355 test_attributes_many test:console::utils::tests::test_attributes_many
+E src/utils.rs:1389 test_style_from_dotted_italic test:console::utils::tests::test_style_from_dotted_italic
+E src/utils.rs:1398 test_style_from_non_ascii_fg test:console::utils::tests::test_style_from_non_ascii_fg
+E src/utils.rs:1410 test_style_from_non_ascii_bg test:console::utils::tests::test_style_from_non_ascii_bg
+E src/utils.rs:1440 test_truncate_str_multibyte_no_panic test:console::utils::tests::test_truncate_str_multibyte_no_panic
+E tests/codegen.rs:13 gen_bindings test:codegen::gen_bindings
+E tests/read_line_initial_text.rs:13 drop trait-impl:Drop::drop for TerminalChild
+E tests/read_line_initial_text.rs:56 read_line_initial_text_preserves_input test:read_line_initial_text::read_line_initial_text_preserves_input
+TIMING {"queriesMs":16131,"entryMs":73,"totalMs":16204}
+Done
+# WALL 16.240737335 s  EXIT 0

@@ -1,0 +1,7 @@
+rou3 # WALL .576614592 s  EXIT 0
+accepts # WALL .077382390 s  EXIT 0
+router # WALL .138930645 s  EXIT 0
+referencing # WALL .255482686 s  EXIT 0
+parsimonious # WALL .151817588 s  EXIT 0
+console # WALL 16.240737335 s  EXIT 0
+ALLDONE

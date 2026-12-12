@@ -1,0 +1,24 @@
+# 2026-12-12T11:58:06Z codemod 2.2.2 target=/home/user/wide/targets/parsimonious commit=eb79639859a9697a86c0992a045174a8856b5fb0
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/parsimonious --param spec=@specs/parsimonious.json --no-interactive --allow-dirty --disable-analytics
+Run 5dcc3104-6d12-49ef-9370-210d574db3c6
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"parsimonious/expressions.py:416 Not","node":"parsimonious/expressions.py:416:5 <identifier>","fn":"parsimonious/expressions.py:416:1 Not","count":4,"ans":["direct _expressions_from_rules @parsimonious/grammar.py:165:5 site=parsimonious/grammar.py:179:37 Not(equals)","direct visit_not_term @parsimonious/grammar.py:352:5 site=parsimonious/grammar.py:354:16 Not(term)","direct test_not @parsimonious/tests/test_expressions.py:46:5 site=parsimonious/tests/test_expressions.py:47:21 Not(Regex('.'))","direct test_not @parsimonious/tests/test_expressions.py:46:5 site=parsimonious/tests/test_expressions.py:48:39 Not(Regex('.'))"],"ms":27}
+Q {"id":"q10","api":"refs","at":"parsimonious/expressions.py:195 expr_cache","node":"parsimonious/expressions.py:195:9 <identifier>","count":5,"ans":["parsimonious/expressions.py:195:9 expr_cache","parsimonious/expressions.py:196:19 expr_cache","parsimonious/expressions.py:197:20 expr_cache","parsimonious/expressions.py:200:13 expr_cache","parsimonious/expressions.py:201:20 expr_cache"],"ms":3}
+Q {"id":"q2","api":"callers","at":"parsimonious/expressions.py:21 is_callable","node":"parsimonious/expressions.py:21:5 <identifier>","fn":"parsimonious/expressions.py:21:1 is_callable","count":4,"ans":["direct __init__ @parsimonious/grammar.py:47:5 site=parsimonious/grammar.py:63:43 is_callable(v)","direct test_callability_of_routines @parsimonious/tests/test_grammar.py:443:5 site=parsimonious/tests/test_grammar.py:444:25 is_callable(function_rule)","direct test_callability_of_routines @parsimonious/tests/test_grammar.py:443:5 site=parsimonious/tests/test_grammar.py:445:25 is_callable(self.method_rule)","direct test_callability_of_routines @parsimonious/tests/test_grammar.py:443:5 site=parsimonious/tests/test_grammar.py:446:25 is_callable(self.rules['descriptor_rule'])"],"ms":4}
+Q {"id":"q3","api":"callers","at":"parsimonious/expressions.py:311 _regex_flags_from_bits","node":"parsimonious/expressions.py:311:9 <identifier>","fn":"parsimonious/expressions.py:311:5 _regex_flags_from_bits","count":1,"ans":["method _as_rhs @parsimonious/expressions.py:316:5 site=parsimonious/expressions.py:318:33 self._regex_flags_from_bits(self.re.flags)"],"ms":1}
+Q {"id":"q4","api":"callees","at":"parsimonious/expressions.py:149 match","node":"parsimonious/expressions.py:149:9 <identifier>","fn":"parsimonious/expressions.py:149:5 match","count":2,"ans":["constructor __init__ @parsimonious/exceptions.py:14:5 site=parsimonious/expressions.py:158:17 ParseError(text)","method match_core @parsimonious/expressions.py:164:5 site=parsimonious/expressions.py:159:16 self.match_core(text, pos, defaultdict(dict), error)"],"ms":1}
+Q {"id":"q5","api":"callees","at":"parsimonious/expressions.py:164 match_core","node":"parsimonious/expressions.py:164:9 <identifier>","fn":"parsimonious/expressions.py:164:5 match_core","count":1,"ans":["constructor __init__ @parsimonious/exceptions.py:14:5 site=parsimonious/expressions.py:203:19 LeftRecursionError(text, pos=-1, expr=self)"],"ms":1}
+Q {"id":"q6","api":"def","at":"parsimonious/expressions.py:159 match_core","node":"parsimonious/expressions.py:159:21 <identifier>","ans":["parsimonious/expressions.py:164:9 kind=local name=parsimonious/expressions.py:164:9 match_core export=null | match_core"],"ms":31}
+Q {"id":"q7","api":"def","at":"parsimonious/expressions.py:146 IncompleteParseError","node":"parsimonious/expressions.py:146:19 <identifier>","ans":[],"ms":1}
+Q {"id":"q8","api":"sources","at":"parsimonious/expressions.py:160 node","node":"parsimonious/expressions.py:160:12 <identifier>","ans":["variable/read name=node parsimonious/expressions.py:159:9 node"],"ms":1}
+Q {"id":"q9","api":"callees","at":"parsimonious/expressions.py:431 _uncached_match","node":"parsimonious/expressions.py:431:9 <identifier>","fn":"parsimonious/expressions.py:431:5 _uncached_match","count":1,"ans":["constructor __init__ @parsimonious/nodes.py:40:5 site=parsimonious/expressions.py:445:20 Node(self, text, pos, new_pos, children)"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":1,"byKind":{"main":1},"ms":10}
+E parsimonious/tests/benchmarks.py:20 test_not_really_json_parsing main:python -m parsimonious.tests.benchmarks
+TIMING {"queriesMs":119,"entryMs":16,"totalMs":135}
+Done
+# WALL .151817588 s  EXIT 0

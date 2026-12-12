@@ -1,0 +1,23 @@
+# 2026-12-12T12:00:29Z codemod 2.2.2 target=/home/user/wide/targets/router commit=d4f4d863778a4db895b71c55aa8c26d45f61cf03
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/router --param spec=@specs/router.json --no-interactive --allow-dirty --disable-analytics
+Run 5f3a9307-17a5-4920-baf5-d13c7aca22dd
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"lib/tracing.js:40 recordError","node":"lib/tracing.js:40:10 <identifier>","fn":"lib/tracing.js:40:1 recordError","count":4,"ans":["direct next @index.js:189:3 site=index.js:192:14 recordError(req, err)","direct next @index.js:189:3 site=index.js:253:9 recordError(req, err)","direct wrapNext @lib/tracing.js:83:1 site=lib/tracing.js:86:25 recordError(ctx.req, ctx.incomingError)","direct wrappedNext @lib/tracing.js:88:10 site=lib/tracing.js:94:16 recordError(ctx.req, err)"],"ms":52}
+Q {"id":"q10","api":"refs","at":"index.js:159 protohost","node":"index.js:159:9 <identifier>","count":5,"ans":["index.js:211:17 protohost","index.js:211:53 protohost","index.js:337:17 protohost","index.js:337:43 protohost","index.js:340:12 protohost"],"ms":1}
+Q {"id":"q2","api":"callers","at":"lib/tracing.js:83 wrapNext","node":"lib/tracing.js:83:10 <identifier>","fn":"lib/tracing.js:83:1 wrapNext","count":2,"ans":["direct invokeWithTrace @lib/layer.js:200:1 site=lib/layer.js:201:23 wrapNext(ctx, next)","direct traceParam @lib/tracing.js:123:1 site=lib/tracing.js:124:23 wrapNext(ctx, next)"],"ms":2}
+Q {"id":"q3","api":"callers","at":"lib/layer.js:346 loosen","node":"lib/layer.js:346:10 <identifier>","fn":"lib/layer.js:346:1 loosen","count":2,"ans":["direct matcher @lib/layer.js:50:3 site=lib/layer.js:87:52 loosen(_path)","direct function (p) { return loosen(p) } @lib/layer.js:352:16 site=lib/layer.js:352:38 loosen(p)"],"ms":49}
+Q {"id":"q4","api":"callees","at":"lib/layer.js:200 invokeWithTrace","node":"lib/layer.js:200:10 <identifier>","fn":"lib/layer.js:200:1 invokeWithTrace","count":2,"ans":["direct wrapNext @lib/tracing.js:83:1 site=lib/layer.js:201:23 wrapNext(ctx, next)","callback function () { let out try { const ret = exec(wrappedNext) out = handle @lib/layer.js:207:39 site=lib/layer.js:207:3 requestChannel.start.runStores(ctx, function () { let out try { const "],"ms":2}
+Q {"id":"q5","api":"def","at":"index.js:697 callParam","node":"index.js:697:5 <identifier>","ans":["index.js:15:7 kind=local name=index.js:15:7 callParam export=null | callParam"],"ms":1}
+Q {"id":"q6","api":"def","at":"lib/layer.js:73 decodeParam","node":"lib/layer.js:73:23 <identifier>","ans":["lib/layer.js:326:10 kind=local name=lib/layer.js:326:10 decodeParam export=null | decodeParam"],"ms":0}
+Q {"id":"q7","api":"callers","at":"index.js:571 mergeParams","node":"index.js:571:10 <identifier>","fn":"index.js:571:1 mergeParams","count":1,"ans":["direct next @index.js:189:3 site=index.js:301:9 mergeParams(match.params, parentParams)"],"ms":48}
+Q {"id":"q8","api":"sources","at":"index.js:236 done","node":"index.js:236:14 <identifier>","ans":["variable/read name=done index.js:172:7 done"],"ms":1}
+Q {"id":"q9","api":"callees","at":"index.js:670 paramCallback","node":"index.js:670:12 <identifier>","fn":"index.js:670:3 paramCallback","count":7,"ans":["direct param @index.js:631:3 site=index.js:679:7 param(err)","direct param @index.js:631:3 site=index.js:683:21 param()","callback paramCallback @index.js:670:3 site=index.js:686:7 traceParam(fn, { req, res, layer, handler: fn, route: req[matchedRoute","callback paramCallback @index.js:670:3 site=index.js:697:5 callParam(fn, req, res, paramCallback, paramVal, key)","direct shouldTrace @lib/tracing.js:28:1 site=index.js:685:9 shouldTrace(requestChannel)","direct traceParam @lib/tracing.js:123:1 site=index.js:686:7 traceParam(fn, { req, res, layer, handler: fn, route: req[matchedRoute","direct callParam @lib/param.js:16:1 site=index.js:697:5 callParam(fn, req, res, paramCallback, paramVal, key)"],"ms":1}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":12}
+TIMING {"queriesMs":105,"entryMs":20,"totalMs":125}
+Done
+# WALL .157196745 s  EXIT 0

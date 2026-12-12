@@ -1,0 +1,16 @@
+# 2026-12-12T12:03:20Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-raise-def commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-raise-def --param spec=@specs/fx-py-raise-def2.json --no-interactive --allow-dirty --disable-analytics
+Run bcc2cb10-d88a-4133-adad-7c6fb34702b1
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"v.py:6 Plain","node":"v.py:6:9 <identifier>","ans":["errs2.py:1:7 kind=external name=errs2.py:1:7 Plain export=null | Plain"],"ms":25}
+Q {"id":"q2","api":"def","at":"v.py:7 fn","node":"v.py:7:9 <identifier>","ans":["errs2.py:5:5 kind=external name=errs2.py:5:5 fn export=null | fn"],"ms":1}
+Q {"id":"q3","api":"def","at":"v.py:8 Sub","node":"v.py:8:14 <identifier>","ans":[],"ms":0}
+Q {"id":"q4","api":"def","at":"v.py:17 Local","node":"v.py:17:12 <identifier>","ans":["v.py:12:7 kind=local name=v.py:12:7 Local export=null | Local"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":1}
+TIMING {"queriesMs":69,"entryMs":5,"totalMs":74}
+Done
+# WALL .091795597 s  EXIT 0

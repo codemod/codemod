@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 45 (6 more, on 06c07e503) is **49 right of 60**, with three new Python findings: P51 (a subscripted annotation like `Registry[D]` is not read as `Registry`), P52 (`sources` skips assignments inside a `try` body) and P53 (`def` of a call to an imported class with an `__init__` is empty). See `wave45.md`.
+
 > Wave 44 (6 more, on 06c07e503) is **59 right of 60**, with no new finding; the one miss is T7 in serve-static (magicast, serve-static, finalhandler, h11, tinycss2, http). See `wave44.md`.
 
 > Wave 43 (6 more, on 06c07e503) is **54 right of 60**, with one new finding, **T42**: in JavaScript and TypeScript, `export default <expression>` (`export default new Mime(...)._freeze()`, even `export default new C()`) gives the imported binding no type, so method calls on it have no `callers` or `def` (mime 7 of 10). The other misses are T31 x2 and T32 in negotiator. See `wave43.md`.
@@ -4042,3 +4044,82 @@ None.
 - magicast q6: `callers` of `detectCodeFormat` includes test call sites inside nested `it(...)` callbacks.
 - serve-static q6: `callers` of `serveStatic` (`module.exports = serveStatic`) finds test.js through
   `require('..')`, including `serveStatic.bind(...)`.
+
+# Forty-fifth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w45/` (router q8 rerun in
+`logs-w45b/`, fixtures in `logs-w45fx*/`). Specs in
+`specs/{rou3,accepts,router,referencing,parsimonious,console}.json`.
+
+**Result: 49 right of 60**, with three new Python findings (P51, P52, P53). Most misses are in
+referencing, whose types are all generic (`Registry[D]`).
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| rou3 | ts | c3bdbf5 | 9/10 | T7 | 0.6s |
+| accepts | js (CJS) | 19db02a | 8/10 | T7, T32 | 0.1s |
+| router | js (CJS) | d4f4d86 | 8/10 | T31, T7 | 0.1s |
+| referencing | py | da335d1 | 5/10 | P51 x4, P52 | 0.3s |
+| parsimonious | py | eb79639 | 9/10 | P53 | 0.2s |
+| console | rust | 1532683 | 10/10 | | 16s |
+
+## New findings
+
+| ID | Repro |
+|---|---|
+| P51 | `fixtures/py-generic-ret`: `def step(self) -> Box[D]: return evolve(self)` (evolve from an uninstalled package), then `a = Box().step(); a.done()` gives no callee for `a.done()`. With `-> Box` it works, and with `-> Box[D]: return self` it works. A class attribute `box: Box[D]` is lost the same way (`self.box.done()` has no edge; `plain_box: Box` works). So a subscripted annotation `X[T]` is never read as `X`; on a return the type only survives when the body can be inferred. |
+| P52 | `fixtures/py-try-src/t.py`: `x = a()`, then `try: x = a() + 2` / `except ValueError: raise`, then `print(x)`: `sources` of `x` gives only the first `x = a()` (line 12), which is dead there. Same inside `try`/`else`. A reassignment in straight code or inside an `if` is followed. |
+| P53 | `fixtures/py-raise-def`: `from errs import Sub, Base` where `Base` defines `__init__` and `Sub(Base)` doesn't; `def` of `Sub` in `raise Sub(x)` or `e = Sub(x)` is empty, and so is `Base(x)` and `errs.Sub(x)`. Bare `raise Sub` works, an imported class with no `__init__` anywhere works, and in the same file the call resolves (to the class, or for a subclass to the parent's `__init__`). |
+
+- **P51 is the most visible.** referencing's `Registry` methods are all annotated `-> Registry[D]` and return
+  `evolve(...)` from attrs, so any chain like `Registry().with_resources([...]).crawl()` or `registry = self.crawl();
+  registry.with_resource(...)` loses its edges, and so do the attrs fields `_registry: Registry[D]` and
+  `registry: Registry[D]`. It hit 4 of referencing's 10 queries. Generic classes are common in typed Python
+  (attrs, pydantic, SQLAlchemy `Mapped[...]`).
+- **P52** gives a wrong answer, not just a short one: it names an assignment that the try body overwrote.
+- **P53** hits every `raise SomeError(...)` where the exception class comes from another module and inherits an
+  `__init__`, which is the usual shape for library exceptions.
+
+## Known findings seen again
+
+- **T7 (rou3 q7).** `sources` of `path` at find.ts:46 answers only the parameter (:22) and misses
+  `path = normalizePath(path)` (:26) and `path = path.slice(0, -1)` (:31).
+- **T7 (accepts q4).** `sources` of `types` at index.js:105 answers `var types = types_` (:85) and misses
+  `types = new Array(arguments.length)` (:89).
+- **T7 (router q8).** `sources` of `done` at index.js:236 answers `let done = restore(...)` (:172) and misses
+  `done = wrap(done, ...)` (:180). The first try at :180 named the write target, so it was asked again at a read.
+- **T32 (accepts q9).** `callers` of `Accepts.prototype.types` is empty; the tests call `accept.types(...)` on
+  `accepts(req)`.
+- **T31 (router q5).** `def` of `callParam` at index.js:697 stops at `const callParam = require('./lib/param')`
+  (:15), although `callees` of `paramCallback` (q9) resolves the same call to lib/param.js:16.
+
+## Notes on judging
+
+- referencing q3 (`callees` of `get_or_retrieve`) lists only `self.crawl()`; it misses
+  `registry.with_resource(uri, resource)` (P51). `registry._retrieve(uri)` calls an attrs field holding a
+  callable, so leaving it out is right. q4 (`lookup`) misses `self._registry.get_or_retrieve(uri)` and
+  `retrieved.registry.anchor(...)` through the fields typed `Registry[D]` (P51); `retrieved.value.*` is a TypeVar
+  and not required.
+- referencing q1 (`callers` of `crawl`) finds 4 sites; the tests have 13 more on registries built with
+  `.with_resources(...)` or `.with_resource(...)`. q10 (`callers` of `with_resource`) finds 30 but misses the
+  chained `.with_resource(...).with_resource(...)` (test_core.py:61) and `.crawl().with_resource(...)` (:564).
+- referencing q6 is P52: `resource` at _core.py:432 (in the `else:` of the `try`) comes from
+  `registry._retrieve(uri)` (:423), not from :418.
+- parsimonious q5: `self._uncached_match(...)` in `match_core` is defined only on subclasses, so it isn't
+  required.
+- router q4: `invokeWithTrace`'s other calls (`handlePromise`, `recordThrown`, `publishEnd`) sit inside the
+  callback passed to `runStores`, so they belong to that callback.
+
+## Cases that worked (no fixture)
+
+- console q6: `def` of `move_cursor_up(self, n)` at term.rs:439 follows two glob re-exports
+  (`pub(crate) use crate::unix_term::*`, then `pub(crate) use crate::common_term::*`) to common_term.rs:26.
+- console q7: `def` of `self.write_through(...)` picks the cfg variant that is on for this platform (term.rs:546).
+- accepts q7: `callers` of the constructor `Accepts` finds `new Accepts(req)` and all 32 `accepts(req)` test
+  calls through `require('..')` and `module.exports = Accepts`.
+- router q1: `callers` of `recordError` reaches index.js through the destructured
+  `const { recordError, ... } = require('./lib/tracing')` and `exports.recordError = recordError`.
+- rou3 q6: `refs` of `normalizePath` lists all 18 uses across src and tests, and skips the string in an
+  `it("normalizePath() ...")` title and the unrelated `normalizePathHelper`.
+- parsimonious q2: `callers` of `is_callable` includes `is_callable(v)` inside a dict comprehension in
+  `Grammar.__init__`.
