@@ -1,0 +1,37 @@
+diff --git a/crates/codemod-sandbox/src/sandbox/engine/target_files.rs b/crates/codemod-sandbox/src/sandbox/engine/target_files.rs
+index bff0dae..178f388 100644
+--- a/crates/codemod-sandbox/src/sandbox/engine/target_files.rs
++++ b/crates/codemod-sandbox/src/sandbox/engine/target_files.rs
+@@ -605,6 +605,32 @@ mod tests {
+         );
+     }
+ 
++    /// Review (duet/review-2.2.2-branches): `forEachFile({ include:
++    /// ["**/.env*"] })` selects an ignored `.env.local`, because include
++    /// globs override `.gitignore` for files. `files.list` with the same
++    /// glob, or the file's exact path, now finds nothing, while
++    /// `files.exists` says it is there: a codemod that rewrites env files
++    /// (CRA to Vite's `REACT_APP_` to `VITE_`) silently skips them.
++    #[test]
++    fn review_list_finds_an_ignored_file_its_glob_names_as_for_each_file_does() {
++        let target = tempfile::tempdir().unwrap();
++        for path in [".gitignore", ".env.example", "apps/web/.env.local"] {
++            let file = target.path().join(path);
++            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
++            std::fs::write(&file, "x").unwrap();
++        }
++        std::fs::write(target.path().join(".gitignore"), ".env*.local\n").unwrap();
++        let files = TargetFiles::new(target.path().to_path_buf(), PendingFiles::default());
++        assert_eq!(
++            files.list("**/.env*").unwrap(),
++            [".env.example", "apps/web/.env.local"]
++        );
++        assert_eq!(
++            files.list("apps/web/.env.local").unwrap(),
++            ["apps/web/.env.local"]
++        );
++    }
++
+     #[cfg(unix)]
+     #[test]
+     fn files_does_not_follow_symlinks() {
