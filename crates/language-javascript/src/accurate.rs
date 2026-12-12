@@ -662,8 +662,9 @@ impl AccurateAnalyzer {
     }
 
     /// A bare specifier naming a package of this workspace (root
-    /// `package.json` `workspaces`, or `pnpm-workspace.yaml`), resolved to
-    /// its source when nothing is installed or built.
+    /// `package.json` `workspaces`, `pnpm-workspace.yaml`, or `tsconfig.json`
+    /// project references), resolved to its source when nothing is installed
+    /// or built.
     fn resolve_workspace_package(&self, specifier: &str) -> Option<PathBuf> {
         let packages = self.workspace_packages();
         let (dir, subpath) = packages.find(specifier)?;
@@ -703,6 +704,7 @@ impl AccurateAnalyzer {
             &self.workspace_root,
             &read,
             &list_dirs,
+            !self.resolver.is_2_1_compatible(),
         ));
         *self.workspace_packages.write() = Some(Arc::clone(&packages));
         packages
@@ -4002,6 +4004,96 @@ console.log(x);
     fn test_nested_tsconfig_paths_follow_barrel() {
         let workspace = create_monorepo(false, true);
         assert_import_reaches_dates(&workspace);
+    }
+
+    #[test]
+    fn project_references_resolve_unbuilt_workspace_packages() {
+        let dir = TempDir::new().unwrap();
+        let app = "import { serve } from '@demo/server/node';\nexport function run() { return serve(); }\n";
+        let implementation = "export function serve() { return 1; }\n";
+        for (path, source) in [
+            (
+                "tsconfig.json",
+                r#"{
+                    // A solution config, not a package-manager workspace.
+                    "files": [],
+                    "references": [{ "path": "./apps/web" }],
+                }"#,
+            ),
+            (
+                "apps/web/tsconfig.json",
+                r#"{ "references": [{ "path": "../../packages/server/tsconfig.build.json" }] }"#,
+            ),
+            ("apps/web/src/main.ts", app),
+            (
+                "packages/server/package.json",
+                r#"{ "name": "@demo/server", "exports": { "./node": {
+                    "types": "./lib/node/main.d.ts", "node": "./lib/node/main.js"
+                } } }"#,
+            ),
+            (
+                "packages/server/tsconfig.build.json",
+                r#"{ "compilerOptions": { "composite": true } }"#,
+            ),
+            (
+                "packages/server/src/node/main.ts",
+                "export { serve } from './impl';\n",
+            ),
+            ("packages/server/src/node/impl.ts", implementation),
+            (
+                "packages/unlinked/package.json",
+                r#"{ "name": "@demo/unlinked", "main": "./index.ts" }"#,
+            ),
+            (
+                "packages/unlinked/index.ts",
+                "export const notLinked = true;",
+            ),
+        ] {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, source).unwrap();
+        }
+        let main = dir.path().join("apps/web/src/main.ts");
+        let target = dir.path().join("packages/server/src/node/impl.ts");
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let call_at = app.find("serve()").unwrap() as u32;
+        let definition =
+            followed_definition(&analyzer, &main, app, ByteRange::new(call_at, call_at + 5))
+                .expect("definition of referenced package export");
+        assert_eq!(
+            definition.location.file_path,
+            target.canonicalize().unwrap()
+        );
+        assert_eq!(definition.location.range, range_of(implementation, "serve"));
+
+        let callers = analyzer
+            .call_graph(
+                &target,
+                implementation,
+                range_of(implementation, "serve"),
+                CallGraphOptions {
+                    direction: language_core::CallGraphDirection::Callers,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let sites: Vec<_> = callers
+            .files
+            .iter()
+            .flat_map(|file| &file.entries)
+            .filter_map(|entry| entry.call_site.as_ref())
+            .collect();
+        assert_eq!(sites.len(), 1);
+        assert_eq!(sites[0].0, main.canonicalize().unwrap());
+        assert!(analyzer
+            .resolve_module_path(&main, "@demo/unlinked")
+            .is_none());
+
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert!(compat
+            .resolve_module_path(&main, "@demo/server/node")
+            .is_none());
     }
 
     #[test]
