@@ -127,3 +127,103 @@ def opt(obj, name):
         assert!(language_python::with_2_1_symbols(definition).is_none());
     }
 }
+
+#[test]
+fn plain_self_and_cls_members_resolve_to_their_definitions() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("engine.py");
+    let source = "\
+class Other:
+    CACHE = 'other'
+
+class Engine:
+    CACHE = {}
+    LIMIT: int = 0
+
+    def __init__(self, fast):
+        if fast:
+            self.impl = 'fast'
+        else:
+            self.impl = 'slow'
+
+    @property
+    def args(self):
+        return ()
+
+    @args.setter
+    def args(self, value):
+        pass
+
+    def fallback(self):
+        pass
+
+    def run(self):
+        a = self.args
+        c = self.CACHE
+        f = getattr(self, 'x', self.fallback)
+        i = self.impl
+        self.CACHE = c
+        self.args = a
+
+    @classmethod
+    def configure(cls):
+        limit = cls.LIMIT
+        cls.LIMIT = limit
+        cls.setting = True
+        return cls.setting
+
+    @staticmethod
+    def unrelated(self):
+        return self.CACHE
+";
+    std::fs::write(&path, source).unwrap();
+    let provider = RuffSemanticProvider::workspace_scope(root);
+    let range_in = |context: &str, name: &str| {
+        let at = source.find(context).unwrap() + context.find(name).unwrap();
+        ByteRange::new(at as u32, (at + name.len()) as u32)
+    };
+    let definition = |context: &str, name: &str| {
+        provider
+            .get_definition(&path, range_in(context, name), DefinitionOptions::default())
+            .unwrap()
+    };
+    for (query, name, declaration, target) in [
+        ("a = self.args", "args", "def args(self):", "args"),
+        ("c = self.CACHE", "CACHE", "CACHE = {}", "CACHE"),
+        (
+            "self.fallback",
+            "fallback",
+            "def fallback(self)",
+            "fallback",
+        ),
+        ("i = self.impl", "impl", "self.impl = 'fast'", "self.impl"),
+        (
+            "self.impl = 'fast'",
+            "impl",
+            "self.impl = 'fast'",
+            "self.impl",
+        ),
+        ("self.CACHE = c", "CACHE", "CACHE = {}", "CACHE"),
+        ("self.args = a", "args", "def args(self):", "args"),
+        ("limit = cls.LIMIT", "LIMIT", "LIMIT: int", "LIMIT"),
+        ("cls.LIMIT = limit", "LIMIT", "LIMIT: int", "LIMIT"),
+        (
+            "return cls.setting",
+            "setting",
+            "cls.setting = True",
+            "cls.setting",
+        ),
+    ] {
+        let found = definition(query, name).unwrap_or_else(|| panic!("no definition for {query}"));
+        assert_eq!(found.location.file_path, path, "{query}");
+        assert_eq!(
+            found.location.range,
+            range_in(declaration, target),
+            "{query}"
+        );
+        assert_eq!(found.kind, language_core::DefinitionKind::Local, "{query}");
+    }
+    assert!(definition("return self.CACHE", "CACHE").is_none());
+    assert!(language_python::with_2_1_symbols(|| definition("a = self.args", "args")).is_none());
+}
