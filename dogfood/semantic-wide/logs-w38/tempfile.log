@@ -1,0 +1,210 @@
+# 2026-12-12T11:25:41Z codemod 2.2.2 target=/home/user/wide/targets/tempfile commit=57a1a347d710c6a36f6abc1f355bdcc86b561e2e
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/tempfile --param spec=@specs/tempfile.json --no-interactive --allow-dirty --disable-analytics
+Run b7fa881a-8630-48ba-a3cc-74b6822f1182
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (17.9s)
+Q {"id":"q1","api":"callers","at":"src/util.rs:22 create_helper","node":"src/util.rs:22:8 <identifier>","fn":"src/util.rs:22:1 create_helper","count":4,"ans":["direct create_unix @src/file/imp/unix.rs:71:1 site=src/file/imp/unix.rs:72:5 util::create_helper( dir, OsStr::new(\".tmp\"), OsStr::new(\"\"), crate::N","direct tempfile_in @src/lib.rs:555:5 site=src/lib.rs:556:9 util::create_helper( dir.as_ref(), self.prefix, self.suffix, self.rand","direct tempdir_in @src/lib.rs:621:5 site=src/lib.rs:622:9 util::create_helper( dir.as_ref(), self.prefix, self.suffix, self.rand","direct make_in @src/lib.rs:739:5 site=src/lib.rs:744:9 util::create_helper( dir.as_ref(), self.prefix, self.suffix, self.rand"],"ms":3}
+Q {"id":"q10","api":"callers","at":"src/spooled.rs:67 spooled_tempfile","node":"src/spooled.rs:67:8 <identifier>","fn":"src/spooled.rs:67:1 spooled_tempfile","count":12,"ans":["direct test_automatic_rollover @tests/spooled.rs:11:1 site=tests/spooled.rs:14:17 spooled_tempfile(10)","direct test_seek_buffer @tests/spooled.rs:111:1 site=tests/spooled.rs:114:17 spooled_tempfile(100)","direct test_seek_read_buffer @tests/spooled.rs:171:1 site=tests/spooled.rs:174:17 spooled_tempfile(100)","direct test_overwrite_middle_of_buffer @tests/spooled.rs:201:1 site=tests/spooled.rs:202:17 spooled_tempfile(100)","direct test_overwrite_and_extend_buffer @tests/spooled.rs:213:1 site=tests/spooled.rs:214:17 spooled_tempfile(100)","direct test_sparse_buffer @tests/spooled.rs:255:1 site=tests/spooled.rs:256:17 spooled_tempfile(100)","direct test_sparse_write_rollover @tests/spooled.rs:269:1 site=tests/spooled.rs:272:17 spooled_tempfile(10)","direct test_set_len_buffer @tests/spooled.rs:319:1 site=tests/spooled.rs:320:17 spooled_tempfile(100)","direct test_set_len_file @tests/spooled.rs:325:1 site=tests/spooled.rs:326:17 spooled_tempfile(100)","direct test_set_len_rollover @tests/spooled.rs:331:1 site=tests/spooled.rs:336:17 spooled_tempfile(10)","direct test_write_overflow @tests/spooled.rs:356:1 site=tests/spooled.rs:359:17 spooled_tempfile(10)","direct test_set_len_truncation @tests/spooled.rs:366:1 site=tests/spooled.rs:369:17 spooled_tempfile(100)"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/spooled.rs:84 cursor_to_tempfile","node":"src/spooled.rs:84:4 <identifier>","fn":"src/spooled.rs:84:1 cursor_to_tempfile","count":2,"ans":["direct roll @src/spooled.rs:126:5 site=src/spooled.rs:128:46 cursor_to_tempfile(cursor, &self.dir)","direct into_file @src/spooled.rs:154:5 site=src/spooled.rs:156:46 cursor_to_tempfile(&cursor, &self.dir)"],"ms":17226}
+Q {"id":"q3","api":"callers","at":"src/util.rs:7 tmpname","node":"src/util.rs:7:4 <identifier>","fn":"src/util.rs:7:1 tmpname","count":1,"ans":["direct create_helper @src/util.rs:22:1 site=src/util.rs:67:30 tmpname(&mut rng, prefix, suffix, random_len)"],"ms":0}
+Q {"id":"q4","api":"callers","at":"src/spooled.rs:126 roll","node":"src/spooled.rs:126:12 <identifier>","fn":"src/spooled.rs:126:5 roll","count":6,"ans":["method set_len @src/spooled.rs:134:5 site=src/spooled.rs:136:13 self.roll()","method write @src/spooled.rs:200:5 site=src/spooled.rs:206:13 self.roll()","method write_vectored @src/spooled.rs:216:5 site=src/spooled.rs:225:13 self.roll()","method test_custom_dir @tests/spooled.rs:37:1 site=tests/spooled.rs:42:9 t.roll()","method test_custom_dir @tests/spooled.rs:37:1 site=tests/spooled.rs:48:9 t.roll()","method test_explicit_rollover @tests/spooled.rs:54:1 site=tests/spooled.rs:63:15 roll"],"ms":3}
+Q {"id":"q5","api":"callers","at":"src/lib.rs:555 tempfile_in","node":"src/lib.rs:555:12 <identifier>","fn":"src/lib.rs:555:5 tempfile_in","count":4,"ans":["method new_in @src/file/mod.rs:621:5 site=src/file/mod.rs:622:9 Builder::new().tempfile_in(dir)","method with_suffix_in @src/file/mod.rs:645:5 site=src/file/mod.rs:649:9 Builder::new().suffix(&suffix).tempfile_in(dir)","method with_prefix_in @src/file/mod.rs:672:5 site=src/file/mod.rs:676:9 Builder::new().prefix(&prefix).tempfile_in(dir)","method tempfile @src/lib.rs:526:5 site=src/lib.rs:527:9 self.tempfile_in(env::temp_dir())"],"ms":17231}
+Q {"id":"q6","api":"callers","at":"src/env.rs:45 temp_dir","node":"src/env.rs:45:8 <identifier>","fn":"src/env.rs:45:1 temp_dir","count":9,"ans":["direct tempfile @src/file/mod.rs:51:1 site=src/file/mod.rs:52:17 env::temp_dir()","direct tempfile @src/lib.rs:526:5 site=src/lib.rs:527:26 env::temp_dir()","direct tempdir @src/lib.rs:595:5 site=src/lib.rs:596:25 env::temp_dir()","direct make @src/lib.rs:716:5 site=src/lib.rs:720:22 env::temp_dir()","direct test_override_temp_dir @tests/env.rs:6:1 site=tests/env.rs:8:31 temp_dir","direct test_override_temp_dir @tests/env.rs:6:1 site=tests/env.rs:12:31 temp_dir","direct test_persist @tests/namedtempfile.rs:54:1 site=tests/namedtempfile.rs:59:24 env::temp_dir()","direct test_temppath_persist @tests/namedtempfile.rs:198:1 site=tests/namedtempfile.rs:207:24 env::temp_dir()","direct test_custom_dir @tests/spooled.rs:37:1 site=tests/spooled.rs:41:45 env::temp_dir()"],"ms":17235}
+Q {"id":"q7","api":"callees","at":"src/lib.rs:739 make_in","node":"src/lib.rs:739:12 <identifier>","fn":"src/lib.rs:739:5 make_in","count":6,"ans":["type as_ref @src/dir/mod.rs:485:5 site=src/lib.rs:745:13 dir.as_ref()","type as_ref @src/file/mod.rs:510:5 site=src/lib.rs:745:13 dir.as_ref()","type as_ref @src/file/mod.rs:419:5 site=src/lib.rs:745:13 dir.as_ref()","type as_ref @src/file/mod.rs:425:5 site=src/lib.rs:745:13 dir.as_ref()","direct create_helper @src/util.rs:22:1 site=src/lib.rs:744:9 util::create_helper( dir.as_ref(), self.prefix, self.suffix, self.rand","callback move |path| { Ok(NamedTempFile::from_parts( f(&path)?, TempPath::new(p @src/lib.rs:749:13 site=src/lib.rs:744:9 util::create_helper( dir.as_ref(), self.prefix, self.suffix, self.rand"],"ms":3}
+Q {"id":"q8","api":"callers","at":"src/file/imp/unix.rs:71 create_unix","node":"src/file/imp/unix.rs:71:4 <identifier>","fn":"src/file/imp/unix.rs:71:1 create_unix","count":2,"ans":["direct |e| { match Errno::from_io_error(&e) { // These are the three \"not sup @src/file/imp/unix.rs:55:18 site=src/file/imp/unix.rs:59:21 create_unix(dir)","direct create @src/file/imp/unix.rs:67:1 site=src/file/imp/unix.rs:68:5 create_unix(dir)"],"ms":17227}
+Q {"id":"q9","api":"def","at":"src/lib.rs:556 create_helper","node":"src/lib.rs:556:15 <identifier>","ans":["src/util.rs:22:8 kind=external name=src/util.rs:22:8 create_helper export=null | create_helper"],"ms":2}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":188,"byKind":{"export":66,"trait-impl":56,"test":66},"ms":45}
+E src/dir/mod.rs:64 tempdir export:tempfile::tempdir
+E src/dir/mod.rs:106 tempdir_in export:tempfile::tempdir_in
+E src/dir/mod.rs:218 new export:tempfile::TempDir::new
+E src/dir/mod.rs:244 new_in export:tempfile::TempDir::new_in
+E src/dir/mod.rs:269 with_prefix export:tempfile::TempDir::with_prefix
+E src/dir/mod.rs:294 with_suffix export:tempfile::TempDir::with_suffix
+E src/dir/mod.rs:318 with_suffix_in export:tempfile::TempDir::with_suffix_in
+E src/dir/mod.rs:346 with_prefix_in export:tempfile::TempDir::with_prefix_in
+E src/dir/mod.rs:379 path export:tempfile::TempDir::path
+E src/dir/mod.rs:386 into_path export:tempfile::TempDir::into_path
+E src/dir/mod.rs:418 keep export:tempfile::TempDir::keep
+E src/dir/mod.rs:429 disable_cleanup export:tempfile::TempDir::disable_cleanup
+E src/dir/mod.rs:470 close export:tempfile::TempDir::close
+E src/dir/mod.rs:485 as_ref trait-impl:AsRef::as_ref for TempDir
+E src/dir/mod.rs:491 fmt trait-impl:Debug::fmt for TempDir
+E src/dir/mod.rs:499 drop trait-impl:Drop::drop for TempDir
+E src/env.rs:25 override_temp_dir export:tempfile::env::override_temp_dir
+E src/env.rs:45 temp_dir export:tempfile::env::temp_dir
+E src/error.rs:11 fmt trait-impl:Display::fmt for PathError
+E src/error.rs:17 source trait-impl:Error::source for PathError
+E src/file/mod.rs:51 tempfile export:tempfile::tempfile
+E src/file/mod.rs:83 tempfile_in export:tempfile::tempfile_in
+E src/file/mod.rs:98 from trait-impl:From::from for Error
+E src/file/mod.rs:105 from trait-impl:From::from for TempPath
+E src/file/mod.rs:111 fmt trait-impl:Display::fmt for PathPersistError
+E src/file/mod.rs:117 source trait-impl:Error::source for PathPersistError
+E src/file/mod.rs:161 close export:tempfile::TempPath::close
+E src/file/mod.rs:204 persist export:tempfile::TempPath::persist
+E src/file/mod.rs:256 persist_noclobber export:tempfile::TempPath::persist_noclobber
+E src/file/mod.rs:299 keep export:tempfile::TempPath::keep
+E src/file/mod.rs:324 disable_cleanup export:tempfile::TempPath::disable_cleanup
+E src/file/mod.rs:340 from_path export:tempfile::TempPath::from_path
+E src/file/mod.rs:368 try_from_path export:tempfile::TempPath::try_from_path
+E src/file/mod.rs:397 fmt trait-impl:Debug::fmt for TempPath
+E src/file/mod.rs:403 drop trait-impl:Drop::drop for TempPath
+E src/file/mod.rs:413 deref trait-impl:Deref::deref for TempPath
+E src/file/mod.rs:419 as_ref trait-impl:AsRef::as_ref for TempPath
+E src/file/mod.rs:425 as_ref trait-impl:AsRef::as_ref for TempPath
+E src/file/mod.rs:503 fmt trait-impl:Debug::fmt for NamedTempFile
+E src/file/mod.rs:510 as_ref trait-impl:AsRef::as_ref for NamedTempFile
+E src/file/mod.rs:524 fmt trait-impl:Debug::fmt for PersistError
+E src/file/mod.rs:531 from trait-impl:From::from for Error
+E src/file/mod.rs:538 from trait-impl:From::from for NamedTempFile
+E src/file/mod.rs:544 fmt trait-impl:Display::fmt for PersistError
+E src/file/mod.rs:550 source trait-impl:Error::source for PersistError
+E src/file/mod.rs:606 new export:tempfile::NamedTempFile::new
+E src/file/mod.rs:621 new_in export:tempfile::NamedTempFile::new_in
+E src/file/mod.rs:630 with_suffix export:tempfile::NamedTempFile::with_suffix
+E src/file/mod.rs:645 with_suffix_in export:tempfile::NamedTempFile::with_suffix_in
+E src/file/mod.rs:657 with_prefix export:tempfile::NamedTempFile::with_prefix
+E src/file/mod.rs:672 with_prefix_in export:tempfile::NamedTempFile::with_prefix_in
+E src/file/mod.rs:700 path export:tempfile::NamedTempFile::path
+E src/file/mod.rs:727 close export:tempfile::NamedTempFile::close
+E src/file/mod.rs:767 persist export:tempfile::NamedTempFile::persist
+E src/file/mod.rs:821 persist_noclobber export:tempfile::NamedTempFile::persist_noclobber
+E src/file/mod.rs:857 keep export:tempfile::NamedTempFile::keep
+E src/file/mod.rs:875 disable_cleanup export:tempfile::NamedTempFile::disable_cleanup
+E src/file/mod.rs:880 as_file export:tempfile::NamedTempFile::as_file
+E src/file/mod.rs:885 as_file_mut export:tempfile::NamedTempFile::as_file_mut
+E src/file/mod.rs:894 into_file export:tempfile::NamedTempFile::into_file
+E src/file/mod.rs:902 into_temp_path export:tempfile::NamedTempFile::into_temp_path
+E src/file/mod.rs:910 into_parts export:tempfile::NamedTempFile::into_parts
+E src/file/mod.rs:918 from_parts export:tempfile::NamedTempFile::from_parts
+E src/file/mod.rs:951 reopen export:tempfile::NamedTempFile::reopen
+E src/file/mod.rs:958 read trait-impl:Read::read for NamedTempFile
+E src/file/mod.rs:962 read_vectored trait-impl:Read::read_vectored for NamedTempFile
+E src/file/mod.rs:968 read_to_end trait-impl:Read::read_to_end for NamedTempFile
+E src/file/mod.rs:974 read_to_string trait-impl:Read::read_to_string for NamedTempFile
+E src/file/mod.rs:980 read_exact trait-impl:Read::read_exact for NamedTempFile
+E src/file/mod.rs:988 read trait-impl:Read::read
+E src/file/mod.rs:992 read_vectored trait-impl:Read::read_vectored
+E src/file/mod.rs:998 read_to_end trait-impl:Read::read_to_end
+E src/file/mod.rs:1004 read_to_string trait-impl:Read::read_to_string
+E src/file/mod.rs:1010 read_exact trait-impl:Read::read_exact
+E src/file/mod.rs:1016 write trait-impl:Write::write for NamedTempFile
+E src/file/mod.rs:1020 flush trait-impl:Write::flush for NamedTempFile
+E src/file/mod.rs:1024 write_vectored trait-impl:Write::write_vectored for NamedTempFile
+E src/file/mod.rs:1030 write_all trait-impl:Write::write_all for NamedTempFile
+E src/file/mod.rs:1036 write_fmt trait-impl:Write::write_fmt for NamedTempFile
+E src/file/mod.rs:1044 write trait-impl:Write::write
+E src/file/mod.rs:1048 flush trait-impl:Write::flush
+E src/file/mod.rs:1052 write_vectored trait-impl:Write::write_vectored
+E src/file/mod.rs:1058 write_all trait-impl:Write::write_all
+E src/file/mod.rs:1062 write_fmt trait-impl:Write::write_fmt
+E src/file/mod.rs:1068 seek trait-impl:Seek::seek for NamedTempFile
+E src/file/mod.rs:1074 seek trait-impl:Seek::seek
+E src/file/mod.rs:1081 as_fd trait-impl:AsFd::as_fd for NamedTempFile
+E src/file/mod.rs:1089 as_raw_fd trait-impl:AsRawFd::as_raw_fd for NamedTempFile
+E src/lib.rs:228 default trait-impl:Default::default for Builder
+E src/lib.rs:307 new export:tempfile::Builder::new
+E src/lib.rs:326 prefix export:tempfile::Builder::prefix
+E src/lib.rs:346 suffix export:tempfile::Builder::suffix
+E src/lib.rs:365 rand_bytes export:tempfile::Builder::rand_bytes
+E src/lib.rs:384 append export:tempfile::Builder::append
+E src/lib.rs:460 permissions export:tempfile::Builder::permissions
+E src/lib.rs:490 disable_cleanup export:tempfile::Builder::disable_cleanup
+E src/lib.rs:497 keep export:tempfile::Builder::keep
+E src/lib.rs:526 tempfile export:tempfile::Builder::tempfile
+E src/lib.rs:555 tempfile_in export:tempfile::Builder::tempfile_in
+E src/lib.rs:595 tempdir export:tempfile::Builder::tempdir
+E src/lib.rs:621 tempdir_in export:tempfile::Builder::tempdir_in
+E src/lib.rs:716 make export:tempfile::Builder::make
+E src/lib.rs:739 make_in export:tempfile::Builder::make_in
+E src/spooled.rs:67 spooled_tempfile export:tempfile::spooled_tempfile
+E src/spooled.rs:79 spooled_tempfile_in export:tempfile::spooled_tempfile_in
+E src/spooled.rs:97 new export:tempfile::SpooledTempFile::new
+E src/spooled.rs:107 new_in export:tempfile::SpooledTempFile::new_in
+E src/spooled.rs:117 is_rolled export:tempfile::SpooledTempFile::is_rolled
+E src/spooled.rs:126 roll export:tempfile::SpooledTempFile::roll
+E src/spooled.rs:134 set_len export:tempfile::SpooledTempFile::set_len
+E src/spooled.rs:149 into_inner export:tempfile::SpooledTempFile::into_inner
+E src/spooled.rs:154 into_file export:tempfile::SpooledTempFile::into_file
+E src/spooled.rs:163 read trait-impl:Read::read for SpooledTempFile
+E src/spooled.rs:170 read_vectored trait-impl:Read::read_vectored for SpooledTempFile
+E src/spooled.rs:177 read_to_end trait-impl:Read::read_to_end for SpooledTempFile
+E src/spooled.rs:184 read_to_string trait-impl:Read::read_to_string for SpooledTempFile
+E src/spooled.rs:191 read_exact trait-impl:Read::read_exact for SpooledTempFile
+E src/spooled.rs:200 write trait-impl:Write::write for SpooledTempFile
+E src/spooled.rs:216 write_vectored trait-impl:Write::write_vectored for SpooledTempFile
+E src/spooled.rs:234 flush trait-impl:Write::flush for SpooledTempFile
+E src/spooled.rs:243 seek trait-impl:Seek::seek for SpooledTempFile
+E tests/common/mod.rs:11 drop trait-impl:Drop::drop for CWDGuard
+E tests/env.rs:6 test_override_temp_dir test:env::test_override_temp_dir
+E tests/namedtempfile.rs:13 test_prefix test:namedtempfile::test_prefix
+E tests/namedtempfile.rs:22 test_suffix test:namedtempfile::test_suffix
+E tests/namedtempfile.rs:31 test_basic test:namedtempfile::test_basic
+E tests/namedtempfile.rs:43 test_deleted test:namedtempfile::test_deleted
+E tests/namedtempfile.rs:54 test_persist test:namedtempfile::test_persist
+E tests/namedtempfile.rs:85 test_persist_noclobber test:namedtempfile::test_persist_noclobber
+E tests/namedtempfile.rs:111 test_customnamed test:namedtempfile::test_customnamed
+E tests/namedtempfile.rs:127 test_append test:namedtempfile::test_append
+E tests/namedtempfile.rs:142 test_reopen test:namedtempfile::test_reopen
+E tests/namedtempfile.rs:157 test_into_file test:namedtempfile::test_into_file
+E tests/namedtempfile.rs:175 test_immut test:namedtempfile::test_immut
+E tests/namedtempfile.rs:187 test_temppath test:namedtempfile::test_temppath
+E tests/namedtempfile.rs:198 test_temppath_persist test:namedtempfile::test_temppath_persist
+E tests/namedtempfile.rs:228 test_temppath_persist_noclobber test:namedtempfile::test_temppath_persist_noclobber
+E tests/namedtempfile.rs:261 temp_path_from_existing test:namedtempfile::temp_path_from_existing
+E tests/namedtempfile.rs:293 temp_path_from_argument_types test:namedtempfile::temp_path_from_argument_types
+E tests/namedtempfile.rs:318 test_temp_path_resolve_missing_cwd test:namedtempfile::test_temp_path_resolve_missing_cwd
+E tests/namedtempfile.rs:335 test_temp_path_resolve_existing_cwd test:namedtempfile::test_temp_path_resolve_existing_cwd
+E tests/namedtempfile.rs:371 test_write_after_close test:namedtempfile::test_write_after_close
+E tests/namedtempfile.rs:379 test_change_dir test:namedtempfile::test_change_dir
+E tests/namedtempfile.rs:398 test_change_dir_make test:namedtempfile::test_change_dir_make
+E tests/namedtempfile.rs:417 test_into_parts test:namedtempfile::test_into_parts
+E tests/namedtempfile.rs:440 test_from_parts test:namedtempfile::test_from_parts
+E tests/namedtempfile.rs:455 test_write_only test:namedtempfile::test_write_only
+E tests/namedtempfile.rs:472 test_keep test:namedtempfile::test_keep
+E tests/namedtempfile.rs:503 test_disable_cleanup test:namedtempfile::test_disable_cleanup
+E tests/namedtempfile.rs:540 test_make test:namedtempfile::test_make
+E tests/namedtempfile.rs:549 test_make_in test:namedtempfile::test_make_in
+E tests/namedtempfile.rs:563 test_make_fnmut test:namedtempfile::test_make_fnmut
+E tests/namedtempfile.rs:581 test_make_uds test:namedtempfile::test_make_uds
+E tests/namedtempfile.rs:596 test_make_uds_conflict test:namedtempfile::test_make_uds_conflict
+E tests/namedtempfile.rs:631 test_reseed test:namedtempfile::test_reseed
+E tests/namedtempfile.rs:678 test_overly_generic_bounds test:namedtempfile::test_overly_generic_bounds
+E tests/spooled.rs:11 test_automatic_rollover test:spooled::test_automatic_rollover
+E tests/spooled.rs:37 test_custom_dir test:spooled::test_custom_dir
+E tests/spooled.rs:54 test_explicit_rollover test:spooled::test_explicit_rollover
+E tests/spooled.rs:111 test_seek_buffer test:spooled::test_seek_buffer
+E tests/spooled.rs:119 test_seek_file test:spooled::test_seek_file
+E tests/spooled.rs:171 test_seek_read_buffer test:spooled::test_seek_read_buffer
+E tests/spooled.rs:179 test_seek_read_file test:spooled::test_seek_read_file
+E tests/spooled.rs:201 test_overwrite_middle_of_buffer test:spooled::test_overwrite_middle_of_buffer
+E tests/spooled.rs:207 test_overwrite_middle_of_file test:spooled::test_overwrite_middle_of_file
+E tests/spooled.rs:213 test_overwrite_and_extend_buffer test:spooled::test_overwrite_and_extend_buffer
+E tests/spooled.rs:226 test_overwrite_and_extend_rollover test:spooled::test_overwrite_and_extend_rollover
+E tests/spooled.rs:255 test_sparse_buffer test:spooled::test_sparse_buffer
+E tests/spooled.rs:261 test_sparse_file test:spooled::test_sparse_file
+E tests/spooled.rs:269 test_sparse_write_rollover test:spooled::test_sparse_write_rollover
+E tests/spooled.rs:319 test_set_len_buffer test:spooled::test_set_len_buffer
+E tests/spooled.rs:325 test_set_len_file test:spooled::test_set_len_file
+E tests/spooled.rs:331 test_set_len_rollover test:spooled::test_set_len_rollover
+E tests/spooled.rs:356 test_write_overflow test:spooled::test_write_overflow
+E tests/tempdir.rs:22 test_tempdir test:tempdir::test_tempdir
+E tests/tempdir.rs:35 test_prefix test:tempdir::test_prefix
+E tests/tempdir.rs:44 test_suffix test:tempdir::test_suffix
+E tests/tempdir.rs:53 test_customnamed test:tempdir::test_customnamed
+E tests/tempdir.rs:70 test_rm_tempdir_threading test:tempdir::test_rm_tempdir_threading
+E tests/tempdir.rs:107 test_tempdir_keep test:tempdir::test_tempdir_keep
+E tests/tempdir.rs:120 test_tmpdir_close test:tempdir::test_tmpdir_close
+E tests/tempdir.rs:132 dont_double_panic test:tempdir::dont_double_panic
+E tests/tempdir.rs:150 pass_as_asref_path test:tempdir::pass_as_asref_path
+E tests/tempdir.rs:163 test_disable_cleanup test:tempdir::test_disable_cleanup
+E tests/tempfile.rs:15 test_basic test:tempfile::test_basic
+E tests/tempfile.rs:27 test_cleanup test:tempfile::test_cleanup
+E tests/tempfile.rs:41 test_write_only test:tempfile::test_write_only
+E tests/tempfile.rs:60 test_pathological_cleaner test:tempfile::test_pathological_cleaner
+TIMING {"queriesMs":17938,"entryMs":56,"totalMs":17994}
+Done
+# WALL 18.032348024 s  EXIT 0

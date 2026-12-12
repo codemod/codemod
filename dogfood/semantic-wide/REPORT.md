@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 38 (6 more, on 06c07e503) is **54 right of 60**, with one new finding, **P50**: Python calls through `type(self)` / `self.__class__` (often `cls = type(self); cls.m()`) have no call edges; python-semver loses four answers to it. Also PF7 (low): `callers` of a `@staticmethod`/`@classmethod` lists its own decorator as a caller. See `wave38.md`.
+
 > Wave 37 (6 more, on 06c07e503) is **53 right of 60**, with no new finding: six misses are T32 in multer (prototype-style methods called on `new` instances and through `this`), one is T31 in pino. See `wave37.md`.
 
 > Wave 36 (6 more, on 06c07e503) is **53 right of 60** with one new finding, **P49**: when a Python package's `__init__.py` imports its own submodule (`from pkg import helpers`), calls through `helpers.x()` elsewhere drop out of `callers` and `callees`; sqlparse loses five answers. The other two misses are T34 in ws and node-jsonwebtoken.
@@ -3624,3 +3626,67 @@ function expression at 108:36), and those answers are judged.
 - multer q8: `callees` of `multer` finds both `new Multer(...)` constructor calls.
 - piscina: tests import `../dist/...`, which isn't built, so test call sites were not required.
 - yarl and isort: Python callers across modules, including `self.` and module-qualified calls, all right.
+
+# Thirty-eighth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w38/`; fixture run and the
+py-semver rerun (q9 spec fixed) in `logs-w38fx/`. Specs in
+`specs/{dotenv,minimatch,fuse,py-semver,pexpect,tempfile}.json`.
+
+**Result: 54 right of 60**, with one new finding, **P50**: in Python, calls through the instance's class
+(`cls = type(self); cls.m()`, `type(self).m()`, `self.__class__.m()`) have no call edges, though
+`self.m()` to the same method works. python-semver uses `cls = type(self)` in most of its `Version` methods
+and loses four answers. The other two misses are known: T34 and T31 in dotenv.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| dotenv | js (CommonJS) | 4c54504 | 8/10 | T34, T31 | 0.1s |
+| minimatch | ts | f3eda4b | 10/10 | | 0.2s |
+| Fuse.js | ts | fb7076f | 10/10 | | 2.2s |
+| python-semver | py | 011d37a | 6/10 | **P50** x4 | 0.2s |
+| pexpect | py | fc8f062 | 10/10 | | 0.2s |
+| tempfile | rust | 57a1a34 | 10/10 | | 18s |
+
+## New findings
+
+| ID | Repro |
+|---|---|
+| P50 | `fixtures/py-type-self-cls`: `callers pkg/ver.py:3 bump` finds only `self.bump(...)` at :21, expected also :12 (`cls = type(self); cls.bump(...)`) and :15 (`type(self).bump(1)`); `callers pkg/ver.py:7 check` misses :12 and :18 (`self.__class__.check(2)`); `callees` of `via_local`, `via_direct` and `via_dunder` are all 0. |
+| PF7 | Same fixture: `callers` of a `@staticmethod` or `@classmethod` function lists its own decorator line (`decorator @staticmethod @pkg/ver.py:2:5`) as a caller. Low: an extra, wrong edge on every such method. |
+
+- **P50 medium. In Python, calls through the instance's own class are missed.** `type(self)` and
+  `self.__class__` are the usual way to call a classmethod or staticmethod (or build a new instance) so
+  that subclasses get their own version. python-semver does `cls = type(self)` at the top of most `Version`
+  methods:
+  - q3: `callers` of `_increment_prerelease` gives only the PF7 decorator line (expected version.py:490,
+    `cls._increment_prerelease(...)`).
+  - q4: `callers` of `_validate_identifiers` misses version.py:500, :532, :646.
+  - q6: `callers` of `Version.parse` finds 18 call sites, including `cls.parse` in the classmethod
+    `is_valid`, but misses version.py:560, `cls.parse(other)` in `compare` after `cls = type(self)`.
+  - q10: `callees` of `compare` misses that same `cls.parse(other)`.
+
+  Treating `type(self)` and `self.__class__` as the class of `self` would fix all four.
+
+## Known findings seen again
+
+- **T34 (dotenv q8).** `def` of `dotenv.populate` in cli.js answers lib/main.js:401, the `populate`
+  shorthand inside `const DotenvModule = { configDotenv, config, parse, populate }`, not `function populate`
+  at :362. `callers` of `populate` goes through it fine (q3 finds all 15).
+- **T31 (dotenv q9).** `def` of `optionsFromEnv` stops at lib/main.js:6,
+  `const { parseBoolean, optionsFromEnv } = require('./config-options')`.
+
+Spec note: python-semver q9 first asked `def` of `cmd_bump` on `_deprecated.py:399`, whose first `cmd_bump`
+is the left-hand name, so the answer (itself) was right but useless. The rerun asks `def` of
+`cli.cmd_nextver` on :405 and gets cli.py:74, through `from . import cli`.
+
+## Cases that worked (no fixture)
+
+- minimatch: private `#slashSplit` and `#expandBraces` methods are found as callees and callers; `def` of
+  `assertValidPattern` lands on the typed arrow const in assert-valid-pattern.ts.
+- Fuse.js: `this._x()` calls in a TS class, and both the default and the named export of computeScore.ts.
+- pexpect: `exp.expect_loop(...)` goes to `Expecter.expect_loop`, not to `SpawnBase.expect_loop` of the
+  same name, because `exp = Expecter(...)`.
+- tempfile: `callers` of `util::create_helper` leaves out `src/file/imp/windows.rs`, which is only built on
+  Windows (`#[cfg_attr(windows, path = "windows.rs")]`), so that is right for a Linux build.
+- dotenv: `callers` of `populate` and `parse` find the calls through `DotenvModule.x` and
+  `dotenv = require('./lib/main')`, including all tests.

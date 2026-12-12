@@ -1,0 +1,6 @@
+dotenv dotenv dotenv
+minimatch minimatch minimatch
+fuse fuse fuse
+py-semver py-semver py-semver
+pexpect pexpect pexpect
+tempfile tempfile tempfile

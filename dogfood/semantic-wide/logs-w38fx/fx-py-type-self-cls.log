@@ -1,0 +1,16 @@
+# 2026-12-12T11:27:25Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-type-self-cls commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-type-self-cls --param spec=@specs/fx-py-type-self-cls.json --no-interactive --allow-dirty --disable-analytics
+Run 1aeffc34-66be-4957-8316-564061313a42
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"pkg/ver.py:3 bump","node":"pkg/ver.py:3:9 <identifier>","fn":"pkg/ver.py:3:5 bump","count":2,"ans":["decorator @staticmethod @pkg/ver.py:2:5 site=pkg/ver.py:2:5 @staticmethod","method via_self @pkg/ver.py:20:5 site=pkg/ver.py:21:16 self.bump(self.check(3))"],"ms":2}
+Q {"id":"q2","api":"callers","at":"pkg/ver.py:7 check","node":"pkg/ver.py:7:9 <identifier>","fn":"pkg/ver.py:7:5 check","count":2,"ans":["decorator @classmethod @pkg/ver.py:6:5 site=pkg/ver.py:6:5 @classmethod","method via_self @pkg/ver.py:20:5 site=pkg/ver.py:21:26 self.check(3)"],"ms":0}
+Q {"id":"q3","api":"callees","at":"pkg/ver.py:10 via_local","node":"pkg/ver.py:10:9 <identifier>","fn":"pkg/ver.py:10:5 via_local","count":0,"ans":[],"ms":1}
+Q {"id":"q4","api":"callees","at":"pkg/ver.py:14 via_direct","node":"pkg/ver.py:14:9 <identifier>","fn":"pkg/ver.py:14:5 via_direct","count":0,"ans":[],"ms":0}
+Q {"id":"q5","api":"callees","at":"pkg/ver.py:17 via_dunder","node":"pkg/ver.py:17:9 <identifier>","fn":"pkg/ver.py:17:5 via_dunder","count":0,"ans":[],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":0}
+TIMING {"queriesMs":45,"entryMs":5,"totalMs":50}
+Done
+# WALL .076807252 s  EXIT 0
