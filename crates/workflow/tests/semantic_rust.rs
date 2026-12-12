@@ -320,6 +320,73 @@ fn a_later_step_of_a_dry_run_sees_the_names_an_earlier_step_renamed() {
     assert!(h.read("src/lib.rs").contains("vat(10)"));
 }
 
+/// The target is one crate, `app`, using `lib` next to it by path. Step 2
+/// asks for the references of `lib::vat` in `app`; step 3 renames it in
+/// both crates with a shell command (the `lib` side is outside the
+/// target); step 4 asks for `lib::levy`, on the workspace kept from step 2.
+const SIBLING_RENAME_THEN_REFERENCES: &str = r#"
+import { step, forEachFile, shell } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+function refs(name) {
+  return forEachFile({ include: "src/lib.rs" }, (file) => {
+    const root = parse(file).root();
+    const use = root.find({ rule: { kind: "identifier", regex: "^" + name + "$" } });
+    if (!use) return "no " + name;
+    return symbols("rust").references.get(use).map((edge) => edge.node.getRoot().filename().split("/").slice(-3).join("/") + " " + edge.node.text());
+  });
+}
+export default async function main() {
+  const before = await step("references of vat", refs("vat"));
+  await step("rename", shell(
+    "printf 'pub fn levy(net: u32) -> u32 { net / 5 }\\npub fn twice(net: u32) -> u32 { levy(net) + levy(net) }\\n' > ../lib/src/lib.rs && " +
+    "printf 'pub fn total(net: u32) -> u32 { net + lib::levy(net) }\\n' > src/lib.rs"
+  ));
+  const after = await step("references of levy", refs("levy"));
+  return { before: before.outputs, after: after.outputs };
+}
+"#;
+
+#[test]
+fn a_later_step_sees_an_edit_to_a_path_dependency_outside_the_target() {
+    let outer = tempfile::tempdir().unwrap();
+    let mut h = Harness::new();
+    h.target = tempfile::TempDir::new_in(outer.path()).unwrap();
+    common::write(
+        outer.path(),
+        "lib/Cargo.toml",
+        "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    common::write(
+        outer.path(),
+        "lib/src/lib.rs",
+        "pub fn vat(net: u32) -> u32 { net / 5 }\npub fn twice(net: u32) -> u32 { vat(net) + vat(net) }\n",
+    );
+    h.write(
+        "Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n",
+    );
+    h.write(
+        "src/lib.rs",
+        "pub fn total(net: u32) -> u32 { net + lib::vat(net) }\n",
+    );
+    let out = output(&h.start(SIBLING_RENAME_THEN_REFERENCES, Value::Null)).unwrap();
+    let app = h
+        .target
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    assert_eq!(
+        out,
+        serde_json::json!({
+            "before": [[format!("{app}/src/lib.rs vat")]],
+            "after": [[format!("{app}/src/lib.rs levy")]],
+        })
+    );
+}
+
 cases! {
     callers_are_the_call_sites_in_every_file => "callers are the call sites in every file",
     a_call_through_a_trait_object_reaches_every_impl => "a call through a trait object reaches every impl",

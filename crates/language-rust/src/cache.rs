@@ -4,9 +4,11 @@
 //! (`cargo metadata`, the standard library, the first name resolution)
 //! costs seconds, so when a workspace-scope provider is dropped its
 //! database is kept here, and the next provider for the same root takes it
-//! instead of loading again: it re-reads each file's text from the disk,
-//! and loads again only when the `.rs` files or a Cargo manifest, lockfile
-//! or toolchain file changed.
+//! instead of loading again: it re-reads the text of every local crate's
+//! files from the disk (path dependencies and workspace members outside
+//! the root too), and loads again only when one of those crates gained or
+//! lost a `.rs` file, or a Cargo manifest, lockfile, Cargo config or
+//! toolchain file in or above one of them changed.
 //!
 //! A kept database belongs to one provider at a time: a provider takes it
 //! out and puts it back when dropped, so two providers alive at once never
@@ -23,28 +25,80 @@ use std::sync::Arc;
 /// works on one target, and a database holds the standard library.
 const KEEP: usize = 1;
 
+/// Files above a scanned folder (or in its hidden `.cargo`) that change how
+/// Cargo or rustup load the workspace.
+const ABOVE: &[&str] = &[
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain",
+    "rust-toolchain.toml",
+    ".cargo/config.toml",
+    ".cargo/config",
+];
+
 /// What a workspace was loaded from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Inputs {
-    /// The `.rs` files under the root.
+    /// The folders scanned: the root, then the folders of local crates
+    /// outside it (path dependencies, sibling workspace members).
+    dirs: Vec<PathBuf>,
+    /// The `.rs` files under the root (the first folder).
     pub(crate) rs_files: Vec<PathBuf>,
-    /// Cargo manifests, lockfiles and toolchain files under the root and
-    /// the manifests above it (a workspace root), each with a hash of its
-    /// bytes (None when it can't be read).
+    /// The `.rs` files under the other folders.
+    outside: Vec<PathBuf>,
+    /// Cargo manifests, lockfiles, toolchain files and Cargo configs in and
+    /// above every folder, each with a hash of its bytes (None when it
+    /// can't be read).
     manifests: Vec<(PathBuf, Option<u64>)>,
 }
 
 impl Inputs {
+    /// The inputs of `root` alone, before the workspace is loaded.
     pub(crate) fn read(root: &Path) -> Self {
-        let (rs_files, mut paths) = scan(root);
-        for dir in root.ancestors().skip(1) {
-            for name in ["Cargo.toml", "Cargo.lock"] {
-                let path = dir.join(name);
-                if path.is_file() {
-                    paths.push(path);
+        Self::read_dirs(vec![root.to_path_buf()])
+    }
+
+    /// These inputs, with the folders of the local crates `ws` loaded from
+    /// outside the root added.
+    pub(crate) fn with_crates_of(self, ws: &RaWorkspace) -> Self {
+        let outside = ws.package_dirs_outside(&self.dirs[0]);
+        if outside.is_empty() {
+            return self;
+        }
+        let mut dirs = self.dirs;
+        dirs.extend(outside);
+        Self::read_dirs(dirs)
+    }
+
+    /// The same folders, read again.
+    fn reread(&self) -> Self {
+        Self::read_dirs(self.dirs.clone())
+    }
+
+    fn read_dirs(dirs: Vec<PathBuf>) -> Self {
+        let mut rs_files = Vec::new();
+        let mut outside = Vec::new();
+        let mut paths = Vec::new();
+        for (index, dir) in dirs.iter().enumerate() {
+            let (rs, manifests) = scan(dir);
+            if index == 0 {
+                rs_files = rs;
+            } else {
+                outside.extend(rs);
+            }
+            paths.extend(manifests);
+            for above in dir.ancestors() {
+                for name in ABOVE {
+                    let path = above.join(name);
+                    if path.is_file() {
+                        paths.push(path);
+                    }
                 }
             }
         }
+        outside.sort();
+        paths.sort();
+        paths.dedup();
         let manifests = paths
             .into_iter()
             .map(|path| {
@@ -57,7 +111,9 @@ impl Inputs {
             })
             .collect();
         Inputs {
+            dirs,
             rs_files,
+            outside,
             manifests,
         }
     }
@@ -73,15 +129,16 @@ struct Kept {
 
 static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
 
-/// The workspace kept for `root`, if it was loaded from the same `inputs`,
-/// with each file's text read again from the disk.
-pub(crate) fn take(root: &Path, inputs: &Inputs) -> Option<Loaded> {
+/// The workspace kept for `root` and what it was loaded from, if none of
+/// that changed (its folders: the root and the local crates outside it),
+/// with each local file's text read again from the disk.
+pub(crate) fn take(root: &Path) -> Option<(Loaded, Inputs)> {
     let kept = {
         let mut kept = KEPT.lock();
         let index = kept.iter().position(|k| k.root == root)?;
         kept.remove(index)
     };
-    if kept.inputs != *inputs {
+    if kept.inputs.reread() != kept.inputs {
         log::debug!(
             "rust-analyzer: {} changed its files or manifests, loading again",
             root.display()
@@ -93,7 +150,7 @@ pub(crate) fn take(root: &Path, inputs: &Inputs) -> Option<Loaded> {
     };
     ws.sync_from_disk();
     log::debug!("rust-analyzer: reusing the workspace of {}", root.display());
-    Some(kept.workspace)
+    Some((kept.workspace, kept.inputs))
 }
 
 /// Keep `workspace`, loaded at `root` from `inputs`, for the next provider.

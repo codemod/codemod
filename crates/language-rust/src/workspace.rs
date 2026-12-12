@@ -44,6 +44,9 @@ pub(crate) struct RaWorkspace {
     by_id: RwLock<FxHashMap<FileId, PathBuf>>,
     /// The files of the workspace's own crates (not dependencies, not std).
     local: RwLock<Vec<PathBuf>>,
+    /// The files of every local crate, under the root or not: workspace
+    /// members and path dependencies outside it too.
+    sources: Vec<PathBuf>,
     project: Option<(ProjectWorkspace, LoadedAs)>,
     conditional: Mutex<Option<Arc<Vec<Self>>>>,
     macro_references: Mutex<Option<Arc<macro_expansions::ReferenceIndex>>>,
@@ -253,6 +256,7 @@ impl RaWorkspace {
         let mut paths = FxHashMap::default();
         let mut by_id = FxHashMap::default();
         let mut local = Vec::new();
+        let mut sources = Vec::new();
         for (file_id, vfs_path) in vfs.iter() {
             let Some(path) = vfs_path.as_path() else {
                 continue;
@@ -261,20 +265,25 @@ impl RaWorkspace {
             if path.extension().is_some_and(|e| e == "rs") {
                 let source_root = db.file_source_root(file_id).source_root_id(&db);
                 let is_library = db.source_root(source_root).source_root(&db).is_library;
-                if !is_library && path.starts_with(root) {
-                    local.push(path.clone());
+                if !is_library {
+                    sources.push(path.clone());
+                    if path.starts_with(root) {
+                        local.push(path.clone());
+                    }
                 }
             }
             paths.insert(path.clone(), file_id);
             by_id.insert(file_id, path);
         }
         local.sort();
+        sources.sort();
         log::debug!("rust-analyzer: {} loaded as {loaded_as:?}", root.display());
         RaWorkspace {
             host: Mutex::new(AnalysisHost::with_database(db)),
             paths: RwLock::new(paths),
             by_id: RwLock::new(by_id),
             local: RwLock::new(local),
+            sources,
             project: None,
             conditional: Mutex::new(None),
             macro_references: Mutex::new(None),
@@ -428,11 +437,11 @@ impl RaWorkspace {
         *macro_references = None;
     }
 
-    /// Make rust-analyzer see the disk again for every file of the workspace
-    /// and every file a step gave a text (a reused database still holds the
+    /// Make rust-analyzer see the disk again for every file of a local crate
+    /// (under the root or not) and every file a step gave a text (a reused database still holds the
     /// texts the previous step saw).
     pub(crate) fn sync_from_disk(&self) {
-        let mut paths = self.local_files();
+        let mut paths = self.sources.clone();
         paths.extend(self.updates.read().keys().cloned());
         paths.sort();
         paths.dedup();
@@ -441,6 +450,37 @@ impl RaWorkspace {
                 self.set_text(&path, &text);
             }
         }
+    }
+
+    /// The folders of the local crates outside `root` (path dependencies,
+    /// sibling workspace members): each one's nearest folder with a
+    /// `Cargo.toml`, or the file's folder without one.
+    pub(crate) fn package_dirs_outside(&self, root: &Path) -> Vec<PathBuf> {
+        let mut dirs: Vec<PathBuf> = self
+            .sources
+            .iter()
+            .filter(|path| !path.starts_with(root))
+            .filter_map(|path| {
+                let parent = path.parent()?;
+                Some(
+                    parent
+                        .ancestors()
+                        .find(|dir| dir.join("Cargo.toml").is_file())
+                        .unwrap_or(parent)
+                        .to_path_buf(),
+                )
+            })
+            .collect();
+        dirs.sort();
+        dirs.dedup();
+        // A folder inside another one is scanned with it.
+        let mut kept: Vec<PathBuf> = Vec::new();
+        for dir in dirs {
+            if !kept.iter().any(|k| dir.starts_with(k)) {
+                kept.push(dir);
+            }
+        }
+        kept
     }
 
     /// The `VfsPath` of a path, for messages.
