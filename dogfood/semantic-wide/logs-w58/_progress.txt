@@ -1,0 +1,7 @@
+klona # WALL .135113788 s  EXIT 0
+mime-types # WALL .067703332 s  EXIT 0
+cRonstrue # WALL .349499227 s  EXIT 0
+wcwidth # WALL .716353026 s  EXIT 0
+python-ftfy # WALL .137069313 s  EXIT 0
+rust-ini # WALL 19.202376227 s  EXIT 0
+ALLDONE

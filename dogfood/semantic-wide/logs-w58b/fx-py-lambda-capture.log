@@ -1,0 +1,17 @@
+# 2026-12-12T13:10:40Z codemod 2.2.2 target=/home/user/wide/targets/fx/py-lambda-capture commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-lambda-capture --param spec=@specs/fx-py-lambda-capture.json --no-interactive --allow-dirty --disable-analytics
+Run 6c63c414-53ae-4ae6-a9c0-0a6c786226e8
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"app.py:7 w","node":"app.py:7:16 <identifier>","ans":["parameter/read/boundary name=w i=0 app.py:5:8 w"],"ms":0}
+Q {"id":"q2","api":"sources","at":"app.py:13 w","node":"app.py:13:12 <identifier>","ans":["variable/read name=w app.py:12:5 w"],"ms":1}
+Q {"id":"q3","api":"sources","at":"app.py:19 w","node":"app.py:19:12 <identifier>","ans":["parameter/read/boundary name=w i=0 app.py:16:8 w"],"ms":0}
+Q {"id":"q4","api":"sources","at":"app.py:27 w","node":"app.py:27:12 <identifier>","ans":["parameter/read/boundary name=w i=0 app.py:22:8 w"],"ms":0}
+Q {"id":"q5","api":"sources","at":"app.py:33 v","node":"app.py:33:12 <identifier>","ans":["variable/read name=v app.py:31:5 v"],"ms":0}
+Q {"id":"q6","api":"sources","at":"app.py:18 w","node":"app.py:18:28 <identifier>","ans":["parameter/read/boundary name=w i=0 app.py:16:8 w"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":0}
+TIMING {"queriesMs":30,"entryMs":6,"totalMs":36}
+Done
+# WALL .051692193 s  EXIT 0

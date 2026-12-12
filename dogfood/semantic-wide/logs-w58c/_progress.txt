@@ -1,0 +1,2 @@
+fx-py-lambda-capture # WALL .047301728 s  EXIT 0
+ALLDONE

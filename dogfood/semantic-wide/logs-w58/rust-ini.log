@@ -1,0 +1,191 @@
+# 2026-12-12T13:08:36Z codemod 2.2.2 target=/home/user/wide/targets/rust-ini commit=a0aa25c2c4626611113c56d31e20874f6f854644
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rust-ini --param spec=@specs/rust-ini.json --no-interactive --allow-dirty --disable-analytics
+Run 22eafaa3-9ea6-41ea-a98a-9a5fbfabed62
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (19.1s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:1823 trim_in_place","node":"src/lib.rs:1823:4 <identifier>","fn":"src/lib.rs:1823:1 trim_in_place","count":4,"ans":["direct parse @src/lib.rs:1395:5 site=src/lib.rs:1416:25 trim_in_place(&mut sec)","direct parse @src/lib.rs:1395:5 site=src/lib.rs:1470:37 trim_in_place(&mut sec)","direct parse @src/lib.rs:1395:5 site=src/lib.rs:1510:41 trim_in_place(&mut mkey)","direct parse @src/lib.rs:1395:5 site=src/lib.rs:1533:29 trim_in_place(&mut mkey)"],"ms":18451}
+Q {"id":"q10","api":"callers","at":"src/lib.rs:1828 trim_end_in_place","node":"src/lib.rs:1828:4 <identifier>","fn":"src/lib.rs:1828:1 trim_end_in_place","count":2,"ans":["direct parse @src/lib.rs:1395:5 site=src/lib.rs:1508:41 trim_end_in_place(&mut mkey)","direct parse @src/lib.rs:1395:5 site=src/lib.rs:1531:29 trim_end_in_place(&mut mkey)"],"ms":4}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:1655 parse_section","node":"src/lib.rs:1655:8 <identifier>","fn":"src/lib.rs:1655:5 parse_section","count":2,"ans":["method parse @src/lib.rs:1395:5 site=src/lib.rs:1414:30 self.parse_section()","method parse @src/lib.rs:1395:5 site=src/lib.rs:1468:35 self.parse_section()"],"ms":7}
+Q {"id":"q3","api":"callers","at":"src/lib.rs:1558 parse_str_until","node":"src/lib.rs:1558:8 <identifier>","fn":"src/lib.rs:1558:5 parse_str_until","count":5,"ans":["method parse @src/lib.rs:1395:5 site=src/lib.rs:1498:35 self.parse_str_until(&[Some('='), Some(':')], false)","method parse_key @src/lib.rs:1699:5 site=src/lib.rs:1700:9 self.parse_str_until(&[Some('='), Some(':')], false)","method parse_val @src/lib.rs:1703:5 site=src/lib.rs:1721:38 self.parse_str_until(&[Some('\"')], false)","method parse_val @src/lib.rs:1703:5 site=src/lib.rs:1737:38 self.parse_str_until(&[Some('\\'')], false)","method parse_str_until_eol @src/lib.rs:1818:5 site=src/lib.rs:1819:9 self.parse_str_until(&[Some('\\n'), Some('\\r'), None], check_inline_com"],"ms":4}
+Q {"id":"q4","api":"sources","at":"src/lib.rs:1512 mkey","node":"src/lib.rs:1512:46 <identifier>","ans":["variable/read name=mkey src/lib.rs:1500:45 mkey"],"ms":4}
+Q {"id":"q5","api":"sources","at":"src/lib.rs:1439 curkey","node":"src/lib.rs:1439:49 <identifier>","ans":["variable/read name=curkey src/lib.rs:1397:17 curkey"],"ms":3}
+Q {"id":"q6","api":"sources","at":"src/lib.rs:1418 cursec","node":"src/lib.rs:1418:44 <identifier>","ans":["variable/read name=cursec src/lib.rs:1398:17 cursec"],"ms":3}
+Q {"id":"q7","api":"sources","at":"src/lib.rs:1417 sec","node":"src/lib.rs:1417:39 <identifier>","ans":["variable/read name=sec src/lib.rs:1415:28 sec"],"ms":4}
+Q {"id":"q8","api":"def","at":"src/lib.rs:1414 parse_section","node":"src/lib.rs:1414:35 <field_identifier>","ans":["src/lib.rs:1655:8 kind=local name=src/lib.rs:1655:8 parse_section export=null | parse_section"],"ms":10}
+Q {"id":"q9","api":"callees","at":"src/lib.rs:1818 parse_str_until_eol","node":"src/lib.rs:1818:8 <identifier>","fn":"src/lib.rs:1818:5 parse_str_until_eol","count":1,"ans":["method parse_str_until @src/lib.rs:1558:5 site=src/lib.rs:1819:9 self.parse_str_until(&[Some('\\n'), Some('\\r'), None], check_inline_com"],"ms":3}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":169,"byKind":{"main":1,"export":61,"trait-impl":38,"test":69},"ms":63}
+E examples/test.rs:7 main main:test main
+E src/lib.rs:128 should_escape export:ini::EscapePolicy::should_escape
+E src/lib.rs:260 default trait-impl:Default::default for ParseOption
+E src/lib.rs:295 fmt trait-impl:Display::fmt for LineSeparator
+E src/lib.rs:302 as_str export:ini::LineSeparator::as_str
+E src/lib.rs:328 default trait-impl:Default::default for WriteOption
+E src/lib.rs:401 set export:ini::SectionSetter::set
+E src/lib.rs:416 add export:ini::SectionSetter::add
+E src/lib.rs:431 delete export:ini::SectionSetter::delete
+E src/lib.rs:444 get export:ini::SectionSetter::get
+E src/lib.rs:460 new export:ini::Properties::new
+E src/lib.rs:465 len export:ini::Properties::len
+E src/lib.rs:470 is_empty export:ini::Properties::is_empty
+E src/lib.rs:475 iter export:ini::Properties::iter
+E src/lib.rs:482 iter_mut export:ini::Properties::iter_mut
+E src/lib.rs:489 contains_key export:ini::Properties::contains_key
+E src/lib.rs:494 insert export:ini::Properties::insert
+E src/lib.rs:503 append export:ini::Properties::append
+E src/lib.rs:512 get export:ini::Properties::get
+E src/lib.rs:517 get_all export:ini::Properties::get_all
+E src/lib.rs:522 remove export:ini::Properties::remove
+E src/lib.rs:527 remove_all export:ini::Properties::remove_all
+E src/lib.rs:539 index trait-impl:Index::index for Properties
+E src/lib.rs:555 next trait-impl:Iterator::next for PropertyIter
+E src/lib.rs:559 size_hint trait-impl:Iterator::size_hint for PropertyIter
+E src/lib.rs:565 next_back trait-impl:DoubleEndedIterator::next_back for PropertyIter
+E src/lib.rs:578 next trait-impl:Iterator::next for PropertyIterMut
+E src/lib.rs:582 size_hint trait-impl:Iterator::size_hint for PropertyIterMut
+E src/lib.rs:588 next_back trait-impl:DoubleEndedIterator::next_back for PropertyIterMut
+E src/lib.rs:601 next trait-impl:Iterator::next for PropertiesIntoIter
+E src/lib.rs:605 size_hint trait-impl:Iterator::size_hint for PropertiesIntoIter
+E src/lib.rs:612 next_back trait-impl:DoubleEndedIterator::next_back for PropertiesIntoIter
+E src/lib.rs:621 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:630 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:639 into_iter trait-impl:IntoIterator::into_iter for Properties
+E src/lib.rs:653 insert export:ini::SectionVacantEntry::insert
+E src/lib.rs:665 into_mut export:ini::SectionOccupiedEntry::into_mut
+E src/lib.rs:670 append export:ini::SectionOccupiedEntry::append
+E src/lib.rs:690 or_insert export:ini::SectionEntry::or_insert
+E src/lib.rs:698 or_insert_with export:ini::SectionEntry::or_insert_with
+E src/lib.rs:707 from trait-impl:From::from for SectionEntry
+E src/lib.rs:723 new export:ini::Ini::new
+E src/lib.rs:728 with_section export:ini::Ini::with_section
+E src/lib.rs:736 with_general_section export:ini::Ini::with_general_section
+E src/lib.rs:741 general_section export:ini::Ini::general_section
+E src/lib.rs:747 general_section_mut export:ini::Ini::general_section_mut
+E src/lib.rs:753 section export:ini::Ini::section
+E src/lib.rs:761 section_mut export:ini::Ini::section_mut
+E src/lib.rs:769 section_all export:ini::Ini::section_all
+E src/lib.rs:777 section_all_mut export:ini::Ini::section_all_mut
+E src/lib.rs:786 entry export:ini::Ini::entry
+E src/lib.rs:797 clear export:ini::Ini::clear
+E src/lib.rs:802 sections export:ini::Ini::sections
+E src/lib.rs:807 set_to export:ini::Ini::set_to
+E src/lib.rs:824 get_from export:ini::Ini::get_from
+E src/lib.rs:841 get_from_or export:ini::Ini::get_from_or
+E src/lib.rs:849 get_from_mut export:ini::Ini::get_from_mut
+E src/lib.rs:859 delete export:ini::Ini::delete
+E src/lib.rs:868 delete_from export:ini::Ini::delete_from
+E src/lib.rs:876 len export:ini::Ini::len
+E src/lib.rs:881 is_empty export:ini::Ini::is_empty
+E src/lib.rs:889 default trait-impl:Default::default for Ini
+E src/lib.rs:903 index trait-impl:Index::index for Ini
+E src/lib.rs:912 index_mut trait-impl:IndexMut::index_mut for Ini
+E src/lib.rs:923 index trait-impl:Index::index for Ini
+E src/lib.rs:932 index_mut trait-impl:IndexMut::index_mut for Ini
+E src/lib.rs:942 write_to_file export:ini::Ini::write_to_file
+E src/lib.rs:947 write_to_file_policy export:ini::Ini::write_to_file_policy
+E src/lib.rs:957 write_to_file_opt export:ini::Ini::write_to_file_opt
+E src/lib.rs:967 write_to export:ini::Ini::write_to
+E src/lib.rs:972 write_to_policy export:ini::Ini::write_to_policy
+E src/lib.rs:983 write_to_opt export:ini::Ini::write_to_opt
+E src/lib.rs:1016 load_from_str export:ini::Ini::load_from_str
+E src/lib.rs:1021 load_from_str_noescape export:ini::Ini::load_from_str_noescape
+E src/lib.rs:1032 load_from_str_opt export:ini::Ini::load_from_str_opt
+E src/lib.rs:1038 read_from export:ini::Ini::read_from
+E src/lib.rs:1043 read_from_noescape export:ini::Ini::read_from_noescape
+E src/lib.rs:1054 read_from_opt export:ini::Ini::read_from_opt
+E src/lib.rs:1065 load_from_file export:ini::Ini::load_from_file
+E src/lib.rs:1070 load_from_file_noescape export:ini::Ini::load_from_file_noescape
+E src/lib.rs:1081 load_from_file_opt export:ini::Ini::load_from_file_opt
+E src/lib.rs:1101 next trait-impl:Iterator::next for SectionIter
+E src/lib.rs:1105 size_hint trait-impl:Iterator::size_hint for SectionIter
+E src/lib.rs:1111 next_back trait-impl:DoubleEndedIterator::next_back for SectionIter
+E src/lib.rs:1124 next trait-impl:Iterator::next for SectionIterMut
+E src/lib.rs:1128 size_hint trait-impl:Iterator::size_hint for SectionIterMut
+E src/lib.rs:1134 next_back trait-impl:DoubleEndedIterator::next_back for SectionIterMut
+E src/lib.rs:1147 next trait-impl:Iterator::next for SectionIntoIter
+E src/lib.rs:1151 size_hint trait-impl:Iterator::size_hint for SectionIntoIter
+E src/lib.rs:1157 next_back trait-impl:DoubleEndedIterator::next_back for SectionIntoIter
+E src/lib.rs:1164 iter export:ini::Ini::iter
+E src/lib.rs:1172 mut_iter export:ini::Ini::mut_iter
+E src/lib.rs:1177 iter_mut export:ini::Ini::iter_mut
+E src/lib.rs:1188 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:1197 into_iter trait-impl:IntoIterator::into_iter
+E src/lib.rs:1206 into_iter trait-impl:IntoIterator::into_iter for Ini
+E src/lib.rs:1231 fmt trait-impl:Display::fmt for ParseError
+E src/lib.rs:1246 fmt trait-impl:Display::fmt for Error
+E src/lib.rs:1255 source trait-impl:Error::source for Error
+E src/lib.rs:1264 from trait-impl:From::from for Error
+E src/lib.rs:1847 property_replace test:ini::test::property_replace
+E src/lib.rs:1863 property_get_vec test:ini::test::property_get_vec
+E src/lib.rs:1881 property_remove test:ini::test::property_remove
+E src/lib.rs:1892 load_from_str_with_empty_general_section test:ini::test::load_from_str_with_empty_general_section
+E src/lib.rs:1911 load_from_str_with_empty_input test:ini::test::load_from_str_with_empty_input
+E src/lib.rs:1923 load_from_str_with_empty_lines test:ini::test::load_from_str_with_empty_lines
+E src/lib.rs:1936 load_from_str_with_valid_input test:ini::test::load_from_str_with_valid_input
+E src/lib.rs:1984 load_from_str_without_ending_newline test:ini::test::load_from_str_without_ending_newline
+E src/lib.rs:1999 parse_error_numbers test:ini::test::parse_error_numbers
+E src/lib.rs:2016 parse_comment test:ini::test::parse_comment
+E src/lib.rs:2024 inline_comment_not_supported test:ini::test::inline_comment_not_supported
+E src/lib.rs:2037 inline_comment test:ini::test::inline_comment
+E src/lib.rs:2058 sharp_comment test:ini::test::sharp_comment
+E src/lib.rs:2069 iter test:ini::test::iter
+E src/lib.rs:2083 colon test:ini::test::colon
+E src/lib.rs:2095 string test:ini::test::string
+E src/lib.rs:2106 string_multiline test:ini::test::string_multiline
+E src/lib.rs:2118 string_multiline_escape test:ini::test::string_multiline_escape
+E src/lib.rs:2160 string_comment test:ini::test::string_comment
+E src/lib.rs:2175 string_single test:ini::test::string_single
+E src/lib.rs:2187 string_includes_quote test:ini::test::string_includes_quote
+E src/lib.rs:2198 string_single_multiline test:ini::test::string_single_multiline
+E src/lib.rs:2211 string_single_comment test:ini::test::string_single_comment
+E src/lib.rs:2225 load_from_str_with_valid_empty_input test:ini::test::load_from_str_with_valid_empty_input
+E src/lib.rs:2247 load_from_str_with_crlf test:ini::test::load_from_str_with_crlf
+E src/lib.rs:2268 load_from_str_with_cr test:ini::test::load_from_str_with_cr
+E src/lib.rs:2290 load_from_file_with_bom test:ini::test::load_from_file_with_bom
+E src/lib.rs:2322 load_from_file_without_bom test:ini::test::load_from_file_without_bom
+E src/lib.rs:2353 get_with_non_static_key test:ini::test::get_with_non_static_key
+E src/lib.rs:2364 load_from_str_noescape test:ini::test::load_from_str_noescape
+E src/lib.rs:2375 partial_quoting_double test:ini::test::partial_quoting_double
+E src/lib.rs:2388 partial_quoting_single test:ini::test::partial_quoting_single
+E src/lib.rs:2401 parse_without_quote test:ini::test::parse_without_quote
+E src/lib.rs:2434 preserve_order_section test:ini::test::preserve_order_section
+E src/lib.rs:2459 preserve_order_property test:ini::test::preserve_order_property
+E src/lib.rs:2472 preserve_order_property_in_section test:ini::test::preserve_order_property_in_section
+E src/lib.rs:2486 preserve_order_write test:ini::test::preserve_order_write
+E src/lib.rs:2511 write_new test:ini::test::write_new
+E src/lib.rs:2527 write_line_separator test:ini::test::write_line_separator
+E src/lib.rs:2598 write_kv_separator test:ini::test::write_kv_separator
+E src/lib.rs:2637 duplicate_sections test:ini::test::duplicate_sections
+E src/lib.rs:2679 add_properties_api test:ini::test::add_properties_api
+E src/lib.rs:2710 new_has_empty_general_section test:ini::test::new_has_empty_general_section
+E src/lib.rs:2719 fix_issue63 test:ini::test::fix_issue63
+E src/lib.rs:2742 fix_issue64 test:ini::test::fix_issue64
+E src/lib.rs:2754 invalid_codepoint test:ini::test::invalid_codepoint
+E src/lib.rs:2824 escape_str_nothing_policy test:ini::test::escape_str_nothing_policy
+E src/lib.rs:2832 escape_str_basics test:ini::test::escape_str_basics
+E src/lib.rs:2863 escape_str_reserved test:ini::test::escape_str_reserved
+E src/lib.rs:2893 escape_str_unicode test:ini::test::escape_str_unicode
+E src/lib.rs:2930 iter_mut_preserve_order_in_section test:ini::test::iter_mut_preserve_order_in_section
+E src/lib.rs:2946 preserve_order_properties_into_iter test:ini::test::preserve_order_properties_into_iter
+E src/lib.rs:2966 section_setter_chain test:ini::test::section_setter_chain
+E src/lib.rs:2999 parse_enabled_indented_multiline_value test:ini::test::parse_enabled_indented_multiline_value
+E src/lib.rs:3038 whitespace_inside_quoted_value_should_not_be_trimed test:ini::test::whitespace_inside_quoted_value_should_not_be_trimed
+E src/lib.rs:3057 preserve_leading_whitespace_in_keys test:ini::test::preserve_leading_whitespace_in_keys
+E src/lib.rs:3083 indented_comment_not_parsed_as_key test:ini::test::indented_comment_not_parsed_as_key
+E src/lib.rs:3100 preserve_leading_whitespace_mixed_indentation test:ini::test::preserve_leading_whitespace_mixed_indentation
+E src/lib.rs:3127 preserve_leading_whitespace_tabs_get_escaped test:ini::test::preserve_leading_whitespace_tabs_get_escaped
+E src/lib.rs:3154 preserve_leading_whitespace_with_trailing_spaces test:ini::test::preserve_leading_whitespace_with_trailing_spaces
+E src/lib.rs:3173 section_after_whitespace_bug_reproduction test:ini::test::section_after_whitespace_bug_reproduction
+E src/lib.rs:3207 section_after_tabs_and_spaces test:ini::test::section_after_tabs_and_spaces
+E src/lib.rs:3224 multiple_sections_with_whitespace test:ini::test::multiple_sections_with_whitespace
+E src/lib.rs:3240 section_after_whitespace_bug_reproduction_preserve_enabled test:ini::test::section_after_whitespace_bug_reproduction_preserve_enabled
+E src/lib.rs:3258 section_after_tabs_and_spaces_preserve_enabled test:ini::test::section_after_tabs_and_spaces_preserve_enabled
+E src/lib.rs:3276 multiple_sections_with_whitespace_preserve_enabled test:ini::test::multiple_sections_with_whitespace_preserve_enabled
+E src/lib.rs:3293 general_section_with_key_leading_whitespace test:ini::test::general_section_with_key_leading_whitespace
+E src/lib.rs:3307 load_from_string_with_bom test:ini::test::load_from_string_with_bom
+E src/lib.rs:3317 write_multiline_value test:ini::test::write_multiline_value
+TIMING {"queriesMs":19090,"entryMs":79,"totalMs":19169}
+Done
+# WALL 19.202376227 s  EXIT 0

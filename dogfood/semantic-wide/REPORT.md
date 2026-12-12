@@ -1,13 +1,15 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
 > **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more),
-> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more), wave 48 (6 more), wave 49 (6 more), wave 50 (6 more), wave 51 (6 more), wave 52 (6 more), wave 53 (6 more), wave 54 (6 more), wave 55 (6 more), wave 56 (6 more), wave 57 (6 more)
+> wave 7 (6 more), wave 8 (6 more), wave 9 (6 more), wave 10 (6 more), wave 11 (5 more), wave 12 (6 more), wave 13 (6 more), wave 14 (6 more), wave 15 (6 more), wave 16 (6 more), wave 17 (6 more), wave 18 (6 more), wave 19 (6 more), wave 20 (6 more), wave 21 (6 more), wave 22 (6 more), wave 23 (6 more), wave 24 (6 more), wave 25 (6 more), wave 26 (6 more), wave 27 (6 more), wave 28 (6 more), wave 29 (6 more), wave 30 (6 more), wave 31 (6 more), wave 32 (6 more), wave 33 (6 more), wave 34 (6 more), wave 35 (6 more), wave 36 (6 more), wave 37 (6 more), wave 38 (6 more), wave 39 (6 more), wave 40 (6 more), wave 41 (6 more), wave 42 (6 more), wave 43 (6 more), wave 44 (6 more), wave 45 (6 more), wave 46 (6 more), wave 47 (6 more), wave 48 (6 more), wave 49 (6 more), wave 50 (6 more), wave 51 (6 more), wave 52 (6 more), wave 53 (6 more), wave 54 (6 more), wave 55 (6 more), wave 56 (6 more), wave 57 (6 more), wave 58 (6 more)
 > and reruns on newer builds are appended at the end.
 > Wave 19 (6 more, on 666ca9d44) is **40 right of 60**, with 4 new Python findings (P38: a nested `def` is not a source of its name; P39: `def` of a function redefined under `if` answers only the first; P40 low; P41: a `-stubs` package sends `def` to an optional C-extension import) and PF6 (memchr runs out of memory on 24b7326 and takes 325s on 666ca9d44). The other misses are P2, T7, T9 and R8.
 > Wave 20 (6 more, on 666ca9d44 and 06c07e503) is **50 right of 60**, with 3 new findings (P42: Python `def` of `self.<member>` is empty unless the member is called, so properties, class attributes and passed methods give `[]`; P43: Python `sources` of `self.<attr>` stops at `self`; T30: JavaScript ignores JSDoc types even with `checkJs`). The other misses are P11, T7 and R2.
 > Wave 21 (6 more, on 06c07e503) is **58 right of 60** with no new findings; the misses are P31 and T7. It also records cases that work and had no fixture (package.json `imports` maps, `fn.call(this)`, TS overloads, Rust UFCS and `#[cfg]` re-exports).
 > Wave 22 (6 harder repos, on 06c07e503) is **45 right of 60**, with 4 new findings (T31: JavaScript `def` stops at a CommonJS `require`; T32: JavaScript methods assigned as `X.prototype.m = function` or `obj.m = function` have no call edges through `this` or an instance, so express scores 1 of 10; T33: calls through a TypeScript constructor parameter property don't use its type; R23 low: Rust `callees` through a generic bound skips the trait method) and P21 wider (a plain module's `from mod import *`). The other misses are P11 and T7.
 > Wave 23 (6 more, on 06c07e503) is **51 right of 60**, with 1 new finding (P44: Python `callers`/`callees` ignore a receiver typed by a TypeVar bound, though `def` uses it). T32 is wider (`this` has no type in any object-literal method, TypeScript too, so koa scores 4 of 10), and T33 is narrower (only calls through a parameter property are lost). The other misses are T31, T7, P2 and P19.
+> Wave 58 (6 more, on 06c07e503) is **43 right of 60**: klona, mime-types, cRonstrue, wcwidth, python-ftfy and rust-ini. No new finding. All 17 misses are `sources` answers (T7 11, R8 2, P30 2, P35 and the P2 loop case once each); a fixture shows P35 also covers a variable captured by a `lambda`. See `wave58.md`.
+
 > Wave 57 (6 more, on 06c07e503) is **37 right of 60**: mri, dequal, fast-equals, funcy, python-json-pointer and itoa, with one new Python finding: P60 (inside an `if`/`else` branch, a reassignment doesn't replace the earlier value, so `sources` lists both, even right after the reassignment; fixture `fixtures/py-killed-defs`). All 23 misses are `sources` answers (T7 14, R8 3, the P2 loop case 4, P60 2); the 31 `callers`, `callees` and `def` answers are right. See `wave57.md`.
 
 > Wave 56 (6 more, on 06c07e503) is **46 right of 60**: vary, range-parser, rc9, python-multipart, cachecontrol and termcolor. No new finding. All 14 misses are `sources` answers (T7 10, P59 2, P30 and the P2 loop case once each); a fixture shows the loop case also covers nested loops and tuple targets. See `wave56.md`.
@@ -5047,3 +5049,79 @@ loop case four times and P60 twice. 6 of the 29 `sources` questions are right. T
 - python-json-pointer q8: `parent` at :240 gives :223, :235 and :238, all three right.
 - itoa q9: `fmt` callees are the two `div_rem_1e16`, the two turbofish `enc_16lsd::<{ ... }>` calls and the two
   `divmod100` calls.
+
+# Fifty-eighth wave: 6 more repos on 06c07e503
+
+Binary: **06c07e503** (`dev/2.2.2-integration`, still the tip). Logs in `logs-w58/` (repos), `logs-w58b/` (python-ftfy
+q3 asked again at a read, plus a fixture) and `logs-w58c/` (the fixture with one more case). Specs in
+`specs/{klona,mime-types,cRonstrue,wcwidth,python-ftfy,rust-ini}.json` and `specs/fx-py-lambda-capture.json`.
+
+**Result: 43 right of 60.** No new finding. All 17 misses are `sources` answers that leave out a reassignment:
+T7 eleven times (JS/TS), R8 twice, P30 twice, P35 once and the P2 loop case once (Python). 13 of the 30 `sources`
+questions are right. The 30 `callers`, `callees` and `def` answers are all right, including a call through
+`module.exports = function mimeScore` and `require('./mimeScore')`.
+
+| Repo | Lang | Commit | Right | Wrong | Wall |
+|---|---|---|---|---|---|
+| klona (lukeed) | js | e563341 | 4/10 | q4-q8, q10 T7 | 0.1s |
+| mime-types (jshttp) | js | 3a1187e | 9/10 | q5 T7 | 0.1s |
+| cRonstrue | ts | 09b351c | 6/10 | q4, q7-q9 T7 | 0.3s |
+| wcwidth | py | e7bee81 | 7/10 | q3 P35; q5, q6 P30 | 0.7s |
+| python-ftfy | py | 42add4d | 9/10 | q6 P2 loop | 0.1s |
+| rust-ini | rust | a0aa25c | 8/10 | q5, q6 R8 | 19s |
+
+## New findings
+
+None. wcwidth q3 looked new, but a fixture shows it is P35 (below).
+
+## Known findings seen again
+
+- **T7** (JS/TS `sources` drops a reassignment), 11 times:
+  - klona src/full.js `klona`: `sources` of `tmp` at :41 gives only the bare `var` (:11) and misses the nine branch
+    assignments (:14-:38); `k` at :48 misses `k=list[i]` inside the `if` condition (:47); `list` at :47 misses the
+    `for` header assignment (:46). src/index.js: `tmp` at :29 misses :8 and :15, `tmp` at :63 misses :61, `k` at
+    :35 misses `k = x.length` (:33) and `k--` (:34). All give the `var` at :4 or :11.
+  - mime-types index.js `contentType`: `sources` of `mime` at :97 gives :85 and misses `mime += '; charset=' ...`
+    (:94).
+  - cRonstrue src/cronParser.ts `parse`: `parsed` at :58 gives the bare `let parsed` (:43) and misses :53 and :55.
+    src/expressionDescriptor.ts `formatTime`: `hour` at :744 misses `hour -= 12` (:732) and `hour = 12` (:735);
+    `period` at :750 misses :730. `transformVerbosity`: `description` at :768 gives the parameter and misses the
+    five `description = description.replace(...)` lines (:757-:760, :764).
+- **R8** (Rust `sources` drops reassignments), twice: rust-ini src/lib.rs `Parser::parse`: `curkey` at :1439 gives
+  `let mut curkey` (:1397) and misses :1447, :1512 and :1535; `cursec` at :1418 gives :1398 and misses
+  `cursec = Some(sec)` (:1417), one line above the read.
+- **P30** (Python augmented assignment ignored), twice: wcwidth wcwidth/_wcswidth.py `_scan_zwj_cluster_end`:
+  `idx` at :58 gives `idx = start + 1` (:38) and misses the four `idx += 1` (:41, :46, :52, :55); `wcswidth`:
+  `total_width` at :199 gives :105 and misses `total_width -= 1` (:152) and `total_width += ...` (:178, :198).
+- **P35** (once a nested function captures a variable, its reassignments are dropped): wcwidth `wcswidth`:
+  `ambiguous_width = _clamp_ambiguous_width(ambiguous_width)` (:100), then
+  `_wcwidth = wcwidth if ambiguous_width == 1 else lambda c: wcwidth(c, 'auto', ambiguous_width)` (:102).
+  `sources` of `ambiguous_width` at :102 gives only the parameter. Fixture `fixtures/py-lambda-capture` (spec
+  `fx-py-lambda-capture`, 7 queries): a `lambda` or a nested `def` that captures the variable makes `sources`
+  give only its first value (the parameter, or the first `v = 1`) at every read, in the outer function and inside
+  the lambda (q1, q3, q4, q6, q7). Without the capture (q2), or with a single assignment (q5), it is right. So P35
+  also covers `lambda`, and a parameter counts as the first value. Repro:
+  `./run.sh fx-py-lambda-capture fx/py-lambda-capture`.
+- **P2 loop case**: python-ftfy ftfy/__init__.py `fix_text`: `pos` at :349 gives `pos = 0` (:347) and misses
+  `pos = textbreak` (:360) at the end of the `while`.
+
+## Notes on judging
+
+- python-ftfy q3 first asked at :342, `config = _config_from_kwargs(config, kwargs)`. The probe takes the first
+  `config` on the line, which is the assignment target, and the answer (the call) is right for that. I asked again
+  at the read on :383: it gives :378 and :381 (the `if` branch), which is right.
+- rust-ini q3 (`callers` of `parse_str_until`) gives 5 of the 7 grep hits. The other two (:1661, :1679) are in
+  `parse_section`, inside a `cfg_if! { ... }` block; macro bodies are not required.
+- klona q2 and q3 list the `x.forEach(function ...)` and `suites.X(klona)` test sites as callback edges; fine.
+- cRonstrue q3 (`parse` callees) also lists the two `hasWildcardItem(...)` calls through a local arrow const; fine.
+
+## Cases that worked (no fixture)
+
+- mime-types q3 and q4: `callers` and `callees` cross the CommonJS boundary from `index.js` to
+  `module.exports = function mimeScore` in mimeScore.js.
+- mime-types q1 and q2: calls inside the `forEachMimeType` callback are credited to that inner function.
+- cRonstrue q10: `RangeValidator.stepRange(part)` (a static call on an imported default-export class, inside an
+  arrow callback) is found from rangeValidator.ts.
+- python-ftfy q4: `config` at :358 gives :342 and :357. Here the loop assignment sits in an `if` inside the loop,
+  and it is kept, unlike the P2 loop case.
+- wcwidth q9: all five `_clamp_ambiguous_width` calls across four modules.

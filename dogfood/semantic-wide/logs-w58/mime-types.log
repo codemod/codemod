@@ -1,0 +1,21 @@
+# 2026-12-12T13:08:34Z codemod 2.2.2 target=/home/user/wide/targets/mime-types commit=3a1187ee21388efe46b916d4991589d595bcb26c
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/mime-types --param spec=@specs/mime-types.json --no-interactive --allow-dirty --disable-analytics
+Run 992ed619-e506-480c-9cae-6ac5bfd10578
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"index.js:187 _preferredType","node":"index.js:187:10 <identifier>","fn":"index.js:187:1 _preferredType","count":1,"ans":["direct forEachMimeType @index.js:155:27 site=index.js:169:26 _preferredType(extension, types[extension], type)"],"ms":7}
+Q {"id":"q10","api":"sources","at":"index.js:191 score0","node":"index.js:191:10 <identifier>","ans":["variable/read name=score0 index.js:188:7 score0"],"ms":1}
+Q {"id":"q2","api":"callers","at":"index.js:195 _preferredTypeLegacy","node":"index.js:195:10 <identifier>","fn":"index.js:195:1 _preferredTypeLegacy","count":1,"ans":["direct forEachMimeType @index.js:155:27 site=index.js:174:26 _preferredTypeLegacy( extension, types[extension], type )"],"ms":1}
+Q {"id":"q3","api":"callers","at":"mimeScore.js:40 mimeScore","node":"mimeScore.js:40:27 <identifier>","fn":"mimeScore.js:40:18 mimeScore","count":2,"ans":["direct _preferredType @index.js:187:1 site=index.js:188:24 mimeScore(type0, db[type0].source)","direct _preferredType @index.js:187:1 site=index.js:189:24 mimeScore(type1, db[type1].source)"],"ms":8}
+Q {"id":"q4","api":"callees","at":"index.js:187 _preferredType","node":"index.js:187:10 <identifier>","fn":"index.js:187:1 _preferredType","count":2,"ans":["direct mimeScore @mimeScore.js:40:18 site=index.js:188:24 mimeScore(type0, db[type0].source)","direct mimeScore @mimeScore.js:40:18 site=index.js:189:24 mimeScore(type1, db[type1].source)"],"ms":0}
+Q {"id":"q5","api":"sources","at":"index.js:97 mime","node":"index.js:97:10 <identifier>","ans":["variable/read name=mime index.js:85:7 mime"],"ms":0}
+Q {"id":"q6","api":"sources","at":"index.js:116 match","node":"index.js:116:14 <identifier>","ans":["variable/read name=match index.js:113:7 match"],"ms":1}
+Q {"id":"q7","api":"sources","at":"index.js:159 exts","node":"index.js:159:10 <identifier>","ans":["variable/read name=exts index.js:157:9 exts"],"ms":0}
+Q {"id":"q8","api":"sources","at":"index.js:169 extension","node":"index.js:169:13 <identifier>","ans":["variable/read name=extension index.js:168:11 extension"],"ms":0}
+Q {"id":"q9","api":"callers","at":"index.js:154 populateMaps","node":"index.js:154:10 <identifier>","fn":"index.js:154:1 populateMaps","count":1,"ans":["direct populateMaps(exports.extensions, exports.types) @index.js:42:1 site=index.js:42:1 populateMaps(exports.extensions, exports.types)"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":3}
+TIMING {"queriesMs":42,"entryMs":8,"totalMs":50}
+Done
+# WALL .067703332 s  EXIT 0

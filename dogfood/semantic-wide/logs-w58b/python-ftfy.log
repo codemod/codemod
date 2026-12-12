@@ -1,0 +1,24 @@
+# 2026-12-12T13:10:40Z codemod 2.2.2 target=/home/user/wide/targets/python-ftfy commit=42add4de3948b709a5f23f1d82631cf267b3c92a
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/python-ftfy --param spec=@specs/python-ftfy.json --no-interactive --allow-dirty --disable-analytics
+Run 5a03fa9a-f1e5-402c-999f-7dc8044a2aeb
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"ftfy/__init__.py:270 _try_fix","node":"ftfy/__init__.py:270:5 <identifier>","fn":"ftfy/__init__.py:270:1 _try_fix","count":2,"ans":["direct fix_and_explain @ftfy/__init__.py:364:1 site=ftfy/__init__.py:392:16 _try_fix(\"unescape_html\", text, config, steps)","direct fix_and_explain @ftfy/__init__.py:364:1 site=ftfy/__init__.py:412:20 _try_fix(fixer, text, config, steps)"],"ms":13}
+Q {"id":"q10","api":"callees","at":"ftfy/__init__.py:290 fix_text","node":"ftfy/__init__.py:290:5 <identifier>","fn":"ftfy/__init__.py:290:1 fix_text","count":2,"ans":["direct _config_from_kwargs @ftfy/__init__.py:233:1 site=ftfy/__init__.py:342:14 _config_from_kwargs(config, kwargs)","direct fix_and_explain @ftfy/__init__.py:364:1 site=ftfy/__init__.py:358:28 fix_and_explain(segment, config)"],"ms":2}
+Q {"id":"q2","api":"callers","at":"ftfy/__init__.py:233 _config_from_kwargs","node":"ftfy/__init__.py:233:5 <identifier>","fn":"ftfy/__init__.py:233:1 _config_from_kwargs","count":6,"ans":["direct fix_text @ftfy/__init__.py:290:1 site=ftfy/__init__.py:342:14 _config_from_kwargs(config, kwargs)","direct fix_and_explain @ftfy/__init__.py:364:1 site=ftfy/__init__.py:378:14 _config_from_kwargs(config, kwargs)","direct fix_encoding_and_explain @ftfy/__init__.py:424:1 site=ftfy/__init__.py:451:14 _config_from_kwargs(config, kwargs)","direct fix_encoding @ftfy/__init__.py:582:1 site=ftfy/__init__.py:594:14 _config_from_kwargs(config, kwargs)","direct fix_text_segment @ftfy/__init__.py:603:1 site=ftfy/__init__.py:610:14 _config_from_kwargs(config, kwargs)","direct fix_file @ftfy/__init__.py:615:1 site=ftfy/__init__.py:633:14 _config_from_kwargs(config, kwargs)"],"ms":0}
+Q {"id":"q3","api":"sources","at":"ftfy/__init__.py:383 config","node":"ftfy/__init__.py:383:8 <identifier>","ans":["variable/read name=config ftfy/__init__.py:378:5 config","variable/read name=config ftfy/__init__.py:381:9 config"],"ms":1}
+Q {"id":"q4","api":"sources","at":"ftfy/__init__.py:358 config","node":"ftfy/__init__.py:358:53 <identifier>","ans":["variable/read name=config ftfy/__init__.py:342:5 config","variable/read name=config ftfy/__init__.py:357:13 config"],"ms":1}
+Q {"id":"q5","api":"sources","at":"ftfy/__init__.py:355 textbreak","node":"ftfy/__init__.py:355:28 <identifier>","ans":["variable/read name=textbreak ftfy/__init__.py:349:9 textbreak","variable/read name=textbreak ftfy/__init__.py:351:13 textbreak","variable/read name=textbreak ftfy/__init__.py:353:13 textbreak"],"ms":0}
+Q {"id":"q6","api":"sources","at":"ftfy/__init__.py:349 pos","node":"ftfy/__init__.py:349:37 <identifier>","ans":["variable/read name=pos ftfy/__init__.py:347:5 pos"],"ms":1}
+Q {"id":"q7","api":"sources","at":"ftfy/__init__.py:285 fixed","node":"ftfy/__init__.py:285:26 <identifier>","ans":["variable/read name=fixed ftfy/__init__.py:282:9 fixed"],"ms":0}
+Q {"id":"q8","api":"callers","at":"ftfy/__init__.py:364 fix_and_explain","node":"ftfy/__init__.py:364:5 <identifier>","fn":"ftfy/__init__.py:364:1 fix_and_explain","count":5,"ans":["direct fix_text @ftfy/__init__.py:290:1 site=ftfy/__init__.py:358:28 fix_and_explain(segment, config)","direct fix_text_segment @ftfy/__init__.py:603:1 site=ftfy/__init__.py:611:22 fix_and_explain(text, config)","direct fix_file @ftfy/__init__.py:615:1 site=ftfy/__init__.py:644:31 fix_and_explain(line, config)","direct test_color_escapes @tests/test_characters.py:49:1 site=tests/test_characters.py:50:19 fix_and_explain(\"\\001\\033[36;44mfoo\")","direct test_json_example @tests/test_examples_in_json.py:57:1 site=tests/test_examples_in_json.py:67:26 fix_and_explain(orig)"],"ms":1}
+Q {"id":"q9","api":"def","at":"ftfy/__init__.py:358 fix_and_explain","node":"ftfy/__init__.py:358:28 <identifier>","ans":["ftfy/__init__.py:364:5 kind=local name=ftfy/__init__.py:364:5 fix_and_explain export=null | fix_and_explain"],"ms":44}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":2,"byKind":{"main":2,"script":1},"ms":8}
+E ftfy/cli.py:45 main main:python -m ftfy.cli,script:ftfy
+E scripts/char_data_table.py:62 run main:python scripts/char_data_table.py
+TIMING {"queriesMs":129,"entryMs":14,"totalMs":143}
+Done
+# WALL .176380226 s  EXIT 0

@@ -1,0 +1,32 @@
+# 2026-12-12T13:08:35Z codemod 2.2.2 target=/home/user/wide/targets/wcwidth commit=e7bee81ff11c35fd1bf03de8dbd048a24f7b7f63
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/wcwidth --param spec=@specs/wcwidth.json --no-interactive --allow-dirty --disable-analytics
+Run 506cb369-7881-404c-9a65-b09b69c0acf4
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.5s)
+Q {"id":"q1","api":"callers","at":"wcwidth/_wcswidth.py:31 _scan_zwj_cluster_end","node":"wcwidth/_wcswidth.py:31:5 <identifier>","fn":"wcwidth/_wcswidth.py:31:1 _scan_zwj_cluster_end","count":2,"ans":["direct wcstwidth @wcwidth/_wcswidth.py:202:1 site=wcwidth/_wcswidth.py:314:35 _scan_zwj_cluster_end(pwcs, last_measured_idx, end)","direct width @wcwidth/_width.py:74:1 site=wcwidth/_width.py:378:35 _scan_zwj_cluster_end(text, last_measured_idx, text_len)"],"ms":383}
+Q {"id":"q10","api":"callees","at":"wcwidth/_wcswidth.py:31 _scan_zwj_cluster_end","node":"wcwidth/_wcswidth.py:31:5 <identifier>","fn":"wcwidth/_wcswidth.py:31:1 _scan_zwj_cluster_end","count":2,"ans":["direct bisearch @wcwidth/bisearch.py:6:1 site=wcwidth/_wcswidth.py:40:25 bisearch(ord(text[idx]), GRAPHEME_EXTEND)","direct bisearch @wcwidth/bisearch.py:6:1 site=wcwidth/_wcswidth.py:54:33 bisearch(ord(text[idx]), GRAPHEME_EXTEND)"],"ms":1}
+Q {"id":"q2","api":"def","at":"wcwidth/_wcswidth.py:40 bisearch","node":"wcwidth/_wcswidth.py:40:25 <identifier>","ans":["wcwidth/bisearch.py:6:5 kind=external name=wcwidth/bisearch.py:6:5 bisearch export=null | bisearch"],"ms":54}
+Q {"id":"q3","api":"sources","at":"wcwidth/_wcswidth.py:102 ambiguous_width","node":"wcwidth/_wcswidth.py:102:27 <identifier>","ans":["parameter/read/boundary name=ambiguous_width i=3 wcwidth/_wcswidth.py:65:5 ambiguous_width"],"ms":0}
+Q {"id":"q4","api":"sources","at":"wcwidth/_wcswidth.py:118 end","node":"wcwidth/_wcswidth.py:118:17 <identifier>","ans":["variable/read name=end wcwidth/_wcswidth.py:104:5 end"],"ms":1}
+Q {"id":"q5","api":"sources","at":"wcwidth/_wcswidth.py:58 idx","node":"wcwidth/_wcswidth.py:58:12 <identifier>","ans":["variable/read name=idx wcwidth/_wcswidth.py:38:5 idx"],"ms":0}
+Q {"id":"q6","api":"sources","at":"wcwidth/_wcswidth.py:199 total_width","node":"wcwidth/_wcswidth.py:199:12 <identifier>","ans":["variable/read name=total_width wcwidth/_wcswidth.py:105:5 total_width"],"ms":0}
+Q {"id":"q7","api":"sources","at":"wcwidth/_wcswidth.py:172 w","node":"wcwidth/_wcswidth.py:172:12 <identifier>","ans":["variable/read name=w wcwidth/_wcswidth.py:171:9 w"],"ms":1}
+Q {"id":"q8","api":"sources","at":"wcwidth/_wcswidth.py:171 char","node":"wcwidth/_wcswidth.py:171:22 <identifier>","ans":["variable/read name=char wcwidth/_wcswidth.py:119:9 char"],"ms":0}
+Q {"id":"q9","api":"callers","at":"wcwidth/_constants.py:169 _clamp_ambiguous_width","node":"wcwidth/_constants.py:169:5 <identifier>","fn":"wcwidth/_constants.py:169:1 _clamp_ambiguous_width","count":5,"ans":["direct clip @wcwidth/_clip.py:782:1 site=wcwidth/_clip.py:941:23 _clamp_ambiguous_width(ambiguous_width)","direct wcswidth @wcwidth/_wcswidth.py:61:1 site=wcwidth/_wcswidth.py:100:23 _clamp_ambiguous_width(ambiguous_width)","direct wcstwidth @wcwidth/_wcswidth.py:202:1 site=wcwidth/_wcswidth.py:242:23 _clamp_ambiguous_width(ambiguous_width)","direct wcwidth @wcwidth/_wcwidth.py:117:1 site=wcwidth/_wcwidth.py:148:23 _clamp_ambiguous_width(ambiguous_width)","direct width @wcwidth/_width.py:74:1 site=wcwidth/_width.py:160:23 _clamp_ambiguous_width(ambiguous_width)"],"ms":388}
+▸ entry points
+✓ entry points (0.2s)
+ENTRY {"size":10,"byKind":{"main":10},"ms":184}
+E bin/check-release.py:254 main main:python bin/check-release.py
+E bin/merge-lcov.py:79 main main:python bin/merge-lcov.py
+E bin/update-docs.py:582 main main:python bin/update-docs.py
+E bin/update-tables.py:2804 parse_args main:python bin/update-tables.py
+E bin/update-tables.py:3024 main main:python bin/update-tables.py
+E bin/verify-table-integrity.py:92 main main:python bin/verify-table-integrity.py
+E bin/wcwidth-browser.py:875 validate_args main:python bin/wcwidth-browser.py
+E bin/wcwidth-browser.py:921 main main:python bin/wcwidth-browser.py
+E bin/wcwidth-browser.py:949 parse_args main:python bin/wcwidth-browser.py
+E bin/wcwidth-libc-comparator.py:84 main main:python bin/wcwidth-libc-comparator.py
+TIMING {"queriesMs":489,"entryMs":207,"totalMs":696}
+Done
+# WALL .716353026 s  EXIT 0
