@@ -25,14 +25,57 @@ pub(crate) struct InputsSlot {
 
 impl InputsSlot {
     pub(crate) fn warm(&self, host: &dyn FlowHost) {
+        self.incoming(host);
+    }
+
+    /// The input table, built once (or taken from an earlier provider of
+    /// the same workspace when the workspace is as it was then).
+    fn incoming(&self, host: &dyn FlowHost) -> Arc<IncomingIndex> {
         self.incoming
-            .get_or_build(|| IncomingIndex::build(host, None));
+            .get_or_build_stamped(|| host.domain_stamp(), || IncomingIndex::build(host, None))
+    }
+
+    fn projected(&self, host: &dyn FlowHost, inputs: &IncomingIndex) -> Arc<ProjectedReads> {
+        self.projected.get_or_build_stamped(
+            || crate::once::mix_stamps(&[host.domain_stamp(), self.incoming.stamp()]),
+            || without_parameter_inputs(|| ProjectedReads::build(host, inputs)),
+        )
     }
 
     pub(crate) fn clear(&self) {
         self.incoming.clear();
         self.projected.clear();
     }
+
+    /// The stamps of the built tables, for a table built from them.
+    pub(crate) fn stamps(&self) -> [Option<u64>; 2] {
+        [self.incoming.stamp(), self.projected.stamp()]
+    }
+
+    /// The built tables, for the next provider of the same workspace.
+    pub(crate) fn kept(&self) -> KeptInputs {
+        KeptInputs {
+            incoming: self.incoming.kept(),
+            projected: self.projected.kept(),
+        }
+    }
+
+    /// Offer tables an earlier provider built (see [`Self::kept`]).
+    pub(crate) fn offer(&self, kept: KeptInputs) {
+        if let Some(incoming) = kept.incoming {
+            self.incoming.offer(incoming);
+        }
+        if let Some(projected) = kept.projected {
+            self.projected.offer(projected);
+        }
+    }
+}
+
+/// The input tables of a provider, with the stamps they were built at.
+#[derive(Default)]
+pub(crate) struct KeptInputs {
+    incoming: Option<(u64, Arc<IncomingIndex>)>,
+    projected: Option<(u64, Arc<ProjectedReads>)>,
 }
 
 thread_local! {
@@ -417,10 +460,7 @@ pub(crate) fn object_stores(
     if host.single_file() {
         IncomingIndex::build(host, Some(&owner.0.path)).stores(host, owner, key)
     } else if let Some(slot) = host.caller_index() {
-        slot.inputs()
-            .incoming
-            .get_or_build(|| IncomingIndex::build(host, None))
-            .stores(host, owner, key)
+        slot.inputs().incoming(host).stores(host, owner, key)
     } else {
         Vec::new()
     }
@@ -462,8 +502,7 @@ fn incoming(
         IncomingIndex::build(host, Some(path)).arguments(host, path, function, position)
     } else if let Some(slot) = host.caller_index() {
         slot.inputs()
-            .incoming
-            .get_or_build(|| IncomingIndex::build(host, None))
+            .incoming(host)
             .arguments(host, path, function, position)
     } else {
         Vec::new()
@@ -737,14 +776,8 @@ pub(crate) fn projected_reads(
         }));
         (inputs, reads)
     } else if let Some(slot) = host.caller_index() {
-        let inputs = slot
-            .inputs()
-            .incoming
-            .get_or_build(|| IncomingIndex::build(host, None));
-        let reads = slot
-            .inputs()
-            .projected
-            .get_or_build(|| without_parameter_inputs(|| ProjectedReads::build(host, &inputs)));
+        let inputs = slot.inputs().incoming(host);
+        let reads = slot.inputs().projected(host, &inputs);
         (inputs, reads)
     } else {
         return Vec::new();

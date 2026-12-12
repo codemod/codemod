@@ -98,6 +98,15 @@ pub trait FlowHost: Sync {
     /// Where the callers table is kept between queries. None rebuilds it on
     /// every callers query.
     fn caller_index(&self) -> Option<&CallerIndexSlot>;
+    /// What a workspace table built now would be built from: a hash of the
+    /// workspace's files (the ones [`Self::workspace_files`] gives), their
+    /// contents and the files that failed to parse. A table built by an
+    /// earlier provider of the same workspace at the same stamp is the
+    /// table this one would build, and is used instead (see
+    /// [`CallerIndexSlot::offer`]). None (the default) never reuses one.
+    fn domain_stamp(&self) -> Option<u64> {
+        None
+    }
     /// Whether the host models positional JavaScript parameter/property flow.
     fn parameter_inputs(&self) -> bool {
         false
@@ -4014,7 +4023,34 @@ impl CallerIndexSlot {
         if host.parameter_inputs() {
             self.2.warm(host);
         }
-        self.0.get_or_build(|| CallerIndex::build(host))
+        self.0.get_or_build_stamped(
+            || {
+                let [incoming, projected] = self.2.stamps();
+                crate::once::mix_stamps(&[host.domain_stamp(), incoming, projected])
+            },
+            || CallerIndex::build(host),
+        )
+    }
+
+    /// The built tables (callers, inputs), with what they were built from,
+    /// for the next provider of the same workspace. Function summaries are
+    /// not kept.
+    pub fn kept(&self) -> KeptCallerTables {
+        KeptCallerTables {
+            callers: self.0.kept(),
+            inputs: self.2.kept(),
+        }
+    }
+
+    /// Offer tables an earlier provider of the same workspace built. Each
+    /// is used only if this provider would build it from the same files,
+    /// contents and parse failures (see [`FlowHost::domain_stamp`]); the
+    /// host must also know the files' resolution has not changed.
+    pub fn offer(&self, kept: KeptCallerTables) {
+        if let Some(callers) = kept.callers {
+            self.0.offer(callers);
+        }
+        self.2.offer(kept.inputs);
     }
 
     pub fn clear(&self) {
@@ -4035,6 +4071,22 @@ impl CallerIndexSlot {
     /// Build the table now (prototype measurement: its one-off cost).
     pub fn warm(&self, host: &dyn FlowHost) {
         let _ = self.get_or_build(host);
+    }
+}
+
+/// Tables a [`CallerIndexSlot`] built, kept for the next provider (see
+/// [`CallerIndexSlot::kept`]).
+#[derive(Default)]
+pub struct KeptCallerTables {
+    callers: Option<(u64, Arc<CallerIndex>)>,
+    inputs: crate::inputs::KeptInputs,
+}
+
+impl std::fmt::Debug for KeptCallerTables {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeptCallerTables")
+            .field("callers", &self.callers.is_some())
+            .finish()
     }
 }
 

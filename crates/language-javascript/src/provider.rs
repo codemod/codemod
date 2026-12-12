@@ -186,6 +186,28 @@ impl OxcSemanticProvider {
         self
     }
 
+    /// Keep what this provider builds for the next workspace-scope provider
+    /// of the same root and settings, and take what the previous one kept:
+    /// a workflow makes a provider per step, and the next step then parses
+    /// only the files that changed and rebuilds the workspace tables only
+    /// when the workspace changed. Answers are unchanged. Call it last, after
+    /// the settings; only for a workspace on the real filesystem.
+    pub fn keep_between_providers(mut self) -> Self {
+        if let AnalyzerKind::WorkspaceScope(analyzer) = &mut self.analyzer {
+            analyzer.keep_between_providers();
+        }
+        self
+    }
+
+    /// [`Self::keep_between_providers`] when `keep` is set.
+    pub fn keep_between_providers_if(self, keep: bool) -> Self {
+        if keep {
+            self.keep_between_providers()
+        } else {
+            self
+        }
+    }
+
     /// Clear all cached data.
     pub fn clear_cache(&self) {
         match &self.analyzer {
