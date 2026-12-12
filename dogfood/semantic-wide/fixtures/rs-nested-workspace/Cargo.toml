@@ -1,7 +1,4 @@
 [workspace]
-members = ["."]
-
-[package]
-name = "core"
-version = "0.1.0"
-edition = "2021"
+members = ["core"]
+exclude = ["tool"]
+resolver = "2"

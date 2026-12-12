@@ -1,0 +1,7 @@
+{"lang":"python","queries":[
+{"id":"q1","api":"def","file":"e.py","line":3,"name":"helper"},
+{"id":"q2","api":"def","file":"e.py","line":10,"name":"helper"},
+{"id":"q3","api":"def","file":"f.py","line":7,"name":"helper"},
+{"id":"q4","api":"def","file":"f.py","line":12,"name":"helper"},
+{"id":"q5","api":"callers","file":"e.py","line":5,"name":"helper"}
+]}

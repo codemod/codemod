@@ -1,0 +1,7 @@
+{"lang":"rust","queries":[
+{"id":"q1","api":"def","file":"src/plain.rs","line":2,"name":"helper"},
+{"id":"q2","api":"def","file":"src/gated.rs","line":2,"name":"helper"},
+{"id":"q3","api":"uses","file":"src/gated.rs","line":2,"name":"x"},
+{"id":"q4","api":"callers","file":"src/gated.rs","line":1,"name":"g"},
+{"id":"q5","api":"refs","file":"src/gated.rs","line":6,"name":"helper"}
+]}

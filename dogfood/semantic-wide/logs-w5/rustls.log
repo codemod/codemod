@@ -1,0 +1,1451 @@
+# 2026-12-12T00:25:04Z codemod 2.2.0 target=/home/user/wide/targets/rustls commit=96b105bced9febea2b8cf08c729e3c2fb0e019d9
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rustls --param spec=@specs/rustls.json --no-interactive --allow-dirty --disable-analytics
+Run 1a86ef73-e1a1-49c5-92e6-80a27d4574c7
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (20.0s)
+Q {"id":"q1","api":"callers","at":"rustls/src/msgs/deframer/mod.rs:14 fuzz_deframer","node":"rustls/src/msgs/deframer/mod.rs:14:8 <identifier>","fn":"rustls/src/msgs/deframer/mod.rs:14:1 fuzz_deframer","count":2,"ans":["direct exercise_fuzz_deframer @rustls/src/msgs/deframer/mod.rs:404:5 site=rustls/src/msgs/deframer/mod.rs:405:9 fuzz_deframer(&[0xff, 0xff, 0xff, 0xff, 0xff])","direct exercise_fuzz_deframer @rustls/src/msgs/deframer/mod.rs:404:5 site=rustls/src/msgs/deframer/mod.rs:407:13 fuzz_deframer(&[0x16, 0x03, 0x03, 0x00, 0x01, 0xff][..prefix])"],"ms":18178}
+Q {"id":"q10","api":"def","at":"fuzz/fuzzers/client.rs:21 connect","node":"fuzz/fuzzers/client.rs:21:10 <identifier>","ans":[],"ms":1}
+Q {"id":"q2","api":"callers","at":"rustls/src/msgs/mod.rs:123 fuzz_message","node":"rustls/src/msgs/mod.rs:123:12 <identifier>","fn":"rustls/src/msgs/mod.rs:123:5 fuzz_message","count":0,"ans":[],"ms":18178}
+Q {"id":"q3","api":"def","at":"fuzz/fuzzers/deframer.rs:6 fuzz_deframer","node":"fuzz/fuzzers/deframer.rs:6:32 <identifier>","ans":[],"ms":1}
+Q {"id":"q4","api":"callers","at":"rustls-fuzzing-provider/src/lib.rs:50 server_verifier","node":"rustls-fuzzing-provider/src/lib.rs:50:8 <identifier>","fn":"rustls-fuzzing-provider/src/lib.rs:50:1 server_verifier","count":2,"ans":["direct client_config @ci-bench/src/main.rs:681:1 site=ci-bench/src/main.rs:698:47 rustls_fuzzing_provider::server_verifier()","direct test_version @rustls-fuzzing-provider/tests/smoke.rs:74:1 site=rustls-fuzzing-provider/tests/smoke.rs:86:47 rustls_fuzzing_provider::server_verifier()"],"ms":18183}
+Q {"id":"q5","api":"def","at":"rustls/src/msgs/deframer/mod.rs:17 deframe","node":"rustls/src/msgs/deframer/mod.rs:17:39 <field_identifier>","ans":["rustls/src/msgs/deframer/mod.rs:59:19 kind=local name=rustls/src/msgs/deframer/mod.rs:59:19 deframe export=null | deframe"],"ms":2}
+Q {"id":"q6","api":"callees","at":"rustls/src/msgs/deframer/mod.rs:14 fuzz_deframer","node":"rustls/src/msgs/deframer/mod.rs:14:8 <identifier>","fn":"rustls/src/msgs/deframer/mod.rs:14:1 fuzz_deframer","count":2,"ans":["method deframe @rustls/src/msgs/deframer/mod.rs:59:5 site=rustls/src/msgs/deframer/mod.rs:17:30 deframer.deframe(&mut buf)","method processed @rustls/src/msgs/deframer/mod.rs:339:5 site=rustls/src/msgs/deframer/mod.rs:23:22 processed"],"ms":2}
+Q {"id":"q7","api":"def","at":"fuzz/fuzzers/client.rs:13 builder","node":"fuzz/fuzzers/client.rs:13:23 <identifier>","ans":[],"ms":0}
+Q {"id":"q8","api":"uses","at":"rustls/src/msgs/deframer/mod.rs:16 deframer","node":"rustls/src/msgs/deframer/mod.rs:16:13 <identifier>","ans":["reference/read name=deframer rustls/src/msgs/deframer/mod.rs:17:30 deframer","reference/read name=deframer rustls/src/msgs/deframer/mod.rs:23:13 deframer"],"ms":2}
+Q {"id":"q9","api":"callers","at":"rustls/src/msgs/mod.rs:104 fuzz_fragmenter","node":"rustls/src/msgs/mod.rs:104:12 <identifier>","fn":"rustls/src/msgs/mod.rs:104:5 fuzz_fragmenter","count":0,"ans":[],"ms":1}
+▸ entry points
+✓ entry points (30.8s)
+ENTRY {"size":1429,"byKind":{"trait-impl":286,"main":14,"test":666,"export":463},"ms":28398}
+E bogo/src/client.rs:389 fmt trait-impl:Debug::fmt for ClientCacheWithSpecificKxHints
+E bogo/src/main.rs:59 main main:bogo main
+E bogo/src/main.rs:666 default trait-impl:Default::default for CredentialChoice
+E bogo/src/main.rs:799 default trait-impl:Default::default for Credential
+E ci-bench/src/benchmark.rs:133 borrow trait-impl:Borrow::borrow for Benchmark
+E ci-bench/src/benchmark.rs:139 eq trait-impl:PartialEq::eq for Benchmark
+E ci-bench/src/benchmark.rs:147 partial_cmp trait-impl:PartialOrd::partial_cmp for Benchmark
+E ci-bench/src/benchmark.rs:153 cmp trait-impl:Ord::cmp for Benchmark
+E ci-bench/src/main.rs:161 main main:rustls_ci_bench main
+E ci-bench/src/util.rs:168 drop trait-impl:Drop::drop for AsyncPipeSide
+E ci-bench/src/util.rs:214 poll trait-impl:Future::poll for AsyncPipeReadFuture
+E ci-bench/src/util.rs:253 poll trait-impl:Future::poll for AsyncPipeWriteFuture
+E ci-bench/src/util.rs:279 test_block_on_concurrent_minimal_capacity test:rustls_ci_bench::util::async_io::test::test_block_on_concurrent_minimal_capacity
+E ci-bench/src/util.rs:284 test_block_on_concurrent_enough_capacity test:rustls_ci_bench::util::async_io::test::test_block_on_concurrent_enough_capacity
+E ci-bench/src/valgrind.rs:328 sub trait-impl:Sub::sub for InstructionCounts
+E ci-bench/src/valgrind.rs:473 drop trait-impl:Drop::drop for CountInstructions
+E connect-tests/tests/topsites.rs:20 joe test:topsites::online::joe
+E connect-tests/tests/topsites.rs:25 google test:topsites::online::google
+E connect-tests/tests/topsites.rs:30 github test:topsites::online::github
+E connect-tests/tests/topsites.rs:35 aws test:topsites::online::aws
+E connect-tests/tests/topsites.rs:40 microsoft test:topsites::online::microsoft
+E connect-tests/tests/topsites.rs:45 wikipedia test:topsites::online::wikipedia
+E connect-tests/tests/topsites.rs:50 twitter test:topsites::online::twitter
+E connect-tests/tests/topsites.rs:55 facebook test:topsites::online::facebook
+E connect-tests/tests/topsites.rs:60 baidu test:topsites::online::baidu
+E connect-tests/tests/topsites.rs:65 netflix test:topsites::online::netflix
+E connect-tests/tests/topsites.rs:70 stackoverflow test:topsites::online::stackoverflow
+E connect-tests/tests/topsites.rs:75 apple test:topsites::online::apple
+E connect-tests/tests/topsites.rs:80 cloudflare_1_1_1_1_dns test:topsites::online::cloudflare_1_1_1_1_dns
+E examples/src/bin/ech-client.rs:54 main main:ech_client main
+E examples/src/bin/limited-client.rs:15 main main:limited_client main
+E examples/src/bin/server-acceptor.rs:24 main main:server_acceptor main
+E examples/src/bin/simple-0rtt-client.rs:93 main main:simple_0rtt_client main
+E examples/src/bin/simple-0rtt-server.rs:28 main main:simple_0rtt_server main
+E examples/src/bin/simple-client.rs:18 main main:simple_client main
+E examples/src/bin/simple-server.rs:23 main main:simple_server main
+E examples/src/bin/tls-client-mio.rs:553 main main:tls_client_mio main
+E examples/src/bin/tls-server-mio.rs:703 main main:tls_server_mio main
+E examples/tests/limitedclient.rs:14 limited_no_aes_symbols test:limitedclient::limited_no_aes_symbols
+E examples/tests/limitedclient.rs:30 limited_no_tls12_symbols test:limitedclient::limited_no_tls12_symbols
+E openssl-tests/src/early_exporter.rs:17 test_early_exporter test:rustls_openssl_tests::early_exporter::test_early_exporter
+E openssl-tests/src/ffdhe_kx_with_openssl.rs:19 rustls_server_with_ffdhe_kx_tls13 test:rustls_openssl_tests::ffdhe_kx_with_openssl::rustls_server_with_ffdhe_kx_tls13
+E openssl-tests/src/ffdhe_kx_with_openssl.rs:24 rustls_server_with_ffdhe_kx_tls12 test:rustls_openssl_tests::ffdhe_kx_with_openssl::rustls_server_with_ffdhe_kx_tls12
+E openssl-tests/src/ffdhe_kx_with_openssl.rs:100 rustls_client_with_ffdhe_kx test:rustls_openssl_tests::ffdhe_kx_with_openssl::rustls_client_with_ffdhe_kx
+E openssl-tests/src/ffdhe_kx_with_openssl.rs:195 rustls_client_with_ffdhe_kx_repeated test:rustls_openssl_tests::ffdhe_kx_with_openssl::rustls_client_with_ffdhe_kx_repeated
+E openssl-tests/src/ffdhe_kx_with_openssl.rs:201 rustls_server_with_ffdhe_tls13_repeated test:rustls_openssl_tests::ffdhe_kx_with_openssl::rustls_server_with_ffdhe_tls13_repeated
+E openssl-tests/src/ffdhe_kx_with_openssl.rs:207 rustls_server_with_ffdhe_tls12_repeated test:rustls_openssl_tests::ffdhe_kx_with_openssl::rustls_server_with_ffdhe_tls12_repeated
+E openssl-tests/src/raw_key_openssl_interop.rs:354 test_rust_server_and_rust_client test:rustls_openssl_tests::raw_key_openssl_interop::tests::test_rust_server_and_rust_client
+E openssl-tests/src/raw_key_openssl_interop.rs:396 test_rust_x509_server_with_openssl_raw_key_and_x509_client test:rustls_openssl_tests::raw_key_openssl_interop::tests::test_rust_x509_server_with_openssl_raw_key_and_x509_client
+E openssl-tests/src/raw_key_openssl_interop.rs:449 test_rust_server_with_openssl_client test:rustls_openssl_tests::raw_key_openssl_interop::tests::test_rust_server_with_openssl_client
+E openssl-tests/src/raw_key_openssl_interop.rs:524 test_rust_client_with_openssl_server test:rustls_openssl_tests::raw_key_openssl_interop::tests::test_rust_client_with_openssl_server
+E openssl-tests/src/validate_ffdhe_params.rs:10 ffdhe_params_correct test:rustls_openssl_tests::validate_ffdhe_params::ffdhe_params_correct
+E rustls/examples/internal/test_ca.rs:21 main main:test_ca main
+E rustls/src/bs_debug.rs:16 fmt trait-impl:Debug::fmt for BsDebug
+E rustls/src/bs_debug.rs:50 debug test:rustls::bs_debug::tests::debug
+E rustls/src/builder.rs:136 provider export:rustls::ConfigBuilder::provider
+E rustls/src/builder.rs:142 fmt trait-impl:Debug::fmt for ConfigBuilder
+E rustls/src/client/config.rs:225 builder_with_details export:rustls::ClientConfig::builder_with_details
+E rustls/src/client/config.rs:243 connect export:rustls::ClientConfig::connect
+E rustls/src/client/config.rs:253 dangerous export:rustls::ClientConfig::dangerous
+E rustls/src/client/config.rs:263 check_quic export:rustls::ClientConfig::check_quic
+E rustls/src/client/config.rs:272 fips export:rustls::ClientConfig::fips
+E rustls/src/client/config.rs:285 provider export:rustls::ClientConfig::provider
+E rustls/src/client/config.rs:293 resolver export:rustls::ClientConfig::resolver
+E rustls/src/client/config.rs:300 verifier export:rustls::ClientConfig::verifier
+E rustls/src/client/config.rs:346 finish trait-impl:Hasher::finish for HashAdapter
+E rustls/src/client/config.rs:356 write trait-impl:Hasher::write for HashAdapter
+E rustls/src/client/config.rs:371 set_kx_hint export:rustls::client::ClientSessionStore::set_kx_hint
+E rustls/src/client/config.rs:377 kx_hint export:rustls::client::ClientSessionStore::kx_hint
+E rustls/src/client/config.rs:382 set_tls12_session export:rustls::client::ClientSessionStore::set_tls12_session
+E rustls/src/client/config.rs:385 tls12_session export:rustls::client::ClientSessionStore::tls12_session
+E rustls/src/client/config.rs:388 remove_tls12_session export:rustls::client::ClientSessionStore::remove_tls12_session
+E rustls/src/client/config.rs:396 insert_tls13_ticket export:rustls::client::ClientSessionStore::insert_tls13_ticket
+E rustls/src/client/config.rs:401 take_tls13_ticket export:rustls::client::ClientSessionStore::take_tls13_ticket
+E rustls/src/client/config.rs:417 to_owned export:rustls::client::ClientSessionKey::to_owned
+E rustls/src/client/config.rs:452 resolve export:rustls::client::ClientCredentialResolver::resolve
+E rustls/src/client/config.rs:460 supported_certificate_types export:rustls::client::ClientCredentialResolver::supported_certificate_types
+E rustls/src/client/config.rs:463 hash_config export:rustls::client::ClientCredentialResolver::hash_config
+E rustls/src/client/config.rs:484 root_hint_subjects export:rustls::client::CredentialRequest::root_hint_subjects
+E rustls/src/client/config.rs:489 signature_schemes export:rustls::client::CredentialRequest::signature_schemes
+E rustls/src/client/config.rs:498 negotiated_type export:rustls::client::CredentialRequest::negotiated_type
+E rustls/src/client/config.rs:609 store export:rustls::client::Resumption::store
+E rustls/src/client/config.rs:617 disabled export:rustls::client::Resumption::disabled
+E rustls/src/client/config.rs:628 tls12_resumption export:rustls::client::Resumption::tls12_resumption
+E rustls/src/client/config.rs:637 default trait-impl:Default::default for Resumption
+E rustls/src/client/config.rs:742 with_ech export:rustls::ConfigBuilder::with_ech
+E rustls/src/client/config.rs:749 dangerous export:rustls::ConfigBuilder::dangerous
+E rustls/src/client/config.rs:784 with_no_client_auth export:rustls::ConfigBuilder::with_no_client_auth
+E rustls/src/client/config.rs:789 with_client_credential_resolver export:rustls::ConfigBuilder::with_client_credential_resolver
+E rustls/src/client/config.rs:857 select_key_shares export:rustls::client::KeyShareSelector::select_key_shares
+E rustls/src/client/config.rs:876 new export:rustls::client::KeyShareSelection::new
+E rustls/src/client/config.rs:882 with export:rustls::client::KeyShareSelection::with
+E rustls/src/client/config.rs:890 insert export:rustls::client::KeyShareSelection::insert
+E rustls/src/client/config.rs:974 set_certificate_verifier export:rustls::client::danger::DangerousClientConfig::set_certificate_verifier
+E rustls/src/client/config.rs:988 with_custom_certificate_verifier export:rustls::client::danger::DangerousClientConfigBuilder::with_custom_certificate_verifier
+E rustls/src/client/connection.rs:43 early_data export:rustls::Connection::early_data
+E rustls/src/client/connection.rs:60 with_alpn export:rustls::client::ClientConnectionBuilder::with_alpn
+E rustls/src/client/connection.rs:66 build export:rustls::client::ClientConnectionBuilder::build
+E rustls/src/client/connection.rs:88 build_quic export:rustls::client::ClientConnectionBuilder::build_quic
+E rustls/src/client/connection.rs:134 start_quic_handshake export:rustls::client::ClientConnectionBuilder::start_quic_handshake
+E rustls/src/client/connection.rs:155 start_handshake export:rustls::client::ClientConnectionBuilder::start_handshake
+E rustls/src/client/connection.rs:194 try_from trait-impl:TryFrom::try_from for ClientHandshake
+E rustls/src/client/connection.rs:202 try_from trait-impl:TryFrom::try_from for ClientHandshake
+E rustls/src/client/connection.rs:232 early_data export:rustls::NeedsInput::early_data
+E rustls/src/client/connection.rs:266 write export:rustls::client::WriteEarlyData::write
+E rustls/src/client/connection.rs:288 bytes_left export:rustls::client::WriteEarlyData::bytes_left
+E rustls/src/client/connection.rs:340 is_early_data_accepted export:rustls::ClientSide::is_early_data_accepted
+E rustls/src/client/connection.rs:351 ech_status export:rustls::ClientSide::ech_status
+E rustls/src/client/ech.rs:52 fips export:rustls::client::EchMode::fips
+E rustls/src/client/ech.rs:61 from trait-impl:From::from for EchMode
+E rustls/src/client/ech.rs:67 from trait-impl:From::from for EchMode
+E rustls/src/client/ech.rs:100 new export:rustls::client::EchConfig::new
+E rustls/src/client/ech.rs:115 for_retry export:rustls::client::EchConfig::for_retry
+E rustls/src/client/ech.rs:222 new export:rustls::client::EchGreaseConfig::new
+E rustls/src/client/ech.rs:922 server_hello_conf_alters_server_hello_random test:rustls::client::ech::tests::server_hello_conf_alters_server_hello_random
+E rustls/src/client/ech.rs:976 inner_client_hello_length_conceals_inner_name_length test:rustls::client::ech::tests::inner_client_hello_length_conceals_inner_name_length
+E rustls/src/client/ech.rs:1001 inner_client_hello_length_does_not_leak_length_of_omitted_inner_name test:rustls::client::ech::tests::inner_client_hello_length_does_not_leak_length_of_omitted_inner_name
+E rustls/src/client/ech.rs:1026 ech_rejected_by_hello_retry_request_conceals_inner_psk test:rustls::client::ech::tests::ech_rejected_by_hello_retry_request_conceals_inner_psk
+E rustls/src/client/ech.rs:1085 ech_rejecting_server_hello_cannot_select_psk test:rustls::client::ech::tests::ech_rejecting_server_hello_cannot_select_psk
+E rustls/src/client/ech.rs:1137 ech_rejection_in_server_hello_after_acceptance_in_hello_retry_request test:rustls::client::ech::tests::ech_rejection_in_server_hello_after_acceptance_in_hello_retry_request
+E rustls/src/client/ech.rs:1176 ech_acceptance_in_server_hello_after_rejection_in_hello_retry_request test:rustls::client::ech::tests::ech_acceptance_in_server_hello_after_rejection_in_hello_retry_request
+E rustls/src/client/handy.rs:207 test_noclientsessionstorage_does_nothing test:rustls::client::handy::tests::test_noclientsessionstorage_does_nothing
+E rustls/src/client/handy.rs:246 test_clientsessionmemorycache_small_sizes_retain_server test:rustls::client::handy::tests::test_clientsessionmemorycache_small_sizes_retain_server
+E rustls/src/client/handy.rs:262 test_clientsessionmemorycache_evicts_oldest_server test:rustls::client::handy::tests::test_clientsessionmemorycache_evicts_oldest_server
+E rustls/src/client/hs.rs:1178 deref trait-impl:Deref::deref for ClientSessionValue
+E rustls/src/client/mod.rs:115 deref trait-impl:Deref::deref for Retrieved
+E rustls/src/client/mod.rs:134 from_slice export:rustls::client::Tls13Session::from_slice
+E rustls/src/client/mod.rs:186 encode export:rustls::client::Tls13Session::encode
+E rustls/src/client/mod.rs:207 _reset_max_early_data_size export:rustls::client::Tls13Session::_reset_max_early_data_size
+E rustls/src/client/mod.rs:217 rewind_epoch export:rustls::client::Tls13Session::rewind_epoch
+E rustls/src/client/mod.rs:225 deref trait-impl:Deref::deref for Tls13Session
+E rustls/src/client/mod.rs:231 fmt trait-impl:Debug::fmt for Tls13Session
+E rustls/src/client/mod.rs:274 from_slice export:rustls::client::Tls12Session::from_slice
+E rustls/src/client/mod.rs:317 encode export:rustls::client::Tls12Session::encode
+E rustls/src/client/mod.rs:327 rewind_epoch export:rustls::client::Tls12Session::rewind_epoch
+E rustls/src/client/mod.rs:335 deref trait-impl:Deref::deref for Tls12Session
+E rustls/src/client/mod.rs:341 fmt trait-impl:Debug::fmt for Tls12Session
+E rustls/src/client/mod.rs:534 debug_of_session_types test:rustls::client::tests::debug_of_session_types
+E rustls/src/client/test.rs:58 tls12_client_session_value_roundtrip test:rustls::client::test::tls12_client_session_value_roundtrip
+E rustls/src/client/test.rs:100 tls13_client_session_value_roundtrip test:rustls::client::test::tls13_client_session_value_roundtrip
+E rustls/src/client/test.rs:152 test_no_session_ticket_request_on_tls_1_3 test:rustls::client::test::test_no_session_ticket_request_on_tls_1_3
+E rustls/src/client/test.rs:164 test_no_renegotiation_scsv_on_tls_1_3 test:rustls::client::test::test_no_renegotiation_scsv_on_tls_1_3
+E rustls/src/client/test.rs:179 test_client_does_not_offer_sha1 test:rustls::client::test::test_client_does_not_offer_sha1
+E rustls/src/client/test.rs:201 test_client_rejects_hrr_with_varied_session_id test:rustls::client::test::test_client_rejects_hrr_with_varied_session_id
+E rustls/src/client/test.rs:239 test_client_rejects_hrr_selecting_tls12_cipher_suite test:rustls::client::test::test_client_rejects_hrr_selecting_tls12_cipher_suite
+E rustls/src/client/test.rs:278 test_client_rejects_hrr_with_cookie_and_offered_group test:rustls::client::test::test_client_rejects_hrr_with_cookie_and_offered_group
+E rustls/src/client/test.rs:319 test_client_echoes_hrr_cookie_at_size_limit test:rustls::client::test::test_client_echoes_hrr_cookie_at_size_limit
+E rustls/src/client/test.rs:333 test_client_rejects_hrr_cookie_over_size_limit test:rustls::client::test::test_client_rejects_hrr_cookie_over_size_limit
+E rustls/src/client/test.rs:388 test_client_rejects_server_hello_with_varied_session_id test:rustls::client::test::test_client_rejects_server_hello_with_varied_session_id
+E rustls/src/client/test.rs:438 test_client_rejects_server_hello_with_tls13_legacy_version test:rustls::client::test::test_client_rejects_server_hello_with_tls13_legacy_version
+E rustls/src/client/test.rs:487 test_client_rejects_hrr_with_wrong_legacy_version test:rustls::client::test::test_client_rejects_hrr_with_wrong_legacy_version
+E rustls/src/client/test.rs:526 test_client_rejects_tls12_server_hello_echoing_compatibility_session_id test:rustls::client::test::test_client_rejects_tls12_server_hello_echoing_compatibility_session_id
+E rustls/src/client/test.rs:600 test_client_rejects_no_extended_main_secret_extension_when_require_ems_or_fips test:rustls::client::test::test_client_rejects_no_extended_main_secret_extension_when_require_ems_or_fips
+E rustls/src/client/test.rs:643 test_client_rejects_non_empty_renegotiation_info_in_initial_handshake test:rustls::client::test::test_client_rejects_non_empty_renegotiation_info_in_initial_handshake
+E rustls/src/client/test.rs:688 test_client_rejects_tls13_extension_in_tls12_server_hello test:rustls::client::test::test_client_rejects_tls13_extension_in_tls12_server_hello
+E rustls/src/client/test.rs:735 cas_extension_in_client_hello_if_server_verifier_requests_it test:rustls::client::test::cas_extension_in_client_hello_if_server_verifier_requests_it
+E rustls/src/client/test.rs:764 test_client_with_custom_verifier_can_accept_ecdsa_sha1_signatures test:rustls::client::test::test_client_with_custom_verifier_can_accept_ecdsa_sha1_signatures
+E rustls/src/client/test.rs:902 config_hash_includes_concrete_type_of_each_component test:rustls::client::test::config_hash_includes_concrete_type_of_each_component
+E rustls/src/client/test.rs:976 test_client_requiring_rpk_rejects_server_that_only_offers_x509_id_by_omission test:rustls::client::test::test_client_requiring_rpk_rejects_server_that_only_offers_x509_id_by_omission
+E rustls/src/client/test.rs:985 test_client_requiring_rpk_rejects_server_that_only_offers_x509_id test:rustls::client::test::test_client_requiring_rpk_rejects_server_that_only_offers_x509_id
+E rustls/src/client/test.rs:997 test_client_requiring_rpk_accepts_server_that_omits_client_type_without_certificate_request test:rustls::client::test::test_client_requiring_rpk_accepts_server_that_omits_client_type_without_certificate_request
+E rustls/src/client/test.rs:1009 test_client_requiring_rpk_rejects_server_that_only_demands_x509_by_omission test:rustls::client::test::test_client_requiring_rpk_rejects_server_that_only_demands_x509_by_omission
+E rustls/src/client/test.rs:1030 test_client_requiring_rpk_rejects_server_that_only_demands_x509 test:rustls::client::test::test_client_requiring_rpk_rejects_server_that_only_demands_x509
+E rustls/src/client/test.rs:1043 test_client_requiring_rpk_accepts_rpk_server test:rustls::client::test::test_client_requiring_rpk_accepts_rpk_server
+E rustls/src/client/test.rs:1152 test_client_rejects_recognized_misplaced_extension_in_tls13_server_hello test:rustls::client::test::test_client_rejects_recognized_misplaced_extension_in_tls13_server_hello
+E rustls/src/client/test.rs:1231 test_client_rejects_protected_change_cipher_spec test:rustls::client::test::test_client_rejects_protected_change_cipher_spec
+E rustls/src/client/test.rs:1302 test_client_rejects_early_data_accepted_with_varied_alpn test:rustls::client::test::test_client_rejects_early_data_accepted_with_varied_alpn
+E rustls/src/client/test.rs:1584 hybrid_kx_component_share_not_offered_by_default test:rustls::client::test::hybrid_kx_component_share_not_offered_by_default
+E rustls/src/client/test.rs:1603 hybrid_kx_component_share_not_offered_unless_supported_separately test:rustls::client::test::hybrid_kx_component_share_not_offered_unless_supported_separately
+E rustls/src/client/test.rs:1626 hybrid_kx_component_not_offered_after_hrr_but_server_chooses_it test:rustls::client::test::hybrid_kx_component_not_offered_after_hrr_but_server_chooses_it
+E rustls/src/client/test.rs:1699 selected_key_shares_are_sent_in_supported_groups_order test:rustls::client::test::selected_key_shares_are_sent_in_supported_groups_order
+E rustls/src/client/test.rs:1721 hybrid_component_share_not_repeated_when_selected_first test:rustls::client::test::hybrid_component_share_not_repeated_when_selected_first
+E rustls/src/client/test.rs:1732 test_key_share_selection test:rustls::client::test::test_key_share_selection
+E rustls/src/client/tls12.rs:294 from trait-impl:From::from for ClientState
+E rustls/src/client/tls12.rs:354 from trait-impl:From::from for ClientState
+E rustls/src/client/tls12.rs:457 from trait-impl:From::from for ClientState
+E rustls/src/client/tls12.rs:630 from trait-impl:From::from for ClientState
+E rustls/src/client/tls12.rs:760 from trait-impl:From::from for ClientState
+E rustls/src/client/tls12.rs:958 from trait-impl:From::from for ClientState
+E rustls/src/client/tls12.rs:1011 from trait-impl:From::from for ClientState
+E rustls/src/client/tls12.rs:1065 from trait-impl:From::from for ClientState
+E rustls/src/client/tls12.rs:1223 from trait-impl:From::from for ClientState
+E rustls/src/client/tls12.rs:1297 from trait-impl:From::from for ClientState
+E rustls/src/client/tls13.rs:785 from trait-impl:From::from for ClientState
+E rustls/src/client/tls13.rs:877 from trait-impl:From::from for ClientState
+E rustls/src/client/tls13.rs:937 from trait-impl:From::from for ClientState
+E rustls/src/client/tls13.rs:998 from trait-impl:From::from for ClientState
+E rustls/src/client/tls13.rs:1247 from trait-impl:From::from for ClientState
+E rustls/src/client/tls13.rs:1305 from trait-impl:From::from for ClientState
+E rustls/src/client/tls13.rs:1375 from trait-impl:From::from for ClientState
+E rustls/src/client/tls13.rs:1659 from trait-impl:From::from for ClientState
+E rustls/src/client/tls13.rs:1846 from trait-impl:From::from for ClientState
+E rustls/src/client/tls13.rs:1908 from trait-impl:From::from for ClientState
+E rustls/src/common_state.rs:42 send_close_notify export:rustls::CommonState::send_close_notify
+E rustls/src/common_state.rs:47 is_handshaking export:rustls::CommonState::is_handshaking
+E rustls/src/common_state.rs:55 deref trait-impl:Deref::deref for CommonState
+E rustls/src/common_state.rs:61 deref_mut trait-impl:DerefMut::deref_mut for CommonState
+E rustls/src/common_state.rs:67 fmt trait-impl:Debug::fmt for CommonState
+E rustls/src/common_state.rs:111 peer_identity export:rustls::ConnectionOutputs::peer_identity
+E rustls/src/common_state.rs:120 alpn_protocol export:rustls::ConnectionOutputs::alpn_protocol
+E rustls/src/common_state.rs:127 negotiated_cipher_suite export:rustls::ConnectionOutputs::negotiated_cipher_suite
+E rustls/src/common_state.rs:141 negotiated_key_exchange_group export:rustls::ConnectionOutputs::negotiated_key_exchange_group
+E rustls/src/common_state.rs:148 protocol_version export:rustls::ConnectionOutputs::protocol_version
+E rustls/src/common_state.rs:159 fips export:rustls::ConnectionOutputs::fips
+E rustls/src/common_state.rs:170 extended_main_secret export:rustls::ConnectionOutputs::extended_main_secret
+E rustls/src/common_state.rs:180 handshake_kind export:rustls::ConnectionOutputs::handshake_kind
+E rustls/src/common_state.rs:185 early_exporter export:rustls::ConnectionOutputs::early_exporter
+E rustls/src/common_state.rs:193 exporter export:rustls::ConnectionOutputs::exporter
+E rustls/src/common_state.rs:241 fmt trait-impl:Debug::fmt for ConnectionOutputs
+E rustls/src/compress.rs:49 default_cert_decompressors export:rustls::compress::default_cert_decompressors
+E rustls/src/compress.rs:66 decompress export:rustls::compress::CertDecompressor::decompress
+E rustls/src/compress.rs:69 algorithm export:rustls::compress::CertDecompressor::algorithm
+E rustls/src/compress.rs:74 default_cert_compressors export:rustls::compress::default_cert_compressors
+E rustls/src/compress.rs:93 compress export:rustls::compress::CertCompressor::compress
+E rustls/src/compress.rs:100 algorithm export:rustls::compress::CertCompressor::algorithm
+E rustls/src/compress.rs:444 default trait-impl:Default::default for CompressionCache
+E rustls/src/conn/handshake.rs:62 try_from trait-impl:TryFrom::try_from for ServerNext
+E rustls/src/conn/handshake.rs:101 try_from trait-impl:TryFrom::try_from for ClientNext
+E rustls/src/conn/handshake.rs:137 client_hello export:rustls::server::Accepted::client_hello
+E rustls/src/conn/handshake.rs:147 set_resumption_data export:rustls::server::Accepted::set_resumption_data
+E rustls/src/conn/handshake.rs:184 choose_config export:rustls::server::Accepted::choose_config
+E rustls/src/conn/handshake.rs:196 fmt trait-impl:Debug::fmt for Accepted
+E rustls/src/conn/handshake.rs:242 presented_identity export:rustls::VerifyPeerIdentity::presented_identity
+E rustls/src/conn/handshake.rs:250 with_config export:rustls::VerifyPeerIdentity::with_config
+E rustls/src/conn/handshake.rs:265 continue_with export:rustls::VerifyPeerIdentity::continue_with
+E rustls/src/conn/handshake.rs:277 with_config export:rustls::VerifyPeerIdentity::with_config
+E rustls/src/conn/handshake.rs:291 continue_with export:rustls::VerifyPeerIdentity::continue_with
+E rustls/src/conn/handshake.rs:336 fmt trait-impl:Debug::fmt for VerifyPeerIdentity
+E rustls/src/conn/kernel.rs:86 negotiated_cipher_suite export:rustls::kernel::KernelConnection::negotiated_cipher_suite
+E rustls/src/conn/kernel.rs:91 protocol_version export:rustls::kernel::KernelConnection::protocol_version
+E rustls/src/conn/kernel.rs:106 update_tx_secret export:rustls::kernel::KernelConnection::update_tx_secret
+E rustls/src/conn/kernel.rs:127 update_rx_secret export:rustls::kernel::KernelConnection::update_rx_secret
+E rustls/src/conn/kernel.rs:199 handle_new_session_ticket export:rustls::kernel::KernelConnection::handle_new_session_ticket
+E rustls/src/conn/mod.rs:94 exporter export:rustls::Connection::exporter
+E rustls/src/conn/mod.rs:102 side export:rustls::Connection::side
+E rustls/src/conn/mod.rs:109 is_handshaking export:rustls::Connection::is_handshaking
+E rustls/src/conn/mod.rs:118 read_tls export:rustls::Connection::read_tls
+E rustls/src/conn/mod.rs:142 write export:rustls::Connection::write
+E rustls/src/conn/mod.rs:181 refresh_traffic_keys export:rustls::Connection::refresh_traffic_keys
+E rustls/src/conn/mod.rs:204 early_exporter export:rustls::Connection::early_exporter
+E rustls/src/conn/mod.rs:218 dangerous_extract_secrets export:rustls::Connection::dangerous_extract_secrets
+E rustls/src/conn/mod.rs:269 send_close_notify export:rustls::Connection::send_close_notify
+E rustls/src/conn/mod.rs:276 tls13_tickets_received export:rustls::Connection::tls13_tickets_received
+E rustls/src/conn/mod.rs:314 set_resumption_data export:rustls::Connection::set_resumption_data
+E rustls/src/conn/mod.rs:337 fmt trait-impl:Debug::fmt for Connection
+E rustls/src/conn/mod.rs:355 deref trait-impl:Deref::deref for Connection
+E rustls/src/conn/mod.rs:398 handle_all export:rustls::MessageHandler::handle_all
+E rustls/src/conn/mod.rs:415 next_payload export:rustls::MessageHandler::next_payload
+E rustls/src/conn/mod.rs:439 state export:rustls::MessageHandler::state
+E rustls/src/conn/mod.rs:467 next_early_data export:rustls::MessageHandler::next_early_data
+E rustls/src/conn/mod.rs:492 drop trait-impl:Drop::drop for MessageHandler
+E rustls/src/conn/mod.rs:499 fmt trait-impl:Debug::fmt for MessageHandler
+E rustls/src/conn/mod.rs:528 process export:rustls::NeedsInput::process
+E rustls/src/conn/mod.rs:537 early_exporter export:rustls::NeedsInput::early_exporter
+E rustls/src/conn/mod.rs:543 fmt trait-impl:Debug::fmt for NeedsInput
+E rustls/src/conn/mod.rs:606 derive export:rustls::KeyingMaterialExporter::derive
+E rustls/src/conn/mod.rs:623 fmt trait-impl:Debug::fmt for KeyingMaterialExporter
+E rustls/src/conn/mod.rs:683 peer_has_closed export:rustls::IoState::peer_has_closed
+E rustls/src/conn/receive.rs:818 default trait-impl:Default::default for TemperCounters
+E rustls/src/conn/receive.rs:862 default trait-impl:Default::default for TrafficTemperCounters
+E rustls/src/conn/receive.rs:1039 fmt trait-impl:Debug::fmt for VecInput
+E rustls/src/conn/receive.rs:1069 new export:rustls::SliceInput::new
+E rustls/src/conn/receive.rs:1079 into_used export:rustls::SliceInput::into_used
+E rustls/src/conn/receive.rs:1103 fmt trait-impl:Debug::fmt for SliceInput
+E rustls/src/conn/receive.rs:1130 slice_mut export:rustls::TlsInputBuffer::slice_mut
+E rustls/src/conn/receive.rs:1144 discard export:rustls::TlsInputBuffer::discard
+E rustls/src/conn/receive.rs:1149 received_close_notify export:rustls::TlsInputBuffer::received_close_notify
+E rustls/src/conn/receive.rs:1154 has_seen_eof export:rustls::TlsInputBuffer::has_seen_eof
+E rustls/src/conn/receive.rs:1168 test_has_decrypted test:rustls::conn::receive::tests::test_has_decrypted
+E rustls/src/conn/receive.rs:1216 trial_decryption_ends_at_first_decrypted_record test:rustls::conn::receive::tests::trial_decryption_ends_at_first_decrypted_record
+E rustls/src/conn/receive.rs:1266 debug_of_input_types test:rustls::conn::receive::tests::debug_of_input_types
+E rustls/src/conn/send.rs:502 encrypt_records_checks_limits_for_all_records test:rustls::conn::send::tests::encrypt_records_checks_limits_for_all_records
+E rustls/src/crypto/cipher/messages.rs:24 new export:rustls::crypto::cipher::Record::new
+E rustls/src/crypto/cipher/messages.rs:53 borrow_outbound export:rustls::crypto::cipher::Record::borrow_outbound
+E rustls/src/crypto/cipher/messages.rs:62 into_owned export:rustls::crypto::cipher::Record::into_owned
+E rustls/src/crypto/cipher/messages.rs:87 into_tls13_unpadded_record export:rustls::crypto::cipher::Record::into_tls13_unpadded_record
+E rustls/src/crypto/cipher/messages.rs:123 into_plain_record_range export:rustls::crypto::cipher::Record::into_plain_record_range
+E rustls/src/crypto/cipher/messages.rs:136 into_plain_record export:rustls::crypto::cipher::Record::into_plain_record
+E rustls/src/crypto/cipher/messages.rs:167 encode_record_header export:rustls::crypto::cipher::encode_record_header
+E rustls/src/crypto/cipher/messages.rs:207 new export:rustls::crypto::cipher::OutboundPlain::new
+E rustls/src/crypto/cipher/messages.rs:223 new_empty export:rustls::crypto::cipher::OutboundPlain::new_empty
+E rustls/src/crypto/cipher/messages.rs:228 to_vec export:rustls::crypto::cipher::OutboundPlain::to_vec
+E rustls/src/crypto/cipher/messages.rs:235 copy_to_vec export:rustls::crypto::cipher::OutboundPlain::copy_to_vec
+E rustls/src/crypto/cipher/messages.rs:244 chunks export:rustls::crypto::cipher::OutboundPlain::chunks
+E rustls/src/crypto/cipher/messages.rs:260 single_chunk export:rustls::crypto::cipher::OutboundPlain::single_chunk
+E rustls/src/crypto/cipher/messages.rs:315 len export:rustls::crypto::cipher::OutboundPlain::len
+E rustls/src/crypto/cipher/messages.rs:339 next trait-impl:Iterator::next for Chunks
+E rustls/src/crypto/cipher/messages.rs:373 from trait-impl:From::from for OutboundPlain
+E rustls/src/crypto/cipher/messages.rs:379 from trait-impl:From::from for OutboundPlain
+E rustls/src/crypto/cipher/messages.rs:385 from trait-impl:From::from for OutboundPlain
+E rustls/src/crypto/cipher/messages.rs:402 bytes export:rustls::crypto::cipher::Payload::bytes
+E rustls/src/crypto/cipher/messages.rs:427 new export:rustls::crypto::cipher::Payload::new
+E rustls/src/crypto/cipher/messages.rs:443 fmt trait-impl:Debug::fmt for Payload
+E rustls/src/crypto/cipher/messages.rs:454 truncate export:rustls::crypto::cipher::InboundOpaque::truncate
+E rustls/src/crypto/cipher/messages.rs:483 deref trait-impl:Deref::deref for InboundOpaque
+E rustls/src/crypto/cipher/messages.rs:489 deref_mut trait-impl:DerefMut::deref_mut for InboundOpaque
+E rustls/src/crypto/cipher/messages.rs:516 encode export:rustls::crypto::cipher::EncodableVersion::encode
+E rustls/src/crypto/cipher/messages.rs:524 version export:rustls::crypto::cipher::EncodableVersion::version
+E rustls/src/crypto/cipher/messages.rs:570 single_chunk_with_multiple_slices test:rustls::crypto::cipher::messages::tests::single_chunk_with_multiple_slices
+E rustls/src/crypto/cipher/messages.rs:594 single_chunk_with_out_of_bounds_range test:rustls::crypto::cipher::messages::tests::single_chunk_with_out_of_bounds_range
+E rustls/src/crypto/cipher/messages.rs:606 single_chunk_borrows_payload test:rustls::crypto::cipher::messages::tests::single_chunk_borrows_payload
+E rustls/src/crypto/cipher/messages.rs:622 single_chunk_does_not_join_adjacent_slices test:rustls::crypto::cipher::messages::tests::single_chunk_does_not_join_adjacent_slices
+E rustls/src/crypto/cipher/messages.rs:633 single_chunk_empty_and_single_payloads test:rustls::crypto::cipher::messages::tests::single_chunk_empty_and_single_payloads
+E rustls/src/crypto/cipher/messages.rs:653 chunks_iteration test:rustls::crypto::cipher::messages::tests::chunks_iteration
+E rustls/src/crypto/cipher/messages.rs:680 split_at_with_single_slice test:rustls::crypto::cipher::messages::tests::split_at_with_single_slice
+E rustls/src/crypto/cipher/messages.rs:691 split_at_with_multiple_slices test:rustls::crypto::cipher::messages::tests::split_at_with_multiple_slices
+E rustls/src/crypto/cipher/messages.rs:712 split_at_drops_consumed_chunks test:rustls::crypto::cipher::messages::tests::split_at_drops_consumed_chunks
+E rustls/src/crypto/cipher/messages.rs:745 split_out_of_bounds test:rustls::crypto::cipher::messages::tests::split_out_of_bounds
+E rustls/src/crypto/cipher/messages.rs:768 empty_slices_mixed test:rustls::crypto::cipher::messages::tests::empty_slices_mixed
+E rustls/src/crypto/cipher/messages.rs:785 exhaustive_splitting test:rustls::crypto::cipher::messages::tests::exhaustive_splitting
+E rustls/src/crypto/cipher/messages.rs:821 tls13_unpadded_record_rejects_protected_change_cipher_spec test:rustls::crypto::cipher::messages::tests::tls13_unpadded_record_rejects_protected_change_cipher_spec
+E rustls/src/crypto/cipher/messages.rs:837 record_encoding_version test:rustls::crypto::cipher::messages::tests::record_encoding_version
+E rustls/src/crypto/cipher/mod.rs:24 encrypter export:rustls::crypto::cipher::Tls13AeadAlgorithm::encrypter
+E rustls/src/crypto/cipher/mod.rs:27 decrypter export:rustls::crypto::cipher::Tls13AeadAlgorithm::decrypter
+E rustls/src/crypto/cipher/mod.rs:30 key_len export:rustls::crypto::cipher::Tls13AeadAlgorithm::key_len
+E rustls/src/crypto/cipher/mod.rs:33 iv_len export:rustls::crypto::cipher::Tls13AeadAlgorithm::iv_len
+E rustls/src/crypto/cipher/mod.rs:41 extract_keys export:rustls::crypto::cipher::Tls13AeadAlgorithm::extract_keys
+E rustls/src/crypto/cipher/mod.rs:48 fips export:rustls::crypto::cipher::Tls13AeadAlgorithm::fips
+E rustls/src/crypto/cipher/mod.rs:63 encrypter export:rustls::crypto::cipher::Tls12AeadAlgorithm::encrypter
+E rustls/src/crypto/cipher/mod.rs:70 decrypter export:rustls::crypto::cipher::Tls12AeadAlgorithm::decrypter
+E rustls/src/crypto/cipher/mod.rs:74 key_block_shape export:rustls::crypto::cipher::Tls12AeadAlgorithm::key_block_shape
+E rustls/src/crypto/cipher/mod.rs:86 extract_keys export:rustls::crypto::cipher::Tls12AeadAlgorithm::extract_keys
+E rustls/src/crypto/cipher/mod.rs:94 fips export:rustls::crypto::cipher::Tls12AeadAlgorithm::fips
+E rustls/src/crypto/cipher/mod.rs:105 from trait-impl:From::from for Error
+E rustls/src/crypto/cipher/mod.rs:111 fmt trait-impl:Display::fmt for UnsupportedOperationError
+E rustls/src/crypto/cipher/mod.rs:151 decrypt export:rustls::crypto::cipher::RecordDecrypter::decrypt
+E rustls/src/crypto/cipher/mod.rs:167 encrypt export:rustls::crypto::cipher::RecordEncrypter::encrypt
+E rustls/src/crypto/cipher/mod.rs:181 encrypted_payload_len export:rustls::crypto::cipher::RecordEncrypter::encrypted_payload_len
+E rustls/src/crypto/cipher/mod.rs:195 new export:rustls::crypto::cipher::Iv::new
+E rustls/src/crypto/cipher/mod.rs:213 len export:rustls::crypto::cipher::Iv::len
+E rustls/src/crypto/cipher/mod.rs:222 from trait-impl:From::from for Iv
+E rustls/src/crypto/cipher/mod.rs:228 as_ref trait-impl:AsRef::as_ref for Iv
+E rustls/src/crypto/cipher/mod.rs:244 new export:rustls::crypto::cipher::Nonce::new
+E rustls/src/crypto/cipher/mod.rs:252 quic export:rustls::crypto::cipher::Nonce::quic
+E rustls/src/crypto/cipher/mod.rs:288 to_array export:rustls::crypto::cipher::Nonce::to_array
+E rustls/src/crypto/cipher/mod.rs:302 as_bytes export:rustls::crypto::cipher::Nonce::as_bytes
+E rustls/src/crypto/cipher/mod.rs:308 len export:rustls::crypto::cipher::Nonce::len
+E rustls/src/crypto/cipher/mod.rs:314 as_ref trait-impl:AsRef::as_ref for Nonce
+E rustls/src/crypto/cipher/mod.rs:330 make_tls13_aad export:rustls::crypto::cipher::make_tls13_aad
+E rustls/src/crypto/cipher/mod.rs:345 make_tls12_aad export:rustls::crypto::cipher::make_tls12_aad
+E rustls/src/crypto/cipher/mod.rs:400 drop trait-impl:Drop::drop for AeadKey
+E rustls/src/crypto/cipher/mod.rs:406 as_ref trait-impl:AsRef::as_ref for AeadKey
+E rustls/src/crypto/cipher/mod.rs:412 from trait-impl:From::from for AeadKey
+E rustls/src/crypto/cipher/mod.rs:421 from trait-impl:From::from for AeadKey
+E rustls/src/crypto/cipher/mod.rs:471 multipath_nonce test:rustls::crypto::cipher::tests::multipath_nonce
+E rustls/src/crypto/cipher/mod.rs:481 iv_len test:rustls::crypto::cipher::tests::iv_len
+E rustls/src/crypto/cipher/mod.rs:493 iv_as_ref test:rustls::crypto::cipher::tests::iv_as_ref
+E rustls/src/crypto/cipher/mod.rs:501 nonce_with_short_iv test:rustls::crypto::cipher::tests::nonce_with_short_iv
+E rustls/src/crypto/cipher/mod.rs:519 nonce_len test:rustls::crypto::cipher::tests::nonce_len
+E rustls/src/crypto/cipher/mod.rs:530 nonce_as_ref test:rustls::crypto::cipher::tests::nonce_as_ref
+E rustls/src/crypto/cipher/mod.rs:538 nonce_to_array_correct_size test:rustls::crypto::cipher::tests::nonce_to_array_correct_size
+E rustls/src/crypto/cipher/mod.rs:546 nonce_to_array_wrong_size test:rustls::crypto::cipher::tests::nonce_to_array_wrong_size
+E rustls/src/crypto/cipher/mod.rs:560 nonce_to_array_variable_length_error test:rustls::crypto::cipher::tests::nonce_to_array_variable_length_error
+E rustls/src/crypto/cipher/mod.rs:582 nonce_xor_with_iv test:rustls::crypto::cipher::tests::nonce_xor_with_iv
+E rustls/src/crypto/cipher/mod.rs:594 iv_length_exceeds_maximum test:rustls::crypto::cipher::tests::iv_length_exceeds_maximum
+E rustls/src/crypto/cipher/mod.rs:608 aead_key_16_bytes test:rustls::crypto::cipher::tests::aead_key_16_bytes
+E rustls/src/crypto/enums.rs:513 test_enums test:rustls::crypto::enums::tests::test_enums
+E rustls/src/crypto/enums.rs:519 tls13_signature_restrictions test:rustls::crypto::enums::tests::tls13_signature_restrictions
+E rustls/src/crypto/hash.rs:13 start export:rustls::crypto::hash::Hash::start
+E rustls/src/crypto/hash.rs:16 hash export:rustls::crypto::hash::Hash::hash
+E rustls/src/crypto/hash.rs:19 output_len export:rustls::crypto::hash::Hash::output_len
+E rustls/src/crypto/hash.rs:22 algorithm export:rustls::crypto::hash::Hash::algorithm
+E rustls/src/crypto/hash.rs:25 fips export:rustls::crypto::hash::Hash::fips
+E rustls/src/crypto/hash.rs:38 new export:rustls::crypto::hash::Output::new
+E rustls/src/crypto/hash.rs:53 as_ref trait-impl:AsRef::as_ref for Output
+E rustls/src/crypto/hash.rs:69 fork_finish export:rustls::crypto::hash::Context::fork_finish
+E rustls/src/crypto/hash.rs:73 fork export:rustls::crypto::hash::Context::fork
+E rustls/src/crypto/hash.rs:79 finish export:rustls::crypto::hash::Context::finish
+E rustls/src/crypto/hash.rs:82 update export:rustls::crypto::hash::Context::update
+E rustls/src/crypto/hmac.rs:13 with_key export:rustls::crypto::hmac::Hmac::with_key
+E rustls/src/crypto/hmac.rs:16 hash_output_len export:rustls::crypto::hmac::Hmac::hash_output_len
+E rustls/src/crypto/hmac.rs:19 fips export:rustls::crypto::hmac::Hmac::fips
+E rustls/src/crypto/hmac.rs:38 new export:rustls::crypto::hmac::Tag::new
+E rustls/src/crypto/hmac.rs:57 drop trait-impl:Drop::drop for Tag
+E rustls/src/crypto/hmac.rs:63 as_ref trait-impl:AsRef::as_ref for Tag
+E rustls/src/crypto/hmac.rs:98 as_ref trait-impl:AsRef::as_ref for PublicTag
+E rustls/src/crypto/hmac.rs:108 sign export:rustls::crypto::hmac::Key::sign
+E rustls/src/crypto/hmac.rs:113 sign_concat export:rustls::crypto::hmac::Key::sign_concat
+E rustls/src/crypto/hmac.rs:117 tag_len export:rustls::crypto::hmac::Key::tag_len
+E rustls/src/crypto/hpke.rs:34 seal export:rustls::crypto::hpke::Hpke::seal
+E rustls/src/crypto/hpke.rs:46 setup_sealer export:rustls::crypto::hpke::Hpke::setup_sealer
+E rustls/src/crypto/hpke.rs:57 open export:rustls::crypto::hpke::Hpke::open
+E rustls/src/crypto/hpke.rs:70 setup_opener export:rustls::crypto::hpke::Hpke::setup_opener
+E rustls/src/crypto/hpke.rs:81 generate_key_pair export:rustls::crypto::hpke::Hpke::generate_key_pair
+E rustls/src/crypto/hpke.rs:84 fips export:rustls::crypto::hpke::Hpke::fips
+E rustls/src/crypto/hpke.rs:89 suite export:rustls::crypto::hpke::Hpke::suite
+E rustls/src/crypto/hpke.rs:99 seal export:rustls::crypto::hpke::HpkeSealer::seal
+E rustls/src/crypto/hpke.rs:108 open export:rustls::crypto::hpke::HpkeOpener::open
+E rustls/src/crypto/hpke.rs:121 secret_bytes export:rustls::crypto::hpke::HpkePrivateKey::secret_bytes
+E rustls/src/crypto/hpke.rs:127 from trait-impl:From::from for HpkePrivateKey
+E rustls/src/crypto/hpke.rs:134 drop trait-impl:Drop::drop for HpkePrivateKey
+E rustls/src/crypto/hpke.rs:201 default trait-impl:Default::default for HpkeKdf
+E rustls/src/crypto/hpke.rs:223 default trait-impl:Default::default for HpkeAead
+E rustls/src/crypto/kx/ffdhe.rs:14 from_params_trimming_leading_zeros export:rustls::crypto::kx::ffdhe::FfdheGroup::from_params_trimming_leading_zeros
+E rustls/src/crypto/kx/mod.rs:237 start export:rustls::crypto::kx::SupportedKxGroup::start
+E rustls/src/crypto/kx/mod.rs:248 start_and_complete export:rustls::crypto::kx::SupportedKxGroup::start_and_complete
+E rustls/src/crypto/kx/mod.rs:265 ffdhe_group export:rustls::crypto::kx::SupportedKxGroup::ffdhe_group
+E rustls/src/crypto/kx/mod.rs:273 name export:rustls::crypto::kx::SupportedKxGroup::name
+E rustls/src/crypto/kx/mod.rs:276 fips export:rustls::crypto::kx::SupportedKxGroup::fips
+E rustls/src/crypto/kx/mod.rs:295 into_single export:rustls::crypto::kx::StartedKeyExchange::into_single
+E rustls/src/crypto/kx/mod.rs:339 deref trait-impl:Deref::deref for StartedKeyExchange
+E rustls/src/crypto/kx/mod.rs:363 complete export:rustls::crypto::kx::ActiveKeyExchange::complete
+E rustls/src/crypto/kx/mod.rs:389 complete_for_tls_version export:rustls::crypto::kx::ActiveKeyExchange::complete_for_tls_version
+E rustls/src/crypto/kx/mod.rs:413 pub_key export:rustls::crypto::kx::ActiveKeyExchange::pub_key
+E rustls/src/crypto/kx/mod.rs:422 ffdhe_group export:rustls::crypto::kx::ActiveKeyExchange::ffdhe_group
+E rustls/src/crypto/kx/mod.rs:427 group export:rustls::crypto::kx::ActiveKeyExchange::group
+E rustls/src/crypto/kx/mod.rs:502 component export:rustls::crypto::kx::HybridKeyExchange::component
+E rustls/src/crypto/kx/mod.rs:514 complete_component export:rustls::crypto::kx::HybridKeyExchange::complete_component
+E rustls/src/crypto/kx/mod.rs:517 as_key_exchange export:rustls::crypto::kx::HybridKeyExchange::as_key_exchange
+E rustls/src/crypto/kx/mod.rs:520 into_key_exchange export:rustls::crypto::kx::HybridKeyExchange::into_key_exchange
+E rustls/src/crypto/kx/mod.rs:590 key_exchange_algorithm export:rustls::crypto::kx::NamedGroup::key_exchange_algorithm
+E rustls/src/crypto/kx/mod.rs:598 post_quantum_secure export:rustls::crypto::kx::NamedGroup::post_quantum_secure
+E rustls/src/crypto/kx/mod.rs:615 usable_for_version export:rustls::crypto::kx::NamedGroup::usable_for_version
+E rustls/src/crypto/kx/mod.rs:647 secret_bytes export:rustls::crypto::kx::SharedSecret::secret_bytes
+E rustls/src/crypto/kx/mod.rs:668 drop trait-impl:Drop::drop for SharedSecret
+E rustls/src/crypto/kx/mod.rs:674 from trait-impl:From::from for SharedSecret
+E rustls/src/crypto/kx/mod.rs:683 from trait-impl:From::from for SharedSecret
+E rustls/src/crypto/kx/mod.rs:708 test_shared_secret_strip_leading_zeros test:rustls::crypto::kx::tests::test_shared_secret_strip_leading_zeros
+E rustls/src/crypto/kx/mod.rs:726 test_enums test:rustls::crypto::kx::tests::test_enums
+E rustls/src/crypto/kx/mod.rs:731 test_is_post_quantum test:rustls::crypto::kx::tests::test_is_post_quantum
+E rustls/src/crypto/mod.rs:191 fips export:rustls::crypto::CryptoProvider::fips
+E rustls/src/crypto/mod.rs:332 borrow trait-impl:Borrow::borrow for CryptoProvider
+E rustls/src/crypto/mod.rs:338 borrow trait-impl:Borrow::borrow for CryptoProvider
+E rustls/src/crypto/mod.rs:383 new export:rustls::crypto::WebPkiSupportedAlgorithms::new
+E rustls/src/crypto/mod.rs:408 supported_schemes export:rustls::crypto::WebPkiSupportedAlgorithms::supported_schemes
+E rustls/src/crypto/mod.rs:416 fips export:rustls::crypto::WebPkiSupportedAlgorithms::fips
+E rustls/src/crypto/mod.rs:436 mapping export:rustls::crypto::WebPkiSupportedAlgorithms::mapping
+E rustls/src/crypto/mod.rs:460 fmt trait-impl:Debug::fmt for WebPkiSupportedAlgorithms
+E rustls/src/crypto/mod.rs:470 hash trait-impl:Hash::hash for WebPkiSupportedAlgorithms
+E rustls/src/crypto/mod.rs:533 fill export:rustls::crypto::SecureRandom::fill
+E rustls/src/crypto/mod.rs:536 fips export:rustls::crypto::SecureRandom::fips
+E rustls/src/crypto/mod.rs:557 load_private_key export:rustls::crypto::KeyProvider::load_private_key
+E rustls/src/crypto/mod.rs:566 fips export:rustls::crypto::KeyProvider::fips
+E rustls/src/crypto/mod.rs:578 ticketer export:rustls::crypto::TicketerFactory::ticketer
+E rustls/src/crypto/mod.rs:581 fips export:rustls::crypto::TicketerFactory::fips
+E rustls/src/crypto/mod.rs:593 encrypt export:rustls::crypto::TicketProducer::encrypt
+E rustls/src/crypto/mod.rs:599 decrypt export:rustls::crypto::TicketProducer::decrypt
+E rustls/src/crypto/mod.rs:614 lifetime export:rustls::crypto::TicketProducer::lifetime
+E rustls/src/crypto/mod.rs:668 webpkisupportedalgorithms_construction test:rustls::crypto::tests::webpkisupportedalgorithms_construction
+E rustls/src/crypto/signer.rs:39 from trait-impl:From::from for SingleCredential
+E rustls/src/crypto/signer.rs:178 new_unchecked export:rustls::crypto::Credentials::new_unchecked
+E rustls/src/crypto/signer.rs:189 signer export:rustls::crypto::Credentials::signer
+E rustls/src/crypto/signer.rs:199 hash trait-impl:Hash::hash for Credentials
+E rustls/src/crypto/signer.rs:237 from_cert_chain export:rustls::crypto::Identity::from_cert_chain
+E rustls/src/crypto/signer.rs:274 into_owned export:rustls::crypto::Identity::into_owned
+E rustls/src/crypto/signer.rs:304 as_signer export:rustls::crypto::Identity::as_signer
+E rustls/src/crypto/signer.rs:346 from trait-impl:From::from for Identity
+E rustls/src/crypto/signer.rs:363 next trait-impl:Iterator::next for IdentityCertificateIterator
+E rustls/src/crypto/signer.rs:385 new export:rustls::crypto::CertificateIdentity::new
+E rustls/src/crypto/signer.rs:393 into_owned export:rustls::crypto::CertificateIdentity::into_owned
+E rustls/src/crypto/signer.rs:437 choose_scheme export:rustls::crypto::SigningKey::choose_scheme
+E rustls/src/crypto/signer.rs:443 public_key export:rustls::crypto::SigningKey::public_key
+E rustls/src/crypto/signer.rs:454 sign export:rustls::crypto::Signer::sign
+E rustls/src/crypto/signer.rs:457 scheme export:rustls::crypto::Signer::scheme
+E rustls/src/crypto/signer.rs:464 public_key_to_spki export:rustls::crypto::public_key_to_spki
+E rustls/src/crypto/tls12.rs:65 for_key_exchange export:rustls::crypto::tls12::Prf::for_key_exchange
+E rustls/src/crypto/tls12.rs:79 new_secret export:rustls::crypto::tls12::Prf::new_secret
+E rustls/src/crypto/tls12.rs:82 fips export:rustls::crypto::tls12::Prf::fips
+E rustls/src/crypto/tls12.rs:96 prf export:rustls::crypto::tls12::PrfSecret::prf
+E rustls/src/crypto/tls12.rs:100 prf export:rustls::crypto::tls12::prf
+E rustls/src/crypto/tls12.rs:144 prf_known_answer test:rustls::crypto::tls12::tests::prf_known_answer
+E rustls/src/crypto/tls12.rs:151 for_key_exchange_uses_shared_secret test:rustls::crypto::tls12::tests::for_key_exchange_uses_shared_secret
+E rustls/src/crypto/tls12.rs:166 for_key_exchange_propagates_key_exchange_failure test:rustls::crypto::tls12::tests::for_key_exchange_propagates_key_exchange_failure
+E rustls/src/crypto/tls12.rs:182 new_secret_known_answer test:rustls::crypto::tls12::tests::new_secret_known_answer
+E rustls/src/crypto/tls12.rs:205 new_secret_accepts_empty_label test:rustls::crypto::tls12::tests::new_secret_accepts_empty_label
+E rustls/src/crypto/tls13.rs:111 expand_slice export:rustls::crypto::tls13::HkdfExpander::expand_slice
+E rustls/src/crypto/tls13.rs:122 expand_block export:rustls::crypto::tls13::HkdfExpander::expand_block
+E rustls/src/crypto/tls13.rs:127 hash_len export:rustls::crypto::tls13::HkdfExpander::hash_len
+E rustls/src/crypto/tls13.rs:216 extract_from_zero_ikm export:rustls::crypto::tls13::Hkdf::extract_from_zero_ikm
+E rustls/src/crypto/tls13.rs:221 extract_from_secret export:rustls::crypto::tls13::Hkdf::extract_from_secret
+E rustls/src/crypto/tls13.rs:230 extract_from_kx_shared_secret export:rustls::crypto::tls13::Hkdf::extract_from_kx_shared_secret
+E rustls/src/crypto/tls13.rs:244 expander_for_okm export:rustls::crypto::tls13::Hkdf::expander_for_okm
+E rustls/src/crypto/tls13.rs:253 hmac_sign export:rustls::crypto::tls13::Hkdf::hmac_sign
+E rustls/src/crypto/tls13.rs:256 fips export:rustls::crypto::tls13::Hkdf::fips
+E rustls/src/crypto/tls13.rs:277 extract_prk_from_secret export:rustls::crypto::tls13::HkdfPrkExtract::extract_prk_from_secret
+E rustls/src/crypto/tls13.rs:289 expand export:rustls::crypto::tls13::expand
+E rustls/src/crypto/tls13.rs:311 new export:rustls::crypto::tls13::OkmBlock::new
+E rustls/src/crypto/tls13.rs:327 drop trait-impl:Drop::drop for OkmBlock
+E rustls/src/crypto/tls13.rs:333 as_ref trait-impl:AsRef::as_ref for OkmBlock
+E rustls/src/enums.rs:51 to_owned export:rustls::enums::ApplicationProtocol::to_owned
+E rustls/src/enums.rs:93 from trait-impl:From::from for ApplicationProtocol
+E rustls/src/enums.rs:99 from trait-impl:From::from for ApplicationProtocol
+E rustls/src/enums.rs:105 from trait-impl:From::from for ApplicationProtocol
+E rustls/src/enums.rs:111 as_ref trait-impl:AsRef::as_ref for ApplicationProtocol
+E rustls/src/enums.rs:222 default trait-impl:Default::default for CertificateType
+E rustls/src/enums.rs:247 test_enums test:rustls::enums::tests::test_enums
+E rustls/src/error/mod.rs:167 try_from trait-impl:TryFrom::try_from for AlertDescription
+E rustls/src/error/mod.rs:190 fmt trait-impl:Display::fmt for Error
+E rustls/src/error/mod.rs:260 from trait-impl:From::from for Error
+E rustls/src/error/mod.rs:267 from trait-impl:From::from for Error
+E rustls/src/error/mod.rs:274 from trait-impl:From::from for Error
+E rustls/src/error/mod.rs:281 from trait-impl:From::from for Error
+E rustls/src/error/mod.rs:288 from trait-impl:From::from for Error
+E rustls/src/error/mod.rs:295 from trait-impl:From::from for Error
+E rustls/src/error/mod.rs:301 from trait-impl:From::from for Error
+E rustls/src/error/mod.rs:307 from trait-impl:From::from for Error
+E rustls/src/error/mod.rs:313 from trait-impl:From::from for Error
+E rustls/src/error/mod.rs:320 from trait-impl:From::from for Error
+E rustls/src/error/mod.rs:334 from trait-impl:From::from for Error
+E rustls/src/error/mod.rs:511 eq trait-impl:PartialEq::eq for CertificateError
+E rustls/src/error/mod.rs:625 from trait-impl:From::from for AlertDescription
+E rustls/src/error/mod.rs:664 fmt trait-impl:Display::fmt for CertificateError
+E rustls/src/error/mod.rs:997 fmt trait-impl:Display::fmt for AlertDescription
+E rustls/src/error/mod.rs:1205 from trait-impl:From::from for AlertDescription
+E rustls/src/error/mod.rs:1328 from trait-impl:From::from for AlertDescription
+E rustls/src/error/mod.rs:1403 from trait-impl:From::from for AlertDescription
+E rustls/src/error/mod.rs:1453 fmt trait-impl:Display::fmt for ExtendedKeyPurpose
+E rustls/src/error/mod.rs:1531 eq trait-impl:PartialEq::eq for CertRevocationListError
+E rustls/src/error/mod.rs:1604 can_retry export:rustls::error::RejectedEch::can_retry
+E rustls/src/error/mod.rs:1609 retry_configs export:rustls::error::RejectedEch::retry_configs
+E rustls/src/error/mod.rs:1823 fmt trait-impl:Display::fmt for ApiMisuse
+E rustls/src/error/mod.rs:1848 new export:rustls::error::OtherError::new
+E rustls/src/error/mod.rs:1854 eq trait-impl:PartialEq::eq for OtherError
+E rustls/src/error/mod.rs:1860 fmt trait-impl:Display::fmt for OtherError
+E rustls/src/error/mod.rs:1866 source trait-impl:Error::source for OtherError
+E rustls/src/error/tests.rs:15 certificate_error_equality test:rustls::error::tests::certificate_error_equality
+E rustls/src/error/tests.rs:166 crl_error_equality test:rustls::error::tests::crl_error_equality
+E rustls/src/error/tests.rs:207 other_error_equality test:rustls::error::tests::other_error_equality
+E rustls/src/error/tests.rs:215 smoke test:rustls::error::tests::smoke
+E rustls/src/error/tests.rs:300 error_display test:rustls::error::tests::error_display
+E rustls/src/error/tests.rs:388 fmt trait-impl:Display::fmt for TestError
+E rustls/src/error/tests.rs:396 alert_description_traits test:rustls::error::tests::alert_description_traits
+E rustls/src/error/tests.rs:404 alert_display test:rustls::error::tests::alert_display
+E rustls/src/error/tests.rs:415 alert_mapping test:rustls::error::tests::alert_mapping
+E rustls/src/error/tests.rs:784 rand_error_mapping test:rustls::error::tests::rand_error_mapping
+E rustls/src/hash_hs.rs:167 clone trait-impl:Clone::clone for HandshakeHash
+E rustls/src/hash_hs.rs:185 hashes_correctly test:rustls::hash_hs::tests::hashes_correctly
+E rustls/src/hash_hs.rs:201 hashes_message_types test:rustls::hash_hs::tests::hashes_message_types
+E rustls/src/hash_hs.rs:249 buffers_correctly test:rustls::hash_hs::tests::buffers_correctly
+E rustls/src/hash_hs.rs:282 abandon test:rustls::hash_hs::tests::abandon
+E rustls/src/hash_hs.rs:310 clones_correctly test:rustls::hash_hs::tests::clones_correctly
+E rustls/src/key_log.rs:41 log export:rustls::KeyLog::log
+E rustls/src/key_log.rs:48 will_log export:rustls::KeyLog::will_log
+E rustls/src/lib.rs:471 finish trait-impl:Hasher::finish for DynHasher
+E rustls/src/lib.rs:475 write trait-impl:Hasher::write for DynHasher
+E rustls/src/msgs/client_hello.rs:132 deref trait-impl:Deref::deref for ClientHelloPayload
+E rustls/src/msgs/client_hello.rs:138 deref_mut trait-impl:DerefMut::deref_mut for ClientHelloPayload
+E rustls/src/msgs/client_hello.rs:625 from trait-impl:From::from for ServerNamePayload
+E rustls/src/msgs/codec.rs:96 from trait-impl:From::from for SizedPayload
+E rustls/src/msgs/codec.rs:107 from trait-impl:From::from for SizedPayload
+E rustls/src/msgs/codec.rs:118 fmt trait-impl:Debug::fmt for SizedPayload
+E rustls/src/msgs/codec.rs:239 next trait-impl:Iterator::next for TlsListIter
+E rustls/src/msgs/codec.rs:299 drop trait-impl:Drop::drop for LengthPrefixedBuffer
+E rustls/src/msgs/codec.rs:362 from trait-impl:From::from
+E rustls/src/msgs/codec.rs:619 interrupted_length_prefixed_buffer_leaves_maximum_length test:rustls::msgs::codec::tests::interrupted_length_prefixed_buffer_leaves_maximum_length
+E rustls/src/msgs/deframer/mod.rs:14 fuzz_deframer export:rustls::internal::fuzzing::fuzz_deframer
+E rustls/src/msgs/deframer/mod.rs:404 exercise_fuzz_deframer test:rustls::msgs::deframer::tests::exercise_fuzz_deframer
+E rustls/src/msgs/deframer/mod.rs:412 coalesce test:rustls::msgs::deframer::tests::coalesce
+E rustls/src/msgs/deframer/mod.rs:437 append test:rustls::msgs::deframer::tests::append
+E rustls/src/msgs/deframer/mod.rs:460 coalesce_rejects_excess_size_message test:rustls::msgs::deframer::tests::coalesce_rejects_excess_size_message
+E rustls/src/msgs/deframer/mod.rs:476 coalesce_rejects_excess_size_message_needing_no_coalescing test:rustls::msgs::deframer::tests::coalesce_rejects_excess_size_message_needing_no_coalescing
+E rustls/src/msgs/deframer/mod.rs:490 input_quic_dissects_lazily test:rustls::msgs::deframer::tests::input_quic_dissects_lazily
+E rustls/src/msgs/deframer/mod.rs:524 complete_span_rejects_excess_size_message_following_complete_one test:rustls::msgs::deframer::tests::complete_span_rejects_excess_size_message_following_complete_one
+E rustls/src/msgs/deframer/mod.rs:545 coalesce_following_complete_message test:rustls::msgs::deframer::tests::coalesce_following_complete_message
+E rustls/src/msgs/deframer/mod.rs:575 iter_only_returns_full_messages test:rustls::msgs::deframer::tests::iter_only_returns_full_messages
+E rustls/src/msgs/deframer/mod.rs:603 handshake_flight test:rustls::msgs::deframer::tests::handshake_flight
+E rustls/src/msgs/deframer/mod.rs:658 iterator_empty_before_header_received test:rustls::msgs::deframer::tests::iterator_empty_before_header_received
+E rustls/src/msgs/deframer/mod.rs:692 iterate_one_record test:rustls::msgs::deframer::tests::iterate_one_record
+E rustls/src/msgs/deframer/mod.rs:707 iterate_two_records test:rustls::msgs::deframer::tests::iterate_two_records
+E rustls/src/msgs/deframer/mod.rs:732 iterator_invalid_protocol_version_rejected test:rustls::msgs::deframer::tests::iterator_invalid_protocol_version_rejected
+E rustls/src/msgs/deframer/mod.rs:745 iterator_invalid_content_type_rejected test:rustls::msgs::deframer::tests::iterator_invalid_content_type_rejected
+E rustls/src/msgs/deframer/mod.rs:756 iterator_excess_record_length_rejected test:rustls::msgs::deframer::tests::iterator_excess_record_length_rejected
+E rustls/src/msgs/deframer/mod.rs:767 iterator_zero_record_length_rejected test:rustls::msgs::deframer::tests::iterator_zero_record_length_rejected
+E rustls/src/msgs/deframer/mod.rs:778 iterator_over_many_records test:rustls::msgs::deframer::tests::iterator_over_many_records
+E rustls/src/msgs/enums.rs:222 test_enums test:rustls::msgs::enums::tests::test_enums
+E rustls/src/msgs/fragmenter.rs:68 default trait-impl:Default::default for Fragmenter
+E rustls/src/msgs/fragmenter.rs:90 next trait-impl:Iterator::next for Chunker
+E rustls/src/msgs/fragmenter.rs:100 size_hint trait-impl:Iterator::size_hint for Chunker
+E rustls/src/msgs/fragmenter.rs:107 len trait-impl:ExactSizeIterator::len for Chunker
+E rustls/src/msgs/fragmenter.rs:140 smoke test:rustls::msgs::fragmenter::tests::smoke
+E rustls/src/msgs/fragmenter.rs:187 non_fragment test:rustls::msgs::fragmenter::tests::non_fragment
+E rustls/src/msgs/fragmenter.rs:211 fragment_multiple_slices test:rustls::msgs::fragmenter::tests::fragment_multiple_slices
+E rustls/src/msgs/fragmenter.rs:242 fragment_respects_overhead test:rustls::msgs::fragmenter::tests::fragment_respects_overhead
+E rustls/src/msgs/handshake.rs:36 fmt trait-impl:Debug::fmt for Random
+E rustls/src/msgs/handshake.rs:67 from trait-impl:From::from for Random
+E rustls/src/msgs/handshake.rs:121 eq trait-impl:PartialEq::eq for SessionId
+E rustls/src/msgs/handshake.rs:136 as_ref trait-impl:AsRef::as_ref for SessionId
+E rustls/src/msgs/handshake.rs:142 fmt trait-impl:Debug::fmt for SessionId
+E rustls/src/msgs/handshake.rs:175 default trait-impl:Default::default for SupportedEcPointFormats
+E rustls/src/msgs/handshake.rs:232 as_ref trait-impl:AsRef::as_ref for SingleProtocolName
+E rustls/src/msgs/handshake.rs:554 deref trait-impl:Deref::deref for HelloRetryRequest
+E rustls/src/msgs/handshake.rs:560 deref_mut trait-impl:DerefMut::deref_mut for HelloRetryRequest
+E rustls/src/msgs/handshake.rs:606 deref trait-impl:Deref::deref for CertificateChain
+E rustls/src/msgs/handshake.rs:1027 from trait-impl:From::from for ServerKeyExchangePayload
+E rustls/src/msgs/handshake.rs:1517 from trait-impl:From::from for BTreeSet
+E rustls/src/msgs/handshake.rs:1526 default trait-impl:Default::default for InlineSet
+E rustls/src/msgs/handshake.rs:1539 test_checker test:rustls::msgs::handshake::tests::test_checker
+E rustls/src/msgs/handshake_test.rs:44 rejects_short_random test:rustls::msgs::handshake_test::rejects_short_random
+E rustls/src/msgs/handshake_test.rs:51 reads_random test:rustls::msgs::handshake_test::reads_random
+E rustls/src/msgs/handshake_test.rs:61 debug_random test:rustls::msgs::handshake_test::debug_random
+E rustls/src/msgs/handshake_test.rs:69 rejects_truncated_session_id test:rustls::msgs::handshake_test::rejects_truncated_session_id
+E rustls/src/msgs/handshake_test.rs:76 rejects_session_id_with_bad_length test:rustls::msgs::handshake_test::rejects_session_id_with_bad_length
+E rustls/src/msgs/handshake_test.rs:83 session_id_with_different_lengths_are_unequal test:rustls::msgs::handshake_test::session_id_with_different_lengths_are_unequal
+E rustls/src/msgs/handshake_test.rs:90 accepts_short_session_id test:rustls::msgs::handshake_test::accepts_short_session_id
+E rustls/src/msgs/handshake_test.rs:102 accepts_empty_session_id test:rustls::msgs::handshake_test::accepts_empty_session_id
+E rustls/src/msgs/handshake_test.rs:114 debug_session_id test:rustls::msgs::handshake_test::debug_session_id
+E rustls/src/msgs/handshake_test.rs:128 refuses_client_exts_with_unparsed_bytes test:rustls::msgs::handshake_test::refuses_client_exts_with_unparsed_bytes
+E rustls/src/msgs/handshake_test.rs:137 refuses_client_ext_with_misplaced_extension test:rustls::msgs::handshake_test::refuses_client_ext_with_misplaced_extension
+E rustls/src/msgs/handshake_test.rs:155 accepts_client_ext_with_legacy_or_unrecognized_extension test:rustls::msgs::handshake_test::accepts_client_ext_with_legacy_or_unrecognized_extension
+E rustls/src/msgs/handshake_test.rs:166 refuses_server_ext_with_unparsed_bytes test:rustls::msgs::handshake_test::refuses_server_ext_with_unparsed_bytes
+E rustls/src/msgs/handshake_test.rs:175 refuses_encrypted_ext_with_misplaced_extension test:rustls::msgs::handshake_test::refuses_encrypted_ext_with_misplaced_extension
+E rustls/src/msgs/handshake_test.rs:185 accepts_encrypted_ext_with_permitted_unprocessed_extension test:rustls::msgs::handshake_test::accepts_encrypted_ext_with_permitted_unprocessed_extension
+E rustls/src/msgs/handshake_test.rs:197 accepts_encrypted_ext_with_unrecognized_extension test:rustls::msgs::handshake_test::accepts_encrypted_ext_with_unrecognized_extension
+E rustls/src/msgs/handshake_test.rs:204 refuses_certificate_ext_with_unparsed_bytes test:rustls::msgs::handshake_test::refuses_certificate_ext_with_unparsed_bytes
+E rustls/src/msgs/handshake_test.rs:215 refuses_certificate_ext_with_unknown_type test:rustls::msgs::handshake_test::refuses_certificate_ext_with_unknown_type
+E rustls/src/msgs/handshake_test.rs:224 refuses_certificate_req_ext_with_unparsed_bytes test:rustls::msgs::handshake_test::refuses_certificate_req_ext_with_unparsed_bytes
+E rustls/src/msgs/handshake_test.rs:235 refuses_certificate_req_ext_with_duplicate test:rustls::msgs::handshake_test::refuses_certificate_req_ext_with_duplicate
+E rustls/src/msgs/handshake_test.rs:244 refuses_certificate_req_ext_with_misplaced_extension test:rustls::msgs::handshake_test::refuses_certificate_req_ext_with_misplaced_extension
+E rustls/src/msgs/handshake_test.rs:254 accepts_certificate_req_ext_with_permitted_unprocessed_extension test:rustls::msgs::handshake_test::accepts_certificate_req_ext_with_permitted_unprocessed_extension
+E rustls/src/msgs/handshake_test.rs:263 accepts_certificate_req_ext_with_unrecognized_extension test:rustls::msgs::handshake_test::accepts_certificate_req_ext_with_unrecognized_extension
+E rustls/src/msgs/handshake_test.rs:273 refuses_new_session_ticket_ext_with_unparsed_bytes test:rustls::msgs::handshake_test::refuses_new_session_ticket_ext_with_unparsed_bytes
+E rustls/src/msgs/handshake_test.rs:284 refuses_new_session_ticket_ext_with_duplicate_extension test:rustls::msgs::handshake_test::refuses_new_session_ticket_ext_with_duplicate_extension
+E rustls/src/msgs/handshake_test.rs:293 refuses_new_session_ticket_ext_with_misplaced_extension test:rustls::msgs::handshake_test::refuses_new_session_ticket_ext_with_misplaced_extension
+E rustls/src/msgs/handshake_test.rs:303 accepts_new_session_ticket_ext_with_unrecognized_extension test:rustls::msgs::handshake_test::accepts_new_session_ticket_ext_with_unrecognized_extension
+E rustls/src/msgs/handshake_test.rs:312 new_session_ticket_tls13_lifetime_is_at_most_seven_days test:rustls::msgs::handshake_test::new_session_ticket_tls13_lifetime_is_at_most_seven_days
+E rustls/src/msgs/handshake_test.rs:330 refuses_or_permits_every_recognized_extension_type_per_message test:rustls::msgs::handshake_test::refuses_or_permits_every_recognized_extension_type_per_message
+E rustls/src/msgs/handshake_test.rs:443 rejects_truncated_sni test:rustls::msgs::handshake_test::rejects_truncated_sni
+E rustls/src/msgs/handshake_test.rs:467 rejects_empty_sni_extension test:rustls::msgs::handshake_test::rejects_empty_sni_extension
+E rustls/src/msgs/handshake_test.rs:475 rejects_duplicate_names_in_sni_extension test:rustls::msgs::handshake_test::rejects_duplicate_names_in_sni_extension
+E rustls/src/msgs/handshake_test.rs:484 can_round_trip_psk_identity test:rustls::msgs::handshake_test::can_round_trip_psk_identity
+E rustls/src/msgs/handshake_test.rs:500 can_round_trip_psk_offer test:rustls::msgs::handshake_test::can_round_trip_psk_offer
+E rustls/src/msgs/handshake_test.rs:516 can_round_trip_cert_status_req_for_ocsp test:rustls::msgs::handshake_test::can_round_trip_cert_status_req_for_ocsp
+E rustls/src/msgs/handshake_test.rs:531 refuses_ocsp_status_request_with_empty_responder_id test:rustls::msgs::handshake_test::refuses_ocsp_status_request_with_empty_responder_id
+E rustls/src/msgs/handshake_test.rs:546 can_round_trip_cert_status_req_for_other test:rustls::msgs::handshake_test::can_round_trip_cert_status_req_for_other
+E rustls/src/msgs/handshake_test.rs:558 can_print_all_client_extensions test:rustls::msgs::handshake_test::can_print_all_client_extensions
+E rustls/src/msgs/handshake_test.rs:563 can_clone_all_client_extensions test:rustls::msgs::handshake_test::can_clone_all_client_extensions
+E rustls/src/msgs/handshake_test.rs:570 client_extensions_basics test:rustls::msgs::handshake_test::client_extensions_basics
+E rustls/src/msgs/handshake_test.rs:585 client_extensions_empty test:rustls::msgs::handshake_test::client_extensions_empty
+E rustls/src/msgs/handshake_test.rs:613 client_extensions_decode_checks_duplicates test:rustls::msgs::handshake_test::client_extensions_decode_checks_duplicates
+E rustls/src/msgs/handshake_test.rs:631 client_extensions_ordering test:rustls::msgs::handshake_test::client_extensions_ordering
+E rustls/src/msgs/handshake_test.rs:721 test_truncated_psk_offer test:rustls::msgs::handshake_test::test_truncated_psk_offer
+E rustls/src/msgs/handshake_test.rs:740 test_truncated_client_hello_is_detected test:rustls::msgs::handshake_test::test_truncated_client_hello_is_detected
+E rustls/src/msgs/handshake_test.rs:755 test_truncated_client_extension_is_detected test:rustls::msgs::handshake_test::test_truncated_client_extension_is_detected
+E rustls/src/msgs/handshake_test.rs:769 test_truncated_hello_retry_extension_is_detected test:rustls::msgs::handshake_test::test_truncated_hello_retry_extension_is_detected
+E rustls/src/msgs/handshake_test.rs:791 test_truncated_server_extension_is_detected test:rustls::msgs::handshake_test::test_truncated_server_extension_is_detected
+E rustls/src/msgs/handshake_test.rs:813 can_print_all_server_extensions test:rustls::msgs::handshake_test::can_print_all_server_extensions
+E rustls/src/msgs/handshake_test.rs:818 can_clone_all_server_extensions test:rustls::msgs::handshake_test::can_clone_all_server_extensions
+E rustls/src/msgs/handshake_test.rs:825 can_round_trip_all_tls12_handshake_payloads test:rustls::msgs::handshake_test::can_round_trip_all_tls12_handshake_payloads
+E rustls/src/msgs/handshake_test.rs:840 can_into_owned_all_tls12_handshake_payloads test:rustls::msgs::handshake_test::can_into_owned_all_tls12_handshake_payloads
+E rustls/src/msgs/handshake_test.rs:851 can_detect_truncation_of_all_tls12_handshake_payloads test:rustls::msgs::handshake_test::can_detect_truncation_of_all_tls12_handshake_payloads
+E rustls/src/msgs/handshake_test.rs:889 can_round_trip_all_tls13_handshake_payloads test:rustls::msgs::handshake_test::can_round_trip_all_tls13_handshake_payloads
+E rustls/src/msgs/handshake_test.rs:906 can_into_owned_all_tls13_handshake_payloads test:rustls::msgs::handshake_test::can_into_owned_all_tls13_handshake_payloads
+E rustls/src/msgs/handshake_test.rs:917 can_detect_truncation_of_all_tls13_handshake_payloads test:rustls::msgs::handshake_test::can_detect_truncation_of_all_tls13_handshake_payloads
+E rustls/src/msgs/handshake_test.rs:960 cannot_read_message_hash_from_network test:rustls::msgs::handshake_test::cannot_read_message_hash_from_network
+E rustls/src/msgs/handshake_test.rs:968 cannot_decode_huge_certificate test:rustls::msgs::handshake_test::cannot_decode_huge_certificate
+E rustls/src/msgs/handshake_test.rs:997 can_decode_server_hello_from_api_devicecheck_apple_com test:rustls::msgs::handshake_test::can_decode_server_hello_from_api_devicecheck_apple_com
+E rustls/src/msgs/handshake_test.rs:1005 wrapped_dn_encoding test:rustls::msgs::handshake_test::wrapped_dn_encoding
+E rustls/src/msgs/handshake_test.rs:1014 test_decode_config_list test:rustls::msgs::handshake_test::test_decode_config_list
+E rustls/src/msgs/handshake_test.rs:1103 test_echconfig_serialization test:rustls::msgs::handshake_test::test_echconfig_serialization
+E rustls/src/msgs/handshake_test.rs:1117 rejects_trailing_data_in_v18_echconfig test:rustls::msgs::handshake_test::rejects_trailing_data_in_v18_echconfig
+E rustls/src/msgs/mod.rs:104 fuzz_fragmenter export:rustls::internal::fuzzing::fuzz_fragmenter
+E rustls/src/msgs/mod.rs:123 fuzz_message export:rustls::internal::fuzzing::fuzz_message
+E rustls/src/msgs/mod.rs:145 fuzz_server_session_value export:rustls::internal::fuzzing::fuzz_server_session_value
+E rustls/src/msgs/mod.rs:213 try_from trait-impl:TryFrom::try_from for Message
+E rustls/src/msgs/mod.rs:224 try_from trait-impl:TryFrom::try_from for Message
+E rustls/src/msgs/mod.rs:348 from trait-impl:From::from for Record
+E rustls/src/msgs/mod.rs:732 test_read_fuzz_corpus test:rustls::msgs::tests::test_read_fuzz_corpus
+E rustls/src/msgs/mod.rs:769 can_read_safari_client_hello_with_ip_address_in_sni_extension test:rustls::msgs::tests::can_read_safari_client_hello_with_ip_address_in_sni_extension
+E rustls/src/msgs/mod.rs:793 alert_is_not_handshake test:rustls::msgs::tests::alert_is_not_handshake
+E rustls/src/msgs/mod.rs:799 construct_all_types test:rustls::msgs::tests::construct_all_types
+E rustls/src/msgs/mod.rs:816 debug_payload test:rustls::msgs::tests::debug_payload
+E rustls/src/msgs/mod.rs:839 into_wire_format test:rustls::msgs::tests::into_wire_format
+E rustls/src/msgs/mod.rs:848 smoketest test:rustls::msgs::tests::smoketest
+E rustls/src/msgs/server_hello.rs:88 deref trait-impl:Deref::deref for ServerHelloPayload
+E rustls/src/msgs/server_hello.rs:94 deref_mut trait-impl:DerefMut::deref_mut for ServerHelloPayload
+E rustls/src/msgs/server_hello.rs:621 test_ech_config_dupe_exts test:rustls::msgs::server_hello::tests::test_ech_config_dupe_exts
+E rustls/src/msgs/server_hello.rs:637 test_ech_config_mandatory_exts test:rustls::msgs::server_hello::tests::test_ech_config_mandatory_exts
+E rustls/src/quic.rs:31 new_quic export:rustls::Connection::new_quic
+E rustls/src/quic.rs:123 start export:rustls::quic::ServerHandshake::start
+E rustls/src/quic.rs:160 choose_config export:rustls::server::Accepted::choose_config
+E rustls/src/quic.rs:204 quic_transport_parameters export:rustls::quic::NeedsInput::quic_transport_parameters
+E rustls/src/quic.rs:209 zero_rtt_keys export:rustls::quic::NeedsInput::zero_rtt_keys
+E rustls/src/quic.rs:233 process export:rustls::quic::NeedsInput::process
+E rustls/src/quic.rs:250 side export:rustls::quic::NeedsInput::side
+E rustls/src/quic.rs:258 deref trait-impl:Deref::deref for NeedsInput
+E rustls/src/quic.rs:264 fmt trait-impl:Debug::fmt for NeedsInput
+E rustls/src/quic.rs:292 read_hs export:rustls::Connection::read_hs
+E rustls/src/quic.rs:332 events export:rustls::Connection::events
+E rustls/src/quic.rs:337 zero_rtt_keys export:rustls::Connection::zero_rtt_keys
+E rustls/src/quic.rs:348 quic_transport_parameters export:rustls::Connection::quic_transport_parameters
+E rustls/src/quic.rs:494 next_packet_keys export:rustls::quic::Secrets::next_packet_keys
+E rustls/src/quic.rs:562 from trait-impl:From::from for Tag
+E rustls/src/quic.rs:570 as_ref trait-impl:AsRef::as_ref for Tag
+E rustls/src/quic.rs:580 packet_key export:rustls::quic::Algorithm::packet_key
+E rustls/src/quic.rs:585 header_protection_key export:rustls::quic::Algorithm::header_protection_key
+E rustls/src/quic.rs:591 aead_key_len export:rustls::quic::Algorithm::aead_key_len
+E rustls/src/quic.rs:594 fips export:rustls::quic::Algorithm::fips
+E rustls/src/quic.rs:621 encrypt_in_place export:rustls::quic::HeaderProtectionKey::encrypt_in_place
+E rustls/src/quic.rs:649 decrypt_in_place export:rustls::quic::HeaderProtectionKey::decrypt_in_place
+E rustls/src/quic.rs:657 sample_len export:rustls::quic::HeaderProtectionKey::sample_len
+E rustls/src/quic.rs:672 encrypt_in_place export:rustls::quic::PacketKey::encrypt_in_place
+E rustls/src/quic.rs:690 decrypt_in_place export:rustls::quic::PacketKey::decrypt_in_place
+E rustls/src/quic.rs:699 tag_len export:rustls::quic::PacketKey::tag_len
+E rustls/src/quic.rs:711 confidentiality_limit export:rustls::quic::PacketKey::confidentiality_limit
+E rustls/src/quic.rs:721 integrity_limit export:rustls::quic::PacketKey::integrity_limit
+E rustls/src/quic.rs:758 new export:rustls::quic::KeyBuilder::new
+E rustls/src/quic.rs:772 packet_key export:rustls::quic::KeyBuilder::packet_key
+E rustls/src/quic.rs:788 header_protection_key export:rustls::quic::KeyBuilder::header_protection_key
+E rustls/src/quic.rs:812 keys export:rustls::quic::Suite::keys
+E rustls/src/quic.rs:820 try_from trait-impl:TryFrom::try_from for Suite
+E rustls/src/quic.rs:831 fmt trait-impl:Debug::fmt for Suite
+E rustls/src/quic.rs:849 initial export:rustls::quic::Keys::initial
+E rustls/src/quic.rs:913 fmt trait-impl:Debug::fmt for KeyChange
+E rustls/src/quic.rs:1004 key_update_test_vector test:rustls::quic::tests::key_update_test_vector
+E rustls/src/quic.rs:1073 auto_traits test:rustls::quic::tests::auto_traits
+E rustls/src/server/config.rs:286 builder_with_details export:rustls::ServerConfig::builder_with_details
+E rustls/src/server/config.rs:307 check_quic export:rustls::ServerConfig::check_quic
+E rustls/src/server/config.rs:320 fips export:rustls::ServerConfig::fips
+E rustls/src/server/config.rs:328 provider export:rustls::ServerConfig::provider
+E rustls/src/server/config.rs:371 default trait-impl:Default::default for Tls13Tickets
+E rustls/src/server/config.rs:402 put export:rustls::server::StoresServerSessions::put
+E rustls/src/server/config.rs:406 get export:rustls::server::StoresServerSessions::get
+E rustls/src/server/config.rs:410 take export:rustls::server::StoresServerSessions::take
+E rustls/src/server/config.rs:432 lifetime export:rustls::server::StoresServerSessions::lifetime
+E rustls/src/server/config.rs:439 can_cache export:rustls::server::StoresServerSessions::can_cache
+E rustls/src/server/config.rs:474 resolve export:rustls::server::ServerCredentialResolver::resolve
+E rustls/src/server/config.rs:552 server_name export:rustls::server::ClientHello::server_name
+E rustls/src/server/config.rs:559 signature_schemes export:rustls::server::ClientHello::signature_schemes
+E rustls/src/server/config.rs:580 alpn export:rustls::server::ClientHello::alpn
+E rustls/src/server/config.rs:589 cipher_suites export:rustls::server::ClientHello::cipher_suites
+E rustls/src/server/config.rs:600 server_cert_types export:rustls::server::ClientHello::server_cert_types
+E rustls/src/server/config.rs:607 client_cert_types export:rustls::server::ClientHello::client_cert_types
+E rustls/src/server/config.rs:616 certificate_authorities export:rustls::server::ClientHello::certificate_authorities
+E rustls/src/server/config.rs:637 named_groups export:rustls::server::ClientHello::named_groups
+E rustls/src/server/config.rs:711 with_client_cert_verifier export:rustls::ConfigBuilder::with_client_cert_verifier
+E rustls/src/server/config.rs:726 with_no_client_auth export:rustls::ConfigBuilder::with_no_client_auth
+E rustls/src/server/config.rs:800 with_server_credential_resolver export:rustls::ConfigBuilder::with_server_credential_resolver
+E rustls/src/server/config.rs:973 select_tls12_cipher_suite export:rustls::server::CipherSuiteSelector::select_tls12_cipher_suite
+E rustls/src/server/config.rs:987 select_tls13_cipher_suite export:rustls::server::CipherSuiteSelector::select_tls13_cipher_suite
+E rustls/src/server/config.rs:1008 select_key_exchange export:rustls::server::KeyExchangeSelector::select_key_exchange
+E rustls/src/server/config.rs:1030 new export:rustls::server::OfferedKxGroup::new
+E rustls/src/server/connection.rs:27 new export:rustls::Connection::new
+E rustls/src/server/connection.rs:104 start export:rustls::server::ServerHandshake::start
+E rustls/src/server/connection.rs:112 try_from trait-impl:TryFrom::try_from for ServerHandshake
+E rustls/src/server/connection.rs:125 try_from trait-impl:TryFrom::try_from for ServerHandshake
+E rustls/src/server/connection.rs:149 received_resumption_data export:rustls::ServerSide::received_resumption_data
+E rustls/src/server/connection.rs:167 server_name export:rustls::ServerSide::server_name
+E rustls/src/server/connection.rs:194 fmt trait-impl:Debug::fmt for ServerSide
+E rustls/src/server/connection.rs:222 into_next export:rustls::server::ReceivedEarlyData::into_next
+E rustls/src/server/connection.rs:227 early_exporter export:rustls::server::ReceivedEarlyData::early_exporter
+E rustls/src/server/connection.rs:233 fmt trait-impl:Debug::fmt for ReceivedEarlyData
+E rustls/src/server/handy.rs:271 test_noserversessionstorage_drops_put test:rustls::server::handy::tests::test_noserversessionstorage_drops_put
+E rustls/src/server/handy.rs:277 test_noserversessionstorage_denies_gets test:rustls::server::handy::tests::test_noserversessionstorage_denies_gets
+E rustls/src/server/handy.rs:286 test_noserversessionstorage_denies_takes test:rustls::server::handy::tests::test_noserversessionstorage_denies_takes
+E rustls/src/server/hs.rs:407 from trait-impl:From::from for Option
+E rustls/src/server/hs.rs:463 from trait-impl:From::from for ServerState
+E rustls/src/server/hs.rs:510 from trait-impl:From::from for ServerState
+E rustls/src/server/hs.rs:810 from trait-impl:From::from for ServerState
+E rustls/src/server/mod.rs:244 from trait-impl:From::from for ServerSessionKey
+E rustls/src/server/mod.rs:250 as_ref trait-impl:AsRef::as_ref for ServerSessionKey
+E rustls/src/server/test.rs:51 serversessionvalue_no_sni test:rustls::server::test::serversessionvalue_no_sni
+E rustls/src/server/test.rs:63 serversessionvalue_with_cert test:rustls::server::test::serversessionvalue_with_cert
+E rustls/src/server/test.rs:100 null_compression_required test:rustls::server::test::null_compression_required
+E rustls/src/server/test.rs:126 test_server_preference_cipher_suite_selection test:rustls::server::test::test_server_preference_cipher_suite_selection
+E rustls/src/server/test.rs:184 test_server_rejects_no_extended_main_secret_extension_when_require_ems_or_fips test:rustls::server::test::test_server_rejects_no_extended_main_secret_extension_when_require_ems_or_fips
+E rustls/src/server/test.rs:220 test_server_rejects_non_empty_renegotiation_info_in_initial_handshake test:rustls::server::test::test_server_rejects_non_empty_renegotiation_info_in_initial_handshake
+E rustls/src/server/test.rs:250 server_rejects_oversized_plaintext_record test:rustls::server::test::server_rejects_oversized_plaintext_record
+E rustls/src/server/test.rs:288 server_picks_ffdhe_group_when_clienthello_has_no_ffdhe_group_in_groups_ext test:rustls::server::test::server_picks_ffdhe_group_when_clienthello_has_no_ffdhe_group_in_groups_ext
+E rustls/src/server/test.rs:308 server_picks_ffdhe_group_when_clienthello_has_no_groups_ext test:rustls::server::test::server_picks_ffdhe_group_when_clienthello_has_no_groups_ext
+E rustls/src/server/test.rs:329 server_accepts_client_with_no_ecpoints_extension_and_only_ffdhe_cipher_suites test:rustls::server::test::server_accepts_client_with_no_ecpoints_extension_and_only_ffdhe_cipher_suites
+E rustls/src/server/test.rs:392 second_client_hello_can_withdraw_psk_offer test:rustls::server::test::second_client_hello_can_withdraw_psk_offer
+E rustls/src/server/test.rs:437 second_client_hello_cannot_change_cipher_suite test:rustls::server::test::second_client_hello_cannot_change_cipher_suite
+E rustls/src/server/test.rs:489 second_client_hello_cannot_change_alpn test:rustls::server::test::second_client_hello_cannot_change_alpn
+E rustls/src/server/test.rs:525 early_data_accepted_for_first_psk_identity test:rustls::server::test::early_data_accepted_for_first_psk_identity
+E rustls/src/server/test.rs:532 early_data_rejected_for_later_psk_identity test:rustls::server::test::early_data_rejected_for_later_psk_identity
+E rustls/src/server/test.rs:542 psk_identity_at_size_limit_is_resumed test:rustls::server::test::psk_identity_at_size_limit_is_resumed
+E rustls/src/server/test.rs:548 psk_identity_over_size_limit_is_ignored test:rustls::server::test::psk_identity_over_size_limit_is_ignored
+E rustls/src/server/test.rs:668 test_server_acks_client_certificate_type_in_full_handshake test:rustls::server::test::test_server_acks_client_certificate_type_in_full_handshake
+E rustls/src/server/test.rs:698 test_server_omits_client_certificate_type_on_resumption test:rustls::server::test::test_server_omits_client_certificate_type_on_resumption
+E rustls/src/server/test.rs:803 test_server_requiring_rpk_client_rejects_x509_client test:rustls::server::test::test_server_requiring_rpk_client_rejects_x509_client
+E rustls/src/server/test.rs:826 test_rpk_only_server_rejects_x509_only_client test:rustls::server::test::test_rpk_only_server_rejects_x509_only_client
+E rustls/src/server/test.rs:850 test_server_rejects_x509_only_client_certificate_types test:rustls::server::test::test_server_rejects_x509_only_client_certificate_types
+E rustls/src/server/test.rs:860 test_server_rejects_x509_only_server_certificate_types test:rustls::server::test::test_server_rejects_x509_only_server_certificate_types
+E rustls/src/server/test.rs:870 test_tls12_server_rejects_x509_only_server_certificate_types test:rustls::server::test::test_tls12_server_rejects_x509_only_server_certificate_types
+E rustls/src/server/test.rs:880 test_server_accepts_x509_among_other_certificate_types test:rustls::server::test::test_server_accepts_x509_among_other_certificate_types
+E rustls/src/server/test.rs:907 test_resolver_sees_offered_server_cert_types test:rustls::server::test::test_resolver_sees_offered_server_cert_types
+E rustls/src/server/test.rs:920 test_resolver_sees_x509_server_cert_type_without_extension test:rustls::server::test::test_resolver_sees_x509_server_cert_type_without_extension
+E rustls/src/server/test.rs:926 test_resolver_sees_x509_server_cert_type_in_tls12 test:rustls::server::test::test_resolver_sees_x509_server_cert_type_in_tls12
+E rustls/src/server/test.rs:935 test_resolver_returning_unoffered_cert_type_is_api_misuse test:rustls::server::test::test_resolver_returning_unoffered_cert_type_is_api_misuse
+E rustls/src/server/test.rs:991 test_verifier_sees_offered_client_cert_types test:rustls::server::test::test_verifier_sees_offered_client_cert_types
+E rustls/src/server/test.rs:1004 test_verifier_sees_x509_client_cert_type_without_extension test:rustls::server::test::test_verifier_sees_x509_client_cert_type_without_extension
+E rustls/src/server/test.rs:1011 test_verifier_choosing_no_client_cert_type_is_incompatible test:rustls::server::test::test_verifier_choosing_no_client_cert_type_is_incompatible
+E rustls/src/server/test.rs:1020 test_verifier_choosing_unoffered_client_cert_type_is_api_misuse test:rustls::server::test::test_verifier_choosing_unoffered_client_cert_type_is_api_misuse
+E rustls/src/server/tls12.rs:558 from trait-impl:From::from for ServerState
+E rustls/src/server/tls12.rs:604 from trait-impl:From::from for ServerState
+E rustls/src/server/tls12.rs:674 from trait-impl:From::from for ServerState
+E rustls/src/server/tls12.rs:730 from trait-impl:From::from for ServerState
+E rustls/src/server/tls12.rs:790 from trait-impl:From::from for ServerState
+E rustls/src/server/tls12.rs:843 from trait-impl:From::from for ServerSessionValue
+E rustls/src/server/tls12.rs:854 as_ref trait-impl:AsRef::as_ref for ZeroizingCow
+E rustls/src/server/tls12.rs:864 drop trait-impl:Drop::drop for ZeroizingCow
+E rustls/src/server/tls12.rs:1083 from trait-impl:From::from for ServerState
+E rustls/src/server/tls12.rs:1160 from trait-impl:From::from for ServerState
+E rustls/src/server/tls13.rs:262 from trait-impl:From::from for ServerState
+E rustls/src/server/tls13.rs:1055 from trait-impl:From::from for ServerState
+E rustls/src/server/tls13.rs:1106 from trait-impl:From::from for ServerState
+E rustls/src/server/tls13.rs:1248 from trait-impl:From::from for ServerState
+E rustls/src/server/tls13.rs:1290 from trait-impl:From::from for ServerState
+E rustls/src/server/tls13.rs:1337 from trait-impl:From::from for ServerState
+E rustls/src/server/tls13.rs:1398 from trait-impl:From::from for ServerState
+E rustls/src/server/tls13.rs:1497 from trait-impl:From::from for ServerSessionValue
+E rustls/src/server/tls13.rs:1699 from trait-impl:From::from for ServerState
+E rustls/src/server/tls13.rs:1824 from trait-impl:From::from for ServerState
+E rustls/src/server/tls13.rs:1866 from trait-impl:From::from for ServerState
+E rustls/src/suites.rs:57 fips export:rustls::CipherSuiteCommon::fips
+E rustls/src/suites.rs:77 suite export:rustls::SupportedCipherSuite::suite
+E rustls/src/suites.rs:103 fmt trait-impl:Debug::fmt for SupportedCipherSuite
+E rustls/src/suites.rs:215 test_scs_is_debug test:rustls::suites::tests::test_scs_is_debug
+E rustls/src/time_provider.rs:18 current_time export:rustls::time_provider::TimeProvider::current_time
+E rustls/src/tls12.rs:72 resolve_sig_schemes export:rustls::Tls12CipherSuite::resolve_sig_schemes
+E rustls/src/tls12.rs:83 fips export:rustls::Tls12CipherSuite::fips
+E rustls/src/tls12.rs:156 from trait-impl:From::from for SupportedCipherSuite
+E rustls/src/tls12.rs:162 eq trait-impl:PartialEq::eq for Tls12CipherSuite
+E rustls/src/tls12.rs:168 fmt trait-impl:Debug::fmt for Tls12CipherSuite
+E rustls/src/tls12.rs:413 as_ref trait-impl:AsRef::as_ref for Seed
+E rustls/src/tls12.rs:475 server_ecdhe_remaining_bytes test:rustls::tls12::tests::server_ecdhe_remaining_bytes
+E rustls/src/tls12.rs:489 client_ecdhe_invalid test:rustls::tls12::tests::client_ecdhe_invalid
+E rustls/src/tls13/key_schedule.rs:53 deref trait-impl:Deref::deref for KeyScheduleEarlyClient
+E rustls/src/tls13/key_schedule.rs:93 deref trait-impl:Deref::deref for KeyScheduleEarlyServer
+E rustls/src/tls13/key_schedule.rs:230 from trait-impl:From::from for KeySchedulePreHandshake
+E rustls/src/tls13/key_schedule.rs:237 from trait-impl:From::from for KeySchedulePreHandshake
+E rustls/src/tls13/key_schedule.rs:905 deref trait-impl:Deref::deref for KeySchedule
+E rustls/src/tls13/key_schedule.rs:1222 expand_label_length_matches_hkdf_label test:rustls::tls13::key_schedule::tests::expand_label_length_matches_hkdf_label
+E rustls/src/tls13/key_schedule.rs:1266 test_vectors test:rustls::tls13::key_schedule::tests::test_vectors
+E rustls/src/tls13/mod.rs:78 can_resume_from export:rustls::Tls13CipherSuite::can_resume_from
+E rustls/src/tls13/mod.rs:86 fips export:rustls::Tls13CipherSuite::fips
+E rustls/src/tls13/mod.rs:143 from trait-impl:From::from for SupportedCipherSuite
+E rustls/src/tls13/mod.rs:149 eq trait-impl:PartialEq::eq for Tls13CipherSuite
+E rustls/src/tls13/mod.rs:155 fmt trait-impl:Debug::fmt for Tls13CipherSuite
+E rustls/src/tls13/mod.rs:192 as_ref trait-impl:AsRef::as_ref for VerifyMessage
+E rustls/src/tls13/mod.rs:210 test_can_resume_to test:rustls::tls13::tests::test_can_resume_to
+E rustls/src/verify.rs:29 verify_identity export:rustls::client::danger::ServerVerifier::verify_identity
+E rustls/src/verify.rs:43 verify_tls12_signature export:rustls::client::danger::ServerVerifier::verify_tls12_signature
+E rustls/src/verify.rs:60 verify_tls13_signature export:rustls::client::danger::ServerVerifier::verify_tls13_signature
+E rustls/src/verify.rs:72 supported_verify_schemes export:rustls::client::danger::ServerVerifier::supported_verify_schemes
+E rustls/src/verify.rs:78 request_ocsp_response export:rustls::client::danger::ServerVerifier::request_ocsp_response
+E rustls/src/verify.rs:86 supported_certificate_types export:rustls::client::danger::ServerVerifier::supported_certificate_types
+E rustls/src/verify.rs:96 root_hint_subjects export:rustls::client::danger::ServerVerifier::root_hint_subjects
+E rustls/src/verify.rs:101 hash_config export:rustls::client::danger::ServerVerifier::hash_config
+E rustls/src/verify.rs:123 new export:rustls::client::danger::ServerIdentity::new
+E rustls/src/verify.rs:142 verify_identity export:rustls::server::danger::ClientVerifier::verify_identity
+E rustls/src/verify.rs:156 verify_tls12_signature export:rustls::server::danger::ClientVerifier::verify_tls12_signature
+E rustls/src/verify.rs:170 verify_tls13_signature export:rustls::server::danger::ClientVerifier::verify_tls13_signature
+E rustls/src/verify.rs:204 root_hint_subjects export:rustls::server::danger::ClientVerifier::root_hint_subjects
+E rustls/src/verify.rs:209 client_auth_mandatory export:rustls::server::danger::ClientVerifier::client_auth_mandatory
+E rustls/src/verify.rs:215 offer_client_auth export:rustls::server::danger::ClientVerifier::offer_client_auth
+E rustls/src/verify.rs:226 supported_verify_schemes export:rustls::server::danger::ClientVerifier::supported_verify_schemes
+E rustls/src/verify.rs:242 choose_certificate_type export:rustls::server::danger::ClientVerifier::choose_certificate_type
+E rustls/src/verify.rs:347 signature export:rustls::DigitallySignedStruct::signature
+E rustls/src/verify.rs:394 in_sequence export:rustls::DistinguishedName::in_sequence
+E rustls/src/verify.rs:400 eq trait-impl:PartialEq::eq for DistinguishedName
+E rustls/src/verify.rs:427 assertion export:rustls::client::danger::HandshakeSignatureValid::assertion
+E rustls/src/verify.rs:465 assertion export:rustls::crypto::VerifiedIdentity::assertion
+E rustls/src/verify.rs:472 into_owned export:rustls::crypto::VerifiedIdentity::into_owned
+E rustls/src/verify.rs:515 deref trait-impl:Deref::deref for VerifiedIdentity
+E rustls/src/verify.rs:521 assertions_are_debug test:rustls::verify::assertions_are_debug
+E rustls/src/versions.rs:21 version export:rustls::SupportedProtocolVersion::version
+E rustls/src/versions.rs:30 eq trait-impl:PartialEq::eq for SupportedProtocolVersion
+E rustls/src/x509.rs:58 test_empty test:rustls::x509::tests::test_empty
+E rustls/src/x509.rs:63 test_small test:rustls::x509::tests::test_small
+E rustls/src/x509.rs:71 test_medium test:rustls::x509::tests::test_medium
+E rustls/src/x509.rs:81 test_large test:rustls::x509::tests::test_large
+E rustls/src/x509.rs:92 test_huge test:rustls::x509::tests::test_huge
+E rustls/src/x509.rs:101 test_gigantic test:rustls::x509::tests::test_gigantic
+E rustls/src/x509.rs:110 test_ludicrous test:rustls::x509::tests::test_ludicrous
+E rustls/src/x509.rs:122 test_wrap_in_bit_string test:rustls::x509::tests::test_wrap_in_bit_string
+E rustls-aws-lc-rs/examples/client.rs:17 main main:client main
+E rustls-aws-lc-rs/src/hpke/mod.rs:390 fmt trait-impl:Debug::fmt for HpkeAwsLcRs
+E rustls-aws-lc-rs/src/hpke/mod.rs:462 fmt trait-impl:Debug::fmt for Sealer
+E rustls-aws-lc-rs/src/hpke/mod.rs:523 fmt trait-impl:Debug::fmt for Opener
+E rustls-aws-lc-rs/src/hpke/mod.rs:910 as_ref trait-impl:AsRef::as_ref for Label
+E rustls-aws-lc-rs/src/hpke/mod.rs:957 drop trait-impl:Drop::drop for AeadKey
+E rustls-aws-lc-rs/src/hpke/mod.rs:967 drop trait-impl:Drop::drop for KemSharedSecret
+E rustls-aws-lc-rs/src/hpke/tests.rs:13 smoke_test test:rustls_aws_lc_rs::hpke::tests::smoke_test
+E rustls-aws-lc-rs/src/hpke/tests.rs:71 test_fips test:rustls_aws_lc_rs::hpke::tests::test_fips
+E rustls-aws-lc-rs/src/hpke/tests.rs:102 failed_open_does_not_consume_sequence test:rustls_aws_lc_rs::hpke::tests::failed_open_does_not_consume_sequence
+E rustls-aws-lc-rs/src/hpke/tests.rs:125 seq_num_does_not_wrap test:rustls_aws_lc_rs::hpke::tests::seq_num_does_not_wrap
+E rustls-aws-lc-rs/src/hpke/tests.rs:138 seal_at_the_sequence_limit_fails_without_advancing test:rustls_aws_lc_rs::hpke::tests::seal_at_the_sequence_limit_fails_without_advancing
+E rustls-aws-lc-rs/src/hpke/tests.rs:154 open_at_the_sequence_limit_fails_without_advancing test:rustls_aws_lc_rs::hpke::tests::open_at_the_sequence_limit_fails_without_advancing
+E rustls-aws-lc-rs/src/hpke/tests.rs:187 x25519_non_canonical_encodings test:rustls_aws_lc_rs::hpke::tests::x25519_non_canonical_encodings
+E rustls-aws-lc-rs/src/hpke/tests.rs:212 x25519_sender_rejects_non_canonical_recipient_key test:rustls_aws_lc_rs::hpke::tests::x25519_sender_rejects_non_canonical_recipient_key
+E rustls-aws-lc-rs/src/hpke/tests.rs:248 check_test_vectors test:rustls_aws_lc_rs::hpke::tests::check_test_vectors
+E rustls-aws-lc-rs/src/hpke/tests.rs:424 encap_test_vectors test:rustls_aws_lc_rs::hpke::tests::encap_test_vectors
+E rustls-aws-lc-rs/src/hpke/tests.rs:483 decrypt_test_vectors test:rustls_aws_lc_rs::hpke::tests::decrypt_test_vectors
+E rustls-aws-lc-rs/src/hpke/tests.rs:537 sequence_test_vectors test:rustls_aws_lc_rs::hpke::tests::sequence_test_vectors
+E rustls-aws-lc-rs/src/hpke/tests.rs:764 deref trait-impl:Deref::deref for HexBytes
+E rustls-aws-lc-rs/src/kx.rs:256 fmt trait-impl:Debug::fmt for KxGroup
+E rustls-aws-lc-rs/src/kx.rs:336 kxgroup_fmt_yields_name test:rustls_aws_lc_rs::kx::tests::kxgroup_fmt_yields_name
+E rustls-aws-lc-rs/src/lib.rs:297 default_suites test:rustls_aws_lc_rs::tests::default_suites
+E rustls-aws-lc-rs/src/quic.rs:283 short_packet_header_protection test:rustls_aws_lc_rs::quic::tests::short_packet_header_protection
+E rustls-aws-lc-rs/src/quic.rs:295 short_packet_header_protection_v2 test:rustls_aws_lc_rs::quic::tests::short_packet_header_protection_v2
+E rustls-aws-lc-rs/src/quic.rs:307 initial_test_vector_v2 test:rustls_aws_lc_rs::quic::tests::initial_test_vector_v2
+E rustls-aws-lc-rs/src/quic.rs:369 test_multipath_aead_basic test:rustls_aws_lc_rs::quic::tests::test_multipath_aead_basic
+E rustls-aws-lc-rs/src/quic.rs:408 test_multipath_aead_roundtrip test:rustls_aws_lc_rs::quic::tests::test_multipath_aead_roundtrip
+E rustls-aws-lc-rs/src/sign.rs:74 try_from trait-impl:TryFrom::try_from for RsaSigningKey
+E rustls-aws-lc-rs/src/sign.rs:95 fmt trait-impl:Debug::fmt for RsaSigningKey
+E rustls-aws-lc-rs/src/sign.rs:130 fmt trait-impl:Debug::fmt for RsaSigner
+E rustls-aws-lc-rs/src/sign.rs:219 try_from trait-impl:TryFrom::try_from for EcdsaSigner
+E rustls-aws-lc-rs/src/sign.rs:251 fmt trait-impl:Debug::fmt for EcdsaSigner
+E rustls-aws-lc-rs/src/sign.rs:304 fmt trait-impl:Debug::fmt for PqdsaSigningKey
+E rustls-aws-lc-rs/src/sign.rs:338 fmt trait-impl:Debug::fmt for PqdsaSigner
+E rustls-aws-lc-rs/src/sign.rs:431 try_from trait-impl:TryFrom::try_from for Ed25519Signer
+E rustls-aws-lc-rs/src/sign.rs:445 fmt trait-impl:Debug::fmt for Ed25519Signer
+E rustls-aws-lc-rs/src/sign.rs:478 can_load_ecdsa_nistp256_pkcs8 test:rustls_aws_lc_rs::sign::tests::can_load_ecdsa_nistp256_pkcs8
+E rustls-aws-lc-rs/src/sign.rs:489 can_load_ecdsa_nistp256_sec1 test:rustls_aws_lc_rs::sign::tests::can_load_ecdsa_nistp256_sec1
+E rustls-aws-lc-rs/src/sign.rs:498 can_sign_ecdsa_nistp256 test:rustls_aws_lc_rs::sign::tests::can_sign_ecdsa_nistp256
+E rustls-aws-lc-rs/src/sign.rs:534 can_load_ecdsa_nistp384_pkcs8 test:rustls_aws_lc_rs::sign::tests::can_load_ecdsa_nistp384_pkcs8
+E rustls-aws-lc-rs/src/sign.rs:545 can_load_ecdsa_nistp384_sec1 test:rustls_aws_lc_rs::sign::tests::can_load_ecdsa_nistp384_sec1
+E rustls-aws-lc-rs/src/sign.rs:554 can_sign_ecdsa_nistp384 test:rustls_aws_lc_rs::sign::tests::can_sign_ecdsa_nistp384
+E rustls-aws-lc-rs/src/sign.rs:590 can_load_ecdsa_nistp521_pkcs8 test:rustls_aws_lc_rs::sign::tests::can_load_ecdsa_nistp521_pkcs8
+E rustls-aws-lc-rs/src/sign.rs:601 can_load_ecdsa_nistp521_sec1 test:rustls_aws_lc_rs::sign::tests::can_load_ecdsa_nistp521_sec1
+E rustls-aws-lc-rs/src/sign.rs:610 can_sign_ecdsa_nistp521 test:rustls_aws_lc_rs::sign::tests::can_sign_ecdsa_nistp521
+E rustls-aws-lc-rs/src/sign.rs:650 can_load_eddsa_pkcs8 test:rustls_aws_lc_rs::sign::tests::can_load_eddsa_pkcs8
+E rustls-aws-lc-rs/src/sign.rs:660 can_sign_eddsa test:rustls_aws_lc_rs::sign::tests::can_sign_eddsa
+E rustls-aws-lc-rs/src/sign.rs:684 can_load_rsa2048_pkcs8 test:rustls_aws_lc_rs::sign::tests::can_load_rsa2048_pkcs8
+E rustls-aws-lc-rs/src/sign.rs:695 can_load_rsa2048_pkcs1 test:rustls_aws_lc_rs::sign::tests::can_load_rsa2048_pkcs1
+E rustls-aws-lc-rs/src/sign.rs:704 can_sign_rsa2048 test:rustls_aws_lc_rs::sign::tests::can_sign_rsa2048
+E rustls-aws-lc-rs/src/sign.rs:741 cannot_load_invalid_pkcs8_encoding test:rustls_aws_lc_rs::sign::tests::cannot_load_invalid_pkcs8_encoding
+E rustls-aws-lc-rs/src/sign.rs:764 ml_dsa test:rustls_aws_lc_rs::sign::tests::ml_dsa
+E rustls-aws-lc-rs/src/tls12.rs:560 as_ref trait-impl:AsRef::as_ref for Secret
+E rustls-aws-lc-rs/src/tls12.rs:580 out_of_place_sealing_matches_in_place test:rustls_aws_lc_rs::tls12::tests::out_of_place_sealing_matches_in_place
+E rustls-aws-lc-rs/src/tls12.rs:594 sealed_records_open test:rustls_aws_lc_rs::tls12::tests::sealed_records_open
+E rustls-aws-lc-rs/src/tls13.rs:511 out_of_place_sealing_matches_in_place test:rustls_aws_lc_rs::tls13::tests::out_of_place_sealing_matches_in_place
+E rustls-aws-lc-rs/src/tls13.rs:525 sealed_records_open test:rustls_aws_lc_rs::tls13::tests::sealed_records_open
+E rustls-bench/src/main.rs:28 main main:rustls_bench main
+E rustls-bench/src/main.rs:1305 from trait-impl:From::from for KeyType
+E rustls-fuzzing-provider/src/lib.rs:50 server_verifier export:rustls_fuzzing_provider::server_verifier
+E rustls-fuzzing-provider/src/lib.rs:64 server_cert_resolver export:rustls_fuzzing_provider::server_cert_resolver
+E rustls-fuzzing-provider/tests/smoke.rs:13 pairwise_tls12 test:smoke::pairwise_tls12
+E rustls-fuzzing-provider/tests/smoke.rs:44 pairwise_tls13 test:smoke::pairwise_tls13
+E rustls-provider-test/tests/hpke.rs:11 check_test_vectors test:hpke::check_test_vectors
+E rustls-test/src/lib.rs:202 transfer export:rustls_test::transfer
+E rustls-test/src/lib.rs:214 transfer_eof export:rustls_test::transfer_eof
+E rustls-test/src/lib.rs:228 transfer_altered export:rustls_test::transfer_altered
+E rustls-test/src/lib.rs:317 all_for_provider export:rustls_test::KeyType::all_for_provider
+E rustls-test/src/lib.rs:340 identity export:rustls_test::KeyType::identity
+E rustls-test/src/lib.rs:351 spki export:rustls_test::KeyType::spki
+E rustls-test/src/lib.rs:355 load_key export:rustls_test::KeyType::load_key
+E rustls-test/src/lib.rs:362 key export:rustls_test::KeyType::key
+E rustls-test/src/lib.rs:368 client_identity export:rustls_test::KeyType::client_identity
+E rustls-test/src/lib.rs:379 end_entity_crl export:rustls_test::KeyType::end_entity_crl
+E rustls-test/src/lib.rs:383 client_crl export:rustls_test::KeyType::client_crl
+E rustls-test/src/lib.rs:387 intermediate_crl export:rustls_test::KeyType::intermediate_crl
+E rustls-test/src/lib.rs:391 end_entity_crl_expired export:rustls_test::KeyType::end_entity_crl_expired
+E rustls-test/src/lib.rs:395 client_key export:rustls_test::KeyType::client_key
+E rustls-test/src/lib.rs:401 client_spki export:rustls_test::KeyType::client_spki
+E rustls-test/src/lib.rs:405 certified_client_key export:rustls_test::KeyType::certified_client_key
+E rustls-test/src/lib.rs:419 credentials_with_raw_pub_key export:rustls_test::KeyType::credentials_with_raw_pub_key
+E rustls-test/src/lib.rs:436 credentials_with_cert_chain export:rustls_test::KeyType::credentials_with_cert_chain
+E rustls-test/src/lib.rs:453 ca_distinguished_name export:rustls_test::KeyType::ca_distinguished_name
+E rustls-test/src/lib.rs:467 client_root_store export:rustls_test::KeyType::client_root_store
+E rustls-test/src/lib.rs:473 ca_cert export:rustls_test::KeyType::ca_cert
+E rustls-test/src/lib.rs:506 new export:rustls_test::MultiTest::new
+E rustls-test/src/lib.rs:540 require_client_auth export:rustls_test::MultiTest::require_client_auth
+E rustls-test/src/lib.rs:545 with_client_verifier export:rustls_test::MultiTest::with_client_verifier
+E rustls-test/src/lib.rs:553 with_server_verifier export:rustls_test::MultiTest::with_server_verifier
+E rustls-test/src/lib.rs:566 into_iter trait-impl:IntoIterator::into_iter for MultiTest
+E rustls-test/src/lib.rs:657 finish export:rustls_test::ServerConfigExt::finish
+E rustls-test/src/lib.rs:668 make_server_config export:rustls_test::make_server_config
+E rustls-test/src/lib.rs:672 make_server_config_with_kx_groups export:rustls_test::make_server_config_with_kx_groups
+E rustls-test/src/lib.rs:687 make_server_config_with_mandatory_client_auth export:rustls_test::make_server_config_with_mandatory_client_auth
+E rustls-test/src/lib.rs:698 make_server_config_with_optional_client_auth export:rustls_test::make_server_config_with_optional_client_auth
+E rustls-test/src/lib.rs:713 make_server_config_with_client_verifier export:rustls_test::make_server_config_with_client_verifier
+E rustls-test/src/lib.rs:724 make_server_config_with_raw_key_support export:rustls_test::make_server_config_with_raw_key_support
+E rustls-test/src/lib.rs:741 make_client_config_with_raw_key_support export:rustls_test::make_client_config_with_raw_key_support
+E rustls-test/src/lib.rs:759 finish export:rustls_test::ClientConfigExt::finish
+E rustls-test/src/lib.rs:760 finish_with_creds export:rustls_test::ClientConfigExt::finish_with_creds
+E rustls-test/src/lib.rs:761 add_root_certs export:rustls_test::ClientConfigExt::add_root_certs
+E rustls-test/src/lib.rs:787 make_client_config export:rustls_test::make_client_config
+E rustls-test/src/lib.rs:791 make_client_config_with_kx_groups export:rustls_test::make_client_config_with_kx_groups
+E rustls-test/src/lib.rs:806 make_client_config_with_auth export:rustls_test::make_client_config_with_auth
+E rustls-test/src/lib.rs:810 webpki_client_verifier_builder export:rustls_test::webpki_client_verifier_builder
+E rustls-test/src/lib.rs:817 webpki_server_verifier_builder export:rustls_test::webpki_server_verifier_builder
+E rustls-test/src/lib.rs:833 handshake export:rustls_test::HandshakeBuffers::handshake
+E rustls-test/src/lib.rs:842 handshake_until_error export:rustls_test::HandshakeBuffers::handshake_until_error
+E rustls-test/src/lib.rs:864 handshake_until_both_error export:rustls_test::HandshakeBuffers::handshake_until_both_error
+E rustls-test/src/lib.rs:899 handshake_collecting_early_data export:rustls_test::HandshakeBuffers::handshake_collecting_early_data
+E rustls-test/src/lib.rs:923 make_pair export:rustls_test::make_pair
+E rustls-test/src/lib.rs:937 make_pair_for_configs export:rustls_test::make_pair_for_configs
+E rustls-test/src/lib.rs:948 make_pair_for_arc_configs export:rustls_test::make_pair_for_arc_configs
+E rustls-test/src/lib.rs:965 make_disjoint_suite_configs export:rustls_test::make_disjoint_suite_configs
+E rustls-test/src/lib.rs:998 server_name export:rustls_test::server_name
+E rustls-test/src/lib.rs:1029 read trait-impl:Read::read for TestNonBlockIo
+E rustls-test/src/lib.rs:1043 write trait-impl:Write::write for TestNonBlockIo
+E rustls-test/src/lib.rs:1050 flush trait-impl:Write::flush for TestNonBlockIo
+E rustls-test/src/lib.rs:1056 drop trait-impl:Drop::drop for TestNonBlockIo
+E rustls-test/src/lib.rs:1068 do_suite_and_kx_test export:rustls_test::do_suite_and_kx_test
+E rustls-test/src/lib.rs:1273 accepts_anything export:rustls_test::MockServerVerifier::accepts_anything
+E rustls-test/src/lib.rs:1280 expects_ocsp_response export:rustls_test::MockServerVerifier::expects_ocsp_response
+E rustls-test/src/lib.rs:1287 rejects_certificate export:rustls_test::MockServerVerifier::rejects_certificate
+E rustls-test/src/lib.rs:1295 requesting_ocsp_response export:rustls_test::MockServerVerifier::requesting_ocsp_response
+E rustls-test/src/lib.rs:1302 rejects_tls12_signatures export:rustls_test::MockServerVerifier::rejects_tls12_signatures
+E rustls-test/src/lib.rs:1309 rejects_tls13_signatures export:rustls_test::MockServerVerifier::rejects_tls13_signatures
+E rustls-test/src/lib.rs:1316 offers_no_signature_schemes export:rustls_test::MockServerVerifier::offers_no_signature_schemes
+E rustls-test/src/lib.rs:1323 expects_raw_public_keys export:rustls_test::MockServerVerifier::expects_raw_public_keys
+E rustls-test/src/lib.rs:1333 default trait-impl:Default::default for MockServerVerifier
+E rustls-test/src/lib.rs:1366 new export:rustls_test::MockClientVerifier::new
+E rustls-test/src/lib.rs:1465 new_client export:rustls_test::RawTls::new_client
+E rustls-test/src/lib.rs:1475 new_server export:rustls_test::RawTls::new_server
+E rustls-test/src/lib.rs:1538 encrypt_and_send export:rustls_test::RawTls::encrypt_and_send
+E rustls-test/src/lib.rs:1546 encrypt export:rustls_test::RawTls::encrypt
+E rustls-test/src/lib.rs:1557 receive_and_decrypt export:rustls_test::RawTls::receive_and_decrypt
+E rustls-test/src/lib.rs:1586 aes_128_gcm_with_1024_confidentiality_limit export:rustls_test::aes_128_gcm_with_1024_confidentiality_limit
+E rustls-test/src/lib.rs:1635 unsafe_plaintext_crypto_provider export:rustls_test::unsafe_plaintext_crypto_provider
+E rustls-test/src/lib.rs:1765 new export:rustls_test::OtherSession::new
+E rustls-test/src/lib.rs:1785 new_buffered export:rustls_test::OtherSession::new_buffered
+E rustls-test/src/lib.rs:1795 new_fails export:rustls_test::OtherSession::new_fails
+E rustls-test/src/lib.rs:1843 writev_lengths export:rustls_test::OtherSession::writev_lengths
+E rustls-test/src/lib.rs:1855 record_lengths export:rustls_test::OtherSession::record_lengths
+E rustls-test/src/lib.rs:1883 read trait-impl:Read::read for OtherSession
+E rustls-test/src/lib.rs:1893 write trait-impl:Write::write for OtherSession
+E rustls-test/src/lib.rs:1897 flush trait-impl:Write::flush for OtherSession
+E rustls-test/src/lib.rs:1909 write_vectored trait-impl:Write::write_vectored for OtherSession
+E rustls-test/src/lib.rs:1921 check_iter export:rustls_test::check_iter
+E rustls-test/src/lib.rs:1929 check_read export:rustls_test::check_read
+E rustls-test/src/lib.rs:1937 check_read_err export:rustls_test::check_read_err
+E rustls-test/src/lib.rs:1945 check_fill_buf export:rustls_test::check_fill_buf
+E rustls-test/src/lib.rs:1954 check_fill_buf_err export:rustls_test::check_fill_buf_err
+E rustls-test/src/lib.rs:1959 certificate_error_expecting_name export:rustls_test::certificate_error_expecting_name
+E rustls-test/src/lib.rs:2066 new export:rustls_test::ClientStorage::new
+E rustls-test/src/lib.rs:2074 alter_max_early_data_size export:rustls_test::ClientStorage::alter_max_early_data_size
+E rustls-test/src/lib.rs:2078 ops export:rustls_test::ClientStorage::ops
+E rustls-test/src/lib.rs:2082 ops_and_reset export:rustls_test::ClientStorage::ops_and_reset
+E rustls-test/src/lib.rs:2088 fmt trait-impl:Debug::fmt for ClientStorage
+E rustls-test/src/lib.rs:2167 provider_with_one_suite export:rustls_test::provider_with_one_suite
+E rustls-test/src/lib.rs:2174 provider_with_suites export:rustls_test::provider_with_suites
+E rustls-test/src/lib.rs:2236 basic_client_hello export:rustls_test::encoding::basic_client_hello
+E rustls-test/src/lib.rs:2247 client_hello_with_extensions export:rustls_test::encoding::client_hello_with_extensions
+E rustls-test/src/lib.rs:2260 client_hello export:rustls_test::encoding::client_hello
+E rustls-test/src/lib.rs:2290 server_hello export:rustls_test::encoding::server_hello
+E rustls-test/src/lib.rs:2322 echo_session_id export:rustls_test::encoding::echo_session_id
+E rustls-test/src/lib.rs:2353 handshake_framing export:rustls_test::encoding::handshake_framing
+E rustls-test/src/lib.rs:2360 record_framing export:rustls_test::encoding::record_framing
+E rustls-test/src/lib.rs:2374 new_sig_algs export:rustls_test::encoding::Extension::new_sig_algs
+E rustls-test/src/lib.rs:2388 new_kx_groups export:rustls_test::encoding::Extension::new_kx_groups
+E rustls-test/src/lib.rs:2395 new_versions export:rustls_test::encoding::Extension::new_versions
+E rustls-test/src/lib.rs:2404 new_versions_server_tls13 export:rustls_test::encoding::Extension::new_versions_server_tls13
+E rustls-test/src/lib.rs:2413 new_dummy_key_share export:rustls_test::encoding::Extension::new_dummy_key_share
+E rustls-test/src/lib.rs:2423 new_dummy_key_share_server export:rustls_test::encoding::Extension::new_dummy_key_share_server
+E rustls-test/src/lib.rs:2433 new_quic_transport_params export:rustls_test::encoding::Extension::new_quic_transport_params
+E rustls-test/src/lib.rs:2440 new_alpn export:rustls_test::encoding::Extension::new_alpn
+E rustls-test/src/lib.rs:2464 alert export:rustls_test::encoding::alert
+E rustls-test/src/lib.rs:2471 warning_alert export:rustls_test::encoding::warning_alert
+E rustls-test/src/lib.rs:2482 ech_config_list export:rustls_test::encoding::ech_config_list
+E rustls-test/src/lib.rs:2506 len_u8 export:rustls_test::encoding::len_u8
+E rustls-test/src/lib.rs:2512 len_u16 export:rustls_test::encoding::len_u16
+E rustls-test/src/lib.rs:2518 len_u24 export:rustls_test::encoding::len_u24
+E rustls-test/src/lib.rs:2527 vector_of export:rustls_test::encoding::vector_of
+E rustls-test/src/lib.rs:2544 new export:rustls_test::CountingSubscriber::new
+E rustls-test/src/lib.rs:2554 sample export:rustls_test::CountingSubscriber::sample
+E rustls-test/tests/api/api.rs:47 alpn test:api::tests_with_aws_lc_rs::tests::alpn
+E rustls-test/tests/api/api.rs:136 client_alpn_policy test:api::tests_with_aws_lc_rs::tests::client_alpn_policy
+E rustls-test/tests/api/api.rs:183 server_alpn_policy test:api::tests_with_aws_lc_rs::tests::server_alpn_policy
+E rustls-test/tests/api/api.rs:260 connection_level_alpn_protocols test:api::tests_with_aws_lc_rs::tests::connection_level_alpn_protocols
+E rustls-test/tests/api/api.rs:296 server_selects_unoffered_alpn_checked test:api::tests_with_aws_lc_rs::tests::server_selects_unoffered_alpn_checked
+E rustls-test/tests/api/api.rs:305 server_selects_unoffered_alpn_unchecked test:api::tests_with_aws_lc_rs::tests::server_selects_unoffered_alpn_unchecked
+E rustls-test/tests/api/api.rs:394 versions test:api::tests_with_aws_lc_rs::tests::versions
+E rustls-test/tests/api/api.rs:442 server_does_not_negotiate_tls12_after_hrr test:api::tests_with_aws_lc_rs::tests::server_does_not_negotiate_tls12_after_hrr
+E rustls-test/tests/api/api.rs:495 config_builder_for_client_rejects_empty_kx_groups test:api::tests_with_aws_lc_rs::tests::config_builder_for_client_rejects_empty_kx_groups
+E rustls-test/tests/api/api.rs:512 config_builder_for_client_rejects_empty_cipher_suites test:api::tests_with_aws_lc_rs::tests::config_builder_for_client_rejects_empty_cipher_suites
+E rustls-test/tests/api/api.rs:530 config_builder_for_server_rejects_empty_kx_groups test:api::tests_with_aws_lc_rs::tests::config_builder_for_server_rejects_empty_kx_groups
+E rustls-test/tests/api/api.rs:547 config_builder_for_server_rejects_empty_cipher_suites test:api::tests_with_aws_lc_rs::tests::config_builder_for_server_rejects_empty_cipher_suites
+E rustls-test/tests/api/api.rs:565 config_builder_for_client_with_time test:api::tests_with_aws_lc_rs::tests::config_builder_for_client_with_time
+E rustls-test/tests/api/api.rs:573 config_builder_for_server_with_time test:api::tests_with_aws_lc_rs::tests::config_builder_for_server_with_time
+E rustls-test/tests/api/api.rs:581 client_can_get_server_cert test:api::tests_with_aws_lc_rs::tests::client_can_get_server_cert
+E rustls-test/tests/api/api.rs:594 server_identity_expiry_is_chain_not_after test:api::tests_with_aws_lc_rs::tests::server_identity_expiry_is_chain_not_after
+E rustls-test/tests/api/api.rs:607 client_identity_expiry_is_chain_not_after test:api::tests_with_aws_lc_rs::tests::client_identity_expiry_is_chain_not_after
+E rustls-test/tests/api/api.rs:625 client_can_get_server_cert_after_resumption test:api::tests_with_aws_lc_rs::tests::client_can_get_server_cert_after_resumption
+E rustls-test/tests/api/api.rs:646 server_can_get_client_cert test:api::tests_with_aws_lc_rs::tests::server_can_get_client_cert
+E rustls-test/tests/api/api.rs:661 server_can_get_client_cert_after_resumption test:api::tests_with_aws_lc_rs::tests::server_can_get_client_cert_after_resumption
+E rustls-test/tests/api/api.rs:679 test_config_builders_debug test:api::tests_with_aws_lc_rs::tests::test_config_builders_debug
+E rustls-test/tests/api/api.rs:708 test_tls13_valid_early_plaintext_alert test:api::tests_with_aws_lc_rs::tests::test_tls13_valid_early_plaintext_alert
+E rustls-test/tests/api/api.rs:739 test_tls13_too_short_early_plaintext_alert test:api::tests_with_aws_lc_rs::tests::test_tls13_too_short_early_plaintext_alert
+E rustls-test/tests/api/api.rs:767 test_tls13_late_plaintext_alert test:api::tests_with_aws_lc_rs::tests::test_tls13_late_plaintext_alert
+E rustls-test/tests/api/api.rs:789 server_rejects_empty_post_handshake_alert_fragment test:api::tests_with_aws_lc_rs::tests::server_rejects_empty_post_handshake_alert_fragment
+E rustls-test/tests/api/api.rs:825 client_error_is_sticky test:api::tests_with_aws_lc_rs::tests::client_error_is_sticky
+E rustls-test/tests/api/api.rs:842 server_error_is_sticky test:api::tests_with_aws_lc_rs::tests::server_error_is_sticky
+E rustls-test/tests/api/api.rs:860 write_reports_sticky_error test:api::tests_with_aws_lc_rs::tests::write_reports_sticky_error
+E rustls-test/tests/api/api.rs:917 server_is_send_and_sync test:api::tests_with_aws_lc_rs::tests::server_is_send_and_sync
+E rustls-test/tests/api/api.rs:925 client_is_send_and_sync test:api::tests_with_aws_lc_rs::tests::client_is_send_and_sync
+E rustls-test/tests/api/api.rs:932 server_config_is_clone test:api::tests_with_aws_lc_rs::tests::server_config_is_clone
+E rustls-test/tests/api/api.rs:937 client_config_is_clone test:api::tests_with_aws_lc_rs::tests::client_config_is_clone
+E rustls-test/tests/api/api.rs:942 client_connection_is_debug test:api::tests_with_aws_lc_rs::tests::client_connection_is_debug
+E rustls-test/tests/api/api.rs:948 server_connection_is_debug test:api::tests_with_aws_lc_rs::tests::server_connection_is_debug
+E rustls-test/tests/api/api.rs:954 server_exposes_offered_sni test:api::tests_with_aws_lc_rs::tests::server_exposes_offered_sni
+E rustls-test/tests/api/api.rs:974 server_exposes_offered_sni_smashed_to_lowercase test:api::tests_with_aws_lc_rs::tests::server_exposes_offered_sni_smashed_to_lowercase
+E rustls-test/tests/api/api.rs:995 test_keys_match test:api::tests_with_aws_lc_rs::tests::test_keys_match
+E rustls-test/tests/api/api.rs:1129 test_tls12_exporter test:api::tests_with_aws_lc_rs::tests::test_tls12_exporter
+E rustls-test/tests/api/api.rs:1164 test_tls13_exporter test:api::tests_with_aws_lc_rs::tests::test_tls13_exporter
+E rustls-test/tests/api/api.rs:1202 test_extended_main_secret_reporting test:api::tests_with_aws_lc_rs::tests::test_extended_main_secret_reporting
+E rustls-test/tests/api/api.rs:1229 test_tls13_exporter_maximum_output_length test:api::tests_with_aws_lc_rs::tests::test_tls13_exporter_maximum_output_length
+E rustls-test/tests/api/api.rs:1356 negotiated_ciphersuite_default test:api::tests_with_aws_lc_rs::tests::negotiated_ciphersuite_default
+E rustls-test/tests/api/api.rs:1370 all_suites_covered test:api::tests_with_aws_lc_rs::tests::all_suites_covered
+E rustls-test/tests/api/api.rs:1378 negotiated_ciphersuite_client test:api::tests_with_aws_lc_rs::tests::negotiated_ciphersuite_client
+E rustls-test/tests/api/api.rs:1396 negotiated_ciphersuite_server test:api::tests_with_aws_lc_rs::tests::negotiated_ciphersuite_server
+E rustls-test/tests/api/api.rs:1414 negotiated_ciphersuite_server_ignoring_client_preference test:api::tests_with_aws_lc_rs::tests::negotiated_ciphersuite_server_ignoring_client_preference
+E rustls-test/tests/api/api.rs:1466 connection_types_are_not_huge test:api::tests_with_aws_lc_rs::tests::connection_types_are_not_huge
+E rustls-test/tests/api/api.rs:1473 test_client_rejects_illegal_tls13_ccs test:api::tests_with_aws_lc_rs::tests::test_client_rejects_illegal_tls13_ccs
+E rustls-test/tests/api/api.rs:1508 test_no_warning_logging_during_successful_sessions test:api::tests_with_aws_lc_rs::tests::test_no_warning_logging_during_successful_sessions
+E rustls-test/tests/api/api.rs:1563 test_client_construction_fails_if_random_source_fails_in_first_request test:api::tests_with_aws_lc_rs::tests::test_client_construction_fails_if_random_source_fails_in_first_request
+E rustls-test/tests/api/api.rs:1587 test_client_construction_fails_if_random_source_fails_in_second_request test:api::tests_with_aws_lc_rs::tests::test_client_construction_fails_if_random_source_fails_in_second_request
+E rustls-test/tests/api/api.rs:1611 test_client_construction_requires_66_bytes_of_random_material test:api::tests_with_aws_lc_rs::tests::test_client_construction_requires_66_bytes_of_random_material
+E rustls-test/tests/api/api.rs:1635 test_client_removes_tls12_session_if_server_sends_undecryptable_first_record test:api::tests_with_aws_lc_rs::tests::test_client_removes_tls12_session_if_server_sends_undecryptable_first_record
+E rustls-test/tests/api/api.rs:1709 test_client_fips_service_indicator test:api::tests_with_aws_lc_rs::tests::test_client_fips_service_indicator
+E rustls-test/tests/api/api.rs:1721 test_server_fips_service_indicator test:api::tests_with_aws_lc_rs::tests::test_server_fips_service_indicator
+E rustls-test/tests/api/api.rs:1733 test_connection_fips_service_indicator test:api::tests_with_aws_lc_rs::tests::test_connection_fips_service_indicator
+E rustls-test/tests/api/api.rs:1745 test_client_fips_service_indicator_includes_require_ems test:api::tests_with_aws_lc_rs::tests::test_client_fips_service_indicator_includes_require_ems
+E rustls-test/tests/api/api.rs:1760 test_server_fips_service_indicator_includes_require_ems test:api::tests_with_aws_lc_rs::tests::test_server_fips_service_indicator_includes_require_ems
+E rustls-test/tests/api/api.rs:1775 test_client_fips_service_indicator_includes_ech_hpke_suite test:api::tests_with_aws_lc_rs::tests::test_client_fips_service_indicator_includes_ech_hpke_suite
+E rustls-test/tests/api/api.rs:1818 test_client_sends_no_application_data_after_ech_rejection test:api::tests_with_aws_lc_rs::tests::test_client_sends_no_application_data_after_ech_rejection
+E rustls-test/tests/api/api.rs:1883 test_client_ignores_ech_config_with_invalid_public_name test:api::tests_with_aws_lc_rs::tests::test_client_ignores_ech_config_with_invalid_public_name
+E rustls-test/tests/api/api.rs:1917 test_illegal_server_renegotiation_attempt_after_tls13_handshake test:api::tests_with_aws_lc_rs::tests::test_illegal_server_renegotiation_attempt_after_tls13_handshake
+E rustls-test/tests/api/api.rs:1951 test_illegal_server_renegotiation_attempt_after_tls12_handshake test:api::tests_with_aws_lc_rs::tests::test_illegal_server_renegotiation_attempt_after_tls12_handshake
+E rustls-test/tests/api/api.rs:1995 test_illegal_client_renegotiation_attempt_after_tls13_handshake test:api::tests_with_aws_lc_rs::tests::test_illegal_client_renegotiation_attempt_after_tls13_handshake
+E rustls-test/tests/api/api.rs:2023 test_illegal_client_renegotiation_attempt_during_tls12_handshake test:api::tests_with_aws_lc_rs::tests::test_illegal_client_renegotiation_attempt_during_tls12_handshake
+E rustls-test/tests/api/api.rs:2045 tls13_packed_handshake test:api::tests_with_aws_lc_rs::tests::tls13_packed_handshake
+E rustls-test/tests/api/api.rs:2094 large_client_hello test:api::tests_with_aws_lc_rs::tests::large_client_hello
+E rustls-test/tests/api/api.rs:2112 large_client_hello_acceptor test:api::tests_with_aws_lc_rs::tests::large_client_hello_acceptor
+E rustls-test/tests/api/api.rs:2135 acceptor_with_illegal_max_fragment_size test:api::tests_with_aws_lc_rs::tests::acceptor_with_illegal_max_fragment_size
+E rustls-test/tests/api/api.rs:2172 excess_client_hello_acceptor test:api::tests_with_aws_lc_rs::tests::excess_client_hello_acceptor
+E rustls-test/tests/api/api.rs:2192 client_hello_acceptor_rejects_record_containing_subsequent_messages test:api::tests_with_aws_lc_rs::tests::client_hello_acceptor_rejects_record_containing_subsequent_messages
+E rustls-test/tests/api/api.rs:2218 client_connection_rejects_record_containing_subsequent_messages test:api::tests_with_aws_lc_rs::tests::client_connection_rejects_record_containing_subsequent_messages
+E rustls-test/tests/api/api.rs:2262 server_connection_rejects_record_containing_subsequent_messages test:api::tests_with_aws_lc_rs::tests::server_connection_rejects_record_containing_subsequent_messages
+E rustls-test/tests/api/api.rs:2286 server_invalid_sni_policy test:api::tests_with_aws_lc_rs::tests::server_invalid_sni_policy
+E rustls-test/tests/api/client_cert_verifier.rs:39 client_verifier_works test:api::tests_with_aws_lc_rs::client_cert_verifier::client_verifier_works
+E rustls-test/tests/api/client_cert_verifier.rs:54 client_verifier_no_schemes test:api::tests_with_aws_lc_rs::client_cert_verifier::client_verifier_no_schemes
+E rustls-test/tests/api/client_cert_verifier.rs:77 client_verifier_no_auth_yes_root test:api::tests_with_aws_lc_rs::client_cert_verifier::client_verifier_no_auth_yes_root
+E rustls-test/tests/api/client_cert_verifier.rs:112 client_verifier_fails_properly test:api::tests_with_aws_lc_rs::client_cert_verifier::client_verifier_fails_properly
+E rustls-test/tests/api/client_cert_verifier.rs:134 server_external_verifier_does_not_call_trait test:api::tests_with_aws_lc_rs::client_cert_verifier::server_external_verifier_does_not_call_trait
+E rustls-test/tests/api/client_cert_verifier.rs:181 server_external_verifier_error_sends_alert test:api::tests_with_aws_lc_rs::client_cert_verifier::server_external_verifier_error_sends_alert
+E rustls-test/tests/api/client_cert_verifier.rs:273 server_allow_any_anonymous_or_authenticated_client test:api::tests_with_aws_lc_rs::client_cert_verifier::server_allow_any_anonymous_or_authenticated_client
+E rustls-test/tests/api/client_cert_verifier.rs:301 client_auth_works test:api::tests_with_aws_lc_rs::client_cert_verifier::client_auth_works
+E rustls-test/tests/api/client_cert_verifier.rs:312 client_mandatory_auth_client_revocation_works test:api::tests_with_aws_lc_rs::client_cert_verifier::client_mandatory_auth_client_revocation_works
+E rustls-test/tests/api/client_cert_verifier.rs:389 client_mandatory_auth_intermediate_revocation_works test:api::tests_with_aws_lc_rs::client_cert_verifier::client_mandatory_auth_intermediate_revocation_works
+E rustls-test/tests/api/client_cert_verifier.rs:439 client_optional_auth_client_revocation_works test:api::tests_with_aws_lc_rs::client_cert_verifier::client_optional_auth_client_revocation_works
+E rustls-test/tests/api/compress.rs:72 test_server_uses_uncompressed_certificate_if_compression_fails test:api::tests_with_aws_lc_rs::compress::test_server_uses_uncompressed_certificate_if_compression_fails
+E rustls-test/tests/api/compress.rs:84 test_client_uses_uncompressed_certificate_if_compression_fails test:api::tests_with_aws_lc_rs::compress::test_client_uses_uncompressed_certificate_if_compression_fails
+E rustls-test/tests/api/compress.rs:177 test_cert_decompression_by_client_produces_invalid_cert_payload test:api::tests_with_aws_lc_rs::compress::test_cert_decompression_by_client_produces_invalid_cert_payload
+E rustls-test/tests/api/compress.rs:202 test_cert_decompression_by_server_produces_invalid_cert_payload test:api::tests_with_aws_lc_rs::compress::test_cert_decompression_by_server_produces_invalid_cert_payload
+E rustls-test/tests/api/compress.rs:228 test_cert_decompression_by_client_rejects_trailing_data test:api::tests_with_aws_lc_rs::compress::test_cert_decompression_by_client_rejects_trailing_data
+E rustls-test/tests/api/compress.rs:253 test_cert_decompression_by_server_rejects_trailing_data test:api::tests_with_aws_lc_rs::compress::test_cert_decompression_by_server_rejects_trailing_data
+E rustls-test/tests/api/compress.rs:279 test_cert_decompression_by_client_rejects_unsolicited_ocsp test:api::tests_with_aws_lc_rs::compress::test_cert_decompression_by_client_rejects_unsolicited_ocsp
+E rustls-test/tests/api/compress.rs:296 test_cert_decompression_by_server_rejects_nonempty_context test:api::tests_with_aws_lc_rs::compress::test_cert_decompression_by_server_rejects_nonempty_context
+E rustls-test/tests/api/compress.rs:322 test_cert_decompression_by_server_fails test:api::tests_with_aws_lc_rs::compress::test_cert_decompression_by_server_fails
+E rustls-test/tests/api/crypto.rs:30 key_log_for_tls12 test:api::tests_with_aws_lc_rs::crypto::key_log_for_tls12
+E rustls-test/tests/api/crypto.rs:69 key_log_for_tls13 test:api::tests_with_aws_lc_rs::crypto::key_log_for_tls13
+E rustls-test/tests/api/crypto.rs:187 test_secret_extraction_enabled test:api::tests_with_aws_lc_rs::crypto::test_secret_extraction_enabled
+E rustls-test/tests/api/crypto.rs:264 test_secret_extract_produces_correct_variant test:api::tests_with_aws_lc_rs::crypto::test_secret_extract_produces_correct_variant
+E rustls-test/tests/api/crypto.rs:327 test_secret_extraction_disabled_or_too_early test:api::tests_with_aws_lc_rs::crypto::test_secret_extraction_disabled_or_too_early
+E rustls-test/tests/api/crypto.rs:381 test_secret_extraction_fails_with_pending_send_data test:api::tests_with_aws_lc_rs::crypto::test_secret_extraction_fails_with_pending_send_data
+E rustls-test/tests/api/crypto.rs:426 test_refresh_traffic_keys_during_handshake test:api::tests_with_aws_lc_rs::crypto::test_refresh_traffic_keys_during_handshake
+E rustls-test/tests/api/crypto.rs:445 test_refresh_traffic_keys test:api::tests_with_aws_lc_rs::crypto::test_refresh_traffic_keys
+E rustls-test/tests/api/crypto.rs:516 test_refresh_traffic_keys_is_idempotent test:api::tests_with_aws_lc_rs::crypto::test_refresh_traffic_keys_is_idempotent
+E rustls-test/tests/api/crypto.rs:583 test_automatic_refresh_traffic_keys test:api::tests_with_aws_lc_rs::crypto::test_automatic_refresh_traffic_keys
+E rustls-test/tests/api/crypto.rs:642 tls13_keys_are_updated_within_fragmented_write test:api::tests_with_aws_lc_rs::crypto::tls13_keys_are_updated_within_fragmented_write
+E rustls-test/tests/api/crypto.rs:705 tls12_connection_fails_after_key_reaches_confidentiality_limit test:api::tests_with_aws_lc_rs::crypto::tls12_connection_fails_after_key_reaches_confidentiality_limit
+E rustls-test/tests/api/crypto.rs:729 tls12_connection_fails_after_alert_at_confidentiality_limit test:api::tests_with_aws_lc_rs::crypto::tls12_connection_fails_after_alert_at_confidentiality_limit
+E rustls-test/tests/api/crypto.rs:776 tls12_write_is_not_split_across_confidentiality_limit test:api::tests_with_aws_lc_rs::crypto::tls12_write_is_not_split_across_confidentiality_limit
+E rustls-test/tests/api/crypto.rs:864 test_keys_match_for_all_signing_key_types test:api::tests_with_aws_lc_rs::crypto::test_keys_match_for_all_signing_key_types
+E rustls-test/tests/api/crypto.rs:877 test_wire_version_passed_to_aad test:api::tests_with_aws_lc_rs::crypto::test_wire_version_passed_to_aad
+E rustls-test/tests/api/crypto.rs:925 client_rejects_encrypted_extensions_in_server_hello_record test:api::tests_with_aws_lc_rs::crypto::client_rejects_encrypted_extensions_in_server_hello_record
+E rustls-test/tests/api/crypto.rs:1040 server_rejects_finished_in_end_of_early_data_record test:api::tests_with_aws_lc_rs::crypto::server_rejects_finished_in_end_of_early_data_record
+E rustls-test/tests/api/ffdhe.rs:25 config_builder_for_client_rejects_cipher_suites_without_compatible_kx_groups test:api::tests_with_aws_lc_rs::ffdhe::config_builder_for_client_rejects_cipher_suites_without_compatible_kx_groups
+E rustls-test/tests/api/ffdhe.rs:50 ffdhe_ciphersuite test:api::tests_with_aws_lc_rs::ffdhe::ffdhe_ciphersuite
+E rustls-test/tests/api/ffdhe.rs:82 server_avoids_dhe_cipher_suites_when_client_has_no_known_dhe_in_groups_ext test:api::tests_with_aws_lc_rs::ffdhe::server_avoids_dhe_cipher_suites_when_client_has_no_known_dhe_in_groups_ext
+E rustls-test/tests/api/ffdhe.rs:129 server_avoids_cipher_suite_with_no_common_kx_groups test:api::tests_with_aws_lc_rs::ffdhe::server_avoids_cipher_suite_with_no_common_kx_groups
+E rustls-test/tests/api/ffdhe.rs:256 non_ffdhe_kx_does_not_have_ffdhe_group test:api::tests_with_aws_lc_rs::ffdhe::non_ffdhe_kx_does_not_have_ffdhe_group
+E rustls-test/tests/api/io.rs:34 client_data_sent test:api::tests_with_aws_lc_rs::io::client_data_sent
+E rustls-test/tests/api/io.rs:63 server_data_sent test:api::tests_with_aws_lc_rs::io::server_data_sent
+E rustls-test/tests/api/io.rs:92 both_data_sent test:api::tests_with_aws_lc_rs::io::both_data_sent
+E rustls-test/tests/api/io.rs:124 client_detects_broken_write_impl test:api::tests_with_aws_lc_rs::io::client_detects_broken_write_impl
+E rustls-test/tests/api/io.rs:150 write trait-impl:Write::write for BrokenWrite
+E rustls-test/tests/api/io.rs:154 flush trait-impl:Write::flush for BrokenWrite
+E rustls-test/tests/api/io.rs:160 read trait-impl:Read::read for BrokenWrite
+E rustls-test/tests/api/io.rs:167 buf_read test:api::tests_with_aws_lc_rs::io::buf_read
+E rustls-test/tests/api/io.rs:203 new_server_returns_initial_io_state test:api::tests_with_aws_lc_rs::io::new_server_returns_initial_io_state
+E rustls-test/tests/api/io.rs:217 new_client_returns_initial_io_state test:api::tests_with_aws_lc_rs::io::new_client_returns_initial_io_state
+E rustls-test/tests/api/io.rs:230 client_complete_io_for_handshake test:api::tests_with_aws_lc_rs::io::client_complete_io_for_handshake
+E rustls-test/tests/api/io.rs:253 buffered_client_complete_io_for_handshake test:api::tests_with_aws_lc_rs::io::buffered_client_complete_io_for_handshake
+E rustls-test/tests/api/io.rs:276 client_complete_io_for_handshake_eof test:api::tests_with_aws_lc_rs::io::client_complete_io_for_handshake_eof
+E rustls-test/tests/api/io.rs:295 client_complete_io_for_write test:api::tests_with_aws_lc_rs::io::client_complete_io_for_write
+E rustls-test/tests/api/io.rs:329 client_complete_io_with_nonblocking_io test:api::tests_with_aws_lc_rs::io::client_complete_io_with_nonblocking_io
+E rustls-test/tests/api/io.rs:463 buffered_client_complete_io_for_write test:api::tests_with_aws_lc_rs::io::buffered_client_complete_io_for_write
+E rustls-test/tests/api/io.rs:500 client_complete_io_for_read test:api::tests_with_aws_lc_rs::io::client_complete_io_for_read
+E rustls-test/tests/api/io.rs:530 server_complete_io_for_handshake test:api::tests_with_aws_lc_rs::io::server_complete_io_for_handshake
+E rustls-test/tests/api/io.rs:555 server_complete_io_for_handshake_eof test:api::tests_with_aws_lc_rs::io::server_complete_io_for_handshake_eof
+E rustls-test/tests/api/io.rs:575 server_complete_io_for_write test:api::tests_with_aws_lc_rs::io::server_complete_io_for_write
+E rustls-test/tests/api/io.rs:608 server_complete_io_for_write_eof test:api::tests_with_aws_lc_rs::io::server_complete_io_for_write_eof
+E rustls-test/tests/api/io.rs:657 write trait-impl:Write::write for EofWriter
+E rustls-test/tests/api/io.rs:663 flush trait-impl:Write::flush for EofWriter
+E rustls-test/tests/api/io.rs:669 read trait-impl:Read::read for EofWriter
+E rustls-test/tests/api/io.rs:675 server_complete_io_for_read test:api::tests_with_aws_lc_rs::io::server_complete_io_for_read
+E rustls-test/tests/api/io.rs:705 server_complete_io_for_handshake_ending_with_alert test:api::tests_with_aws_lc_rs::io::server_complete_io_for_handshake_ending_with_alert
+E rustls-test/tests/api/io.rs:733 client_stream_write test:api::tests_with_aws_lc_rs::io::client_stream_write
+E rustls-test/tests/api/io.rs:739 server_stream_write test:api::tests_with_aws_lc_rs::io::server_stream_write
+E rustls-test/tests/api/io.rs:817 client_stream_read test:api::tests_with_aws_lc_rs::io::client_stream_read
+E rustls-test/tests/api/io.rs:825 server_stream_read test:api::tests_with_aws_lc_rs::io::server_stream_read
+E rustls-test/tests/api/io.rs:918 client_stream_read_after_renegotiation_refusal test:api::tests_with_aws_lc_rs::io::client_stream_read_after_renegotiation_refusal
+E rustls-test/tests/api/io.rs:985 read trait-impl:Read::read for FailsWrites
+E rustls-test/tests/api/io.rs:991 write trait-impl:Write::write for FailsWrites
+E rustls-test/tests/api/io.rs:1000 flush trait-impl:Write::flush for FailsWrites
+E rustls-test/tests/api/io.rs:1006 stream_write_reports_underlying_io_error_before_plaintext_processed test:api::tests_with_aws_lc_rs::io::stream_write_reports_underlying_io_error_before_plaintext_processed
+E rustls-test/tests/api/io.rs:1035 stream_write_swallows_underlying_io_error_after_plaintext_processed test:api::tests_with_aws_lc_rs::io::stream_write_swallows_underlying_io_error_after_plaintext_processed
+E rustls-test/tests/api/io.rs:1063 stream_write_would_block_while_handshaking test:api::tests_with_aws_lc_rs::io::stream_write_would_block_while_handshaking
+E rustls-test/tests/api/io.rs:1092 stream_write_respects_output_limit test:api::tests_with_aws_lc_rs::io::stream_write_respects_output_limit
+E rustls-test/tests/api/io.rs:1132 stream_write_would_block_when_output_over_limit test:api::tests_with_aws_lc_rs::io::stream_write_would_block_when_output_over_limit
+E rustls-test/tests/api/io.rs:1173 stream_write_vectored_respects_output_limit test:api::tests_with_aws_lc_rs::io::stream_write_vectored_respects_output_limit
+E rustls-test/tests/api/io.rs:1213 stream_flush_would_block_with_pending_output test:api::tests_with_aws_lc_rs::io::stream_flush_would_block_with_pending_output
+E rustls-test/tests/api/io.rs:1255 stream_flush_retries_failed_transport_flush test:api::tests_with_aws_lc_rs::io::stream_flush_retries_failed_transport_flush
+E rustls-test/tests/api/io.rs:1292 read trait-impl:Read::read for FailsFirstFlush
+E rustls-test/tests/api/io.rs:1298 write trait-impl:Write::write for FailsFirstFlush
+E rustls-test/tests/api/io.rs:1303 flush trait-impl:Write::flush for FailsFirstFlush
+E rustls-test/tests/api/io.rs:1316 stream_reports_error_after_write_accepted_plaintext test:api::tests_with_aws_lc_rs::io::stream_reports_error_after_write_accepted_plaintext
+E rustls-test/tests/api/io.rs:1360 stream_write_applies_backpressure_to_received_plaintext test:api::tests_with_aws_lc_rs::io::stream_write_applies_backpressure_to_received_plaintext
+E rustls-test/tests/api/io.rs:1412 client_stream_handshake_error test:api::tests_with_aws_lc_rs::io::client_stream_handshake_error
+E rustls-test/tests/api/io.rs:1447 client_streamowned_handshake_error test:api::tests_with_aws_lc_rs::io::client_streamowned_handshake_error
+E rustls-test/tests/api/io.rs:1472 server_stream_handshake_error test:api::tests_with_aws_lc_rs::io::server_stream_handshake_error
+E rustls-test/tests/api/io.rs:1502 server_streamowned_handshake_error test:api::tests_with_aws_lc_rs::io::server_streamowned_handshake_error
+E rustls-test/tests/api/io.rs:1519 server_appdata_record_layout test:api::tests_with_aws_lc_rs::io::server_appdata_record_layout
+E rustls-test/tests/api/io.rs:1542 client_appdata_record_layout test:api::tests_with_aws_lc_rs::io::client_appdata_record_layout
+E rustls-test/tests/api/io.rs:1566 server_handshake_with_half_rtt_data test:api::tests_with_aws_lc_rs::io::server_handshake_with_half_rtt_data
+E rustls-test/tests/api/io.rs:1683 server_handshake_no_half_rtt_with_client_auth test:api::tests_with_aws_lc_rs::io::server_handshake_no_half_rtt_with_client_auth
+E rustls-test/tests/api/io.rs:1693 server_handshake_no_half_rtt_by_default test:api::tests_with_aws_lc_rs::io::server_handshake_no_half_rtt_by_default
+E rustls-test/tests/api/io.rs:1700 client_handshake_flights test:api::tests_with_aws_lc_rs::io::client_handshake_flights
+E rustls-test/tests/api/io.rs:1744 test_client_mtu_reduction test:api::tests_with_aws_lc_rs::io::test_client_mtu_reduction
+E rustls-test/tests/api/io.rs:1759 test_server_mtu_reduction test:api::tests_with_aws_lc_rs::io::test_server_mtu_reduction
+E rustls-test/tests/api/io.rs:1827 bad_client_max_fragment_sizes test:api::tests_with_aws_lc_rs::io::bad_client_max_fragment_sizes
+E rustls-test/tests/api/io.rs:1848 handshakes_complete_and_data_flows_with_gratuitous_max_fragment_sizes test:api::tests_with_aws_lc_rs::io::handshakes_complete_and_data_flows_with_gratuitous_max_fragment_sizes
+E rustls-test/tests/api/io.rs:1885 test_client_handshake test:api::tests_with_aws_lc_rs::io::test_client_handshake
+E rustls-test/tests/api/io.rs:1937 client_handshake_receives_half_rtt_data test:api::tests_with_aws_lc_rs::io::client_handshake_receives_half_rtt_data
+E rustls-test/tests/api/io.rs:2041 client_handshake_sends_early_data test:api::tests_with_aws_lc_rs::io::client_handshake_sends_early_data
+E rustls-test/tests/api/io.rs:2170 test_full_server_handshake test:api::tests_with_aws_lc_rs::io::test_full_server_handshake
+E rustls-test/tests/api/io.rs:2269 test_server_handshake test:api::tests_with_aws_lc_rs::io::test_server_handshake
+E rustls-test/tests/api/io.rs:2388 test_acceptor_continues_tls13_hrr_with_compatibility_ccs test:api::tests_with_aws_lc_rs::io::test_acceptor_continues_tls13_hrr_with_compatibility_ccs
+E rustls-test/tests/api/io.rs:2472 test_acceptor_rejected_handshake test:api::tests_with_aws_lc_rs::io::test_acceptor_rejected_handshake
+E rustls-test/tests/api/io.rs:2516 server_close_notify test:api::tests_with_aws_lc_rs::io::server_close_notify
+E rustls-test/tests/api/io.rs:2547 client_close_notify test:api::tests_with_aws_lc_rs::io::client_close_notify
+E rustls-test/tests/api/io.rs:2578 server_closes_uncleanly test:api::tests_with_aws_lc_rs::io::server_closes_uncleanly
+E rustls-test/tests/api/io.rs:2607 client_closes_uncleanly test:api::tests_with_aws_lc_rs::io::client_closes_uncleanly
+E rustls-test/tests/api/io.rs:2637 test_complete_io_errors_if_close_notify_received_too_early test:api::tests_with_aws_lc_rs::io::test_complete_io_errors_if_close_notify_received_too_early
+E rustls-test/tests/api/io.rs:2678 test_complete_io_with_no_io_needed test:api::tests_with_aws_lc_rs::io::test_complete_io_with_no_io_needed
+E rustls-test/tests/api/io.rs:2738 test_junk_after_close_notify_received test:api::tests_with_aws_lc_rs::io::test_junk_after_close_notify_received
+E rustls-test/tests/api/io.rs:2770 test_data_after_close_notify_is_ignored test:api::tests_with_aws_lc_rs::io::test_data_after_close_notify_is_ignored
+E rustls-test/tests/api/io.rs:2798 test_close_notify_sent_prior_to_handshake_complete test:api::tests_with_aws_lc_rs::io::test_close_notify_sent_prior_to_handshake_complete
+E rustls-test/tests/api/io.rs:2831 test_subsequent_close_notify_ignored test:api::tests_with_aws_lc_rs::io::test_subsequent_close_notify_ignored
+E rustls-test/tests/api/io.rs:2848 test_second_close_notify_after_handshake test:api::tests_with_aws_lc_rs::io::test_second_close_notify_after_handshake
+E rustls-test/tests/api/io.rs:2869 test_read_tls_artificial_eof_after_close_notify test:api::tests_with_aws_lc_rs::io::test_read_tls_artificial_eof_after_close_notify
+E rustls-test/tests/api/io.rs:2904 read trait-impl:Read::read for FakeStream
+E rustls-test/tests/api/io.rs:2914 write trait-impl:Write::write for FakeStream
+E rustls-test/tests/api/io.rs:2918 flush trait-impl:Write::flush for FakeStream
+E rustls-test/tests/api/kernel.rs:20 kernel_connection test:api::tests_with_aws_lc_rs::kernel::kernel_connection
+E rustls-test/tests/api/kernel.rs:105 tls12_handle_new_session_ticket test:api::tests_with_aws_lc_rs::kernel::tls12_handle_new_session_ticket
+E rustls-test/tests/api/kernel.rs:120 tls13_handle_new_session_ticket test:api::tests_with_aws_lc_rs::kernel::tls13_handle_new_session_ticket
+E rustls-test/tests/api/kx.rs:30 test_client_config_keyshare test:api::tests_with_aws_lc_rs::kx::test_client_config_keyshare
+E rustls-test/tests/api/kx.rs:42 test_client_config_keyshare_mismatch test:api::tests_with_aws_lc_rs::kx::test_client_config_keyshare_mismatch
+E rustls-test/tests/api/kx.rs:65 exercise_all_key_exchange_methods test:api::tests_with_aws_lc_rs::kx::exercise_all_key_exchange_methods
+E rustls-test/tests/api/kx.rs:108 test_client_sends_helloretryrequest test:api::tests_with_aws_lc_rs::kx::test_client_sends_helloretryrequest
+E rustls-test/tests/api/kx.rs:233 test_client_attempts_to_use_unsupported_kx_group test:api::tests_with_aws_lc_rs::kx::test_client_attempts_to_use_unsupported_kx_group
+E rustls-test/tests/api/kx.rs:292 test_client_sends_share_for_less_preferred_group test:api::tests_with_aws_lc_rs::kx::test_client_sends_share_for_less_preferred_group
+E rustls-test/tests/api/kx.rs:383 test_client_key_shares_with_default_provider test:api::tests_with_aws_lc_rs::kx::test_client_key_shares_with_default_provider
+E rustls-test/tests/api/kx.rs:424 test_default_key_shares_are_post_quantum_and_classical test:api::tests_with_aws_lc_rs::kx::test_default_key_shares_are_post_quantum_and_classical
+E rustls-test/tests/api/kx.rs:447 test_default_key_shares_without_post_quantum_groups test:api::tests_with_aws_lc_rs::kx::test_default_key_shares_without_post_quantum_groups
+E rustls-test/tests/api/kx.rs:463 test_default_key_shares_with_only_post_quantum_groups test:api::tests_with_aws_lc_rs::kx::test_default_key_shares_with_only_post_quantum_groups
+E rustls-test/tests/api/kx.rs:482 test_client_sends_selected_key_shares test:api::tests_with_aws_lc_rs::kx::test_client_sends_selected_key_shares
+E rustls-test/tests/api/kx.rs:507 test_client_sends_no_key_shares test:api::tests_with_aws_lc_rs::kx::test_client_sends_no_key_shares
+E rustls-test/tests/api/kx.rs:536 test_client_selects_hybrid_and_its_component test:api::tests_with_aws_lc_rs::kx::test_client_selects_hybrid_and_its_component
+E rustls-test/tests/api/kx.rs:559 test_client_selects_hybrid_without_its_component test:api::tests_with_aws_lc_rs::kx::test_client_selects_hybrid_without_its_component
+E rustls-test/tests/api/kx.rs:582 test_client_selects_component_before_hybrid test:api::tests_with_aws_lc_rs::kx::test_client_selects_component_before_hybrid
+E rustls-test/tests/api/kx.rs:605 test_client_key_share_selector_receives_hint test:api::tests_with_aws_lc_rs::kx::test_client_key_share_selector_receives_hint
+E rustls-test/tests/api/kx.rs:658 test_client_rejects_hrr_for_any_offered_key_share test:api::tests_with_aws_lc_rs::kx::test_client_rejects_hrr_for_any_offered_key_share
+E rustls-test/tests/api/kx.rs:685 test_client_rejects_server_hello_for_unoffered_key_share test:api::tests_with_aws_lc_rs::kx::test_client_rejects_server_hello_for_unoffered_key_share
+E rustls-test/tests/api/kx.rs:765 test_kx_selector_can_force_hrr test:api::tests_with_aws_lc_rs::kx::test_kx_selector_can_force_hrr
+E rustls-test/tests/api/kx.rs:814 test_server_selector test:api::tests_with_aws_lc_rs::kx::test_server_selector
+E rustls-test/tests/api/kx.rs:927 test_server_rejects_clients_without_any_kx_groups test:api::tests_with_aws_lc_rs::kx::test_server_rejects_clients_without_any_kx_groups
+E rustls-test/tests/api/kx.rs:962 test_server_rejects_clients_without_any_kx_group_overlap test:api::tests_with_aws_lc_rs::kx::test_server_rejects_clients_without_any_kx_group_overlap
+E rustls-test/tests/api/kx.rs:1005 hybrid_kx_component_share_offered_but_server_chooses_something_else test:api::tests_with_aws_lc_rs::kx::hybrid_kx_component_share_offered_but_server_chooses_something_else
+E rustls-test/tests/api/quic.rs:30 test_quic_handshake test:api::tests_with_aws_lc_rs::quic::test_quic_handshake
+E rustls-test/tests/api/quic.rs:210 test_quic_handshake_with_hello_retry_request test:api::tests_with_aws_lc_rs::quic::test_quic_handshake_with_hello_retry_request
+E rustls-test/tests/api/quic.rs:257 test_quic_acceptor test:api::tests_with_aws_lc_rs::quic::test_quic_acceptor
+E rustls-test/tests/api/quic.rs:424 test_quic_client_handshake test:api::tests_with_aws_lc_rs::quic::test_quic_client_handshake
+E rustls-test/tests/api/quic.rs:501 test_quic_acceptor_exposes_zero_rtt_keys_before_completion test:api::tests_with_aws_lc_rs::quic::test_quic_acceptor_exposes_zero_rtt_keys_before_completion
+E rustls-test/tests/api/quic.rs:561 test_quic_acceptor_external_verifier_rejects_client_cert test:api::tests_with_aws_lc_rs::quic::test_quic_acceptor_external_verifier_rejects_client_cert
+E rustls-test/tests/api/quic.rs:618 test_quic_acceptor_continues_with_server_config_chosen_from_client_hello test:api::tests_with_aws_lc_rs::quic::test_quic_acceptor_continues_with_server_config_chosen_from_client_hello
+E rustls-test/tests/api/quic.rs:712 test_quic_acceptor_invalid_early_data_size test:api::tests_with_aws_lc_rs::quic::test_quic_acceptor_invalid_early_data_size
+E rustls-test/tests/api/quic.rs:752 test_quic_acceptor_read_error_is_terminal test:api::tests_with_aws_lc_rs::quic::test_quic_acceptor_read_error_is_terminal
+E rustls-test/tests/api/quic.rs:773 test_quic_rejects_missing_alpn test:api::tests_with_aws_lc_rs::quic::test_quic_rejects_missing_alpn
+E rustls-test/tests/api/quic.rs:805 test_quic_rejects_alpn_without_server_protocols test:api::tests_with_aws_lc_rs::quic::test_quic_rejects_alpn_without_server_protocols
+E rustls-test/tests/api/quic.rs:834 test_quic_no_tls13_error test:api::tests_with_aws_lc_rs::quic::test_quic_no_tls13_error
+E rustls-test/tests/api/quic.rs:859 test_quic_invalid_early_data_size test:api::tests_with_aws_lc_rs::quic::test_quic_invalid_early_data_size
+E rustls-test/tests/api/quic.rs:886 test_quic_server_config_check test:api::tests_with_aws_lc_rs::quic::test_quic_server_config_check
+E rustls-test/tests/api/quic.rs:930 test_quic_read_deframer_failure test:api::tests_with_aws_lc_rs::quic::test_quic_read_deframer_failure
+E rustls-test/tests/api/quic.rs:956 test_quic_server_no_params_received test:api::tests_with_aws_lc_rs::quic::test_quic_server_no_params_received
+E rustls-test/tests/api/quic.rs:980 test_quic_server_no_tls12 test:api::tests_with_aws_lc_rs::quic::test_quic_server_no_tls12
+E rustls-test/tests/api/quic.rs:1009 test_quic_server_rejects_tls12_hello test:api::tests_with_aws_lc_rs::quic::test_quic_server_rejects_tls12_hello
+E rustls-test/tests/api/quic.rs:1037 test_quic_server_rejects_non_empty_session_id test:api::tests_with_aws_lc_rs::quic::test_quic_server_rejects_non_empty_session_id
+E rustls-test/tests/api/quic.rs:1071 test_quic_client_rejects_tls12_server test:api::tests_with_aws_lc_rs::quic::test_quic_client_rejects_tls12_server
+E rustls-test/tests/api/quic.rs:1172 test_quic_resumption_data_basic test:api::tests_with_aws_lc_rs::quic::test_quic_resumption_data_basic
+E rustls-test/tests/api/quic.rs:1217 test_quic_resumption_data_0rtt test:api::tests_with_aws_lc_rs::quic::test_quic_resumption_data_0rtt
+E rustls-test/tests/api/quic.rs:1334 packet_key_api test:api::tests_with_aws_lc_rs::quic::packet_key_api
+E rustls-test/tests/api/quic.rs:1509 test_quic_exporter test:api::tests_with_aws_lc_rs::quic::test_quic_exporter
+E rustls-test/tests/api/quic.rs:1552 test_fragmented_append test:api::tests_with_aws_lc_rs::quic::test_fragmented_append
+E rustls-test/tests/api/quic.rs:1584 server_rejects_client_hello_with_trailing_fragment test:api::tests_with_aws_lc_rs::quic::server_rejects_client_hello_with_trailing_fragment
+E rustls-test/tests/api/quic.rs:1611 server_rejects_client_hello_spanning_spaces test:api::tests_with_aws_lc_rs::quic::server_rejects_client_hello_spanning_spaces
+E rustls-test/tests/api/quic.rs:1640 test_quic_acceptor_rejects_client_hello_spanning_spaces test:api::tests_with_aws_lc_rs::quic::test_quic_acceptor_rejects_client_hello_spanning_spaces
+E rustls-test/tests/api/quic.rs:1673 client_rejects_server_choosing_non_quic_suite test:api::tests_with_aws_lc_rs::quic::client_rejects_server_choosing_non_quic_suite
+E rustls-test/tests/api/quic.rs:1703 server_rejects_client_choosing_non_quic_suite test:api::tests_with_aws_lc_rs::quic::server_rejects_client_choosing_non_quic_suite
+E rustls-test/tests/api/quic.rs:1746 quic_client_rejects_ticket_with_invalid_max_early_data_size test:api::tests_with_aws_lc_rs::quic::quic_client_rejects_ticket_with_invalid_max_early_data_size
+E rustls-test/tests/api/quic.rs:1792 quic_client_ignores_stored_session_with_non_quic_suite test:api::tests_with_aws_lc_rs::quic::quic_client_ignores_stored_session_with_non_quic_suite
+E rustls-test/tests/api/raw_keys.rs:20 successful_raw_key_connection_and_correct_peer_certificates test:api::tests_with_aws_lc_rs::raw_keys::successful_raw_key_connection_and_correct_peer_certificates
+E rustls-test/tests/api/raw_keys.rs:66 correct_certificate_type_extensions_from_client_hello test:api::tests_with_aws_lc_rs::raw_keys::correct_certificate_type_extensions_from_client_hello
+E rustls-test/tests/api/raw_keys.rs:88 only_client_supports_raw_keys test:api::tests_with_aws_lc_rs::raw_keys::only_client_supports_raw_keys
+E rustls-test/tests/api/raw_keys.rs:115 only_server_supports_raw_keys test:api::tests_with_aws_lc_rs::raw_keys::only_server_supports_raw_keys
+E rustls-test/tests/api/raw_keys.rs:141 client_resolver_returning_unnegotiated_type_is_api_misuse test:api::tests_with_aws_lc_rs::raw_keys::client_resolver_returning_unnegotiated_type_is_api_misuse
+E rustls-test/tests/api/resolve.rs:29 server_cert_resolve_with_sni test:api::tests_with_aws_lc_rs::resolve::server_cert_resolve_with_sni
+E rustls-test/tests/api/resolve.rs:56 server_cert_resolve_with_alpn test:api::tests_with_aws_lc_rs::resolve::server_cert_resolve_with_alpn
+E rustls-test/tests/api/resolve.rs:87 server_cert_resolve_with_named_groups test:api::tests_with_aws_lc_rs::resolve::server_cert_resolve_with_named_groups
+E rustls-test/tests/api/resolve.rs:114 client_trims_terminating_dot test:api::tests_with_aws_lc_rs::resolve::client_trims_terminating_dot
+E rustls-test/tests/api/resolve.rs:191 server_cert_resolve_reduces_sigalgs_for_rsa_ciphersuite test:api::tests_with_aws_lc_rs::resolve::server_cert_resolve_reduces_sigalgs_for_rsa_ciphersuite
+E rustls-test/tests/api/resolve.rs:207 server_cert_resolve_reduces_sigalgs_for_ecdsa_ciphersuite test:api::tests_with_aws_lc_rs::resolve::server_cert_resolve_reduces_sigalgs_for_ecdsa_ciphersuite
+E rustls-test/tests/api/resolve.rs:229 client_with_sni_disabled_does_not_send_sni test:api::tests_with_aws_lc_rs::resolve::client_with_sni_disabled_does_not_send_sni
+E rustls-test/tests/api/resolve.rs:289 drop trait-impl:Drop::drop for ClientCheckCertResolve
+E rustls-test/tests/api/resolve.rs:388 client_cert_resolve_default test:api::tests_with_aws_lc_rs::resolve::client_cert_resolve_default
+E rustls-test/tests/api/resolve.rs:406 client_cert_resolve_server_no_hints test:api::tests_with_aws_lc_rs::resolve::client_cert_resolve_server_no_hints
+E rustls-test/tests/api/resolve.rs:421 client_cert_resolve_server_added_hint test:api::tests_with_aws_lc_rs::resolve::client_cert_resolve_server_added_hint
+E rustls-test/tests/api/resolve.rs:440 server_exposes_offered_sni_even_if_resolver_fails test:api::tests_with_aws_lc_rs::resolve::server_exposes_offered_sni_even_if_resolver_fails
+E rustls-test/tests/api/resolve.rs:474 sni_resolver_works test:api::tests_with_aws_lc_rs::resolve::sni_resolver_works
+E rustls-test/tests/api/resolve.rs:512 sni_resolver_rejects_wrong_names test:api::tests_with_aws_lc_rs::resolve::sni_resolver_rejects_wrong_names
+E rustls-test/tests/api/resolve.rs:537 sni_resolver_lower_cases_configured_names test:api::tests_with_aws_lc_rs::resolve::sni_resolver_lower_cases_configured_names
+E rustls-test/tests/api/resolve.rs:565 sni_resolver_lower_cases_queried_names test:api::tests_with_aws_lc_rs::resolve::sni_resolver_lower_cases_queried_names
+E rustls-test/tests/api/resolve.rs:594 sni_resolver_rejects_bad_certs test:api::tests_with_aws_lc_rs::resolve::sni_resolver_rejects_bad_certs
+E rustls-test/tests/api/resume.rs:39 client_only_attempts_resumption_with_compatible_security test:api::tests_with_aws_lc_rs::resume::client_only_attempts_resumption_with_compatible_security
+E rustls-test/tests/api/resume.rs:115 tls12_resumption_disabled test:api::tests_with_aws_lc_rs::resume::tls12_resumption_disabled
+E rustls-test/tests/api/resume.rs:136 resumption_combinations test:api::tests_with_aws_lc_rs::resume::resumption_combinations
+E rustls-test/tests/api/resume.rs:220 test_client_tls12_no_resume_after_server_downgrade test:api::tests_with_aws_lc_rs::resume::test_client_tls12_no_resume_after_server_downgrade
+E rustls-test/tests/api/resume.rs:281 test_tls13_client_resumption_does_not_reuse_tickets test:api::tests_with_aws_lc_rs::resume::test_tls13_client_resumption_does_not_reuse_tickets
+E rustls-test/tests/api/resume.rs:345 tls13_stateful_resumption test:api::tests_with_aws_lc_rs::resume::tls13_stateful_resumption
+E rustls-test/tests/api/resume.rs:419 tls13_stateless_resumption test:api::tests_with_aws_lc_rs::resume::tls13_stateless_resumption
+E rustls-test/tests/api/resume.rs:499 early_data_not_available test:api::tests_with_aws_lc_rs::resume::early_data_not_available
+E rustls-test/tests/api/resume.rs:557 early_data_is_available_on_resumption test:api::tests_with_aws_lc_rs::resume::early_data_is_available_on_resumption
+E rustls-test/tests/api/resume.rs:616 early_data_not_available_on_server_before_client_hello test:api::tests_with_aws_lc_rs::resume::early_data_not_available_on_server_before_client_hello
+E rustls-test/tests/api/resume.rs:635 early_data_is_limited_on_client test:api::tests_with_aws_lc_rs::resume::early_data_is_limited_on_client
+E rustls-test/tests/api/resume.rs:686 server_detects_excess_early_data test:api::tests_with_aws_lc_rs::resume::server_detects_excess_early_data
+E rustls-test/tests/api/resume.rs:717 server_detects_excess_streamed_early_data test:api::tests_with_aws_lc_rs::resume::server_detects_excess_streamed_early_data
+E rustls-test/tests/api/resume.rs:771 early_data_and_traffic_are_kept_separate test:api::tests_with_aws_lc_rs::resume::early_data_and_traffic_are_kept_separate
+E rustls-test/tests/api/resume.rs:861 unread_early_data_is_dropped test:api::tests_with_aws_lc_rs::resume::unread_early_data_is_dropped
+E rustls-test/tests/api/resume.rs:920 early_data_is_dropped_by_next_payload test:api::tests_with_aws_lc_rs::resume::early_data_is_dropped_by_next_payload
+E rustls-test/tests/api/resume.rs:980 next_early_data_yields_nothing_without_early_data test:api::tests_with_aws_lc_rs::resume::next_early_data_yields_nothing_without_early_data
+E rustls-test/tests/api/resume.rs:1008 rejected_early_data_is_skipped test:api::tests_with_aws_lc_rs::resume::rejected_early_data_is_skipped
+E rustls-test/tests/api/resume.rs:1049 next_early_data_reports_excess_early_data test:api::tests_with_aws_lc_rs::resume::next_early_data_reports_excess_early_data
+E rustls-test/tests/api/resume.rs:1134 fmt trait-impl:Debug::fmt for ServerStorage
+E rustls-test/tests/api/resume.rs:1173 tls13_ticket_request_new_vs_resumed test:api::tests_with_aws_lc_rs::resume::tls13_ticket_request_new_vs_resumed
+E rustls-test/tests/api/resume.rs:1218 tls13_ticket_request_zero_means_no_tickets test:api::tests_with_aws_lc_rs::resume::tls13_ticket_request_zero_means_no_tickets
+E rustls-test/tests/api/resume.rs:1249 tls13_ticket_request_capped_by_server test:api::tests_with_aws_lc_rs::resume::tls13_ticket_request_capped_by_server
+E rustls-test/tests/api/resume.rs:1280 tls13_ticket_request_not_sent_when_none test:api::tests_with_aws_lc_rs::resume::tls13_ticket_request_not_sent_when_none
+E rustls-test/tests/api/resume.rs:1308 tls13_ticket_request_survives_hello_retry_request test:api::tests_with_aws_lc_rs::resume::tls13_ticket_request_survives_hello_retry_request
+E rustls-test/tests/api/resume.rs:1348 tls13_client_discards_zero_lifetime_ticket test:api::tests_with_aws_lc_rs::resume::tls13_client_discards_zero_lifetime_ticket
+E rustls-test/tests/api/resume.rs:1385 tls13_server_rejects_expired_stateful_session test:api::tests_with_aws_lc_rs::resume::tls13_server_rejects_expired_stateful_session
+E rustls-test/tests/api/resume.rs:1414 tls12_server_rejects_expired_stateful_session test:api::tests_with_aws_lc_rs::resume::tls12_server_rejects_expired_stateful_session
+E rustls-test/tests/api/resume.rs:1443 tls12_client_expires_session_without_lifetime test:api::tests_with_aws_lc_rs::resume::tls12_client_expires_session_without_lifetime
+E rustls-test/tests/api/resume.rs:1472 tls12_client_resumption_does_not_extend_session_lifetime test:api::tests_with_aws_lc_rs::resume::tls12_client_resumption_does_not_extend_session_lifetime
+E rustls-test/tests/api/resume.rs:1500 server_does_not_resume_unauthenticated_session_with_mandatory_client_auth test:api::tests_with_aws_lc_rs::resume::server_does_not_resume_unauthenticated_session_with_mandatory_client_auth
+E rustls-test/tests/api/resume.rs:1535 client_sessions_do_not_outlive_server_certificate test:api::tests_with_aws_lc_rs::resume::client_sessions_do_not_outlive_server_certificate
+E rustls-test/tests/api/resume.rs:1579 server_rejects_ticket_older_than_max_lifetime test:api::tests_with_aws_lc_rs::resume::server_rejects_ticket_older_than_max_lifetime
+E rustls-test/tests/api/resume.rs:1635 server_sessions_do_not_outlive_client_certificate test:api::tests_with_aws_lc_rs::resume::server_sessions_do_not_outlive_client_certificate
+E rustls-test/tests/api/resume.rs:1715 tls13_stateful_session_lives_as_long_as_its_store_says test:api::tests_with_aws_lc_rs::resume::tls13_stateful_session_lives_as_long_as_its_store_says
+E rustls-test/tests/api/resume.rs:1743 tls13_stateful_session_can_live_seven_days test:api::tests_with_aws_lc_rs::resume::tls13_stateful_session_can_live_seven_days
+E rustls-test/tests/api/resume.rs:1760 tls13_stateful_session_cannot_live_more_than_seven_days test:api::tests_with_aws_lc_rs::resume::tls13_stateful_session_cannot_live_more_than_seven_days
+E rustls-test/tests/api/resume.rs:1782 tls12_stored_session_keeps_24_hours_whatever_the_store_says test:api::tests_with_aws_lc_rs::resume::tls12_stored_session_keeps_24_hours_whatever_the_store_says
+E rustls-test/tests/api/resume.rs:1848 server_does_not_issue_oversized_tickets test:api::tests_with_aws_lc_rs::resume::server_does_not_issue_oversized_tickets
+E rustls-test/tests/api/resume.rs:1926 client_ignores_oversized_tls13_tickets test:api::tests_with_aws_lc_rs::resume::client_ignores_oversized_tls13_tickets
+E rustls-test/tests/api/server_cert_verifier.rs:40 client_can_override_certificate_verification test:api::tests_with_aws_lc_rs::server_cert_verifier::client_can_override_certificate_verification
+E rustls-test/tests/api/server_cert_verifier.rs:53 client_can_override_certificate_verification_and_reject_certificate test:api::tests_with_aws_lc_rs::server_cert_verifier::client_can_override_certificate_verification_and_reject_certificate
+E rustls-test/tests/api/server_cert_verifier.rs:75 client_can_override_certificate_verification_and_reject_tls12_signatures test:api::tests_with_aws_lc_rs::server_cert_verifier::client_can_override_certificate_verification_and_reject_tls12_signatures
+E rustls-test/tests/api/server_cert_verifier.rs:103 client_can_override_certificate_verification_and_reject_tls13_signatures test:api::tests_with_aws_lc_rs::server_cert_verifier::client_can_override_certificate_verification_and_reject_tls13_signatures
+E rustls-test/tests/api/server_cert_verifier.rs:131 client_can_override_certificate_verification_and_offer_no_signature_schemes test:api::tests_with_aws_lc_rs::server_cert_verifier::client_can_override_certificate_verification_and_offer_no_signature_schemes
+E rustls-test/tests/api/server_cert_verifier.rs:151 client_external_verifier_does_not_call_trait test:api::tests_with_aws_lc_rs::server_cert_verifier::client_external_verifier_does_not_call_trait
+E rustls-test/tests/api/server_cert_verifier.rs:208 client_external_verifier_error_sends_alert test:api::tests_with_aws_lc_rs::server_cert_verifier::client_external_verifier_error_sends_alert
+E rustls-test/tests/api/server_cert_verifier.rs:285 test_pinned_ocsp_response_given_to_custom_server_cert_verifier test:api::tests_with_aws_lc_rs::server_cert_verifier::test_pinned_ocsp_response_given_to_custom_server_cert_verifier
+E rustls-test/tests/api/server_cert_verifier.rs:312 client_can_request_certain_trusted_cas test:api::tests_with_aws_lc_rs::server_cert_verifier::client_can_request_certain_trusted_cas
+E rustls-test/tests/api/server_cert_verifier.rs:395 client_checks_server_certificate_with_given_ip_address test:api::tests_with_aws_lc_rs::server_cert_verifier::client_checks_server_certificate_with_given_ip_address
+E rustls-test/tests/api/server_cert_verifier.rs:443 client_checks_server_certificate_with_given_name test:api::tests_with_aws_lc_rs::server_cert_verifier::client_checks_server_certificate_with_given_name
+E rustls-test/tests/api/server_cert_verifier.rs:463 client_check_server_certificate_ee_revoked test:api::tests_with_aws_lc_rs::server_cert_verifier::client_check_server_certificate_ee_revoked
+E rustls-test/tests/api/server_cert_verifier.rs:498 client_check_server_certificate_ee_unknown_revocation test:api::tests_with_aws_lc_rs::server_cert_verifier::client_check_server_certificate_ee_unknown_revocation
+E rustls-test/tests/api/server_cert_verifier.rs:560 client_check_server_certificate_intermediate_revoked test:api::tests_with_aws_lc_rs::server_cert_verifier::client_check_server_certificate_intermediate_revoked
+E rustls-test/tests/api/server_cert_verifier.rs:627 client_check_server_certificate_ee_crl_expired test:api::tests_with_aws_lc_rs::server_cert_verifier::client_check_server_certificate_ee_crl_expired
+E rustls-test/tests/api/server_cert_verifier.rs:698 client_check_server_certificate_helper_api test:api::tests_with_aws_lc_rs::server_cert_verifier::client_check_server_certificate_helper_api
+E rustls-test/tests/api/server_cert_verifier.rs:735 client_check_server_certificate_validity_period test:api::tests_with_aws_lc_rs::server_cert_verifier::client_check_server_certificate_validity_period
+E rustls-test/tests/api/server_cert_verifier.rs:777 client_check_server_valid_purpose test:api::tests_with_aws_lc_rs::server_cert_verifier::client_check_server_valid_purpose
+E rustls-test/tests/api/split.rs:21 split_pairwise test:api::tests_with_aws_lc_rs::split::split_pairwise
+E rustls-test/tests/api/split.rs:136 split_sender_refuses_data_after_close_notify test:api::tests_with_aws_lc_rs::split::split_sender_refuses_data_after_close_notify
+E rustls-test/tests/api/split.rs:163 split_incremental test:api::tests_with_aws_lc_rs::split::split_incremental
+E rustls-test/tests/api/split.rs:203 split_client_tickets_received test:api::tests_with_aws_lc_rs::split::split_client_tickets_received
+E rustls-test/tests/api/split.rs:219 split_fails_during_handshake test:api::tests_with_aws_lc_rs::split::split_fails_during_handshake
+E rustls-test/tests/api/split.rs:232 key_update test:api::tests_with_aws_lc_rs::split::key_update
+E rustls-test/tests/api/split.rs:289 key_update_alongside_data test:api::tests_with_aws_lc_rs::split::key_update_alongside_data
+E rustls-test/tests/api/split.rs:325 close_alongside_data test:api::tests_with_aws_lc_rs::split::close_alongside_data
+E rustls-test/tests/api/split.rs:360 read_invalid_data_and_send_alert test:api::tests_with_aws_lc_rs::split::read_invalid_data_and_send_alert
+E rustls-test/tests/api/split.rs:393 kernel_conversion_fails_with_pending_send_data test:api::tests_with_aws_lc_rs::split::kernel_conversion_fails_with_pending_send_data
+E rustls-test/tests/bogo.rs:7 run_bogo_tests_aws_lc_rs test:bogo::run_bogo_tests_aws_lc_rs
+E rustls-test/tests/bogo.rs:13 run_bogo_tests_aws_lc_rs_fips test:bogo::run_bogo_tests_aws_lc_rs_fips
+E rustls-test/tests/key_log_file_env/tests.rs:35 exercise_key_log_file_for_client test:key_log_file_env::tests_with_aws_lc_rs::tests::exercise_key_log_file_for_client
+E rustls-test/tests/key_log_file_env/tests.rs:61 exercise_key_log_file_for_server test:key_log_file_env::tests_with_aws_lc_rs::tests::exercise_key_log_file_for_server
+E rustls-util/src/key_log_file.rs:74 fmt trait-impl:Debug::fmt for KeyLogFileInner
+E rustls-util/src/key_log_file.rs:113 new export:rustls_util::KeyLogFile::new
+E rustls-util/src/key_log_file.rs:138 fmt trait-impl:Debug::fmt for KeyLogFile
+E rustls-util/src/key_log_file.rs:155 test_env_var_is_not_set test:rustls_util::key_log_file::tests::test_env_var_is_not_set
+E rustls-util/src/key_log_file.rs:165 test_env_var_cannot_be_opened test:rustls_util::key_log_file::tests::test_env_var_cannot_be_opened
+E rustls-util/src/key_log_file.rs:175 test_env_var_cannot_be_written test:rustls_util::key_log_file::tests::test_env_var_cannot_be_written
+E rustls-util/src/key_log_file.rs:191 test_created_file_has_owner_only_permissions test:rustls_util::key_log_file::tests::test_created_file_has_owner_only_permissions
+E rustls-util/src/lib.rs:43 complete_io export:rustls_util::complete_io
+E rustls-util/src/stream.rs:54 new export:rustls_util::Stream::new
+E rustls-util/src/stream.rs:146 read trait-impl:Read::read for Stream
+E rustls-util/src/stream.rs:171 fill_buf trait-impl:BufRead::fill_buf for Stream
+E rustls-util/src/stream.rs:176 consume trait-impl:BufRead::consume for Stream
+E rustls-util/src/stream.rs:186 write trait-impl:Write::write for Stream
+E rustls-util/src/stream.rs:219 write_vectored trait-impl:Write::write_vectored for Stream
+E rustls-util/src/stream.rs:259 flush trait-impl:Write::flush for Stream
+E rustls-util/src/stream.rs:336 new export:rustls_util::StreamOwned::new
+E rustls-util/src/stream.rs:348 get_ref export:rustls_util::StreamOwned::get_ref
+E rustls-util/src/stream.rs:353 get_mut export:rustls_util::StreamOwned::get_mut
+E rustls-util/src/stream.rs:358 into_parts export:rustls_util::StreamOwned::into_parts
+E rustls-util/src/stream.rs:385 read trait-impl:Read::read for StreamOwned
+E rustls-util/src/stream.rs:395 fill_buf trait-impl:BufRead::fill_buf for StreamOwned
+E rustls-util/src/stream.rs:400 consume trait-impl:BufRead::consume for StreamOwned
+E rustls-util/src/stream.rs:410 write trait-impl:Write::write for StreamOwned
+E rustls-util/src/stream.rs:414 flush trait-impl:Write::flush for StreamOwned
+E rustls-util/src/stream.rs:431 stream_can_be_created_for_connection_and_tcpstream test:rustls_util::stream::tests::stream_can_be_created_for_connection_and_tcpstream
+E rustls-util/src/stream.rs:436 streamowned_can_be_created_for_client_and_tcpstream test:rustls_util::stream::tests::streamowned_can_be_created_for_client_and_tcpstream
+E rustls-util/src/stream.rs:441 streamowned_can_be_created_for_server_and_tcpstream test:rustls_util::stream::tests::streamowned_can_be_created_for_server_and_tcpstream
+TIMING {"queriesMs":20002,"entryMs":30794,"totalMs":50796}
+Done
+# WALL 50.943645991 s  EXIT 0

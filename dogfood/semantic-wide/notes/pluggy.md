@@ -1,0 +1,6 @@
+# pluggy 463c151 (5023488) 6/10, WALL 0.4s, ENTRY 4 (`__main__` blocks)
+q2 callers is_blocked ✓ 8 = rg; q3 callers _formatdef ✓ 7 = rg; q5 callees _verify_hook ✓ 10 (is_historic, PluginValidationError x4, _warn_for_function x2, _formatdef x3; rest builtins/inspect); q6 refs _get_marker_opts ✓ 3; q7 callers parse_hookimpl_opts ✓ 5 = rg (incl. explicit `PluginManager.parse_hookimpl_opts(self, ...)` in a subclass); q9 uses plugin_name@202 ✓ 7/7
+q1 callers PluginManager.register WRONG (P11): 144 of 147; misses docs/examples toy-example.py:38, :39 and eggsample/host.py:25, all on `pm = pluggy.PluginManager(...)`.
+q4 def `hook.has_spec()` at 242 WRONG (P16 new): empty. `hook: HookCaller | None = getattr(self.hook, ...)`; callers of has_spec would see it.
+q8 sources hook@258 WRONG (P2): answers 240 (the first loop's `hook: HookCaller | None = ...`, which cannot reach 258) and 251; misses `hook = getattr(self.hook, hook_name, None)` at 249, the first statement of the same loop body. Fixture py-sources-loop-kill.
+q10 def `self._verify_hook(...)` at 257 WRONG (P16 new): empty. Every `self.method()` in PluginManager has an empty definition (probed get_canonical_name, parse_hookimpl_opts, is_blocked), while `callers` of is_blocked lists the `self.is_blocked(...)` calls. Fixture py-self-method-def.

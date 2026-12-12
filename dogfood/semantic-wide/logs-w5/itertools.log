@@ -1,0 +1,510 @@
+# 2026-12-12T00:19:24Z codemod 2.2.0 target=/home/user/wide/targets/itertools commit=e4c01348b00159c93ee6fc99d23f6af6827f2e29
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/itertools --param spec=@specs/itertools.json --no-interactive --allow-dirty --disable-analytics
+Run f57ee07f-1181-4b37-af09-91d2bed98e5d
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (7.7s)
+Q {"id":"q1","api":"callers","at":"src/kmerge_impl.rs:136 kmerge_by","node":"src/kmerge_impl.rs:136:8 <identifier>","fn":"src/kmerge_impl.rs:136:1 kmerge_by","count":2,"ans":["direct kmerge @src/kmerge_impl.rs:100:1 site=src/kmerge_impl.rs:106:5 kmerge_by(iterable, KMergeByLt)","direct kmerge_by @src/lib.rs:1363:5 site=src/lib.rs:1369:9 kmerge_by(self, first)"],"ms":6942}
+Q {"id":"q10","api":"refs","at":"src/kmerge_impl.rs:73 KMergeByLt","node":"src/kmerge_impl.rs:73:12 <type_identifier>","count":0,"ans":[],"ms":1}
+Q {"id":"q2","api":"callees","at":"src/kmerge_impl.rs:136 kmerge_by","node":"src/kmerge_impl.rs:136:8 <identifier>","fn":"src/kmerge_impl.rs:136:1 kmerge_by","count":55,"ans":["type into_iter @src/groupbylazy.rs:391:5 site=src/kmerge_impl.rs:145:16 iterable.into_iter()","type into_iter @src/groupbylazy.rs:588:5 site=src/kmerge_impl.rs:145:16 iterable.into_iter()","type into_iter @src/rciter_impl.rs:97:5 site=src/kmerge_impl.rs:145:16 iterable.into_iter()","type size_hint @src/rciter_impl.rs:71:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @benches/fold_specialization.rs:20:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @tests/quick.rs:143:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @tests/laziness.rs:16:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/flatten_ok.rs:98:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/mod.rs:911:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/mod.rs:74:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/mod.rs:649:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/mod.rs:584:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/mod.rs:551:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/mod.rs:1205:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/mod.rs:420:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/mod.rs:1111:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/mod.rs:301:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/mod.rs:1016:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/mod.rs:167:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/mod.rs:690:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/tuple_impl.rs:110:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/tuple_impl.rs:57:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/tuple_impl.rs:285:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/tuple_impl.rs:212:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/intersperse.rs:104:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/multipeek_impl.rs:98:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/powerset.rs:88:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/repeatn.rs:44:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/combinations.rs:244:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/permutations.rs:125:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/duplicates_impl.rs:95:9 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/exactly_one_err.rs:65:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/tee.rs:75:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/array_impl.rs:81:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/unique_impl.rs:132:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/unique_impl.rs:78:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/peeking_take_while.rs:197:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/put_back_n_impl.rs:60:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/multi_product.rs:171:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/combinations_with_replacement.rs:143:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/process_results_impl.rs:41:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/coalesce.rs:74:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/take_while_inclusive.rs:60:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/merge_join.rs:311:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/peek_nth.rs:152:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/sources.rs:121:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/adaptors/map.rs:27:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/zip_longest.rs:53:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/kmerge_impl.rs:185:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","callback |it| HeadTail::new(it.into_iter()) @src/kmerge_impl.rs:148:33 site=src/kmerge_impl.rs:148:17 iter.filter_map(|it| HeadTail::new(it.into_iter()))","type size_hint @src/pad_tail.rs:70:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/with_position.rs:92:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @src/zip_eq_impl.rs:56:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","type size_hint @tests/specializations.rs:601:5 site=src/kmerge_impl.rs:146:22 iter.size_hint()","direct heapify @src/heap.rs:6:1 site=src/kmerge_impl.rs:149:5 heapify(&mut heap, |a, b| less_than.kmerge_pred(&a.head, &b.head))"],"ms":92}
+Q {"id":"q3","api":"def","at":"src/kmerge_impl.rs:148 new","node":"src/kmerge_impl.rs:148:48 <identifier>","ans":[],"ms":0}
+Q {"id":"q4","api":"callers","at":"src/kmerge_impl.rs:30 new","node":"src/kmerge_impl.rs:30:8 <identifier>","fn":"src/kmerge_impl.rs:30:5 new","count":1,"ans":["direct |it| HeadTail::new(it.into_iter()) @src/kmerge_impl.rs:148:33 site=src/kmerge_impl.rs:148:38 HeadTail::new(it.into_iter())"],"ms":1}
+Q {"id":"q5","api":"def","at":"src/kmerge_impl.rs:149 heapify","node":"src/kmerge_impl.rs:149:5 <identifier>","ans":[],"ms":0}
+Q {"id":"q6","api":"callers","at":"src/heap.rs:16 sift_down","node":"src/heap.rs:16:15 <identifier>","fn":"src/heap.rs:16:1 sift_down","count":4,"ans":["direct heapify @src/heap.rs:6:1 site=src/heap.rs:11:9 sift_down(data, i, &mut less_than)","direct |val| { debug_assert_eq!(storage.len(), k); // `val < storage[0]` if i @src/k_smallest.rs:30:19 site=src/k_smallest.rs:38:13 sift_down(&mut storage, 0, &mut is_greater_than)","direct k_smallest_general @src/k_smallest.rs:6:1 site=src/k_smallest.rs:53:9 sift_down(heap, 0, &mut is_greater_than)","direct next @src/kmerge_impl.rs:169:5 site=src/kmerge_impl.rs:179:9 sift_down(&mut self.heap, 0, |a, b| { less_than.kmerge_pred(&a.head, &"],"ms":6929}
+Q {"id":"q7","api":"def","at":"src/lib.rs:1218 merge","node":"src/lib.rs:1218:9 <identifier>","ans":["src/merge_join.rs:37:8 kind=external name=src/merge_join.rs:37:8 merge export=null | merge"],"ms":2579}
+Q {"id":"q8","api":"callers","at":"src/merge_join.rs:37 merge","node":"src/merge_join.rs:37:8 <identifier>","fn":"src/merge_join.rs:37:1 merge","count":1,"ans":["direct merge @src/lib.rs:1212:5 site=src/lib.rs:1218:9 merge(self, other)"],"ms":6938}
+Q {"id":"q9","api":"uses","at":"src/kmerge_impl.rs:147 heap","node":"src/kmerge_impl.rs:147:13 <identifier>","ans":[],"ms":0}
+▸ entry points
+✓ entry points (12.2s)
+ENTRY {"size":487,"byKind":{"trait-impl":170,"main":1,"export":161,"test":155},"ms":11240}
+E benches/bench1.rs:697 next trait-impl:Iterator::next for NewIterator
+E benches/fold_specialization.rs:15 next trait-impl:Iterator::next for Unspecialized
+E benches/fold_specialization.rs:20 size_hint trait-impl:Iterator::size_hint for Unspecialized
+E examples/iris.rs:28 from trait-impl:From::from for ParseError
+E examples/iris.rs:37 from_str trait-impl:FromStr::from_str for Iris
+E examples/iris.rs:57 main main:iris main
+E src/adaptors/coalesce.rs:51 next trait-impl:Iterator::next for CoalesceBy
+E src/adaptors/coalesce.rs:74 size_hint trait-impl:Iterator::size_hint for CoalesceBy
+E src/adaptors/coalesce.rs:82 fold trait-impl:Iterator::fold for CoalesceBy
+E src/adaptors/map.rs:23 next trait-impl:Iterator::next for MapSpecialCase
+E src/adaptors/map.rs:27 size_hint trait-impl:Iterator::size_hint for MapSpecialCase
+E src/adaptors/map.rs:31 fold trait-impl:Iterator::fold for MapSpecialCase
+E src/adaptors/map.rs:39 collect trait-impl:Iterator::collect for MapSpecialCase
+E src/adaptors/map.rs:53 next_back trait-impl:DoubleEndedIterator::next_back for MapSpecialCase
+E src/adaptors/map.rs:57 rfold trait-impl:DoubleEndedIterator::rfold for MapSpecialCase
+E src/adaptors/map.rs:127 clone trait-impl:Clone::clone for MapSpecialCaseFnInto
+E src/adaptors/mod.rs:37 interleave export:itertools::interleave
+E src/adaptors/mod.rs:59 next trait-impl:Iterator::next for Interleave
+E src/adaptors/mod.rs:74 size_hint trait-impl:Iterator::size_hint for Interleave
+E src/adaptors/mod.rs:78 fold trait-impl:Iterator::fold for Interleave
+E src/adaptors/mod.rs:154 next trait-impl:Iterator::next for InterleaveShortest
+E src/adaptors/mod.rs:167 size_hint trait-impl:Iterator::size_hint for InterleaveShortest
+E src/adaptors/mod.rs:201 fold trait-impl:Iterator::fold for InterleaveShortest
+E src/adaptors/mod.rs:252 put_back export:itertools::put_back
+E src/adaptors/mod.rs:267 with_value export:itertools::PutBack::with_value
+E src/adaptors/mod.rs:274 into_parts export:itertools::PutBack::into_parts
+E src/adaptors/mod.rs:283 put_back export:itertools::PutBack::put_back
+E src/adaptors/mod.rs:294 next trait-impl:Iterator::next for PutBack
+E src/adaptors/mod.rs:301 size_hint trait-impl:Iterator::size_hint for PutBack
+E src/adaptors/mod.rs:306 count trait-impl:Iterator::count for PutBack
+E src/adaptors/mod.rs:310 last trait-impl:Iterator::last for PutBack
+E src/adaptors/mod.rs:314 nth trait-impl:Iterator::nth for PutBack
+E src/adaptors/mod.rs:328 all trait-impl:Iterator::all for PutBack
+E src/adaptors/mod.rs:340 fold trait-impl:Iterator::fold for PutBack
+E src/adaptors/mod.rs:398 next trait-impl:Iterator::next for Product
+E src/adaptors/mod.rs:420 size_hint trait-impl:Iterator::size_hint for Product
+E src/adaptors/mod.rs:430 fold trait-impl:Iterator::fold for Product
+E src/adaptors/mod.rs:499 next trait-impl:Iterator::next for Batching
+E src/adaptors/mod.rs:536 next trait-impl:Iterator::next for TakeWhileRef
+E src/adaptors/mod.rs:551 size_hint trait-impl:Iterator::size_hint for TakeWhileRef
+E src/adaptors/mod.rs:577 next trait-impl:Iterator::next for WhileSome
+E src/adaptors/mod.rs:584 size_hint trait-impl:Iterator::size_hint for WhileSome
+E src/adaptors/mod.rs:588 fold trait-impl:Iterator::fold for WhileSome
+E src/adaptors/mod.rs:645 next trait-impl:Iterator::next for TupleCombinations
+E src/adaptors/mod.rs:649 size_hint trait-impl:Iterator::size_hint for TupleCombinations
+E src/adaptors/mod.rs:653 count trait-impl:Iterator::count for TupleCombinations
+E src/adaptors/mod.rs:657 fold trait-impl:Iterator::fold for TupleCombinations
+E src/adaptors/mod.rs:678 from trait-impl:From::from for Tuple1Combination
+E src/adaptors/mod.rs:686 next trait-impl:Iterator::next for Tuple1Combination
+E src/adaptors/mod.rs:690 size_hint trait-impl:Iterator::size_hint for Tuple1Combination
+E src/adaptors/mod.rs:694 count trait-impl:Iterator::count for Tuple1Combination
+E src/adaptors/mod.rs:698 fold trait-impl:Iterator::fold for Tuple1Combination
+E src/adaptors/mod.rs:835 checked_binomial export:itertools::checked_binomial
+E src/adaptors/mod.rs:852 test_checked_binomial test:itertools::adaptors::test_checked_binomial
+E src/adaptors/mod.rs:903 next trait-impl:Iterator::next for FilterOk
+E src/adaptors/mod.rs:911 size_hint trait-impl:Iterator::size_hint for FilterOk
+E src/adaptors/mod.rs:915 fold trait-impl:Iterator::fold for FilterOk
+E src/adaptors/mod.rs:925 collect trait-impl:Iterator::collect for FilterOk
+E src/adaptors/mod.rs:941 next_back trait-impl:DoubleEndedIterator::next_back for FilterOk
+E src/adaptors/mod.rs:949 rfold trait-impl:DoubleEndedIterator::rfold for FilterOk
+E src/adaptors/mod.rs:1008 next trait-impl:Iterator::next for FilterMapOk
+E src/adaptors/mod.rs:1016 size_hint trait-impl:Iterator::size_hint for FilterMapOk
+E src/adaptors/mod.rs:1020 fold trait-impl:Iterator::fold for FilterMapOk
+E src/adaptors/mod.rs:1030 collect trait-impl:Iterator::collect for FilterMapOk
+E src/adaptors/mod.rs:1046 next_back trait-impl:DoubleEndedIterator::next_back for FilterMapOk
+E src/adaptors/mod.rs:1054 rfold trait-impl:DoubleEndedIterator::rfold for FilterMapOk
+E src/adaptors/mod.rs:1106 next trait-impl:Iterator::next for Positions
+E src/adaptors/mod.rs:1111 size_hint trait-impl:Iterator::size_hint for Positions
+E src/adaptors/mod.rs:1115 fold trait-impl:Iterator::fold for Positions
+E src/adaptors/mod.rs:1134 next_back trait-impl:DoubleEndedIterator::next_back for Positions
+E src/adaptors/mod.rs:1142 rfold trait-impl:DoubleEndedIterator::rfold for Positions
+E src/adaptors/mod.rs:1196 next trait-impl:Iterator::next for Update
+E src/adaptors/mod.rs:1205 size_hint trait-impl:Iterator::size_hint for Update
+E src/adaptors/mod.rs:1209 fold trait-impl:Iterator::fold for Update
+E src/adaptors/mod.rs:1221 collect trait-impl:Iterator::collect for Update
+E src/adaptors/mod.rs:1247 next_back trait-impl:DoubleEndedIterator::next_back for Update
+E src/adaptors/mod.rs:1256 rfold trait-impl:DoubleEndedIterator::rfold for Update
+E src/all_equal_value_err.rs:12 fmt trait-impl:Display::fmt for AllEqualValueError
+E src/array_impl.rs:53 next trait-impl:Iterator::next for ArrayWindows
+E src/array_impl.rs:81 size_hint trait-impl:Iterator::size_hint for ArrayWindows
+E src/array_impl.rs:163 next trait-impl:Iterator::next for CircularArrayWindows
+E src/concat_impl.rs:15 concat export:itertools::concat
+E src/cons_tuples_impl.rs:31 cons_tuples export:itertools::cons_tuples
+E src/diff.rs:38 fmt trait-impl:Debug::fmt for Diff
+E src/diff.rs:59 clone trait-impl:Clone::clone for Diff
+E src/diff.rs:80 diff_with export:itertools::diff_with
+E src/either_or_both.rs:20 has_left export:itertools::EitherOrBoth::has_left
+E src/either_or_both.rs:25 has_right export:itertools::EitherOrBoth::has_right
+E src/either_or_both.rs:31 is_left export:itertools::EitherOrBoth::is_left
+E src/either_or_both.rs:37 is_right export:itertools::EitherOrBoth::is_right
+E src/either_or_both.rs:42 is_both export:itertools::EitherOrBoth::is_both
+E src/either_or_both.rs:47 left export:itertools::EitherOrBoth::left
+E src/either_or_both.rs:55 right export:itertools::EitherOrBoth::right
+E src/either_or_both.rs:66 left_and_right export:itertools::EitherOrBoth::left_and_right
+E src/either_or_both.rs:88 just_left export:itertools::EitherOrBoth::just_left
+E src/either_or_both.rs:113 just_right export:itertools::EitherOrBoth::just_right
+E src/either_or_both.rs:121 both export:itertools::EitherOrBoth::both
+E src/either_or_both.rs:129 into_left export:itertools::EitherOrBoth::into_left
+E src/either_or_both.rs:140 into_right export:itertools::EitherOrBoth::into_right
+E src/either_or_both.rs:151 as_ref export:itertools::EitherOrBoth::as_ref
+E src/either_or_both.rs:160 as_mut export:itertools::EitherOrBoth::as_mut
+E src/either_or_both.rs:169 as_deref export:itertools::EitherOrBoth::as_deref
+E src/either_or_both.rs:182 as_deref_mut export:itertools::EitherOrBoth::as_deref_mut
+E src/either_or_both.rs:195 flip export:itertools::EitherOrBoth::flip
+E src/either_or_both.rs:205 map_left export:itertools::EitherOrBoth::map_left
+E src/either_or_both.rs:218 map_right export:itertools::EitherOrBoth::map_right
+E src/either_or_both.rs:232 map_any export:itertools::EitherOrBoth::map_any
+E src/either_or_both.rs:246 left_and_then export:itertools::EitherOrBoth::left_and_then
+E src/either_or_both.rs:258 right_and_then export:itertools::EitherOrBoth::right_and_then
+E src/either_or_both.rs:287 or export:itertools::EitherOrBoth::or
+E src/either_or_both.rs:298 or_default export:itertools::EitherOrBoth::or_default
+E src/either_or_both.rs:324 or_else export:itertools::EitherOrBoth::or_else
+E src/either_or_both.rs:334 left_or_insert export:itertools::EitherOrBoth::left_or_insert
+E src/either_or_both.rs:340 right_or_insert export:itertools::EitherOrBoth::right_or_insert
+E src/either_or_both.rs:346 left_or_insert_with export:itertools::EitherOrBoth::left_or_insert_with
+E src/either_or_both.rs:358 right_or_insert_with export:itertools::EitherOrBoth::right_or_insert_with
+E src/either_or_both.rs:384 insert_left export:itertools::EitherOrBoth::insert_left
+E src/either_or_both.rs:426 insert_right export:itertools::EitherOrBoth::insert_right
+E src/either_or_both.rs:454 insert_both export:itertools::EitherOrBoth::insert_both
+E src/either_or_both.rs:485 reduce export:itertools::EitherOrBoth::reduce
+E src/either_or_both.rs:498 from trait-impl:From::from for Option
+E src/either_or_both.rs:508 from trait-impl:From::from for EitherOrBoth
+E src/exactly_one_err.rs:54 next trait-impl:Iterator::next for ExactlyOneError
+E src/exactly_one_err.rs:65 size_hint trait-impl:Iterator::size_hint for ExactlyOneError
+E src/exactly_one_err.rs:69 count trait-impl:Iterator::count for ExactlyOneError
+E src/exactly_one_err.rs:76 fold trait-impl:Iterator::fold for ExactlyOneError
+E src/exactly_one_err.rs:98 fmt trait-impl:Display::fmt for ExactlyOneError
+E src/exactly_one_err.rs:113 fmt trait-impl:Debug::fmt for ExactlyOneError
+E src/flatten_ok.rs:41 next trait-impl:Iterator::next for FlattenOk
+E src/flatten_ok.rs:75 fold trait-impl:Iterator::fold for FlattenOk
+E src/flatten_ok.rs:98 size_hint trait-impl:Iterator::size_hint for FlattenOk
+E src/flatten_ok.rs:123 next_back trait-impl:DoubleEndedIterator::next_back for FlattenOk
+E src/flatten_ok.rs:157 rfold trait-impl:DoubleEndedIterator::rfold for FlattenOk
+E src/format.rs:55 fmt trait-impl:Display::fmt for FormatWith
+E src/format.rs:79 fmt trait-impl:Debug::fmt for FormatWith
+E src/format.rs:132 clone trait-impl:Clone::clone for FormatWith
+E src/format.rs:139 drop trait-impl:Drop::drop for PutBackOnDrop
+E src/format.rs:158 clone trait-impl:Clone::clone for Format
+E src/format.rs:165 drop trait-impl:Drop::drop for PutBackOnDrop
+E src/free.rs:41 intersperse export:itertools::free::intersperse
+E src/free.rs:61 intersperse_with export:itertools::free::intersperse_with
+E src/free.rs:81 enumerate export:itertools::free::enumerate
+E src/free.rs:100 rev export:itertools::free::rev
+E src/free.rs:128 zip export:itertools::free::zip
+E src/free.rs:151 chain export:itertools::free::chain
+E src/free.rs:171 cloned export:itertools::free::cloned
+E src/free.rs:188 fold export:itertools::free::fold
+E src/free.rs:205 all export:itertools::free::all
+E src/free.rs:222 any export:itertools::free::any
+E src/free.rs:239 max export:itertools::free::max
+E src/free.rs:256 min export:itertools::free::min
+E src/intersperse.rs:82 next trait-impl:Iterator::next for IntersperseWith
+E src/intersperse.rs:104 size_hint trait-impl:Iterator::size_hint for IntersperseWith
+E src/intersperse.rs:114 fold trait-impl:Iterator::fold for IntersperseWith
+E src/iter_index.rs:33 index export:itertools::traits::IteratorIndex::index
+E src/lib.rs:477 interleave export:itertools::Itertools::interleave
+E src/lib.rs:496 interleave_shortest export:itertools::Itertools::interleave_shortest
+E src/lib.rs:516 intersperse export:itertools::Itertools::intersperse
+E src/lib.rs:538 intersperse_with export:itertools::Itertools::intersperse_with
+E src/lib.rs:588 get export:itertools::Itertools::get
+E src/lib.rs:623 zip_longest export:itertools::Itertools::zip_longest
+E src/lib.rs:659 zip_eq export:itertools::Itertools::zip_eq
+E src/lib.rs:689 batching export:itertools::Itertools::batching
+E src/lib.rs:831 tuple_windows export:itertools::Itertools::tuple_windows
+E src/lib.rs:867 circular_tuple_windows export:itertools::Itertools::circular_tuple_windows
+E src/lib.rs:906 tuples export:itertools::Itertools::tuples
+E src/lib.rs:952 array_windows export:itertools::Itertools::array_windows
+E src/lib.rs:1026 circular_array_windows export:itertools::Itertools::circular_array_windows
+E src/lib.rs:1070 map_into export:itertools::Itertools::map_into
+E src/lib.rs:1089 map_ok export:itertools::Itertools::map_ok
+E src/lib.rs:1108 filter_ok export:itertools::Itertools::filter_ok
+E src/lib.rs:1127 filter_map_ok export:itertools::Itertools::filter_map_ok
+E src/lib.rs:1152 flatten_ok export:itertools::Itertools::flatten_ok
+E src/lib.rs:1190 process_results export:itertools::Itertools::process_results
+E src/lib.rs:1212 merge export:itertools::Itertools::merge
+E src/lib.rs:1236 merge_by export:itertools::Itertools::merge_by
+E src/lib.rs:1306 merge_join_by export:itertools::Itertools::merge_join_by
+E src/lib.rs:1383 cartesian_product export:itertools::Itertools::cartesian_product
+E src/lib.rs:1468 coalesce export:itertools::Itertools::coalesce
+E src/lib.rs:1490 dedup export:itertools::Itertools::dedup
+E src/lib.rs:1513 dedup_by export:itertools::Itertools::dedup_by
+E src/lib.rs:1535 dedup_by_key export:itertools::Itertools::dedup_by_key
+E src/lib.rs:1559 dedup_with_count export:itertools::Itertools::dedup_with_count
+E src/lib.rs:1582 dedup_by_with_count export:itertools::Itertools::dedup_by_with_count
+E src/lib.rs:1817 peeking_take_while export:itertools::Itertools::peeking_take_while
+E src/lib.rs:1842 take_while_ref export:itertools::Itertools::take_while_ref
+E src/lib.rs:1911 take_while_inclusive export:itertools::Itertools::take_while_inclusive
+E src/lib.rs:1934 while_some export:itertools::Itertools::while_some
+E src/lib.rs:1980 tuple_combinations export:itertools::Itertools::tuple_combinations
+E src/lib.rs:2238 pad_using export:itertools::Itertools::pad_using
+E src/lib.rs:2272 with_position export:itertools::Itertools::with_position
+E src/lib.rs:2292 positions export:itertools::Itertools::positions
+E src/lib.rs:2310 update export:itertools::Itertools::update
+E src/lib.rs:2332 next_array export:itertools::Itertools::next_array
+E src/lib.rs:2356 collect_array export:itertools::Itertools::collect_array
+E src/lib.rs:2376 next_tuple export:itertools::Itertools::next_tuple
+E src/lib.rs:2402 collect_tuple export:itertools::Itertools::collect_tuple
+E src/lib.rs:2426 find_position export:itertools::Itertools::find_position
+E src/lib.rs:2453 find_or_last export:itertools::Itertools::find_or_last
+E src/lib.rs:2490 find_or_first export:itertools::Itertools::find_or_first
+E src/lib.rs:2527 contains export:itertools::Itertools::contains
+E src/lib.rs:2552 all_equal export:itertools::Itertools::all_equal
+E src/lib.rs:2581 all_equal_value export:itertools::Itertools::all_equal_value
+E src/lib.rs:2660 dropping export:itertools::Itertools::dropping
+E src/lib.rs:2685 dropping_back export:itertools::Itertools::dropping_back
+E src/lib.rs:2708 concat export:itertools::Itertools::concat
+E src/lib.rs:2751 try_collect export:itertools::Itertools::try_collect
+E src/lib.rs:2775 set_from export:itertools::Itertools::set_from
+E src/lib.rs:2832 format export:itertools::Itertools::format
+E src/lib.rs:2871 format_with export:itertools::Itertools::format_with
+E src/lib.rs:2924 fold_ok export:itertools::Itertools::fold_ok
+E src/lib.rs:2954 fold_options export:itertools::Itertools::fold_options
+E src/lib.rs:2981 fold1 export:itertools::Itertools::fold1
+E src/lib.rs:3078 tree_reduce export:itertools::Itertools::tree_reduce
+E src/lib.rs:3143 tree_fold1 export:itertools::Itertools::tree_fold1
+E src/lib.rs:3191 fold_while export:itertools::Itertools::fold_while
+E src/lib.rs:3234 sum1 export:itertools::Itertools::sum1
+E src/lib.rs:3262 product1 export:itertools::Itertools::product1
+E src/lib.rs:4004 partition_map export:itertools::Itertools::partition_map
+E src/lib.rs:4037 partition_result export:itertools::Itertools::partition_result
+E src/lib.rs:4506 minmax export:itertools::Itertools::minmax
+E src/lib.rs:4546 minmax_by_key export:itertools::Itertools::minmax_by_key
+E src/lib.rs:4584 minmax_by export:itertools::Itertools::minmax_by
+E src/lib.rs:4611 position_max export:itertools::Itertools::position_max
+E src/lib.rs:4641 position_max_by_key export:itertools::Itertools::position_max_by_key
+E src/lib.rs:4670 position_max_by export:itertools::Itertools::position_max_by
+E src/lib.rs:4699 position_min export:itertools::Itertools::position_min
+E src/lib.rs:4729 position_min_by_key export:itertools::Itertools::position_min_by_key
+E src/lib.rs:4758 position_min_by export:itertools::Itertools::position_min_by
+E src/lib.rs:4810 position_minmax export:itertools::Itertools::position_minmax
+E src/lib.rs:4857 position_minmax_by_key export:itertools::Itertools::position_minmax_by_key
+E src/lib.rs:4897 position_minmax_by export:itertools::Itertools::position_minmax_by
+E src/lib.rs:4928 exactly_one export:itertools::Itertools::exactly_one
+E src/lib.rs:4961 at_most_one export:itertools::Itertools::at_most_one
+E src/lib.rs:5111 multiunzip export:itertools::Itertools::multiunzip
+E src/lib.rs:5134 try_len export:itertools::Itertools::try_len
+E src/lib.rs:5162 strip_prefix export:itertools::Itertools::strip_prefix
+E src/lib.rs:5188 strip_prefix_by export:itertools::Itertools::strip_prefix_by
+E src/lib.rs:5244 equal export:itertools::equal
+E src/lib.rs:5265 assert_equal export:itertools::assert_equal
+E src/lib.rs:5313 partition export:itertools::partition
+E src/lib.rs:5346 into_inner export:itertools::FoldWhile::into_inner
+E src/lib.rs:5353 is_done export:itertools::FoldWhile::is_done
+E src/merge_join.rs:37 merge export:itertools::merge
+E src/merge_join.rs:78 merge_join_by export:itertools::merge_join_by
+E src/merge_join.rs:242 next trait-impl:Iterator::next for MergeBy
+E src/merge_join.rs:264 fold trait-impl:Iterator::fold for MergeBy
+E src/merge_join.rs:311 size_hint trait-impl:Iterator::size_hint for MergeBy
+E src/merge_join.rs:315 nth trait-impl:Iterator::nth for MergeBy
+E src/minmax.rs:38 into_option export:itertools::MinMaxResult::into_option
+E src/next_array.rs:92 as_mut trait-impl:AsMut::as_mut for ArrayBuilder
+E src/next_array.rs:108 drop trait-impl:Drop::drop for ArrayBuilder
+E src/next_array.rs:153 zero_len_take test:itertools::next_array::test::zero_len_take
+E src/next_array.rs:161 zero_len_push test:itertools::next_array::test::zero_len_push
+E src/next_array.rs:167 push_4 test:itertools::next_array::test::push_4
+E src/next_array.rs:185 tracked_drop test:itertools::next_array::test::tracked_drop
+E src/next_array.rs:195 drop trait-impl:Drop::drop for TrackedDrop
+E src/pad_tail.rs:55 next trait-impl:Iterator::next for PadUsing
+E src/pad_tail.rs:70 size_hint trait-impl:Iterator::size_hint for PadUsing
+E src/pad_tail.rs:86 fold trait-impl:Iterator::fold for PadUsing
+E src/pad_tail.rs:106 next_back trait-impl:DoubleEndedIterator::next_back for PadUsing
+E src/peeking_take_while.rs:19 peeking_next export:itertools::PeekingNext::peeking_next
+E src/peeking_take_while.rs:193 next trait-impl:Iterator::next for PeekingTakeWhile
+E src/peeking_take_while.rs:197 size_hint trait-impl:Iterator::size_hint for PeekingTakeWhile
+E src/process_results_impl.rs:36 next trait-impl:Iterator::next for ProcessResults
+E src/process_results_impl.rs:41 size_hint trait-impl:Iterator::size_hint for ProcessResults
+E src/process_results_impl.rs:45 fold trait-impl:Iterator::fold for ProcessResults
+E src/process_results_impl.rs:68 next_back trait-impl:DoubleEndedIterator::next_back for ProcessResults
+E src/process_results_impl.rs:73 rfold trait-impl:DoubleEndedIterator::rfold for ProcessResults
+E src/process_results_impl.rs:94 process_results export:itertools::process_results
+E src/repeatn.rs:14 repeat_n export:itertools::repeat_n
+E src/repeatn.rs:34 next trait-impl:Iterator::next for RepeatN
+E src/repeatn.rs:44 size_hint trait-impl:Iterator::size_hint for RepeatN
+E src/repeatn.rs:48 fold trait-impl:Iterator::fold for RepeatN
+E src/repeatn.rs:68 next_back trait-impl:DoubleEndedIterator::next_back for RepeatN
+E src/repeatn.rs:73 rfold trait-impl:DoubleEndedIterator::rfold for RepeatN
+E src/size_hint.rs:90 mul_size_hints test:itertools::size_hint::mul_size_hints
+E src/sources.rs:48 unfold export:itertools::unfold
+E src/sources.rs:85 next trait-impl:Iterator::next for Unfold
+E src/sources.rs:115 next trait-impl:Iterator::next for Iterate
+E src/sources.rs:121 size_hint trait-impl:Iterator::size_hint for Iterate
+E src/sources.rs:145 iterate export:itertools::iterate
+E src/take_while_inclusive.rs:47 next trait-impl:Iterator::next for TakeWhileInclusive
+E src/take_while_inclusive.rs:60 size_hint trait-impl:Iterator::size_hint for TakeWhileInclusive
+E src/take_while_inclusive.rs:68 fold trait-impl:Iterator::fold for TakeWhileInclusive
+E src/tuple_impl.rs:47 next trait-impl:Iterator::next for TupleBuffer
+E src/tuple_impl.rs:57 size_hint trait-impl:Iterator::size_hint for TupleBuffer
+E src/tuple_impl.rs:106 next trait-impl:Iterator::next for Tuples
+E src/tuple_impl.rs:110 size_hint trait-impl:Iterator::size_hint for Tuples
+E src/tuple_impl.rs:155 into_buffer export:itertools::Tuples::into_buffer
+E src/tuple_impl.rs:193 next trait-impl:Iterator::next for TupleWindows
+E src/tuple_impl.rs:212 size_hint trait-impl:Iterator::size_hint for TupleWindows
+E src/tuple_impl.rs:276 next trait-impl:Iterator::next for CircularTupleWindows
+E src/tuple_impl.rs:285 size_hint trait-impl:Iterator::size_hint for CircularTupleWindows
+E src/unziptuple.rs:21 multiunzip export:itertools::multiunzip
+E src/unziptuple.rs:34 multiunzip export:itertools::MultiUnzip::multiunzip
+E src/with_position.rs:59 is_exactly_one export:itertools::Position::is_exactly_one
+E src/with_position.rs:64 is_middle export:itertools::Position::is_middle
+E src/with_position.rs:69 is_first export:itertools::Position::is_first
+E src/with_position.rs:74 is_last export:itertools::Position::is_last
+E src/with_position.rs:82 next trait-impl:Iterator::next for WithPosition
+E src/with_position.rs:92 size_hint trait-impl:Iterator::size_hint for WithPosition
+E src/with_position.rs:96 fold trait-impl:Iterator::fold for WithPosition
+E src/zip_eq_impl.rs:27 zip_eq export:itertools::zip_eq
+E src/zip_eq_impl.rs:46 next trait-impl:Iterator::next for ZipEq
+E src/zip_eq_impl.rs:56 size_hint trait-impl:Iterator::size_hint for ZipEq
+E src/zip_eq_impl.rs:66 next_back trait-impl:DoubleEndedIterator::next_back for ZipEq
+E src/zip_longest.rs:43 next trait-impl:Iterator::next for ZipLongest
+E src/zip_longest.rs:53 size_hint trait-impl:Iterator::size_hint for ZipLongest
+E src/zip_longest.rs:58 fold trait-impl:Iterator::fold for ZipLongest
+E src/zip_longest.rs:81 next_back trait-impl:DoubleEndedIterator::next_back for ZipLongest
+E src/zip_longest.rs:95 rfold trait-impl:DoubleEndedIterator::rfold for ZipLongest
+E src/ziptuple.rs:39 multizip export:itertools::multizip
+E tests/adaptors_no_collect.rs:11 next trait-impl:Iterator::next for PanickingCounter
+E tests/adaptors_no_collect.rs:39 permutations_no_collect test:adaptors_no_collect::permutations_no_collect
+E tests/adaptors_no_collect.rs:44 combinations_no_collect test:adaptors_no_collect::combinations_no_collect
+E tests/adaptors_no_collect.rs:49 combinations_with_replacement_no_collect test:adaptors_no_collect::combinations_with_replacement_no_collect
+E tests/adaptors_no_collect.rs:53 array_combinations_with_replacement_no_collect test:adaptors_no_collect::array_combinations_with_replacement_no_collect
+E tests/arrays.rs:4 array_windows test:arrays::array_windows
+E tests/arrays.rs:163 array_windows_equal_tuple_windows test:arrays::array_windows_equal_tuple_windows
+E tests/arrays.rs:242 circular_array_windows test:arrays::circular_array_windows
+E tests/arrays.rs:407 circular_array_windows_equal_circular_tuple_windows test:arrays::circular_array_windows_equal_circular_tuple_windows
+E tests/flatten_ok.rs:13 flatten_ok_mixed_expected_forward test:flatten_ok::flatten_ok_mixed_expected_forward
+E tests/flatten_ok.rs:30 flatten_ok_mixed_expected_reverse test:flatten_ok::flatten_ok_mixed_expected_reverse
+E tests/flatten_ok.rs:47 flatten_ok_collect_mixed_forward test:flatten_ok::flatten_ok_collect_mixed_forward
+E tests/flatten_ok.rs:55 flatten_ok_collect_mixed_reverse test:flatten_ok::flatten_ok_collect_mixed_reverse
+E tests/flatten_ok.rs:63 flatten_ok_collect_ok_forward test:flatten_ok::flatten_ok_collect_ok_forward
+E tests/flatten_ok.rs:71 flatten_ok_collect_ok_reverse test:flatten_ok::flatten_ok_collect_ok_reverse
+E tests/laziness.rs:12 next trait-impl:Iterator::next for Panicking
+E tests/laziness.rs:16 size_hint trait-impl:Iterator::size_hint for Panicking
+E tests/macros_hygiene.rs:7 iproduct_hygiene test:macros_hygiene::iproduct_hygiene
+E tests/macros_hygiene.rs:15 izip_hygiene test:macros_hygiene::izip_hygiene
+E tests/macros_hygiene.rs:22 chain_hygiene test:macros_hygiene::chain_hygiene
+E tests/merge_join.rs:5 empty test:merge_join::empty
+E tests/merge_join.rs:14 left_only test:merge_join::left_only
+E tests/merge_join.rs:27 right_only test:merge_join::right_only
+E tests/merge_join.rs:40 first_left_then_right test:merge_join::first_left_then_right
+E tests/merge_join.rs:56 first_right_then_left test:merge_join::first_right_then_left
+E tests/merge_join.rs:72 interspersed_left_and_right test:merge_join::interspersed_left_and_right
+E tests/merge_join.rs:88 overlapping_left_and_right test:merge_join::overlapping_left_and_right
+E tests/peeking_take_while.rs:5 peeking_take_while_peekable test:peeking_take_while::peeking_take_while_peekable
+E tests/peeking_take_while.rs:12 peeking_take_while_put_back test:peeking_take_while::peeking_take_while_put_back
+E tests/peeking_take_while.rs:21 peeking_take_while_put_back_n test:peeking_take_while::peeking_take_while_put_back_n
+E tests/peeking_take_while.rs:33 peeking_take_while_slice_iter test:peeking_take_while::peeking_take_while_slice_iter
+E tests/peeking_take_while.rs:43 peeking_take_while_slice_iter_rev test:peeking_take_while::peeking_take_while_slice_iter_rev
+E tests/peeking_take_while.rs:53 peeking_take_while_nested test:peeking_take_while::peeking_take_while_nested
+E tests/quick.rs:131 next trait-impl:Iterator::next for Iter
+E tests/quick.rs:143 size_hint trait-impl:Iterator::size_hint for Iter
+E tests/quick.rs:155 next_back trait-impl:DoubleEndedIterator::next_back for Iter
+E tests/quick.rs:205 next trait-impl:Iterator::next for ShiftRange
+E tests/quick.rs:1441 partial_cmp trait-impl:PartialOrd::partial_cmp for Val
+E tests/quick.rs:1447 cmp trait-impl:Ord::cmp for Val
+E tests/quick.rs:2166 strip_prefix_error_exposes_mismatch_and_remainders test:quick::strip_prefix_error_exposes_mismatch_and_remainders
+E tests/quick.rs:2176 strip_prefix_error_signals_self_exhausted test:quick::strip_prefix_error_signals_self_exhausted
+E tests/specializations.rs:25 next trait-impl:Iterator::next for Unspecialized
+E tests/specializations.rs:35 next_back trait-impl:DoubleEndedIterator::next_back for Unspecialized
+E tests/specializations.rs:590 next trait-impl:Iterator::next for SmallIter2
+E tests/specializations.rs:601 size_hint trait-impl:Iterator::size_hint for SmallIter2
+E tests/specializations.rs:612 next_back trait-impl:DoubleEndedIterator::next_back for SmallIter2
+E tests/specializations.rs:630 next trait-impl:Iterator::next for RfoldOnly
+E tests/specializations.rs:636 next_back trait-impl:DoubleEndedIterator::next_back for RfoldOnly
+E tests/specializations.rs:640 rfold trait-impl:DoubleEndedIterator::rfold for RfoldOnly
+E tests/specializations.rs:649 rfold_is_forwarded_to_the_inner_iterator test:specializations::rfold_is_forwarded_to_the_inner_iterator
+E tests/test_core.rs:44 get_1_max test:test_core::get_1_max
+E tests/test_core.rs:52 get_full_range_inclusive test:test_core::get_full_range_inclusive
+E tests/test_core.rs:57 product0 test:test_core::product0
+E tests/test_core.rs:64 iproduct1 test:test_core::iproduct1
+E tests/test_core.rs:74 product2 test:test_core::product2
+E tests/test_core.rs:86 product_temporary test:test_core::product_temporary
+E tests/test_core.rs:97 izip_macro test:test_core::izip_macro
+E tests/test_core.rs:114 izip2 test:test_core::izip2
+E tests/test_core.rs:120 izip3 test:test_core::izip3
+E tests/test_core.rs:129 multizip3 test:test_core::multizip3
+E tests/test_core.rs:146 chain_macro test:test_core::chain_macro
+E tests/test_core.rs:162 chain2 test:test_core::chain2
+E tests/test_core.rs:168 write_to test:test_core::write_to
+E tests/test_core.rs:181 test_interleave test:test_core::test_interleave
+E tests/test_core.rs:194 test_intersperse test:test_core::test_intersperse
+E tests/test_core.rs:202 test_intersperse_with test:test_core::test_intersperse_with
+E tests/test_core.rs:211 dropping test:test_core::dropping
+E tests/test_core.rs:221 batching test:test_core::batching
+E tests/test_core.rs:234 test_put_back test:test_core::test_put_back
+E tests/test_core.rs:244 merge test:test_core::merge
+E tests/test_core.rs:249 repeatn test:test_core::repeatn
+E tests/test_core.rs:261 count_clones test:test_core::count_clones
+E tests/test_core.rs:271 clone trait-impl:Clone::clone for Foo
+E tests/test_core.rs:300 part test:test_core::part
+E tests/test_core.rs:317 tree_reduce test:test_core::tree_reduce
+E tests/test_core.rs:324 exactly_one test:test_core::exactly_one
+E tests/test_core.rs:344 at_most_one test:test_core::at_most_one
+E tests/test_core.rs:360 sum1 test:test_core::sum1
+E tests/test_core.rs:369 product1 test:test_core::product1
+E tests/test_core.rs:378 next_array test:test_core::next_array
+E tests/test_core.rs:388 collect_array test:test_core::collect_array
+E tests/test_std.rs:44 build_hasher trait-impl:BuildHasher::build_hasher for TestHasher
+E tests/test_std.rs:50 product3 test:test_std::product3
+E tests/test_std.rs:65 interleave_shortest test:test_std::interleave_shortest
+E tests/test_std.rs:90 duplicates_by test:test_std::duplicates_by
+E tests/test_std.rs:110 duplicates test:test_std::duplicates
+E tests/test_std.rs:141 unique_by test:test_std::unique_by
+E tests/test_std.rs:159 unique test:test_std::unique
+E tests/test_std.rs:178 intersperse test:test_std::intersperse
+E tests/test_std.rs:190 dedup test:test_std::dedup
+E tests/test_std.rs:206 coalesce test:test_std::coalesce
+E tests/test_std.rs:226 dedup_by test:test_std::dedup_by
+E tests/test_std.rs:262 dedup_by_key test:test_std::dedup_by_key
+E tests/test_std.rs:298 dedup_with_count test:test_std::dedup_with_count
+E tests/test_std.rs:311 dedup_by_with_count test:test_std::dedup_by_with_count
+E tests/test_std.rs:345 all_equal test:test_std::all_equal
+E tests/test_std.rs:356 all_equal_value test:test_std::all_equal_value
+E tests/test_std.rs:375 all_unique test:test_std::all_unique
+E tests/test_std.rs:384 test_put_back_n test:test_std::test_put_back_n
+E tests/test_std.rs:395 tee test:test_std::tee
+E tests/test_std.rs:421 test_rciter test:test_std::test_rciter
+E tests/test_std.rs:441 trait_pointers test:test_std::trait_pointers
+E tests/test_std.rs:449 next trait-impl:Iterator::next for ByRef
+E tests/test_std.rs:472 merge_by test:test_std::merge_by
+E tests/test_std.rs:488 merge_by_btree test:test_std::merge_by_btree
+E tests/test_std.rs:502 kmerge test:test_std::kmerge
+E tests/test_std.rs:509 kmerge_2 test:test_std::kmerge_2
+E tests/test_std.rs:516 kmerge_empty test:test_std::kmerge_empty
+E tests/test_std.rs:522 kmerge_size_hint test:test_std::kmerge_size_hint
+E tests/test_std.rs:528 kmerge_empty_size_hint test:test_std::kmerge_empty_size_hint
+E tests/test_std.rs:534 join test:test_std::join
+E tests/test_std.rs:545 sorted_unstable_by test:test_std::sorted_unstable_by
+E tests/test_std.rs:554 sorted_unstable_by_key test:test_std::sorted_unstable_by_key
+E tests/test_std.rs:563 sorted_by test:test_std::sorted_by
+E tests/test_std.rs:659 next trait-impl:Iterator::next for RandIter
+E tests/test_std.rs:727 sorted_by_key test:test_std::sorted_by_key
+E tests/test_std.rs:736 sorted_by_cached_key test:test_std::sorted_by_cached_key
+E tests/test_std.rs:760 test_multipeek test:test_std::test_multipeek
+E tests/test_std.rs:786 test_multipeek_reset test:test_std::test_multipeek_reset
+E tests/test_std.rs:800 test_multipeek_peeking_next test:test_std::test_multipeek_peeking_next
+E tests/test_std.rs:826 test_repeat_n_peeking_next test:test_std::test_repeat_n_peeking_next
+E tests/test_std.rs:841 test_peek_nth test:test_std::test_peek_nth
+E tests/test_std.rs:875 test_peek_nth_peeking_next test:test_std::test_peek_nth_peeking_next
+E tests/test_std.rs:905 test_peek_nth_next_if test:test_std::test_peek_nth_next_if
+E tests/test_std.rs:934 pad_using test:test_std::pad_using
+E tests/test_std.rs:947 chunk_by test:test_std::chunk_by
+E tests/test_std.rs:1028 chunk_by_lazy_2 test:test_std::chunk_by_lazy_2
+E tests/test_std.rs:1084 chunk_by_lazy_3 test:test_std::chunk_by_lazy_3
+E tests/test_std.rs:1100 chunks test:test_std::chunks
+E tests/test_std.rs:1115 concat_empty test:test_std::concat_empty
+E tests/test_std.rs:1121 concat_non_empty test:test_std::concat_non_empty
+E tests/test_std.rs:1127 combinations test:test_std::combinations
+E tests/test_std.rs:1163 combinations_of_too_short test:test_std::combinations_of_too_short
+E tests/test_std.rs:1171 combinations_zero test:test_std::combinations_zero
+E tests/test_std.rs:1181 binomial_avoids_intermediate_overflow test:test_std::binomial_avoids_intermediate_overflow
+E tests/test_std.rs:1193 combinations_range_count test:test_std::combinations_range_count
+E tests/test_std.rs:1215 combinations_inexact_size_hints test:test_std::combinations_inexact_size_hints
+E tests/test_std.rs:1261 permutations_zero test:test_std::permutations_zero
+E tests/test_std.rs:1267 permutations_range_count test:test_std::permutations_range_count
+E tests/test_std.rs:1289 permutations_overflowed_size_hints test:test_std::permutations_overflowed_size_hints
+E tests/test_std.rs:1302 combinations_with_replacement test:test_std::combinations_with_replacement
+E tests/test_std.rs:1329 combinations_with_replacement_range_count test:test_std::combinations_with_replacement_range_count
+E tests/test_std.rs:1352 array_combinations_with_replacement test:test_std::array_combinations_with_replacement
+E tests/test_std.rs:1375 powerset test:test_std::powerset
+E tests/test_std.rs:1419 diff_mismatch test:test_std::diff_mismatch
+E tests/test_std.rs:1433 diff_longer test:test_std::diff_longer
+E tests/test_std.rs:1446 diff_shorter test:test_std::diff_shorter
+E tests/test_std.rs:1459 extrema_set test:test_std::extrema_set
+E tests/test_std.rs:1468 partial_cmp trait-impl:PartialOrd::partial_cmp for Val
+E tests/test_std.rs:1474 cmp trait-impl:Ord::cmp for Val
+E tests/test_std.rs:1507 minmax test:test_std::minmax
+E tests/test_std.rs:1517 partial_cmp trait-impl:PartialOrd::partial_cmp for Val
+E tests/test_std.rs:1523 cmp trait-impl:Ord::cmp for Val
+E tests/test_std.rs:1554 format test:test_std::format
+E tests/test_std.rs:1571 while_some test:test_std::while_some
+E tests/test_std.rs:1580 fold_while test:test_std::fold_while
+E tests/test_std.rs:1600 tree_reduce test:test_std::tree_reduce
+E tests/test_std.rs:1633 exactly_one_question_mark_syntax_works test:test_std::exactly_one_question_mark_syntax_works
+E tests/test_std.rs:1644 multiunzip test:test_std::multiunzip
+E tests/test_std.rs:1689 into_group_map_with_hasher test:test_std::into_group_map_with_hasher
+E tests/test_std.rs:1695 into_group_map_by_with_hasher test:test_std::into_group_map_by_with_hasher
+E tests/test_std.rs:1701 into_grouping_map_with_hasher test:test_std::into_grouping_map_with_hasher
+E tests/test_std.rs:1708 into_grouping_map_by_with_hasher test:test_std::into_grouping_map_by_with_hasher
+E tests/test_std.rs:1715 counts_with_hasher test:test_std::counts_with_hasher
+E tests/test_std.rs:1720 counts_by_with_hasher test:test_std::counts_by_with_hasher
+E tests/tuples.rs:4 tuples test:tuples::tuples
+E tests/tuples.rs:33 tuple_windows test:tuples::tuple_windows
+E tests/tuples.rs:65 next_tuple test:tuples::next_tuple
+E tests/tuples.rs:74 collect_tuple test:tuples::collect_tuple
+E tests/zip.rs:6 zip_longest_fused test:zip::zip_longest_fused
+E tests/zip.rs:18 test_zip_longest_size_hint test:zip::test_zip_longest_size_hint
+E tests/zip.rs:29 test_double_ended_zip_longest test:zip::test_double_ended_zip_longest
+E tests/zip.rs:45 test_double_ended_zip test:zip::test_double_ended_zip
+E tests/zip.rs:62 test_izip_with_temporaries test:zip::test_izip_with_temporaries
+TIMING {"queriesMs":7749,"entryMs":12221,"totalMs":19970}
+Done
+# WALL 20.057805617 s  EXIT 0

@@ -1,10 +1,11 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
-> **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more) and reruns on newer builds are appended at the end.
+> **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more) and reruns on newer builds are appended at the end.
 > On `dev/2.2.2-semantic-fixes-3` at **5023488** (builds with no patch) the 300 wave 1 and 2 answers come to
 > **254 right** (wave 1 136, wave 2 118), up from 234 on 81d2c95; wave 3 is **66 right of 80**; 15 of 16 joins
 > are right (R1 fixed on axum). Wave 4 (7 more repos, on 5023488) is **56 right of 70**, with 2 new findings
-> (P15, R13).
+> (P15, R13). Wave 5 (8 more, including a nested Cargo workspace and a TS monorepo linked by
+> project references) is **56 right of 80**, with 7 new findings (P16, T13-T16, R14, R15).
 
 Binary: `cargo build --release -p codemod` at **81d2c95** (branch `dev/2.2.2-semantic-fixes`, prints `codemod 2.2.0`).
 Run on Dec 11, 2026, Linux, 4 vCPU. 15 repos pinned to a commit: 5 TypeScript, 5 Python (deps installed in a
@@ -745,3 +746,229 @@ with default features, one repo at a time. Logs in `logs-w4/`, notes in `notes/`
 | py-self-attr-def | P15 | definition of `self.url_map.bind()` and `adapter.match()` | empty | empty | empty |
 | py-dict-items-loop | P9 | callers of `serialize` = 3 | 1 | 1 | 1 |
 | rs-cfg-macro-module | R13 | callers of `new_x` = 2; refs of `new_user` = 2; definition from gated files | 1; 1; empty | same | same |
+
+# Fifth wave: 8 more repos on 5023488
+
+Binary `dev/2.2.2-semantic-fixes-3` at **5023488**, no patch. Same method as wave 4: 10 point queries per repo,
+each checked by hand with `rg` and reading the code. Python repos have their deps in a `.venv`. Rust runs with
+default features, one repo at a time, without `cargo fetch` (as in every earlier wave). Logs in `logs-w5/`, notes in
+`notes/`. Per Dev's ask, this wave includes a nested Cargo workspace (rustls: the root workspace excludes `fuzz/`,
+which is its own workspace) and a TS monorepo linked by tsconfig project references (vscode-languageserver-node).
+
+**Result: 56 right of 80, 24 wrong.** 7 new findings (P16, T13, T14, T15, T16, R14, R15) and T7 turned out wider
+than reported. The two monorepo-shape repos account for 12 of the 24.
+
+| Repo | Lang | Commit | Right | Wrong (finding) | Wall |
+|---|---|---|---|---|---|
+| pluggy | Python | 463c151 | 6 | q1 P11, q4 **P16**, q8 P2, q10 **P16** | 0.4s |
+| itsdangerous | Python | 672971d | 8 | q3 X1, q4 **P16** | 0.1s |
+| neverthrow | TS | 5ef3a01 | 8 | q3 **T7 (wider)**, q9 **T13 + T14** | 0.2s |
+| radash | TS | 4cab190 | 10 | | 0.1s |
+| itertools | Rust | e4c0134 | 6 | q3, q5, q9, q10 **R14** (10/10 after `cargo fetch`) | 21s |
+| walkdir | Rust | bb6dbca | 10 | | 33s |
+| rustls (nested workspace) | Rust | 96b105b | 4 | q1, q2, q3, q4, q7, q9, q10 **R15** | 51s |
+| vscode-languageserver-node (project references) | TS | 8d9149c | 4 | q1, q2, q3, q4, q9, q10 **T16** | 0.5s |
+
+## New wrong answers
+
+- **P16 high. Python `definition` of `self.method()` is empty, and so is a method call on an annotated local.**
+  pluggy `definition` of `self._verify_hook(...)` at _manager.py:257 and of `hook.has_spec()` (`hook: HookCaller |
+  None = getattr(...)`) are empty; itsdangerous `definition` of `self.make_signer(salt).sign(payload)` is empty
+  though `make_signer` is annotated `-> Signer`. `callers` finds all of these calls. A parameter annotation works.
+  P15 (wave 4, `self.url_map.bind()`) is most likely the same root cause. Fixture `py-self-method-def`:
+
+  ```python
+  # e.py
+  class E:
+      def run(self):
+          return self.helper()          # definition of helper: empty (expected E.helper)
+      def helper(self):
+          return 1
+
+  def plain(e: E):
+      return e.helper()                 # definition: E.helper (right)
+
+  # f.py
+  def opt(obj, name):
+      h: E | None = getattr(obj, name, None)
+      if h is not None:
+          h.helper()                    # definition: empty (expected E.helper)
+
+  def opt2(h: E | None):
+      if h is not None:
+          h.helper()                    # definition: E.helper (right)
+  ```
+
+  `callers` of `E.helper` = 4 (right). Same on 81d2c95, 03a137a and 5023488.
+
+- **T7 is wider than "inside try or if". TS `sources` drops every plain reassignment, even straight-line code.**
+  neverthrow `sources` of `acc` at _internals/utils.ts:46 gives only `let acc = ok([])` (:36) and misses
+  `acc = err(result.error)` (:40). Fixture `ts-union-method-def/b.ts` (spec `fx-ts-sources-branch`):
+
+  ```ts
+  export function h() {
+    let acc = 0
+    acc = 2
+    return acc      // sources: line 16 (`let acc = 0`); expected line 17 only
+  }
+  ```
+
+  The `for` and `if` versions give the declaration too. Same on all three builds.
+
+- **T13 medium. TS `definition` of a method on a union-typed receiver is empty.** `callers` handles unions.
+- **T14 medium. A TS `for…of` variable gets no element type,** so `definition` and `callers` both miss calls on it.
+  neverthrow `definition` of `result.isErr()` at utils.ts:39 (`for (const result of resultList)`, with
+  `resultList: readonly Result<T, E>[]` and `Result = Ok | Err`) is empty; expected `Ok.isErr` and `Err.isErr`.
+  Fixture `ts-union-method-def/a.ts`:
+
+  ```ts
+  export class A { go(): number { return 1 } }
+  export class B { go(): number { return 2 } }
+  export type U = A | B
+
+  export function one(x: A) { return x.go() }                             // def: A.go (right)
+  export function union(x: U) { return x.go() }                           // def: empty (T13)
+  export function loop(xs: readonly A[]) { for (const x of xs) { x.go() } }  // def: empty (T14)
+  export function loopU(xs: readonly U[]) { for (const x of xs) { x.go() } } // def: empty
+  ```
+
+  `callers` of `A.go` = lines 5 and 6, missing 7 and 8; `callers` of `B.go` = line 6, missing 8. Same on all builds.
+
+- **T15 medium. With only `main`/`types` in package.json, entry points don't follow re-exports.** neverthrow has
+  `main: dist/index.cjs.js`, `types: dist/index.d.ts`, no `exports`, and src/index.ts is all `export { … } from
+  './result'`: ENTRY is 0 (expected 9 functions). 5023488 newly reads `main`/`types` (fixtures `ts-main-cjs`,
+  `ts-main-plain`, `ts-main-types` with the function declared in index.ts: right on 5023488, null on the two older
+  builds), but `ts-main-reexport` (`export { a } from './lib'`), `ts-main-reexport-star` (`export *`) and
+  `ts-main-reexport-local` (import, then `export { a }`) are all null. The same re-export behind an `exports`
+  field (`ts-exports-reexport`) is right. Not one of neverthrow's 10 queries, so not counted.
+
+- **R14 high. Rust answers are silently empty inside feature-gated code when the dependencies aren't downloaded,
+  even for default features.** itertools gates `kmerge_impl` and `heap` behind `#[cfg(feature = "use_alloc")]`,
+  on by default. Without `cargo fetch`, `definition` of `HeadTail::new` and `heapify`, `uses` of `heap` and
+  `references` of `KMergeByLt` (4 queries) came back empty; after `cargo fetch` all 4 are right. Cause: the offline
+  `cargo metadata` fails, and the fallback in crates/language-rust/src/manifest_graph.rs builds a ProjectJson with
+  no cfg features at all. Fixture `rs-cfg-default-offline`:
+
+  ```toml
+  [features]
+  default = ["a"]
+  a = []
+
+  [dependencies]
+  no-such-crate-for-codemod-fixture = "1"   # anything not in the local cache
+  ```
+
+  ```rust
+  // src/lib.rs
+  #[cfg(feature = "a")]
+  mod gated;           // gated.rs: pub fn g() { let x = helper(); x + 1 }  fn helper() -> u32 { 2 }
+  mod plain;           // plain.rs: same shape, not gated
+  ```
+
+  `definition` of `helper` in gated.rs, `uses` of `x` and `references` of gated `helper` are empty; the same
+  queries in plain.rs are right, and `callers` of `g` is right. Without the bad dependency (`rs-cfg-default-direct`,
+  and `rs-cfg-default-chain` with `default = ["b"]`, `b = ["a"]`) all 5 queries are right. Same on all 3 builds.
+  Earlier Rust waves ran without `cargo fetch` too, so some earlier Rust misses may be R14; R13 (hyper) is not,
+  since hyper's gated code is off by default.
+
+- **R15 high. A nested Cargo workspace (excluded from the root, with its own `[workspace]`) isn't loaded.** rustls'
+  root workspace has `exclude = ["fuzz"]`; fuzz/Cargo.toml has `[workspace] members = ["."]` and depends on
+  `../rustls` by path. `callers` of `fuzz_deframer`, `fuzz_message`, `fuzz_fragmenter` and `server_verifier`
+  miss every call in fuzz/, and `definition` from fuzz/ files (a plain `use rustls::internal::fuzzing::fuzz_deframer`
+  included) is empty: 7 of rustls' 10 queries. Fixture `rs-nested-workspace`:
+
+  ```toml
+  # Cargo.toml
+  [workspace]
+  members = ["core"]
+  exclude = ["tool"]
+
+  # tool/Cargo.toml
+  [dependencies]
+  core_lib = { path = "../core" }
+  [workspace]
+  members = ["."]
+  ```
+
+  ```rust
+  // tool/src/main.rs
+  use core_lib::parse;
+  fn main() { let n = parse("hello"); }   // definition of parse: empty; callers of parse miss this call
+  ```
+
+  `callers` and `references` of `core_lib::parse` find only the call inside core. Same on all 3 builds.
+  `RaWorkspace::load` discovers a single manifest from the target root, so the excluded workspace is never loaded.
+
+- **T16 high for repos linked by project references. Packages linked only by tsconfig `references` don't resolve
+  each other's imports.** vscode-languageserver-node has no `workspaces` field; its root tsconfig.json references
+  9 packages, and `npm run symlink` links them into node_modules after install. Every import of a sibling package
+  (`'vscode-languageserver-protocol/node'`, `'vscode-jsonrpc'`) stops at the import binding: 6 of its 10 queries.
+  Fixture `ts-project-refs-refs`:
+
+  ```jsonc
+  // tsconfig.json
+  { "files": [], "references": [{ "path": "./pkg-a" }, { "path": "./pkg-b" }] }
+  // pkg-a/package.json: "name": "pkg-a", "exports": { ".": { "types": "./lib/index.d.ts", ... } }
+  // pkg-b/tsconfig.json: "references": [{ "path": "../pkg-a" }]
+  ```
+
+  ```ts
+  // pkg-b/src/index.ts
+  import { hello } from 'pkg-a'
+  export function run() { return hello('x') }   // definition of hello: the import line; callers of hello: 0
+  ```
+
+  The same files plus `"workspaces": ["pkg-a", "pkg-b"]` in the root package.json (`ts-project-refs-workspaces`)
+  are right. Same on all 3 builds.
+
+## Known findings seen again
+
+- **X1**: itsdangerous `callees` of `Serializer.dumps` is 0 (`obj: t.Any` plus a `# type: ignore[...]` comment).
+- **P11**: pluggy `callers` of `PluginManager.register` 144 of 147, missing calls in docs/examples.
+- **P2**, sharper repro: pluggy `sources` of `hook` at _manager.py:258 answers 240 (killed by the loop) and 251,
+  and misses 249 at the top of the loop body. Fixture `py-sources-loop-kill`:
+
+  ```python
+  def k(obj):
+      h = obj.a            # 20
+      for _ in range(3):
+          h = obj.b        # 22
+      print(h)             # sources: [20]; expected {20, 22} (the loop may not run)
+
+  def f(obj):
+      h: int | None = obj.a    # 2
+      for _ in range(3):
+          h = getattr(obj, "b")  # 4
+      if h is None:
+          h = 0              # 6
+      print(h)               # 5023488: [2, 6]; 81d2c95, 03a137a: [2]; expected {2, 4, 6}
+  ```
+
+- **T6**: radash entry points miss its 8 overloaded exports (max, min, sum, zip, all, chain, compose, inRange).
+
+## Gaps seen in wave 5 (not counted wrong)
+
+- itertools `callees` of `kmerge_by`: `into_iter` and `size_hint` on generic `I` list every in-crate impl (53
+  `type` edges), as in rayon.
+- neverthrow `callees` of `Ok.andThrough`: no edge for `.map` on the result of `f: any`.
+- itsdangerous `callers` of `derive_key` / `verify_signature` miss test calls on untyped pytest fixture parameters.
+- radash `isArray = Array.isArray` has no entry point.
+- walkdir src/dent.rs and src/oldlib.rs aren't modules of the crate; queries there answer 0, which is right.
+
+## Fixtures added in wave 5
+
+| Fixture | Finding | Expected | 81d2c95 | 03a137a | 5023488 |
+|---|---|---|---|---|---|
+| py-self-method-def | P16 | def of `self.helper()` and of `h.helper()` with `h: E \| None` local | empty, empty | same | same |
+| py-sources-loop-kill | P2 | sources in `k` = {20, 22}; in `f` = {2, 4, 6} | [20]; [2] | [20]; [2] | [20]; [2, 6] |
+| ts-union-method-def | T13, T14 | def on union and for-of receivers; callers of A.go = 4 | empty; 2 | same | same |
+| ts-union-method-def b.ts | T7 | sources of `acc` = the reassignment | declaration only (3 of 3) | same | same |
+| ts-main-cjs, ts-main-plain, ts-main-types | (T15 control) | entry `m#a` | null | null | right |
+| ts-main-reexport | T15 | entry through `export { a } from` | null | null | null |
+| ts-main-reexport-star, ts-main-reexport-local | T15 | entry | null | not run | null |
+| ts-exports-reexport, ts-export-alias-twice | controls | entry | right | not run | right |
+| rs-cfg-default-direct, rs-cfg-default-chain | R14 controls | 5 queries in gated code | right | right | right |
+| rs-cfg-default-offline | R14 | same 5 queries | 3 empty | 3 empty | 3 empty |
+| rs-nested-workspace | R15 | callers of `parse` = 2; def from tool/ | 1; empty | same | same |
+| ts-project-refs-refs | T16 | def of `hello` in pkg-b; callers = 1 | import line; 0 | same | same |
+| ts-project-refs-workspaces | T16 control | same | right | right | right |

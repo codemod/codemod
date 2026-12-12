@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/typed.ts","line":19,"name":"isPrimitive"},
+{"id":"q2","api":"callees","file":"src/async.ts","line":225,"name":"retry"},
+{"id":"q3","api":"callers","file":"src/async.ts","line":265,"name":"tryit"},
+{"id":"q4","api":"def","file":"src/object.ts","line":326,"name":"objectify"},
+{"id":"q5","api":"callees","file":"src/object.ts","line":324,"name":"crush"},
+{"id":"q6","api":"entry","file":"src/object.ts","line":324,"name":"crush"},
+{"id":"q7","api":"callers","file":"src/object.ts","line":300,"name":"keys"},
+{"id":"q8","api":"uses","file":"src/object.ts","line":300,"name":"value"},
+{"id":"q9","api":"sources","file":"src/async.ts","line":240,"name":"result"},
+{"id":"q10","api":"callers","file":"src/async.ts","line":256,"name":"sleep"}
+]}

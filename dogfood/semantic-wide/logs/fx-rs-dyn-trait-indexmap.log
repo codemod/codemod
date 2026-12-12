@@ -1,0 +1,10 @@
+# 2026-12-11T23:56:03Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-dyn-trait-indexmap commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-dyn-trait-indexmap --param spec=@specs/fx-rs-dyn-trait-indexmap.json --no-interactive --allow-dirty --disable-analytics
+Run 207878bd-16dc-41b4-95ff-d5642b5d03e6
+▸ point queries
+✓ point queries (3.5s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:5 run","node":"src/lib.rs:5:8 <identifier>","fn":"src/lib.rs:5:5 run","count":0,"ans":[],"ms":2934}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:11 run","node":"src/lib.rs:11:8 <identifier>","fn":"src/lib.rs:11:5 run","count":6,"ans":["type handle @examples/ex.rs:3:1 site=examples/ex.rs:4:5 pre.run(5)","type by_ref @src/lib.rs:16:1 site=src/lib.rs:17:5 p.run(1)","type by_vec @src/lib.rs:20:1 site=src/lib.rs:23:13 p.run(n)","type by_map @src/lib.rs:28:1 site=src/lib.rs:31:13 p.run(n)","type go @src/lib.rs:41:5 site=src/lib.rs:44:17 p.run(n)","type go @src/lib.rs:55:5 site=src/lib.rs:58:17 p.run(n)"],"ms":0}
+TIMING {"queriesMs":3547,"entryMs":0,"totalMs":3547}
+Done
+# WALL 3.581746104 s  EXIT 0

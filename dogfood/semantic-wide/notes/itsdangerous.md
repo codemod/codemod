@@ -1,0 +1,4 @@
+# itsdangerous 672971d (5023488) 8/10, WALL 0.1s, ENTRY 0 (library, nothing framework-registered)
+q1 callers Signer.get_signature ✓ 2 (signer.py:225, timed.py:51 through the subclass; test_signer.py:109 is SigningAlgorithm); q2 callers make_signer ✓ 4 = rg; q5 callers _make_keys_list ✓ 2; q6 refs is_text_serializer ✓ 3; q7 uses payload ✓ 315; q8 sources salt@295 ✓ param 287 and 293 (first spec line 285 picked the `salt=` keyword name, moved); q9 callers derive_key ✓ 2 in src (test call is on an untyped pytest fixture, gap); q10 callers verify_signature ✓ 1 in src (same fixture gap)
+q3 callees Serializer.dumps WRONG (X1, known): 0. Expected want_bytes, dump_payload, make_signer, Signer.sign. `obj: t.Any` (dotted annotation) plus `# type: ignore[return-value]` in the body. callers of dump_payload does list the call in dumps.
+q4 def `.sign(payload)` on `self.make_signer(salt)` at serializer.py:315 WRONG (P16): empty; make_signer is annotated `-> Signer`.

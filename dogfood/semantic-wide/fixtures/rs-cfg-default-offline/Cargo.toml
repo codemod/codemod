@@ -1,0 +1,11 @@
+[package]
+name = "cfgdefoffline"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = ["a"]
+a = []
+
+[dependencies]
+no-such-crate-for-codemod-fixture = "1"

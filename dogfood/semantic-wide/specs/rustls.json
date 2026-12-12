@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"rustls/src/msgs/deframer/mod.rs","line":14,"name":"fuzz_deframer"},
+{"id":"q2","api":"callers","file":"rustls/src/msgs/mod.rs","line":123,"name":"fuzz_message"},
+{"id":"q3","api":"def","file":"fuzz/fuzzers/deframer.rs","line":6,"name":"fuzz_deframer"},
+{"id":"q4","api":"callers","file":"rustls-fuzzing-provider/src/lib.rs","line":50,"name":"server_verifier"},
+{"id":"q5","api":"def","file":"rustls/src/msgs/deframer/mod.rs","line":17,"name":"deframe"},
+{"id":"q6","api":"callees","file":"rustls/src/msgs/deframer/mod.rs","line":14,"name":"fuzz_deframer"},
+{"id":"q7","api":"def","file":"fuzz/fuzzers/client.rs","line":13,"name":"builder"},
+{"id":"q8","api":"uses","file":"rustls/src/msgs/deframer/mod.rs","line":16,"name":"deframer"},
+{"id":"q9","api":"callers","file":"rustls/src/msgs/mod.rs","line":104,"name":"fuzz_fragmenter"},
+{"id":"q10","api":"def","file":"fuzz/fuzzers/client.rs","line":21,"name":"connect"}
+]}

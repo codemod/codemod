@@ -1,0 +1,13 @@
+# 2026-12-12T00:18:11Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-export-alias-twice commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-export-alias-twice --param spec=@specs/fx-ts-export-alias-twice.json --no-interactive --allow-dirty --disable-analytics
+Run bb599031-7b87-41bf-9974-aa5f07e5d877
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"entry","at":"src/lib.ts:1 a","node":"src/lib.ts:1:14 <identifier>","fn":"src/lib.ts:1:18 () => 1","ans":[{"kind":"export","label":"m8#a"},{"kind":"export","label":"m8#b"}],"ms":2}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":1,"byKind":{"export":2},"ms":3}
+E src/lib.ts:1 arrow_function export:m8#a,export:m8#b
+TIMING {"queriesMs":61,"entryMs":7,"totalMs":68}
+Done
+# WALL .085233803 s  EXIT 0

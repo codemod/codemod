@@ -1,0 +1,1 @@
+{"name":"pkg-a","version":"1.0.0","exports":{".":{"types":"./lib/index.d.ts","default":"./lib/index.js"}}}

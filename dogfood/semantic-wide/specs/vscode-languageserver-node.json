@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"def","file":"server/src/node/main.ts","line":261,"name":"createProtocolConnection"},
+{"id":"q2","api":"callers","file":"protocol/src/node/main.ts","line":14,"name":"createProtocolConnection"},
+{"id":"q3","api":"callers","file":"protocol/src/common/connection.ts","line":227,"name":"createProtocolConnection"},
+{"id":"q4","api":"def","file":"protocol/src/common/connection.ts","line":231,"name":"createMessageConnection"},
+{"id":"q5","api":"callers","file":"server/src/common/server.ts","line":1471,"name":"createConnection"},
+{"id":"q6","api":"entry","file":"protocol/src/common/connection.ts","line":227,"name":"createProtocolConnection"},
+{"id":"q7","api":"refs","file":"server/src/common/textDocuments.ts","line":68,"name":"TextDocuments"},
+{"id":"q8","api":"uses","file":"server/src/node/main.ts","line":261,"name":"result"},
+{"id":"q9","api":"callers","file":"jsonrpc/src/common/connection.ts","line":607,"name":"createMessageConnection"},
+{"id":"q10","api":"def","file":"client/src/common/client.ts","line":2558,"name":"createProtocolConnection"}
+]}

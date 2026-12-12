@@ -1,0 +1,11 @@
+# 2026-12-11T23:56:15Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-dev-dep-example commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-dev-dep-example --param spec=@specs/fx-rs-dev-dep-example.json --no-interactive --allow-dirty --disable-analytics
+Run 9742229c-622b-4987-8b6d-355a931c9676
+▸ point queries
+✓ point queries (5.3s)
+Q {"id":"q1","api":"callers","at":"b/src/lib.rs:1 helper","node":"b/src/lib.rs:1:8 <identifier>","fn":"b/src/lib.rs:1:1 helper","count":3,"ans":["direct main @examples/ex.rs:1:1 site=examples/ex.rs:2:5 b::helper()","direct u @src/lib.rs:7:5 site=src/lib.rs:8:9 b::helper()","direct t @tests/it.rs:2:1 site=tests/it.rs:3:5 b::helper()"],"ms":4765}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:1 hello","error":"no node \"hello\" on line 1 (0 candidates)","ms":0}
+Q {"id":"q2","api":"callers","at":"src/lib.rs:1 hello","node":"src/lib.rs:1:8 <identifier>","fn":"src/lib.rs:1:1 hello","count":2,"ans":["direct main @examples/ex.rs:1:1 site=examples/ex.rs:3:5 root::hello()","direct t @tests/it.rs:2:1 site=tests/it.rs:4:5 root::hello()"],"ms":4765}
+TIMING {"queriesMs":5281,"entryMs":0,"totalMs":5281}
+Done
+# WALL 5.329297278 s  EXIT 0
