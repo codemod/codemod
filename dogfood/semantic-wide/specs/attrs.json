@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/attr/_funcs.py","line":152,"name":"_asdict_anything"},
+{"id":"q2","api":"callers","file":"src/attr/_funcs.py","line":354,"name":"has"},
+{"id":"q3","api":"def","file":"src/attr/_make.py","line":1609,"name":"build_class"},
+{"id":"q4","api":"callers","file":"src/attr/_make.py","line":1975,"name":"fields_dict"},
+{"id":"q5","api":"callees","file":"src/attr/_funcs.py","line":26,"name":"asdict"},
+{"id":"q6","api":"sources","file":"src/attr/_make.py","line":450,"name":"ca_list"},
+{"id":"q7","api":"uses","file":"src/attr/_make.py","line":443,"name":"own_attrs"},
+{"id":"q8","api":"refs","file":"src/attr/_make.py","line":313,"name":"_has_own_attribute"},
+{"id":"q9","api":"def","file":"tests/test_next_gen.py","line":21,"name":"define"},
+{"id":"q10","api":"def","file":"src/attr/_make.py","line":762,"name":"_make_getstate_setstate"}
+]}

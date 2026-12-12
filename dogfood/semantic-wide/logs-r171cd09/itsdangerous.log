@@ -1,0 +1,23 @@
+# 2026-12-12T01:46:05Z codemod 2.2.0 target=/home/user/wide/targets/itsdangerous commit=672971d66a2ef9f85151e53283113f33d642dabd
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/itsdangerous --param spec=@specs/itsdangerous.json --no-interactive --allow-dirty --disable-analytics
+Run 70ad3801-694c-4f95-b59a-cc1776a06091
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"src/itsdangerous/signer.py:215 get_signature","node":"src/itsdangerous/signer.py:215:9 <identifier>","fn":"src/itsdangerous/signer.py:215:5 get_signature","count":2,"ans":["method sign @src/itsdangerous/signer.py:222:5 site=src/itsdangerous/signer.py:225:35 self.get_signature(value)","method sign @src/itsdangerous/timed.py:45:5 site=src/itsdangerous/timed.py:51:30 self.get_signature(value)"],"ms":11}
+Q {"id":"q10","api":"callers","at":"src/itsdangerous/signer.py:227 verify_signature","node":"src/itsdangerous/signer.py:227:9 <identifier>","fn":"src/itsdangerous/signer.py:227:5 verify_signature","count":1,"ans":["method unsign @src/itsdangerous/signer.py:244:5 site=src/itsdangerous/signer.py:253:12 self.verify_signature(value, sig)"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/itsdangerous/serializer.py:278 make_signer","node":"src/itsdangerous/serializer.py:278:9 <identifier>","fn":"src/itsdangerous/serializer.py:278:5 make_signer","count":4,"ans":["method iter_unsigners @src/itsdangerous/serializer.py:287:5 site=src/itsdangerous/serializer.py:295:15 self.make_signer(salt)","method dumps @src/itsdangerous/serializer.py:309:5 site=src/itsdangerous/serializer.py:315:14 self.make_signer(salt)","method test_bad_payload_exception @tests/test_itsdangerous/test_serializer.py:80:5 site=tests/test_itsdangerous/test_serializer.py:83:15 serializer.make_signer()","method test_loads_unsafe @tests/test_itsdangerous/test_serializer.py:90:5 site=tests/test_itsdangerous/test_serializer.py:98:23 serializer.make_signer()"],"ms":10}
+Q {"id":"q3","api":"callees","at":"src/itsdangerous/serializer.py:309 dumps","node":"src/itsdangerous/serializer.py:309:9 <identifier>","fn":"src/itsdangerous/serializer.py:309:5 dumps","count":0,"ans":[],"ms":1}
+Q {"id":"q4","api":"def","at":"src/itsdangerous/serializer.py:315 sign","node":"src/itsdangerous/serializer.py:315:37 <identifier>","ans":[],"ms":24}
+Q {"id":"q5","api":"callers","at":"src/itsdangerous/signer.py:67 _make_keys_list","node":"src/itsdangerous/signer.py:67:5 <identifier>","fn":"src/itsdangerous/signer.py:67:1 _make_keys_list","count":2,"ans":["direct __init__ @src/itsdangerous/serializer.py:190:5 site=src/itsdangerous/serializer.py:208:41 _make_keys_list(secret_key)","direct __init__ @src/itsdangerous/signer.py:129:5 site=src/itsdangerous/signer.py:143:41 _make_keys_list(secret_key)"],"ms":2}
+Q {"id":"q6","api":"refs","at":"src/itsdangerous/serializer.py:33 is_text_serializer","node":"src/itsdangerous/serializer.py:33:5 <identifier>","count":3,"ans":["src/itsdangerous/serializer.py:33:5 is_text_serializer","src/itsdangerous/serializer.py:220:41 is_text_serializer","src/itsdangerous/serializer.py:257:23 is_text_serializer"],"ms":5}
+Q {"id":"q7","api":"uses","at":"src/itsdangerous/serializer.py:314 payload","node":"src/itsdangerous/serializer.py:314:9 <identifier>","ans":["reference/read name=payload src/itsdangerous/serializer.py:315:42 payload"],"ms":0}
+Q {"id":"q8","api":"sources","at":"src/itsdangerous/serializer.py:295 salt","node":"src/itsdangerous/serializer.py:295:32 <identifier>","ans":["parameter/read/boundary name=salt i=1 src/itsdangerous/serializer.py:287:30 salt","variable/read name=salt src/itsdangerous/serializer.py:293:13 salt"],"ms":1}
+Q {"id":"q9","api":"callers","at":"src/itsdangerous/signer.py:182 derive_key","node":"src/itsdangerous/signer.py:182:9 <identifier>","fn":"src/itsdangerous/signer.py:182:5 derive_key","count":2,"ans":["method get_signature @src/itsdangerous/signer.py:215:5 site=src/itsdangerous/signer.py:218:15 self.derive_key()","method verify_signature @src/itsdangerous/signer.py:227:5 site=src/itsdangerous/signer.py:237:19 self.derive_key(secret_key)"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":6}
+TIMING {"queriesMs":79,"entryMs":10,"totalMs":89}
+Done
+# WALL .103456523 s  EXIT 0

@@ -1,0 +1,61 @@
+# 2026-12-12T01:45:09Z codemod 2.2.0 target=/home/user/wide/targets/jotai commit=cee57633e01e301cf5a60226f073f9de37544d39
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/jotai --param spec=@specs/jotai.json --no-interactive --allow-dirty --disable-analytics
+Run d100e675-885a-4e34-9b71-76ade3030e6c
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.1s)
+Q {"id":"q1","api":"callers","at":"src/vanilla/internals.ts:348 returnAtomValue","node":"src/vanilla/internals.ts:348:10 <identifier>","fn":"src/vanilla/internals.ts:348:1 returnAtomValue","count":4,"ans":["direct <V>(a: Atom<V>) => { if (a === (atom as AnyAtom)) { const aState = ens @src/vanilla/internals.ts:786:18 site=src/vanilla/internals.ts:797:14 returnAtomValue(aState)","direct <V>(a: Atom<V>) => { if (a === (atom as AnyAtom)) { const aState = ens @src/vanilla/internals.ts:786:18 site=src/vanilla/internals.ts:802:14 returnAtomValue(aState)","direct <V>(a: Atom<V>) => returnAtomValue(readAtomState(buildingBlocks, store @src/vanilla/internals.ts:927:26 site=src/vanilla/internals.ts:928:5 returnAtomValue(readAtomState(buildingBlocks, store, a))","direct (buildingBlocks, store, atom) => { const readAtomState = buildingBlock @src/vanilla/internals.ts:1153:43 site=src/vanilla/internals.ts:1155:10 returnAtomValue(readAtomState(buildingBlocks, store, atom))"],"ms":96}
+Q {"id":"q10","api":"callers","at":"src/vanilla/utils/atomWithReset.ts:14 atomWithReset","node":"src/vanilla/utils/atomWithReset.ts:14:17 <identifier>","fn":"src/vanilla/utils/atomWithReset.ts:14:8 atomWithReset","count":4,"ans":["direct () => { const countAtom = atomWithReset(0) const Parent = () => { cons @tests/react/utils/useResetAtom.test.tsx:9:47 site=tests/react/utils/useResetAtom.test.tsx:10:21 atomWithReset(0)","direct () => { const countAtom = atomWithReset(0) const Parent = () => { cons @tests/react/utils/useResetAtom.test.tsx:60:51 site=tests/react/utils/useResetAtom.test.tsx:61:21 atomWithReset(0)","direct () => { const primitiveAtom = atomWithReset(0) const countAtom = atom( @tests/react/utils/useResetAtom.test.tsx:102:45 site=tests/react/utils/useResetAtom.test.tsx:103:25 atomWithReset(0)","direct () => { vi.clearAllMocks() initialValue = 10 testAtom = atomWithReset( @tests/vanilla/utils/atomWithReset.test.ts:10:14 site=tests/vanilla/utils/atomWithReset.test.ts:13:16 atomWithReset(initialValue)"],"ms":100}
+Q {"id":"q2","api":"callers","at":"src/vanilla/internals.ts:358 isPromiseLike","node":"src/vanilla/internals.ts:358:10 <identifier>","fn":"src/vanilla/internals.ts:358:1 isPromiseLike","count":4,"ans":["direct <V>(a: Atom<V>) => { if (a === (atom as AnyAtom)) { const aState = ens @src/vanilla/internals.ts:786:18 site=src/vanilla/internals.ts:808:11 isPromiseLike(atomState.v)","direct ( buildingBlocks, store, atom, ) => { const mountedMap = buildingBlock @src/vanilla/internals.ts:716:53 site=src/vanilla/internals.ts:847:9 isPromiseLike(valueOrPromise)","direct ( buildingBlocks, store, atom, valueOrPromise, ) => { const ensureAtom @src/vanilla/internals.ts:1123:79 site=src/vanilla/internals.ts:1134:7 isPromiseLike(valueOrPromise)","direct ( buildingBlocks, store, atom, valueOrPromise, ) => { const ensureAtom @src/vanilla/internals.ts:1123:79 site=src/vanilla/internals.ts:1147:9 isPromiseLike(prevValue)"],"ms":3}
+Q {"id":"q3","api":"def","at":"src/react/useAtomValueRaw.ts:84 isPromiseLike","node":"src/react/useAtomValueRaw.ts:84:7 <identifier>","ans":["src/react/continuablePromise.ts:7:14 kind=external name=src/react/continuablePromise.ts:7:14 isPromiseLike export=isPromiseLike | isPromiseLike"],"ms":1}
+Q {"id":"q4","api":"refs","at":"src/vanilla/internals.ts:319 hasInitialValue","node":"src/vanilla/internals.ts:319:10 <identifier>","count":3,"ans":["src/vanilla/internals.ts:790:13 hasInitialValue","src/vanilla/internals.ts:936:14 hasInitialValue","src/vanilla/internals.ts:1354:3 hasInitialValue"],"ms":6}
+Q {"id":"q5","api":"callees","at":"src/vanilla/internals.ts:1153 BUILDING_BLOCK_storeGet","node":"src/vanilla/internals.ts:1153:7 <identifier>","fn":"src/vanilla/internals.ts:1153:43 (buildingBlocks, store, atom) => { const readAtomState = buildingBlock","count":1,"ans":["direct returnAtomValue @src/vanilla/internals.ts:348:1 site=src/vanilla/internals.ts:1155:10 returnAtomValue(readAtomState(buildingBlocks, store, atom))"],"ms":1}
+Q {"id":"q6","api":"entry","at":"src/vanilla/atom.ts:98 atom","node":"src/vanilla/atom.ts:98:17 <identifier>","fn":"src/vanilla/atom.ts:98:8 atom","ans":[{"kind":"export","label":"jotai#atom"},{"kind":"export","label":"jotai/vanilla#atom"}],"ms":63}
+Q {"id":"q7","api":"def","at":"src/vanilla/utils/atomWithReset.ts:19 atom","node":"src/vanilla/utils/atomWithReset.ts:19:18 <identifier>","ans":["src/vanilla/atom.ts:75:17 kind=external name=src/vanilla/atom.ts:75:17 atom export=atom | atom"],"ms":0}
+Q {"id":"q8","api":"uses","at":"src/vanilla/utils/atomWithReset.ts:22 nextValue","node":"src/vanilla/utils/atomWithReset.ts:22:13 <identifier>","ans":["reference/read name=nextValue src/vanilla/utils/atomWithReset.ts:27:19 nextValue","reference/read name=nextValue src/vanilla/utils/atomWithReset.ts:27:56 nextValue"],"ms":1}
+Q {"id":"q9","api":"sources","at":"src/vanilla/utils/atomWithReset.ts:27 nextValue","node":"src/vanilla/utils/atomWithReset.ts:27:19 <identifier>","ans":["variable/read name=nextValue src/vanilla/utils/atomWithReset.ts:22:13 nextValue"],"ms":0}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":38,"byKind":{"export":65},"ms":46}
+E src/react/Provider.ts:18 useStore export:jotai#useStore,export:jotai/react#useStore
+E src/react/Provider.ts:23 Provider export:jotai#Provider,export:jotai/react#Provider
+E src/react/useAtom.ts:49 useAtom export:jotai#useAtom,export:jotai/react#useAtom
+E src/react/useAtomValue.ts:66 useAtomValue export:jotai#useAtomValue,export:jotai/react#useAtomValue
+E src/react/useAtomValueRaw.ts:59 useAtomValueRaw export:jotai#useAtomValueRaw,export:jotai/react#useAtomValueRaw
+E src/react/useAtomValueRawSync.ts:23 useAtomValueRawSync export:jotai#useAtomValueRawSync,export:jotai/react#useAtomValueRawSync
+E src/react/useSetAtom.ts:26 useSetAtom export:jotai#useSetAtom,export:jotai/react#useSetAtom
+E src/react/utils/useAtomCallback.ts:10 useAtomCallback export:jotai/react/utils#useAtomCallback,export:jotai/utils#useAtomCallback
+E src/react/utils/useHydrateAtoms.ts:42 useHydrateAtoms export:jotai/react/utils#useHydrateAtoms,export:jotai/utils#useHydrateAtoms
+E src/react/utils/useResetAtom.ts:10 useResetAtom export:jotai/react/utils#useResetAtom,export:jotai/utils#useResetAtom
+E src/vanilla/atom.ts:98 atom export:jotai#atom,export:jotai/vanilla#atom
+E src/vanilla/internals.ts:319 hasInitialValue export:jotai/vanilla/internals#INTERNAL_hasInitialValue
+E src/vanilla/internals.ts:332 isActuallyWritableAtom export:jotai/vanilla/internals#INTERNAL_isActuallyWritableAtom
+E src/vanilla/internals.ts:344 isAtomStateInitialized export:jotai/vanilla/internals#INTERNAL_isAtomStateInitialized
+E src/vanilla/internals.ts:348 returnAtomValue export:jotai/vanilla/internals#INTERNAL_returnAtomValue
+E src/vanilla/internals.ts:358 isPromiseLike export:jotai/vanilla/internals#INTERNAL_isPromiseLike
+E src/vanilla/internals.ts:362 shouldThrowSynchronously export:jotai/vanilla/internals#INTERNAL_shouldThrowSynchronously
+E src/vanilla/internals.ts:376 addPendingPromiseToDependency export:jotai/vanilla/internals#INTERNAL_addPendingPromiseToDependency
+E src/vanilla/internals.ts:388 getMountedOrPendingDependents export:jotai/vanilla/internals#INTERNAL_getMountedOrPendingDependents
+E src/vanilla/internals.ts:479 initializeStoreHooks export:jotai/vanilla/internals#INTERNAL_initializeStoreHooksRev4
+E src/vanilla/internals.ts:1233 getBuildingBlocks export:jotai/vanilla/internals#INTERNAL_getBuildingBlocksRev4
+E src/vanilla/internals.ts:1247 buildStore export:jotai/vanilla/internals#INTERNAL_buildStoreRev4
+E src/vanilla/store.ts:8 INTERNAL_overrideCreateStore export:jotai#INTERNAL_overrideCreateStore,export:jotai/vanilla#INTERNAL_overrideCreateStore
+E src/vanilla/store.ts:14 createStore export:jotai#createStore,export:jotai/vanilla#createStore
+E src/vanilla/store.ts:23 getDefaultStore export:jotai#getDefaultStore,export:jotai/vanilla#getDefaultStore
+E src/vanilla/utils/atomWithDefault.ts:14 atomWithDefault export:jotai/utils#atomWithDefault,export:jotai/vanilla/utils#atomWithDefault
+E src/vanilla/utils/atomWithLazy.ts:4 atomWithLazy export:jotai/utils#atomWithLazy,export:jotai/vanilla/utils#atomWithLazy
+E src/vanilla/utils/atomWithObservable.ts:74 atomWithObservable export:jotai/utils#atomWithObservable,export:jotai/vanilla/utils#atomWithObservable
+E src/vanilla/utils/atomWithReducer.ts:14 atomWithReducer export:jotai/utils#atomWithReducer,export:jotai/vanilla/utils#atomWithReducer
+E src/vanilla/utils/atomWithRefresh.ts:24 atomWithRefresh export:jotai/utils#atomWithRefresh,export:jotai/vanilla/utils#atomWithRefresh
+E src/vanilla/utils/atomWithReset.ts:14 atomWithReset export:jotai/utils#atomWithReset,export:jotai/vanilla/utils#atomWithReset
+E src/vanilla/utils/atomWithStorage.ts:59 withStorageValidator export:jotai/utils#unstable_withStorageValidator,export:jotai/vanilla/utils#unstable_withStorageValidator
+E src/vanilla/utils/atomWithStorage.ts:100 createJSONStorage export:jotai/utils#createJSONStorage,export:jotai/vanilla/utils#createJSONStorage
+E src/vanilla/utils/atomWithStorage.ts:214 atomWithStorage export:jotai/utils#atomWithStorage,export:jotai/vanilla/utils#atomWithStorage
+E src/vanilla/utils/freezeAtom.ts:28 freezeAtom export:jotai/utils#freezeAtom,export:jotai/vanilla/utils#freezeAtom
+E src/vanilla/utils/selectAtom.ts:24 selectAtom export:jotai/utils#selectAtom,export:jotai/vanilla/utils#selectAtom
+E src/vanilla/utils/splitAtom.ts:51 splitAtom export:jotai/utils#splitAtom,export:jotai/vanilla/utils#splitAtom
+E src/vanilla/utils/unwrap.ts:35 unwrap export:jotai/utils#unwrap,export:jotai/vanilla/utils#unwrap
+TIMING {"queriesMs":175,"entryMs":55,"totalMs":230}
+Done
+# WALL .245363171 s  EXIT 0

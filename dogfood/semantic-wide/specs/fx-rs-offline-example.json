@@ -1,0 +1,8 @@
+{"lang":"rust","queries":[
+{"id":"q1","api":"def","file":"examples/declared.rs","line":4,"name":"parse"},
+{"id":"q2","api":"def","file":"examples/auto.rs","line":4,"name":"parse"},
+{"id":"q3","api":"def","file":"tests/t.rs","line":4,"name":"parse"},
+{"id":"q4","api":"refs","file":"examples/declared.rs","line":3,"name":"helper"},
+{"id":"q5","api":"uses","file":"examples/declared.rs","line":4,"name":"n"},
+{"id":"q6","api":"callers","file":"src/lib.rs","line":1,"name":"parse"}
+]}

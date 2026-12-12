@@ -1,0 +1,13 @@
+# 2026-12-12T01:51:33Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-macro-caller commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-macro-caller --param spec=@specs/fx-rs-macro-caller.json --no-interactive --allow-dirty --disable-analytics
+Run c2ccc2d7-546a-442c-8533-4bc74b272a90
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (3.1s)
+Q {"id":"q1","api":"callers","at":"src/lib.rs:1 parse","node":"src/lib.rs:1:8 <identifier>","fn":"src/lib.rs:1:1 parse","count":1,"ans":["direct direct @src/lib.rs:17:1 site=src/lib.rs:18:5 parse(\"a\")"],"ms":2621}
+Q {"id":"q2","api":"def","at":"src/lib.rs:15 parse","node":"src/lib.rs:15:19 <identifier>","ans":["src/lib.rs:1:8 kind=local name=src/lib.rs:1:8 parse export=null | parse"],"ms":1}
+Q {"id":"q3","api":"refs","at":"src/lib.rs:1 parse","node":"src/lib.rs:1:8 <identifier>","count":2,"ans":["src/lib.rs:15:19 parse","src/lib.rs:18:5 parse"],"ms":1}
+TIMING {"queriesMs":3147,"entryMs":0,"totalMs":3147}
+Done
+# WALL 3.190115339 s  EXIT 0

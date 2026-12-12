@@ -1,0 +1,14 @@
+# 2026-12-12T01:40:05Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-self-attr-def commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-self-attr-def --param spec=@specs/fx-py-self-attr-def.json --no-interactive --allow-dirty --disable-analytics
+Run 61624d8d-3e81-48f1-873d-7ed792f5276b
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"app.py:16 bind","node":"app.py:16:32 <identifier>","ans":[],"ms":2}
+Q {"id":"q2","api":"def","at":"app.py:17 match","node":"app.py:17:24 <identifier>","ans":[],"ms":0}
+Q {"id":"q3","api":"callers","at":"app.py:7 bind","node":"app.py:7:9 <identifier>","fn":"app.py:7:5 bind","count":2,"ans":["method run @app.py:15:5 site=app.py:16:19 self.url_map.bind()","method plain @app.py:20:1 site=app.py:22:15 url_map.bind()"],"ms":1}
+Q {"id":"q4","api":"callers","at":"app.py:2 match","node":"app.py:2:9 <identifier>","fn":"app.py:2:5 match","count":2,"ans":["method run @app.py:15:5 site=app.py:17:16 adapter.match()","method plain @app.py:20:1 site=app.py:23:12 adapter.match()"],"ms":0}
+Q {"id":"q5","api":"def","at":"app.py:22 bind","node":"app.py:22:23 <identifier>","ans":["app.py:7:9 kind=local name=app.py:7:9 bind export=null | bind"],"ms":22}
+TIMING {"queriesMs":94,"entryMs":0,"totalMs":94}
+Done
+# WALL .115468405 s  EXIT 0

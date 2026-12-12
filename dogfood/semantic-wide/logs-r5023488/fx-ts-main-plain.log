@@ -1,0 +1,13 @@
+# 2026-12-12T01:35:22Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-main-plain commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-main-plain --param spec=@specs/fx-ts-main.json --no-interactive --allow-dirty --disable-analytics
+Run f9381be1-2301-4f4a-9263-7c02ffcc7221
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"entry","at":"src/index.ts:1 a","node":"src/index.ts:1:17 <identifier>","fn":"src/index.ts:1:8 a","ans":[{"kind":"export","label":"m2#a"}],"ms":3}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":1,"byKind":{"export":1},"ms":2}
+E src/index.ts:1 a export:m2#a
+TIMING {"queriesMs":41,"entryMs":6,"totalMs":47}
+Done
+# WALL .063699763 s  EXIT 0

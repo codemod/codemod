@@ -1,0 +1,15 @@
+# 2026-12-12T01:40:36Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-union-method-def commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-union-method-def --param spec=@specs/fx-ts-union-method-def.json --no-interactive --allow-dirty --disable-analytics
+Run cb232553-1464-4817-9c65-b8e9eaf9d9c2
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"a.ts:5 go","node":"a.ts:5:38 <property_identifier>","ans":["a.ts:1:18 kind=local name=a.ts:1:18 go export=null | go"],"ms":1}
+Q {"id":"q2","api":"def","at":"a.ts:6 go","node":"a.ts:6:40 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q3","api":"def","at":"a.ts:7 go","node":"a.ts:7:66 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q4","api":"def","at":"a.ts:8 go","node":"a.ts:8:67 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q5","api":"callers","at":"a.ts:1 go","node":"a.ts:1:18 <property_identifier>","fn":"a.ts:1:18 go","count":2,"ans":["method one @a.ts:5:8 site=a.ts:5:36 x.go()","method union @a.ts:6:8 site=a.ts:6:38 x.go()"],"ms":13}
+Q {"id":"q6","api":"callers","at":"a.ts:2 go","node":"a.ts:2:18 <property_identifier>","fn":"a.ts:2:18 go","count":1,"ans":["method union @a.ts:6:8 site=a.ts:6:38 x.go()"],"ms":0}
+TIMING {"queriesMs":47,"entryMs":0,"totalMs":47}
+Done
+# WALL .083960487 s  EXIT 0

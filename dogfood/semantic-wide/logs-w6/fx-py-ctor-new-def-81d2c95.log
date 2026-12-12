@@ -1,0 +1,14 @@
+# 2026-12-12T01:33:00Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-ctor-new-def commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-ctor-new-def --param spec=@specs/fx-py-ctor-new-def.json --no-interactive --allow-dirty --disable-analytics
+Run 44c0739b-2208-4986-a1b7-a8cddb13e2d7
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.2s)
+Q {"id":"q1","api":"def","at":"app.py:21 Node","node":"app.py:21:5 <identifier>","ans":["app.py:2:9 kind=local name=app.py:2:9 __new__ export=null | __new__"],"ms":46}
+Q {"id":"q2","api":"def","at":"app.py:22 Plain","node":"app.py:22:5 <identifier>","ans":["app.py:11:7 kind=local name=app.py:11:7 Plain export=null | Plain"],"ms":0}
+Q {"id":"q3","api":"def","at":"app.py:23 OnlyNew","node":"app.py:23:5 <identifier>","ans":["app.py:2:9 kind=local name=app.py:2:9 __new__ export=null | __new__"],"ms":0}
+Q {"id":"q4","api":"callers","at":"app.py:7 __init__","node":"app.py:7:9 <identifier>","fn":"app.py:7:5 __init__","count":1,"ans":["constructor use @app.py:20:1 site=app.py:21:5 Node(1)"],"ms":3}
+Q {"id":"q5","api":"callers","at":"app.py:2 __new__","node":"app.py:2:9 <identifier>","fn":"app.py:2:5 __new__","count":0,"ans":[],"ms":0}
+TIMING {"queriesMs":522,"entryMs":0,"totalMs":522}
+Done
+# WALL 1.210466973 s  EXIT 0

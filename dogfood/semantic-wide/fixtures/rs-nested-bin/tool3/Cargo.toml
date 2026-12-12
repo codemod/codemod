@@ -1,0 +1,11 @@
+[package]
+name = "tool3"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+core_lib = { path = "../core" }
+no-such-crate-for-codemod-fixture = "1"
+
+[workspace]
+members = ["."]

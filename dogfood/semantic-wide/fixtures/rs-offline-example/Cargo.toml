@@ -1,0 +1,17 @@
+[package]
+name = "offline_example"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = ["std"]
+alloc = []
+std = ["alloc"]
+
+[dev-dependencies]
+no-such-crate-for-codemod-fixture = "1"
+
+[[example]]
+name = "declared"
+path = "examples/declared.rs"
+required-features = ["alloc"]

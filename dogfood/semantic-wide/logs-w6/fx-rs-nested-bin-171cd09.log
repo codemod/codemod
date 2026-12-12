@@ -1,0 +1,13 @@
+# 2026-12-12T01:50:35Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-nested-bin commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-nested-bin --param spec=@specs/fx-rs-nested-bin.json --no-interactive --allow-dirty --disable-analytics
+Run 3f9fc315-5606-4ea7-a160-8ed1f231d1e7
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (5.2s)
+Q {"id":"q1","api":"callers","at":"core/src/lib.rs:1 parse","node":"core/src/lib.rs:1:8 <identifier>","fn":"core/src/lib.rs:1:1 parse","count":2,"ans":["direct inside @core/src/lib.rs:5:1 site=core/src/lib.rs:6:5 parse(\"a\")","direct main @tool/fuzzers/one.rs:3:1 site=tool/fuzzers/one.rs:4:13 parse(\"hello\")"],"ms":3765}
+Q {"id":"q2","api":"def","at":"tool/fuzzers/one.rs:4 parse","node":"tool/fuzzers/one.rs:4:13 <identifier>","ans":["core/src/lib.rs:1:8 kind=external name=core/src/lib.rs:1:8 parse export=null | parse"],"ms":3262}
+Q {"id":"q3","api":"def","at":"tool2/fuzzers/two.rs:4 parse","node":"tool2/fuzzers/two.rs:4:13 <identifier>","ans":[],"ms":3383}
+Q {"id":"q4","api":"def","at":"tool3/src/main.rs:4 parse","node":"tool3/src/main.rs:4:13 <identifier>","ans":[],"ms":3155}
+TIMING {"queriesMs":5256,"entryMs":0,"totalMs":5256}
+Done
+# WALL 5.318178191 s  EXIT 0

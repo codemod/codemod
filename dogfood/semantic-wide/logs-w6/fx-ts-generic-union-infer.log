@@ -1,0 +1,13 @@
+# 2026-12-12T01:37:31Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-tuple-destructure commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-tuple-destructure --param spec=@specs/fx-ts-generic-union-infer.json --no-interactive --allow-dirty --disable-analytics
+Run 0e8c6074-5722-47d8-b33c-3c9382f42b80
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"e.ts:17 sub","node":"e.ts:17:5 <property_identifier>","ans":["e.ts:4:3 kind=local name=e.ts:4:3 sub export=null | sub"],"ms":1}
+Q {"id":"q2","api":"def","at":"e.ts:19 sub","node":"e.ts:19:5 <property_identifier>","ans":["e.ts:4:3 kind=local name=e.ts:4:3 sub export=null | sub"],"ms":0}
+Q {"id":"q3","api":"def","at":"e.ts:21 sub","node":"e.ts:21:5 <property_identifier>","ans":["e.ts:4:3 kind=local name=e.ts:4:3 sub export=null | sub"],"ms":0}
+Q {"id":"q4","api":"callers","at":"e.ts:4 sub","node":"e.ts:4:3 <property_identifier>","fn":"e.ts:4:3 sub","count":3,"ans":["method use @e.ts:15:8 site=e.ts:17:3 a.sub()","method use @e.ts:15:8 site=e.ts:19:3 b.sub()","method use @e.ts:15:8 site=e.ts:21:3 c.sub()"],"ms":6}
+TIMING {"queriesMs":33,"entryMs":0,"totalMs":33}
+Done
+# WALL .046875662 s  EXIT 0

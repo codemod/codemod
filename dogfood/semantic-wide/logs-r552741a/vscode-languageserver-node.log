@@ -1,0 +1,69 @@
+# 2026-12-12T01:40:03Z codemod 2.2.0 target=/home/user/wide/targets/vscode-languageserver-node commit=8d9149c9da02f719ed73de23a718e9e95cd9e4f5
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/vscode-languageserver-node --param spec=@specs/vscode-languageserver-node.json --no-interactive --allow-dirty --disable-analytics
+Run fdb99b70-e035-4ef1-be59-0df5b653b4a1
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.3s)
+Q {"id":"q1","api":"def","at":"server/src/node/main.ts:261 createProtocolConnection","node":"server/src/node/main.ts:261:18 <identifier>","ans":["server/src/node/main.ts:15:49 kind=local name=server/src/node/main.ts:15:49 createProtocolConnection export=null | createProtocolConnection"],"ms":1}
+Q {"id":"q10","api":"def","at":"client/src/common/client.ts:2558 createProtocolConnection","node":"client/src/common/client.ts:2558:21 <identifier>","ans":["client/src/common/client.ts:21:90 kind=local name=client/src/common/client.ts:21:90 createProtocolConnection export=null | createProtocolConnection"],"ms":4}
+Q {"id":"q2","api":"callers","at":"protocol/src/node/main.ts:14 createProtocolConnection","node":"protocol/src/node/main.ts:14:17 <identifier>","fn":"protocol/src/node/main.ts:14:8 createProtocolConnection","count":6,"ans":["direct async() => { const up = new TestStream(); const down = new TestStream( @protocol/src/node/test/connection.test.ts:40:38 site=protocol/src/node/test/connection.test.ts:44:28 createProtocolConnection(new StreamMessageReader(up), new StreamMessag","direct async() => { const up = new TestStream(); const down = new TestStream( @protocol/src/node/test/connection.test.ts:40:38 site=protocol/src/node/test/connection.test.ts:45:28 createProtocolConnection(new StreamMessageReader(down), new StreamMess","direct () => { const up = new TestStream(); const down = new TestStream(); co @protocol/src/node/test/connection.test.ts:77:8 site=protocol/src/node/test/connection.test.ts:81:22 createProtocolConnection(new StreamMessageReader(up), new StreamMessag","direct () => { const up = new TestStream(); const down = new TestStream(); co @protocol/src/node/test/connection.test.ts:77:8 site=protocol/src/node/test/connection.test.ts:82:22 createProtocolConnection(new StreamMessageReader(down), new StreamMess","direct () => { const up = new TestStream(); const down = new TestStream(); co @protocol/src/node/test/connection.test.ts:134:8 site=protocol/src/node/test/connection.test.ts:138:22 createProtocolConnection(new StreamMessageReader(up), new StreamMessag","direct () => { const up = new TestStream(); const down = new TestStream(); co @protocol/src/node/test/connection.test.ts:134:8 site=protocol/src/node/test/connection.test.ts:139:22 createProtocolConnection(new StreamMessageReader(down), new StreamMess"],"ms":144}
+Q {"id":"q3","api":"callers","at":"protocol/src/common/connection.ts:227 createProtocolConnection","node":"protocol/src/common/connection.ts:227:17 <identifier>","fn":"protocol/src/common/connection.ts:227:8 createProtocolConnection","count":0,"ans":[],"ms":143}
+Q {"id":"q4","api":"def","at":"protocol/src/common/connection.ts:231 createMessageConnection","node":"protocol/src/common/connection.ts:231:9 <identifier>","ans":["protocol/src/common/connection.ts:9:98 kind=local name=protocol/src/common/connection.ts:9:98 createMessageConnection export=null | createMessageConnection"],"ms":1}
+Q {"id":"q5","api":"callers","at":"server/src/common/server.ts:1471 createConnection","node":"server/src/common/server.ts:1471:17 <identifier>","fn":"server/src/common/server.ts:1471:8 createConnection","count":2,"ans":["direct createConnection @server/src/browser/main.ts:50:8 site=server/src/browser/main.ts:71:9 createCommonConnection(connectionFactory, watchDog, factories)","direct _createConnection @server/src/node/main.ts:190:1 site=server/src/node/main.ts:267:9 createCommonConnection(connectionFactory, watchDog, factories)"],"ms":121}
+Q {"id":"q6","api":"entry","at":"protocol/src/common/connection.ts:227 createProtocolConnection","node":"protocol/src/common/connection.ts:227:17 <identifier>","fn":"protocol/src/common/connection.ts:227:8 createProtocolConnection","ans":[{"kind":"export","label":"vscode-languageserver-protocol#createProtocolConnection"}],"ms":170}
+Q {"id":"q7","api":"refs","at":"server/src/common/textDocuments.ts:68 TextDocuments","node":"server/src/common/textDocuments.ts:68:14 <type_identifier>","count":15,"ans":["server/src/node/test/textdocuments.test.ts:13:2 TextDocuments","server/src/node/test/textdocuments.test.ts:61:24 TextDocuments","server/src/node/test/textdocuments.test.ts:77:24 TextDocuments","server/src/node/test/textdocuments.test.ts:109:24 TextDocuments","server/src/node/test/textdocuments.test.ts:125:24 TextDocuments","server/src/node/test/textdocuments.test.ts:141:24 TextDocuments","server/src/node/test/textdocuments.test.ts:157:24 TextDocuments","server/src/common/api.ts:13:10 TextDocuments","server/src/common/api.ts:14:10 TextDocuments","server/src/common/notebook.ts:15:10 TextDocuments","server/src/common/notebook.ts:167:30 TextDocuments","server/src/common/notebook.ts:169:76 TextDocuments","server/src/common/notebook.ts:170:47 TextDocuments","server/src/common/notebook.ts:173:34 TextDocuments","server/src/common/notebook.ts:183:34 TextDocuments"],"ms":17}
+Q {"id":"q8","api":"uses","at":"server/src/node/main.ts:261 result","node":"server/src/node/main.ts:261:9 <identifier>","ans":["reference/read name=result server/src/node/main.ts:265:10 result"],"ms":1}
+Q {"id":"q9","api":"callers","at":"jsonrpc/src/common/connection.ts:607 createMessageConnection","node":"jsonrpc/src/common/connection.ts:607:17 <identifier>","fn":"jsonrpc/src/common/connection.ts:607:8 createMessageConnection","count":2,"ans":["direct createMessageConnection @jsonrpc/src/browser/main.ts:67:8 site=jsonrpc/src/browser/main.ts:76:9 _createMessageConnection(reader, writer, logger, options)","direct createMessageConnection @jsonrpc/src/node/main.ts:302:8 site=jsonrpc/src/node/main.ts:313:9 _createMessageConnection(reader, writer, logger, options)"],"ms":135}
+▸ entry points
+✓ entry points (0.2s)
+ENTRY {"size":46,"byKind":{"export":70},"ms":193}
+E client/src/common/codeConverter.ts:154 createConverter export:vscode-languageclient/$test/common/codeConverter#createConverter
+E client/src/common/configuration.ts:93 toJSONObject export:vscode-languageclient/$test/common/configuration#toJSONObject
+E client/src/common/features.ts:43 ensure export:vscode-languageclient#ensure,export:vscode-languageclient/$test/common/api#ensure,export:vscode-languageclient/$test/common/features#ensure,export:vscode-languageclient/browser#ensure,export:vscode-languageclient/node#ensure
+E client/src/common/protocolConverter.ts:281 createConverter export:vscode-languageclient/$test/common/protocolConverter#createConverter
+E client/src/common/utils/async.ts:160 setTestMode export:vscode-languageclient/$test/common/utils/async#setTestMode
+E client/src/common/utils/async.ts:163 clearTestMode export:vscode-languageclient/$test/common/utils/async#clearTestMode
+E client/src/common/utils/async.ts:239 map export:vscode-languageclient/$test/common/utils/async#map
+E client/src/common/utils/async.ts:275 mapAsync export:vscode-languageclient/$test/common/utils/async#mapAsync
+E client/src/common/utils/async.ts:310 forEach export:vscode-languageclient/$test/common/utils/async#forEach
+E client/src/common/utils/globPattern.ts:11 matchGlobPattern export:vscode-languageclient/$test/common/utils/globPattern#matchGlobPattern
+E client/src/common/utils/is.ts:6 boolean export:vscode-languageclient/$test/common/utils/is#boolean
+E client/src/common/utils/is.ts:10 string export:vscode-languageclient/$test/common/utils/is#string
+E client/src/common/utils/is.ts:14 number export:vscode-languageclient/$test/common/utils/is#number
+E client/src/common/utils/is.ts:18 error export:vscode-languageclient/$test/common/utils/is#error
+E client/src/common/utils/is.ts:22 func export:vscode-languageclient/$test/common/utils/is#func
+E client/src/common/utils/is.ts:26 array export:vscode-languageclient/$test/common/utils/is#array
+E client/src/common/utils/is.ts:30 stringArray export:vscode-languageclient/$test/common/utils/is#stringArray
+E client/src/common/utils/is.ts:34 typedArray export:vscode-languageclient/$test/common/utils/is#typedArray
+E client/src/common/utils/is.ts:38 thenable export:vscode-languageclient/$test/common/utils/is#thenable
+E client/src/common/utils/is.ts:45 asPromise export:vscode-languageclient/$test/common/utils/is#asPromise
+E client/src/common/workspaceFolder.ts:22 arrayDiff export:vscode-languageclient/$test/common/workspaceFolder#arrayDiff
+E jsonrpc/src/browser/main.ts:67 createMessageConnection export:vscode-jsonrpc/browser#createMessageConnection
+E jsonrpc/src/common/connection.ts:607 createMessageConnection export:vscode-jsonrpc#createMessageConnection
+E jsonrpc/src/common/ral.ts:96 RAL export:vscode-jsonrpc#RAL,export:vscode-jsonrpc/browser#RAL,export:vscode-jsonrpc/node#RAL
+E jsonrpc/src/node/main.ts:176 generateRandomPipeName export:vscode-jsonrpc/node#generateRandomPipeName
+E jsonrpc/src/node/main.ts:207 createClientPipeTransport export:vscode-jsonrpc/node#createClientPipeTransport
+E jsonrpc/src/node/main.ts:231 createServerPipeTransport export:vscode-jsonrpc/node#createServerPipeTransport
+E jsonrpc/src/node/main.ts:251 createClientSocketTransport export:vscode-jsonrpc/node#createClientSocketTransport
+E jsonrpc/src/node/main.ts:282 createServerSocketTransport export:vscode-jsonrpc/node#createServerSocketTransport
+E jsonrpc/src/node/main.ts:302 createMessageConnection export:vscode-jsonrpc/node#createMessageConnection
+E protocol/src/browser/main.ts:12 createProtocolConnection export:vscode-languageserver-protocol/browser#createProtocolConnection
+E protocol/src/common/connection.ts:227 createProtocolConnection export:vscode-languageserver-protocol#createProtocolConnection
+E protocol/src/node/main.ts:14 createProtocolConnection export:vscode-languageserver-protocol/node#createProtocolConnection
+E server/src/browser/main.ts:50 createConnection export:vscode-languageserver/browser#createConnection
+E server/src/common/server.ts:1375 combineConsoleFeatures export:vscode-languageserver#combineConsoleFeatures,export:vscode-languageserver/browser#combineConsoleFeatures,export:vscode-languageserver/node#combineConsoleFeatures
+E server/src/common/server.ts:1382 combineTelemetryFeatures export:vscode-languageserver#combineTelemetryFeatures,export:vscode-languageserver/browser#combineTelemetryFeatures,export:vscode-languageserver/node#combineTelemetryFeatures
+E server/src/common/server.ts:1389 combineTracerFeatures export:vscode-languageserver#combineTracerFeatures,export:vscode-languageserver/browser#combineTracerFeatures,export:vscode-languageserver/node#combineTracerFeatures
+E server/src/common/server.ts:1396 combineClientFeatures export:vscode-languageserver#combineClientFeatures,export:vscode-languageserver/browser#combineClientFeatures,export:vscode-languageserver/node#combineClientFeatures
+E server/src/common/server.ts:1402 combineWindowFeatures export:vscode-languageserver#combineWindowFeatures,export:vscode-languageserver/browser#combineWindowFeatures,export:vscode-languageserver/node#combineWindowFeatures
+E server/src/common/server.ts:1408 combineWorkspaceFeatures export:vscode-languageserver#combineWorkspaceFeatures,export:vscode-languageserver/browser#combineWorkspaceFeatures,export:vscode-languageserver/node#combineWorkspaceFeatures
+E server/src/common/server.ts:1414 combineLanguagesFeatures export:vscode-languageserver#combineLanguagesFeatures,export:vscode-languageserver/browser#combineLanguagesFeatures,export:vscode-languageserver/node#combineLanguagesFeatures
+E server/src/common/server.ts:1420 combineNotebooksFeatures export:vscode-languageserver#combineNotebooksFeatures,export:vscode-languageserver/browser#combineNotebooksFeatures,export:vscode-languageserver/node#combineNotebooksFeatures
+E server/src/common/server.ts:1438 combineFeatures export:vscode-languageserver#combineFeatures,export:vscode-languageserver/browser#combineFeatures,export:vscode-languageserver/node#combineFeatures
+E server/src/common/server.ts:1471 createConnection export:vscode-languageserver#createConnection
+E server/src/node/main.ts:171 createConnection export:vscode-languageserver/node#createConnection
+E tsconfig-gen/src/main.ts:14 main export:@vscode/tsconfig-gen#main
+TIMING {"queriesMs":373,"entryMs":216,"totalMs":589}
+Done
+# WALL .611398960 s  EXIT 0

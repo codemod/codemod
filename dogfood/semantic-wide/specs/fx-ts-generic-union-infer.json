@@ -1,0 +1,6 @@
+{"lang":"typescript","queries":[
+{"id":"q1","api":"def","file":"e.ts","line":17,"name":"sub"},
+{"id":"q2","api":"def","file":"e.ts","line":19,"name":"sub"},
+{"id":"q3","api":"def","file":"e.ts","line":21,"name":"sub"},
+{"id":"q4","api":"callers","file":"e.ts","line":4,"name":"sub"}
+]}

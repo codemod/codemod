@@ -1,0 +1,15 @@
+# 2026-12-12T01:40:24Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-cfg-default-offline commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-cfg-default-offline --param spec=@specs/fx-rs-cfg-default.json --no-interactive --allow-dirty --disable-analytics
+Run 08d8fae5-8896-4177-820e-813e6db3c30a
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (6.3s)
+Q {"id":"q1","api":"def","at":"src/plain.rs:2 helper","node":"src/plain.rs:2:5 <identifier>","ans":["src/plain.rs:5:4 kind=local name=src/plain.rs:5:4 helper export=null | helper"],"ms":2549}
+Q {"id":"q2","api":"def","at":"src/gated.rs:2 helper","node":"src/gated.rs:2:13 <identifier>","ans":[],"ms":2133}
+Q {"id":"q3","api":"uses","at":"src/gated.rs:2 x","node":"src/gated.rs:2:9 <identifier>","ans":[],"ms":2955}
+Q {"id":"q4","api":"callers","at":"src/gated.rs:1 g","node":"src/gated.rs:1:8 <identifier>","fn":"src/gated.rs:1:1 g","count":1,"ans":["direct gated_call @src/lib.rs:10:1 site=src/lib.rs:10:26 gated::g()"],"ms":273}
+Q {"id":"q5","api":"refs","at":"src/gated.rs:6 helper","node":"src/gated.rs:6:4 <identifier>","count":0,"ans":[],"ms":1}
+TIMING {"queriesMs":6324,"entryMs":0,"totalMs":6324}
+Done
+# WALL 6.379768760 s  EXIT 0

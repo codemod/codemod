@@ -1,0 +1,14 @@
+[package]
+name = "tool"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+core_lib = { path = "../core" }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "one"
+path = "fuzzers/one.rs"

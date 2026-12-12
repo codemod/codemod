@@ -1,0 +1,14 @@
+# 2026-12-12T01:36:44Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-tuple-destructure commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-tuple-destructure --param spec=@specs/fx-ts-tuple-destructure.json --no-interactive --allow-dirty --disable-analytics
+Run a951179c-a0be-4692-8fba-7fd99aa650f1
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"a.ts:6 go","node":"a.ts:6:5 <property_identifier>","ans":["a.ts:1:18 kind=local name=a.ts:1:18 go export=null | go"],"ms":0}
+Q {"id":"q2","api":"def","at":"a.ts:8 go","node":"a.ts:8:5 <property_identifier>","ans":["a.ts:1:18 kind=local name=a.ts:1:18 go export=null | go"],"ms":0}
+Q {"id":"q3","api":"def","at":"a.ts:10 go","node":"a.ts:10:8 <property_identifier>","ans":["a.ts:1:18 kind=local name=a.ts:1:18 go export=null | go"],"ms":0}
+Q {"id":"q4","api":"def","at":"a.ts:12 go","node":"a.ts:12:5 <property_identifier>","ans":["a.ts:1:18 kind=local name=a.ts:1:18 go export=null | go"],"ms":0}
+Q {"id":"q5","api":"callers","at":"a.ts:1 go","node":"a.ts:1:18 <property_identifier>","fn":"a.ts:1:18 go","count":4,"ans":["method useIt @a.ts:4:8 site=a.ts:6:3 c.go()","method useIt @a.ts:4:8 site=a.ts:8:3 d.go()","method useIt @a.ts:4:8 site=a.ts:10:3 p[0].go()","method useIt @a.ts:4:8 site=a.ts:12:3 e.go()"],"ms":4}
+TIMING {"queriesMs":36,"entryMs":0,"totalMs":36}
+Done
+# WALL .049944502 s  EXIT 0

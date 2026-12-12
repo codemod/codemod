@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"library/src/methods/getDefault/getDefault.ts","line":94,"name":"getDefault"},
+{"id":"q2","api":"callers","file":"library/src/utils/_getLastMetadata/_getLastMetadata.ts","line":60,"name":"_getLastMetadata"},
+{"id":"q3","api":"callers","file":"library/src/methods/pipe/pipe.ts","line":2685,"name":"pipe"},
+{"id":"q4","api":"callers","file":"library/src/utils/_joinExpects/_joinExpects.ts","line":12,"name":"_joinExpects"},
+{"id":"q5","api":"callees","file":"library/src/methods/getDefaults/getDefaults.ts","line":41,"name":"getDefaults"},
+{"id":"q6","api":"sources","file":"library/src/methods/pipe/pipe.ts","line":2726,"name":"dataset"},
+{"id":"q7","api":"uses","file":"library/src/methods/pipe/pipe.ts","line":2700,"name":"item"},
+{"id":"q8","api":"refs","file":"library/src/utils/_getLastMetadata/_getLastMetadata.ts","line":60,"name":"_getLastMetadata"},
+{"id":"q9","api":"def","file":"library/src/schemas/object/object.ts","line":125,"name":"getDefault"},
+{"id":"q10","api":"def","file":"library/src/schemas/undefinedable/undefinedable.ts","line":94,"name":"getDefault"}
+]}

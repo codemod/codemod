@@ -1,0 +1,12 @@
+# 2026-12-12T01:47:47Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-dict-items-loop commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-dict-items-loop --param spec=@specs/fx-py-dict-items-loop.json --no-interactive --allow-dirty --disable-analytics
+Run 6745bd27-4cce-4900-a784-57cf25fbdece
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callers","at":"fields.py:2 serialize","node":"fields.py:2:9 <identifier>","fn":"fields.py:2:5 serialize","count":1,"ans":["method run_one @app2.py:14:1 site=app2.py:15:5 f.serialize(\"y\", obj)"],"ms":1}
+Q {"id":"q2","api":"def","at":"app2.py:6 serialize","node":"app2.py:6:11 <identifier>","ans":["fields.py:2:9 kind=external name=fields.py:2:9 serialize export=null | serialize"],"ms":24}
+Q {"id":"q3","api":"def","at":"app2.py:11 serialize","node":"app2.py:11:11 <identifier>","ans":["fields.py:2:9 kind=external name=fields.py:2:9 serialize export=null | serialize"],"ms":1}
+TIMING {"queriesMs":90,"entryMs":0,"totalMs":90}
+Done
+# WALL .104511697 s  EXIT 0

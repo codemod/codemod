@@ -1,0 +1,13 @@
+# 2026-12-12T01:48:13Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-nested-workspace commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-nested-workspace --param spec=@specs/fx-rs-nested-workspace.json --no-interactive --allow-dirty --disable-analytics
+Run f8dae848-d6c4-4263-b86a-5c24b870d2a3
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (6.3s)
+Q {"id":"q1","api":"callers","at":"core/src/lib.rs:1 parse","node":"core/src/lib.rs:1:8 <identifier>","fn":"core/src/lib.rs:1:1 parse","count":2,"ans":["direct inside @core/src/lib.rs:5:1 site=core/src/lib.rs:6:5 parse(\"a\")","direct main @tool/src/main.rs:3:1 site=tool/src/main.rs:4:13 parse(\"hello\")"],"ms":5319}
+Q {"id":"q2","api":"def","at":"tool/src/main.rs:4 parse","node":"tool/src/main.rs:4:13 <identifier>","ans":["core/src/lib.rs:1:8 kind=external name=core/src/lib.rs:1:8 parse export=null | parse"],"ms":2661}
+Q {"id":"q3","api":"refs","at":"core/src/lib.rs:1 parse","node":"core/src/lib.rs:1:8 <identifier>","count":1,"ans":["core/src/lib.rs:6:5 parse"],"ms":1}
+TIMING {"queriesMs":6277,"entryMs":0,"totalMs":6277}
+Done
+# WALL 6.344641126 s  EXIT 0

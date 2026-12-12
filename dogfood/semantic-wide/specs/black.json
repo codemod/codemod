@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/black/nodes.py","line":585,"name":"is_docstring"},
+{"id":"q2","api":"callers","file":"src/black/__init__.py","line":1420,"name":"format_str"},
+{"id":"q3","api":"def","file":"src/black/brackets.py","line":370,"name":"mark"},
+{"id":"q4","api":"callers","file":"src/black/brackets.py","line":408,"name":"get_leaves_inside_matching_brackets"},
+{"id":"q5","api":"callees","file":"src/black/__init__.py","line":1420,"name":"format_str"},
+{"id":"q6","api":"sources","file":"src/black/__init__.py","line":1467,"name":"lines"},
+{"id":"q7","api":"uses","file":"src/black/linegen.py","line":1126,"name":"result"},
+{"id":"q8","api":"refs","file":"src/black/brackets.py","line":60,"name":"BracketTracker"},
+{"id":"q9","api":"def","file":"src/black/linegen.py","line":617,"name":"Node"},
+{"id":"q10","api":"def","file":"src/black/lines.py","line":97,"name":"mark"}
+]}

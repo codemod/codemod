@@ -1,0 +1,108 @@
+# 2026-12-12T01:45:10Z codemod 2.2.0 target=/home/user/wide/targets/marshmallow commit=567dfde1763c0bf84434f0fc180e6eed4f2c6801
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/marshmallow --param spec=@specs/marshmallow.json --no-interactive --allow-dirty --disable-analytics
+Run d1541aa0-2334-4892-aaef-986cce12ad28
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (0.2s)
+Q {"id":"q1","api":"callers","at":"src/marshmallow/error_store.py:17 store_error","node":"src/marshmallow/error_store.py:17:9 <identifier>","fn":"src/marshmallow/error_store.py:17:5 store_error","count":8,"ans":["method _deserialize @src/marshmallow/schema.py:597:5 site=src/marshmallow/schema.py:626:17 error_store.store_error([self.error_messages[\"type\"]], index=index)","method _deserialize @src/marshmallow/schema.py:597:5 site=src/marshmallow/schema.py:644:13 error_store.store_error([self.error_messages[\"type\"]], index=index)","method _deserialize @src/marshmallow/schema.py:597:5 site=src/marshmallow/schema.py:700:25 error_store.store_error( [self.error_messages[\"unknown\"]], key, index,","method _run_validator @src/marshmallow/schema.py:773:5 site=src/marshmallow/schema.py:813:13 error_store.store_error(err.messages, data_key, index=index)","method test_list_not_changed @tests/test_error_store.py:153:5 site=tests/test_error_store.py:156:9 store.store_error(message)","method test_list_not_changed @tests/test_error_store.py:153:5 site=tests/test_error_store.py:157:9 store.store_error(message)","method test_dict_not_changed @tests/test_error_store.py:161:5 site=tests/test_error_store.py:164:9 store.store_error(message)","method test_dict_not_changed @tests/test_error_store.py:161:5 site=tests/test_error_store.py:165:9 store.store_error(message)"],"ms":189}
+Q {"id":"q10","api":"callers","at":"src/marshmallow/schema.py:454 from_dict","node":"src/marshmallow/schema.py:454:9 <identifier>","fn":"src/marshmallow/schema.py:454:5 from_dict","count":8,"ans":["method schema @src/marshmallow/fields.py:555:5 site=src/marshmallow/fields.py:566:26 Schema.from_dict(nested)","decorator @classmethod @src/marshmallow/schema.py:453:5 site=src/marshmallow/schema.py:453:5 @classmethod","method test_generates_schema @tests/test_schema.py:2499:5 site=tests/test_schema.py:2500:20 Schema.from_dict({\"foo\": fields.Str()})","method test_name @tests/test_schema.py:2503:5 site=tests/test_schema.py:2504:20 Schema.from_dict({\"foo\": fields.Str()})","method test_name @tests/test_schema.py:2503:5 site=tests/test_schema.py:2506:26 Schema.from_dict( {\"foo\": fields.Int()}, name=\"MyGeneratedSchema\" )","method test_generated_schemas_are_not_registered @tests/test_schema.py:2511:5 site=tests/test_schema.py:2513:9 Schema.from_dict({\"foo\": fields.Str()})","method test_generated_schemas_are_not_registered @tests/test_schema.py:2511:5 site=tests/test_schema.py:2514:9 Schema.from_dict({\"bar\": fields.Str()}, name=\"MyGeneratedSchema\")","method test_meta_options_are_applied @tests/test_schema.py:2521:5 site=tests/test_schema.py:2526:19 OrderedSchema.from_dict({\"foo\": fields.Int(), \"bar\": fields.Int()})"],"ms":20}
+Q {"id":"q2","api":"callees","at":"src/marshmallow/schema.py:597 _deserialize","node":"src/marshmallow/schema.py:597:9 <identifier>","fn":"src/marshmallow/schema.py:597:5 _deserialize","count":9,"ans":["direct is_sequence_but_not_string @src/marshmallow/utils.py:23:1 site=src/marshmallow/schema.py:625:20 is_sequence_but_not_string(data)","direct is_collection @src/marshmallow/utils.py:28:1 site=src/marshmallow/schema.py:646:37 is_collection(partial)","direct set_value @src/marshmallow/utils.py:126:1 site=src/marshmallow/schema.py:689:21 set_value(ret_d, key, value)","method store_error @src/marshmallow/error_store.py:17:5 site=src/marshmallow/schema.py:626:17 error_store.store_error([self.error_messages[\"type\"]], index=index)","method store_error @src/marshmallow/error_store.py:17:5 site=src/marshmallow/schema.py:644:13 error_store.store_error([self.error_messages[\"type\"]], index=index)","method store_error @src/marshmallow/error_store.py:17:5 site=src/marshmallow/schema.py:700:25 error_store.store_error( [self.error_messages[\"unknown\"]], key, index,","method _deserialize @src/marshmallow/schema.py:597:5 site=src/marshmallow/schema.py:630:21 self._deserialize( d, error_store=error_store, many=False, partial=par","method _call_and_store @src/marshmallow/schema.py:511:5 site=src/marshmallow/schema.py:680:25 self._call_and_store( getter_func=getter, data=raw_value, field_name=f","callback getter @src/marshmallow/schema.py:670:17 site=src/marshmallow/schema.py:680:25 self._call_and_store( getter_func=getter, data=raw_value, field_name=f"],"ms":8}
+Q {"id":"q3","api":"def","at":"examples/package_json_example.py:54 load","node":"examples/package_json_example.py:54:32 <identifier>","ans":["src/marshmallow/schema.py:707:9 kind=external name=src/marshmallow/schema.py:707:9 load export=null | load"],"ms":78}
+Q {"id":"q4","api":"callers","at":"src/marshmallow/schema.py:511 _call_and_store","node":"src/marshmallow/schema.py:511:9 <identifier>","fn":"src/marshmallow/schema.py:511:5 _call_and_store","count":4,"ans":["decorator @staticmethod @src/marshmallow/schema.py:510:5 site=src/marshmallow/schema.py:510:5 @staticmethod","method _deserialize @src/marshmallow/schema.py:597:5 site=src/marshmallow/schema.py:680:25 self._call_and_store( getter_func=getter, data=raw_value, field_name=f","method _invoke_field_validators @src/marshmallow/schema.py:1124:5 site=src/marshmallow/schema.py:1150:47 self._call_and_store( getter_func=do_validate, data=value, field_name=","method _invoke_field_validators @src/marshmallow/schema.py:1124:5 site=src/marshmallow/schema.py:1165:43 self._call_and_store( getter_func=do_validate, data=value, field_name="],"ms":107}
+Q {"id":"q5","api":"refs","at":"src/marshmallow/utils.py:23 is_sequence_but_not_string","node":"src/marshmallow/utils.py:23:5 <identifier>","count":6,"ans":["src/marshmallow/utils.py:23:5 is_sequence_but_not_string","src/marshmallow/fields.py:540:43 is_sequence_but_not_string","src/marshmallow/fields.py:542:22 is_sequence_but_not_string","src/marshmallow/fields.py:863:22 is_sequence_but_not_string","src/marshmallow/schema.py:38:5 is_sequence_but_not_string","src/marshmallow/schema.py:625:20 is_sequence_but_not_string"],"ms":61}
+Q {"id":"q6","api":"uses","at":"src/marshmallow/schema.py:1150 validated_value","node":"src/marshmallow/schema.py:1150:29 <identifier>","ans":["reference/read name=validated_value src/marshmallow/schema.py:1157:32 validated_value","reference/read name=validated_value src/marshmallow/schema.py:1171:28 validated_value"],"ms":1}
+Q {"id":"q7","api":"callers","at":"src/marshmallow/fields.py:302 serialize","node":"src/marshmallow/fields.py:302:9 <identifier>","fn":"src/marshmallow/fields.py:302:5 serialize","count":0,"ans":[],"ms":175}
+Q {"id":"q8","api":"def","at":"examples/flask_example.py:99 dump","node":"examples/flask_example.py:99:29 <identifier>","ans":["src/marshmallow/schema.py:548:9 kind=external name=src/marshmallow/schema.py:548:9 dump export=null | dump"],"ms":59}
+Q {"id":"q9","api":"sources","at":"src/marshmallow/schema.py:1165 validated_value","node":"src/marshmallow/schema.py:1165:25 <identifier>","ans":["call/assign/boundary name=self._call_and_store src/marshmallow/schema.py:1165:43 self._call_and_store( getter_func=do_validate, data=value, field_name="],"ms":2}
+▸ entry points
+✓ entry points (0.1s)
+ENTRY {"size":6,"byKind":{"http":5,"main":1},"ms":75}
+E examples/flask_example.py:96 get_authors http:GET /authors
+E examples/flask_example.py:104 get_author http:GET /authors/<int:pk>
+E examples/flask_example.py:115 get_quotes http:GET /quotes/
+E examples/flask_example.py:122 get_quote http:GET /quotes/<int:pk>
+E examples/flask_example.py:132 new_quote http:POST /quotes/
+E performance/benchmark.py:107 main main:python performance/benchmark.py
+▸ join
+✓ join (1.1s)
+JOIN {"from":76,"edges":76,"ms":1044}
+J examples/flask_example.py:69 identifier -> examples/flask_example.py:51 class_definition class AuthorSchema(Schema): id = fields.Int(dump_o
+J performance/benchmark.py:37 identifier -> performance/benchmark.py:22 class_definition class AuthorSchema(Schema): id = fields.Int(dump_o
+J tests/base.py:263 identifier -> tests/base.py:190 class_definition class UserSchema(Schema): name = fields.String() a
+J tests/base.py:271 identifier -> tests/base.py:190 class_definition class UserSchema(Schema): name = fields.String() a
+J tests/base.py:276 identifier -> tests/base.py:190 class_definition class UserSchema(Schema): name = fields.String() a
+J tests/base.py:280 identifier -> tests/base.py:190 class_definition class UserSchema(Schema): name = fields.String() a
+J tests/test_context.py:100 identifier -> tests/test_context.py:96 class_definition class InnerSchema(Schema): likes_bikes = fields.Fu
+J tests/test_decorators.py:412 identifier -> tests/test_decorators.py:408 class_definition class NestedSchema(Schema): foo = fields.Int(requi
+J tests/test_decorators.py:430 identifier -> tests/test_decorators.py:422 class_definition class NestedSchema(Schema): foo = fields.Int(requi
+J tests/test_decorators.py:448 identifier -> tests/test_decorators.py:440 class_definition class NestedSchema(Schema): foo = fields.Int(requi
+J tests/test_decorators.py:480 identifier -> tests/test_decorators.py:468 class_definition class NestedSchema(Schema): foo = fields.Int(requi
+J tests/test_decorators.py:563 identifier -> tests/test_decorators.py:558 class_definition class NestedSchema(Schema): foo = fields.Int() bar
+J tests/test_decorators.py:628 identifier -> tests/test_decorators.py:623 class_definition class NestedSchema(Schema): baz = fields.Int(requi
+J tests/test_decorators.py:894 identifier -> tests/test_decorators.py:873 class_definition class NestedSchema(Schema): foo = fields.Int(requi
+J tests/test_decorators.py:928 identifier -> tests/test_decorators.py:907 class_definition class NestedSchema(Schema): foo = fields.Int(requi
+J tests/test_deserialization.py:1606 identifier -> tests/test_deserialization.py:1560 class_definition class SimpleUserSchema(Schema): name = fields.Stri
+J tests/test_deserialization.py:1621 identifier -> tests/test_deserialization.py:1560 class_definition class SimpleUserSchema(Schema): name = fields.Stri
+J tests/test_deserialization.py:1653 identifier -> tests/test_deserialization.py:1649 class_definition class PetSchema(Schema): name = fields.Str()
+J tests/test_deserialization.py:1677 identifier -> tests/test_deserialization.py:1673 class_definition class PetSchema(Schema): name = fields.Str()
+J tests/test_deserialization.py:1712 identifier -> tests/test_deserialization.py:1560 class_definition class SimpleUserSchema(Schema): name = fields.Stri
+J tests/test_deserialization.py:2248 identifier -> tests/test_deserialization.py:2241 class_definition class SchemaA(Schema): x = fields.Integer() y = fi
+J tests/test_deserialization.py:2270 identifier -> tests/test_deserialization.py:2265 class_definition class SchemaA(Schema): x = fields.Integer(required
+J tests/test_deserialization.py:2290 identifier -> tests/test_deserialization.py:2285 class_definition class SchemaC(Schema): x = fields.Integer(required
+J tests/test_deserialization.py:2293 identifier -> tests/test_deserialization.py:2289 class_definition class SchemaB(Schema): c = fields.Nested(SchemaC)
+J tests/test_deserialization.py:2314 identifier -> tests/test_deserialization.py:2309 class_definition class SchemaA(Schema): x = fields.Integer(required
+J tests/test_deserialization.py:2346 identifier -> tests/test_deserialization.py:2340 class_definition class AddressSchema(Schema): zip_code = fields.Str
+J tests/test_fields.py:290 identifier -> src/marshmallow/schema.py:225 class_definition class Schema(metaclass=SchemaMeta): """Base schema
+J tests/test_fields.py:319 identifier -> tests/test_fields.py:314 class_definition class NestedSchema(Schema): class Meta: unknown = 
+J tests/test_fields.py:378 identifier -> tests/test_fields.py:373 class_definition class Child(Schema): name = fields.String() age = 
+J tests/test_fields.py:402 identifier -> tests/test_fields.py:396 class_definition class Child(Schema): name = fields.String() surnam
+J tests/test_fields.py:419 identifier -> tests/test_fields.py:413 class_definition class Child(Schema): name = fields.String() surnam
+J tests/test_fields.py:508 identifier -> tests/test_fields.py:503 class_definition class Child(Schema): name = fields.String(required
+J tests/test_fields.py:541 identifier -> tests/test_fields.py:536 class_definition class Child(Schema): name = fields.String() age = 
+J tests/test_fields.py:541 identifier -> tests/test_fields.py:536 class_definition class Child(Schema): name = fields.String() age = 
+J tests/test_fields.py:558 identifier -> tests/test_fields.py:553 class_definition class Child(Schema): name = fields.String(required
+J tests/test_fields.py:591 identifier -> tests/test_fields.py:586 class_definition class Child(Schema): name = fields.String() age = 
+J tests/test_fields.py:611 identifier -> tests/test_fields.py:604 class_definition class Child(Schema): name = fields.String() surnam
+J tests/test_fields.py:625 identifier -> tests/test_fields.py:620 class_definition class Child(Schema): name = fields.String(required
+J tests/test_options.py:17 identifier -> tests/test_options.py:6 class_definition class UserSchema(Schema): name = fields.String(all
+J tests/test_options.py:93 identifier -> tests/test_options.py:6 class_definition class UserSchema(Schema): name = fields.String(all
+J tests/test_schema.py:267 identifier -> tests/test_schema.py:263 class_definition class Inner(Schema): name = fields.String()
+J tests/test_schema.py:268 identifier -> tests/test_schema.py:263 class_definition class Inner(Schema): name = fields.String()
+J tests/test_schema.py:285 identifier -> tests/test_schema.py:281 class_definition class Inner(Schema): name = fields.String()
+J tests/test_schema.py:286 identifier -> tests/test_schema.py:281 class_definition class Inner(Schema): name = fields.String()
+J tests/test_schema.py:357 identifier -> tests/test_schema.py:350 class_definition class NestedSchema(Schema): bar = fields.Str() def
+J tests/test_schema.py:768 identifier -> tests/test_schema.py:760 class_definition class ChildSchema(Schema): foo = fields.Raw(requir
+J tests/test_schema.py:786 identifier -> tests/test_schema.py:778 class_definition class ChildSchema(Schema): foo = fields.Raw() bar 
+J tests/test_schema.py:809 identifier -> tests/test_schema.py:801 class_definition class ChildSchema(Schema): foo = fields.Raw() bar 
+J tests/test_schema.py:832 identifier -> tests/test_schema.py:824 class_definition class ChildSchema(Schema): foo = fields.Raw() bar 
+J tests/test_schema.py:855 identifier -> tests/test_schema.py:847 class_definition class ChildSchema(Schema): foo = fields.Raw() bar 
+J tests/test_schema.py:878 identifier -> tests/test_schema.py:870 class_definition class ChildSchema(Schema): foo = fields.Raw() bar 
+J tests/test_schema.py:901 identifier -> tests/test_schema.py:893 class_definition class ChildSchema(Schema): foo = fields.Raw() bar 
+J tests/test_schema.py:924 identifier -> tests/test_schema.py:916 class_definition class ChildSchema(Schema): foo = fields.Raw() bar 
+J tests/test_schema.py:947 identifier -> tests/test_schema.py:939 class_definition class ChildSchema(Schema): foo = fields.Raw() bar 
+J tests/test_schema.py:973 identifier -> tests/test_schema.py:962 class_definition class ChildSchema(Schema): foo = fields.Raw() bar 
+J tests/test_schema.py:1102 identifier -> tests/test_schema.py:1094 class_definition class ChildSchema(Schema): foo = fields.Raw() bar 
+J tests/test_schema.py:1175 identifier -> tests/test_schema.py:1163 class_definition class ChildSchema(Schema): """ The marshmallow sch
+J tests/test_schema.py:1195 identifier -> tests/test_schema.py:1187 class_definition class GrandChildSchema(Schema): goo = fields.Raw()
+J tests/test_schema.py:1200 identifier -> tests/test_schema.py:1192 class_definition class ChildSchema(Schema): foo = fields.Raw() bar 
+J tests/test_schema.py:1312 identifier -> tests/test_schema.py:1303 class_definition class GrandChildSchema(Schema): str_dump_only = fi
+J tests/test_schema.py:1318 identifier -> tests/test_schema.py:1308 class_definition class ChildSchema(Schema): str_dump_only = fields.
+J tests/test_schema.py:1392 identifier -> tests/test_schema.py:1383 class_definition class ChildSchema(Schema): str_dump_only = fields.
+J tests/test_schema.py:1444 identifier -> tests/test_schema.py:1436 class_definition class GrandChildSchema(Schema): goo = fields.Raw()
+J tests/test_schema.py:1450 identifier -> tests/test_schema.py:1441 class_definition class ChildSchema(Schema): foo = fields.Raw() bar 
+J tests/test_schema.py:1545 identifier -> tests/test_schema.py:1541 class_definition class Inner(Schema): foo = fields.Raw()
+J tests/test_schema.py:1832 identifier -> tests/base.py:190 class_definition class UserSchema(Schema): name = fields.String() a
+J tests/test_schema.py:1844 identifier -> tests/test_schema.py:1840 class_definition class InnerSchema(Schema): bar = fields.Raw()
+J tests/test_schema.py:1847 identifier -> tests/test_schema.py:1840 class_definition class InnerSchema(Schema): bar = fields.Raw()
+J tests/test_schema.py:1859 identifier -> tests/base.py:190 class_definition class UserSchema(Schema): name = fields.String() a
+J tests/test_schema.py:1866 identifier -> tests/base.py:190 class_definition class UserSchema(Schema): name = fields.String() a
+J tests/test_schema.py:1954 identifier -> tests/test_schema.py:1950 class_definition class InnerSchema(Schema): foo = fields.Raw()
+J tests/test_schema.py:1967 identifier -> tests/test_schema.py:1950 class_definition class InnerSchema(Schema): foo = fields.Raw()
+J tests/test_schema.py:1981 identifier -> tests/test_schema.py:1977 class_definition class Inner(Schema): req = fields.Raw(required=Tru
+J tests/test_schema.py:2000 identifier -> tests/test_schema.py:1996 class_definition class ChildSchema(Schema): num = fields.Int()
+J tests/test_schema.py:2382 identifier -> tests/base.py:190 class_definition class UserSchema(Schema): name = fields.String() a
+J tests/test_serialization.py:993 identifier -> tests/test_serialization.py:989 class_definition class MySchema(Schema): name = fields.Str()
+TIMING {"queriesMs":275,"entryMs":84,"totalMs":1419}
+Done
+# WALL 1.438934566 s  EXIT 0

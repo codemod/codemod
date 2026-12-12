@@ -1,0 +1,916 @@
+# 2026-12-12T01:37:34Z codemod 2.2.0 target=/home/user/wide/targets/rayon commit=599425d4a4c64714632817f48496dbc53f656a90
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/rayon --param spec=@specs/rayon.json --no-interactive --allow-dirty --disable-analytics
+Run 5a66922e-8628-46e0-a8c1-bc0fb3550e0c
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (20.3s)
+Q {"id":"q1","api":"callers","at":"rayon-core/src/join/mod.rs:115 join_context","node":"rayon-core/src/join/mod.rs:115:8 <identifier>","fn":"rayon-core/src/join/mod.rs:115:1 join_context","count":6,"ans":["direct join @rayon-core/src/join/mod.rs:93:1 site=rayon-core/src/join/mod.rs:105:5 join_context(call(oper_a), call(oper_b))","direct join_context_both @rayon-core/src/join/test.rs:90:1 site=rayon-core/src/join/test.rs:92:36 join_context(|a| a.migrated(), |b| b.migrated())","direct || join_context(|a| a.migrated(), |b| b.migrated()) @rayon-core/src/join/test.rs:103:22 site=rayon-core/src/join/test.rs:103:25 join_context(|a| a.migrated(), |b| b.migrated())","direct || { join_context( |a| { barrier.wait(); a.migrated() }, |b| { barrier @rayon-core/src/join/test.rs:116:49 site=rayon-core/src/join/test.rs:117:9 join_context( |a| { barrier.wait(); a.migrated() }, |b| { barrier.wait","direct helper @src/iter/plumbing/mod.rs:393:5 site=src/iter/plumbing/mod.rs:410:47 join_context( |context| { helper( mid, context.migrated(), splitter, l","direct bridge_unindexed_producer_consumer @src/iter/plumbing/mod.rs:447:1 site=src/iter/plumbing/mod.rs:465:51 join_context( |context| bridge(context.migrated(), splitter, left_prod"],"ms":19043}
+Q {"id":"q10","api":"refs","at":"rayon-core/src/scope/mod.rs:434 in_place_scope","node":"rayon-core/src/scope/mod.rs:434:8 <identifier>","count":3,"ans":["rayon-core/src/lib.rs:86:30 in_place_scope","src/iter/skip.rs:79:24 in_place_scope","src/lib.rs:113:29 in_place_scope"],"ms":49}
+Q {"id":"q2","api":"callers","at":"src/iter/plumbing/mod.rs:385 bridge_producer_consumer","node":"src/iter/plumbing/mod.rs:385:8 <identifier>","fn":"src/iter/plumbing/mod.rs:385:1 bridge_producer_consumer","count":3,"ans":["direct callback @src/iter/blocks.rs:16:5 site=src/iter/blocks.rs:43:17 bridge_producer_consumer(capped_size, left_producer, left_consumer)","direct callback @src/iter/plumbing/mod.rs:364:9 site=src/iter/plumbing/mod.rs:368:13 bridge_producer_consumer(self.len, producer, self.consumer)","direct move |_| bridge_producer_consumer(n, before_skip, NoopConsumer) @src/iter/skip.rs:85:33 site=src/iter/skip.rs:85:42 bridge_producer_consumer(n, before_skip, NoopConsumer)"],"ms":19041}
+Q {"id":"q3","api":"callees","at":"src/iter/plumbing/mod.rs:393 helper","node":"src/iter/plumbing/mod.rs:393:8 <identifier>","fn":"src/iter/plumbing/mod.rs:393:5 helper","count":291,"ans":["type full @src/iter/try_reduce_with.rs:56:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/try_reduce_with.rs:48:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/try_reduce_with.rs:118:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/try_reduce_with.rs:44:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type reduce @src/iter/try_reduce_with.rs:80:5 site=src/iter/plumbing/mod.rs:430:13 reducer.reduce(left_result, right_result)","type into_folder @src/iter/try_reduce_with.rs:48:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/try_reduce_with.rs:118:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/flat_map_iter.rs:88:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/flat_map_iter.rs:81:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/flat_map_iter.rs:137:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/flat_map_iter.rs:72:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/flat_map_iter.rs:81:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/flat_map_iter.rs:137:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/map.rs:199:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/map.rs:192:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/map.rs:247:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/map.rs:133:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/map.rs:183:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/map.rs:192:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type fold_with @src/iter/map.rs:147:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder())","type complete @src/iter/map.rs:247:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/extend.rs:336:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type full @src/iter/extend.rs:458:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type full @src/iter/extend.rs:103:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/extend.rs:330:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type into_folder @src/iter/extend.rs:452:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type into_folder @src/iter/extend.rs:99:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/extend.rs:489:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type complete @src/iter/extend.rs:134:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type complete @src/iter/extend.rs:367:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/extend.rs:326:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type split_at @src/iter/extend.rs:448:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type split_at @src/iter/extend.rs:95:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type reduce @src/iter/extend.rs:377:5 site=src/iter/plumbing/mod.rs:430:13 reducer.reduce(left_result, right_result)","type into_folder @src/iter/extend.rs:330:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type into_folder @src/iter/extend.rs:452:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type into_folder @src/iter/extend.rs:99:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/extend.rs:489:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type complete @src/iter/extend.rs:134:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type complete @src/iter/extend.rs:367:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/fold.rs:92:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type full @src/iter/fold.rs:266:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/fold.rs:84:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type into_folder @src/iter/fold.rs:258:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/fold.rs:163:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/fold.rs:72:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type split_at @src/iter/fold.rs:242:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/fold.rs:84:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type into_folder @src/iter/fold.rs:258:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/fold.rs:163:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/for_each.rs:35:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/for_each.rs:31:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/for_each.rs:59:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/for_each.rs:27:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/for_each.rs:31:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/for_each.rs:59:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/filter_map.rs:88:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/filter_map.rs:80:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/filter_map.rs:133:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/filter_map.rs:71:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/filter_map.rs:80:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/filter_map.rs:133:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/panic_fuse.rs:260:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/panic_fuse.rs:253:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/panic_fuse.rs:316:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/panic_fuse.rs:147:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/panic_fuse.rs:235:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type reduce @src/iter/panic_fuse.rs:334:5 site=src/iter/plumbing/mod.rs:430:13 reducer.reduce(left_result, right_result)","type into_folder @src/iter/panic_fuse.rs:253:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type fold_with @src/iter/panic_fuse.rs:161:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder())","type complete @src/iter/panic_fuse.rs:316:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/take_any_while.rs:90:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/take_any_while.rs:82:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/take_any_while.rs:154:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/take_any_while.rs:70:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/take_any_while.rs:82:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/take_any_while.rs:154:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/while_some.rs:79:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/while_some.rs:72:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/while_some.rs:142:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/while_some.rs:60:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/while_some.rs:72:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/while_some.rs:142:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/copied.rs:167:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/copied.rs:161:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/copied.rs:211:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/copied.rs:114:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/copied.rs:152:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/copied.rs:161:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type fold_with @src/iter/copied.rs:122:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder())","type complete @src/iter/copied.rs:211:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/product.rs:55:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/product.rs:49:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/product.rs:107:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/product.rs:41:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type reduce @src/iter/product.rs:77:5 site=src/iter/plumbing/mod.rs:430:13 reducer.reduce(left_result, right_result)","type into_folder @src/iter/product.rs:49:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/product.rs:107:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/flatten.rs:73:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/flatten.rs:66:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/flatten.rs:123:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/flatten.rs:57:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/flatten.rs:66:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/flatten.rs:123:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/skip_any.rs:76:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/skip_any.rs:69:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/skip_any.rs:133:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/skip_any.rs:57:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/skip_any.rs:69:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/skip_any.rs:133:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/noop.rs:18:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/noop.rs:14:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/noop.rs:38:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/noop.rs:10:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type reduce @src/iter/noop.rs:58:5 site=src/iter/plumbing/mod.rs:430:13 reducer.reduce(left_result, right_result)","type into_folder @src/iter/noop.rs:14:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/noop.rs:38:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/cloned.rs:167:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/cloned.rs:161:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/cloned.rs:211:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/cloned.rs:114:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/cloned.rs:152:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/cloned.rs:161:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type fold_with @src/iter/cloned.rs:122:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder())","type complete @src/iter/cloned.rs:211:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/inspect.rs:196:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/inspect.rs:189:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/inspect.rs:245:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/inspect.rs:131:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/inspect.rs:180:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/inspect.rs:189:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type fold_with @src/iter/inspect.rs:145:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder())","type complete @src/iter/inspect.rs:245:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/sum.rs:51:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/sum.rs:45:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/sum.rs:103:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/sum.rs:41:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type reduce @src/iter/sum.rs:73:5 site=src/iter/plumbing/mod.rs:430:13 reducer.reduce(left_result, right_result)","type into_folder @src/iter/sum.rs:45:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/sum.rs:103:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/find.rs:46:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/find.rs:38:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/find.rs:104:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/find.rs:34:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type reduce @src/iter/find.rs:116:5 site=src/iter/plumbing/mod.rs:430:13 reducer.reduce(left_result, right_result)","type into_folder @src/iter/find.rs:38:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/find.rs:104:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/try_fold.rs:100:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type full @src/iter/try_fold.rs:259:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/try_fold.rs:92:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type into_folder @src/iter/try_fold.rs:251:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/try_fold.rs:146:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/try_fold.rs:80:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type split_at @src/iter/try_fold.rs:235:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/try_fold.rs:92:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type into_folder @src/iter/try_fold.rs:251:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/try_fold.rs:146:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/find_first_last/mod.rs:117:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/find_first_last/mod.rs:107:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/find_first_last/mod.rs:200:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/find_first_last/mod.rs:96:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type reduce @src/iter/find_first_last/mod.rs:224:5 site=src/iter/plumbing/mod.rs:430:13 reducer.reduce(left_result, right_result)","type into_folder @src/iter/find_first_last/mod.rs:107:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/find_first_last/mod.rs:200:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/intersperse.rs:320:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/intersperse.rs:312:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/intersperse.rs:393:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/intersperse.rs:158:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/intersperse.rs:297:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/intersperse.rs:312:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type fold_with @src/iter/intersperse.rs:187:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder())","type complete @src/iter/intersperse.rs:393:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/try_reduce.rs:60:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/try_reduce.rs:52:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/try_reduce.rs:118:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/try_reduce.rs:48:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type reduce @src/iter/try_reduce.rs:85:5 site=src/iter/plumbing/mod.rs:430:13 reducer.reduce(left_result, right_result)","type into_folder @src/iter/try_reduce.rs:52:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/try_reduce.rs:118:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/flat_map.rs:87:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/flat_map.rs:79:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/flat_map.rs:142:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/flat_map.rs:70:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/flat_map.rs:79:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/flat_map.rs:142:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/reduce.rs:52:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/reduce.rs:45:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/reduce.rs:109:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/reduce.rs:41:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type reduce @src/iter/reduce.rs:76:5 site=src/iter/plumbing/mod.rs:430:13 reducer.reduce(left_result, right_result)","type into_folder @src/iter/reduce.rs:45:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/reduce.rs:109:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/flatten_iter.rs:72:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/flatten_iter.rs:66:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/flatten_iter.rs:116:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/flatten_iter.rs:57:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/flatten_iter.rs:66:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/flatten_iter.rs:116:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/map_with.rs:264:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type full @src/iter/map_with.rs:545:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/map_with.rs:256:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type into_folder @src/iter/map_with.rs:537:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/map_with.rs:322:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/map_with.rs:473:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/map_with.rs:148:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/map_with.rs:247:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type split_at @src/iter/map_with.rs:528:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/map_with.rs:256:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type into_folder @src/iter/map_with.rs:537:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type fold_with @src/iter/map_with.rs:489:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder())","type fold_with @src/iter/map_with.rs:164:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder())","type complete @src/iter/map_with.rs:322:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/skip_any_while.rs:90:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/skip_any_while.rs:82:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/skip_any_while.rs:154:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/skip_any_while.rs:70:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/skip_any_while.rs:82:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/skip_any_while.rs:154:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/unzip.rs:330:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/unzip.rs:322:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/unzip.rs:382:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/unzip.rs:300:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type reduce @src/iter/unzip.rs:403:5 site=src/iter/plumbing/mod.rs:430:13 reducer.reduce(left_result, right_result)","type into_folder @src/iter/unzip.rs:322:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/unzip.rs:382:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/filter.rs:84:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/filter.rs:77:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/filter.rs:129:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/filter.rs:68:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/filter.rs:77:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/filter.rs:129:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/take_any.rs:76:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/take_any.rs:69:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/take_any.rs:133:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/take_any.rs:57:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/take_any.rs:69:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/take_any.rs:133:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/collect/consumer.rs:116:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/collect/consumer.rs:105:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/collect/consumer.rs:141:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/collect/consumer.rs:90:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type reduce @src/iter/collect/consumer.rs:168:5 site=src/iter/plumbing/mod.rs:430:13 reducer.reduce(left_result, right_result)","type into_folder @src/iter/collect/consumer.rs:105:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/collect/consumer.rs:141:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/update.rs:197:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/update.rs:190:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/update.rs:255:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/update.rs:132:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/update.rs:181:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/update.rs:190:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type fold_with @src/iter/update.rs:146:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder())","type complete @src/iter/update.rs:255:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","type full @src/iter/positions.rs:94:5 site=src/iter/plumbing/mod.rs:404:12 consumer.full()","type into_folder @src/iter/positions.rs:86:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder()","type complete @src/iter/positions.rs:125:5 site=src/iter/plumbing/mod.rs:405:13 consumer.into_folder().complete()","type split_at @src/iter/positions.rs:77:5 site=src/iter/plumbing/mod.rs:409:60 consumer.split_at(mid)","type into_folder @src/iter/positions.rs:86:5 site=src/iter/plumbing/mod.rs:432:32 consumer.into_folder()","type complete @src/iter/positions.rs:125:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder()).complete()","method try_split @src/iter/plumbing/mod.rs:329:5 site=src/iter/plumbing/mod.rs:406:19 splitter.try_split(len, migrated)","callback |context| { helper( mid, context.migrated(), splitter, left_producer,  @src/iter/plumbing/mod.rs:411:17 site=src/iter/plumbing/mod.rs:410:47 join_context( |context| { helper( mid, context.migrated(), splitter, l","callback |context| { helper( len - mid, context.migrated(), splitter, right_pro @src/iter/plumbing/mod.rs:420:17 site=src/iter/plumbing/mod.rs:410:47 join_context( |context| { helper( mid, context.migrated(), splitter, l","method fold_with @src/iter/plumbing/mod.rs:103:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder())","type split_at @src/iter/enumerate.rs:114:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/slice/chunks.rs:255:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/slice/chunks.rs:175:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/slice/chunks.rs:74:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/slice/chunks.rs:373:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/vec.rs:229:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/chain.rs:177:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type fold_with @src/iter/chain.rs:196:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder())","type split_at @src/slice/rchunks.rs:174:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/slice/rchunks.rs:74:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/slice/rchunks.rs:371:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/slice/rchunks.rs:254:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/slice/mod.rs:871:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/slice/mod.rs:930:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/repeat.rs:221:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/option.rs:152:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/empty.rs:96:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type fold_with @src/iter/empty.rs:101:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder())","type split_at @src/iter/chunks.rs:124:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/slice/windows.rs:75:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/zip.rs:138:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/len.rs:241:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/len.rs:111:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type fold_with @src/iter/len.rs:255:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder())","type fold_with @src/iter/len.rs:125:5 site=src/iter/plumbing/mod.rs:432:13 producer.fold_with(consumer.into_folder())","type split_at @src/iter/rev.rs:105:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/step_by.rs:109:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","type split_at @src/iter/interleave.rs:196:5 site=src/iter/plumbing/mod.rs:408:51 producer.split_at(mid)","direct join_context @rayon-core/src/join/mod.rs:115:1 site=src/iter/plumbing/mod.rs:410:47 join_context( |context| { helper( mid, context.migrated(), splitter, l"],"ms":37}
+Q {"id":"q4","api":"def","at":"src/iter/plumbing/mod.rs:410 join_context","node":"src/iter/plumbing/mod.rs:410:47 <identifier>","ans":["rayon-core/src/join/mod.rs:115:8 kind=external name=rayon-core/src/join/mod.rs:115:8 join_context export=null | join_context"],"ms":1}
+Q {"id":"q5","api":"callers","at":"src/iter/plumbing/mod.rs:346 bridge","node":"src/iter/plumbing/mod.rs:346:8 <identifier>","fn":"src/iter/plumbing/mod.rs:346:1 bridge","count":64,"ans":["direct drive_unindexed @src/array.rs:50:5 site=src/array.rs:54:9 bridge(self, consumer)","direct drive @src/array.rs:63:5 site=src/array.rs:67:9 bridge(self, consumer)","direct drive_unindexed @src/collections/binary_heap.rs:88:5 site=src/collections/binary_heap.rs:92:9 bridge(self, consumer)","direct drive @src/collections/binary_heap.rs:101:5 site=src/collections/binary_heap.rs:105:9 bridge(self, consumer)","direct drive_unindexed @src/collections/vec_deque.rs:116:5 site=src/collections/vec_deque.rs:120:9 bridge(self, consumer)","direct drive @src/collections/vec_deque.rs:129:5 site=src/collections/vec_deque.rs:133:9 bridge(self, consumer)","direct drive_unindexed @src/iter/chunks.rs:28:5 site=src/iter/chunks.rs:32:9 bridge(self, consumer)","direct drive @src/iter/chunks.rs:44:5 site=src/iter/chunks.rs:48:9 bridge(self, consumer)","direct drive_unindexed @src/iter/enumerate.rs:28:5 site=src/iter/enumerate.rs:32:9 bridge(self, consumer)","direct drive @src/iter/enumerate.rs:44:5 site=src/iter/enumerate.rs:45:9 bridge(self, consumer)","direct drive_unindexed @src/iter/fold_chunks.rs:51:5 site=src/iter/fold_chunks.rs:55:9 bridge(self, consumer)","direct drive @src/iter/fold_chunks.rs:74:5 site=src/iter/fold_chunks.rs:78:9 bridge(self, consumer)","direct drive_unindexed @src/iter/fold_chunks_with.rs:51:5 site=src/iter/fold_chunks_with.rs:55:9 bridge(self, consumer)","direct drive @src/iter/fold_chunks_with.rs:73:5 site=src/iter/fold_chunks_with.rs:77:9 bridge(self, consumer)","direct drive_unindexed @src/iter/interleave.rs:30:5 site=src/iter/interleave.rs:34:9 bridge(self, consumer)","direct drive @src/iter/interleave.rs:47:5 site=src/iter/interleave.rs:51:9 bridge(self, consumer)","direct drive_unindexed @src/iter/interleave_shortest.rs:45:5 site=src/iter/interleave_shortest.rs:49:9 bridge(self, consumer)","direct drive @src/iter/interleave_shortest.rs:62:5 site=src/iter/interleave_shortest.rs:66:9 bridge(self, consumer)","direct drive_unindexed @src/iter/len.rs:27:5 site=src/iter/len.rs:31:9 bridge(self, consumer)","direct drive @src/iter/len.rs:43:5 site=src/iter/len.rs:44:9 bridge(self, consumer)","direct drive_unindexed @src/iter/len.rs:157:5 site=src/iter/len.rs:161:9 bridge(self, consumer)","direct drive @src/iter/len.rs:173:5 site=src/iter/len.rs:174:9 bridge(self, consumer)","direct drive_unindexed @src/iter/repeat.rs:161:5 site=src/iter/repeat.rs:165:9 bridge(self, consumer)","direct drive @src/iter/repeat.rs:177:5 site=src/iter/repeat.rs:181:9 bridge(self, consumer)","direct drive_unindexed @src/iter/rev.rs:27:5 site=src/iter/rev.rs:31:9 bridge(self, consumer)","direct drive @src/iter/rev.rs:43:5 site=src/iter/rev.rs:44:9 bridge(self, consumer)","direct drive_unindexed @src/iter/skip.rs:32:5 site=src/iter/skip.rs:36:9 bridge(self, consumer)","direct drive @src/iter/skip.rs:52:5 site=src/iter/skip.rs:53:9 bridge(self, consumer)","direct drive_unindexed @src/iter/step_by.rs:28:5 site=src/iter/step_by.rs:32:9 bridge(self, consumer)","direct drive @src/iter/step_by.rs:44:5 site=src/iter/step_by.rs:45:9 bridge(self, consumer)","direct drive_unindexed @src/iter/take.rs:31:5 site=src/iter/take.rs:35:9 bridge(self, consumer)","direct drive @src/iter/take.rs:51:5 site=src/iter/take.rs:52:9 bridge(self, consumer)","direct drive_unindexed @src/iter/zip.rs:30:5 site=src/iter/zip.rs:34:9 bridge(self, consumer)","direct drive @src/iter/zip.rs:47:5 site=src/iter/zip.rs:51:9 bridge(self, consumer)","direct drive_unindexed @src/iter/zip_eq.rs:32:5 site=src/iter/zip_eq.rs:36:9 bridge(self.zip, consumer)","direct drive @src/iter/zip_eq.rs:49:5 site=src/iter/zip_eq.rs:53:9 bridge(self.zip, consumer)","direct drive_unindexed @src/slice/chunks.rs:26:5 site=src/slice/chunks.rs:30:9 bridge(self, consumer)","direct drive @src/slice/chunks.rs:39:5 site=src/slice/chunks.rs:43:9 bridge(self, consumer)","direct drive_unindexed @src/slice/chunks.rs:127:5 site=src/slice/chunks.rs:131:9 bridge(self, consumer)","direct drive @src/slice/chunks.rs:140:5 site=src/slice/chunks.rs:144:9 bridge(self, consumer)","direct drive_unindexed @src/slice/chunks.rs:207:5 site=src/slice/chunks.rs:211:9 bridge(self, consumer)","direct drive @src/slice/chunks.rs:220:5 site=src/slice/chunks.rs:224:9 bridge(self, consumer)","direct drive_unindexed @src/slice/chunks.rs:325:5 site=src/slice/chunks.rs:329:9 bridge(self, consumer)","direct drive @src/slice/chunks.rs:338:5 site=src/slice/chunks.rs:342:9 bridge(self, consumer)","direct drive_unindexed @src/slice/mod.rs:827:5 site=src/slice/mod.rs:831:9 bridge(self, consumer)","direct drive @src/slice/mod.rs:840:5 site=src/slice/mod.rs:844:9 bridge(self, consumer)","direct drive_unindexed @src/slice/mod.rs:886:5 site=src/slice/mod.rs:890:9 bridge(self, consumer)","direct drive @src/slice/mod.rs:899:5 site=src/slice/mod.rs:903:9 bridge(self, consumer)","direct drive_unindexed @src/slice/rchunks.rs:26:5 site=src/slice/rchunks.rs:30:9 bridge(self, consumer)","direct drive @src/slice/rchunks.rs:39:5 site=src/slice/rchunks.rs:43:9 bridge(self, consumer)","direct drive_unindexed @src/slice/rchunks.rs:126:5 site=src/slice/rchunks.rs:130:9 bridge(self, consumer)","direct drive @src/slice/rchunks.rs:139:5 site=src/slice/rchunks.rs:143:9 bridge(self, consumer)","direct drive_unindexed @src/slice/rchunks.rs:206:5 site=src/slice/rchunks.rs:210:9 bridge(self, consumer)","direct drive @src/slice/rchunks.rs:219:5 site=src/slice/rchunks.rs:223:9 bridge(self, consumer)","direct drive_unindexed @src/slice/rchunks.rs:323:5 site=src/slice/rchunks.rs:327:9 bridge(self, consumer)","direct drive @src/slice/rchunks.rs:336:5 site=src/slice/rchunks.rs:340:9 bridge(self, consumer)","direct drive_unindexed @src/slice/windows.rs:26:5 site=src/slice/windows.rs:30:9 bridge(self, consumer)","direct drive @src/slice/windows.rs:39:5 site=src/slice/windows.rs:43:9 bridge(self, consumer)","direct drive_unindexed @src/slice/windows.rs:113:5 site=src/slice/windows.rs:117:9 bridge(self, consumer)","direct drive @src/slice/windows.rs:126:5 site=src/slice/windows.rs:130:9 bridge(self, consumer)","direct drive_unindexed @src/vec.rs:63:5 site=src/vec.rs:67:9 bridge(self, consumer)","direct drive @src/vec.rs:76:5 site=src/vec.rs:80:9 bridge(self, consumer)","direct drive_unindexed @src/vec.rs:120:5 site=src/vec.rs:124:9 bridge(self, consumer)","direct drive @src/vec.rs:133:5 site=src/vec.rs:137:9 bridge(self, consumer)"],"ms":4}
+Q {"id":"q6","api":"entry","at":"rayon-core/src/scope/mod.rs:306 scope","node":"rayon-core/src/scope/mod.rs:306:8 <identifier>","fn":"rayon-core/src/scope/mod.rs:306:1 scope","ans":[{"kind":"export","label":"rayon_core::scope"}],"ms":19111}
+Q {"id":"q7","api":"callers","at":"rayon-core/src/scope/mod.rs:441 do_in_place_scope","node":"rayon-core/src/scope/mod.rs:441:15 <identifier>","fn":"rayon-core/src/scope/mod.rs:441:1 do_in_place_scope","count":2,"ans":["direct in_place_scope @rayon-core/src/scope/mod.rs:434:1 site=rayon-core/src/scope/mod.rs:438:5 do_in_place_scope(None, op)","direct in_place_scope @rayon-core/src/thread_pool/mod.rs:311:5 site=rayon-core/src/thread_pool/mod.rs:315:9 do_in_place_scope(Some(&self.registry), op)"],"ms":1}
+Q {"id":"q8","api":"uses","at":"src/iter/plumbing/mod.rs:390 splitter","node":"src/iter/plumbing/mod.rs:390:9 <identifier>","ans":["reference/read name=splitter src/iter/plumbing/mod.rs:391:31 splitter"],"ms":1}
+Q {"id":"q9","api":"sources","at":"src/iter/plumbing/mod.rs:407 mid","node":"src/iter/plumbing/mod.rs:407:17 <identifier>","ans":["expression/assign src/iter/plumbing/mod.rs:407:23 len / 2"],"ms":0}
+▸ entry points
+✓ entry points (33.1s)
+ENTRY {"size":893,"byKind":{"export":248,"trait-impl":140,"test":451,"main":2,"bench":54},"ms":31105}
+E rayon-core/src/broadcast/mod.rs:20 broadcast export:rayon_core::broadcast
+E rayon-core/src/broadcast/mod.rs:37 spawn_broadcast export:rayon_core::spawn_broadcast
+E rayon-core/src/broadcast/mod.rs:65 index export:rayon_core::BroadcastContext::index
+E rayon-core/src/broadcast/mod.rs:77 num_threads export:rayon_core::BroadcastContext::num_threads
+E rayon-core/src/broadcast/mod.rs:83 fmt trait-impl:Debug::fmt for BroadcastContext
+E rayon-core/src/broadcast/mod.rs:160 drop trait-impl:Drop::drop for SpawnBroadcast
+E rayon-core/src/broadcast/test.rs:10 broadcast_global test:rayon_core::broadcast::test::broadcast_global
+E rayon-core/src/broadcast/test.rs:17 spawn_broadcast_global test:rayon_core::broadcast::test::spawn_broadcast_global
+E rayon-core/src/broadcast/test.rs:28 broadcast_pool test:rayon_core::broadcast::test::broadcast_pool
+E rayon-core/src/broadcast/test.rs:36 spawn_broadcast_pool test:rayon_core::broadcast::test::spawn_broadcast_pool
+E rayon-core/src/broadcast/test.rs:48 broadcast_self test:rayon_core::broadcast::test::broadcast_self
+E rayon-core/src/broadcast/test.rs:56 spawn_broadcast_self test:rayon_core::broadcast::test::spawn_broadcast_self
+E rayon-core/src/broadcast/test.rs:68 broadcast_mutual test:rayon_core::broadcast::test::broadcast_mutual
+E rayon-core/src/broadcast/test.rs:84 spawn_broadcast_mutual test:rayon_core::broadcast::test::spawn_broadcast_mutual
+E rayon-core/src/broadcast/test.rs:102 broadcast_mutual_sleepy test:rayon_core::broadcast::test::broadcast_mutual_sleepy
+E rayon-core/src/broadcast/test.rs:121 spawn_broadcast_mutual_sleepy test:rayon_core::broadcast::test::spawn_broadcast_mutual_sleepy
+E rayon-core/src/broadcast/test.rs:144 broadcast_panic_one test:rayon_core::broadcast::test::broadcast_panic_one
+E rayon-core/src/broadcast/test.rs:161 spawn_broadcast_panic_one test:rayon_core::broadcast::test::spawn_broadcast_panic_one
+E rayon-core/src/broadcast/test.rs:182 broadcast_panic_many test:rayon_core::broadcast::test::broadcast_panic_many
+E rayon-core/src/broadcast/test.rs:199 spawn_broadcast_panic_many test:rayon_core::broadcast::test::spawn_broadcast_panic_many
+E rayon-core/src/broadcast/test.rs:220 spawn_broadcast_panic_drop test:rayon_core::broadcast::test::spawn_broadcast_panic_drop
+E rayon-core/src/broadcast/test.rs:223 drop trait-impl:Drop::drop for PanicOnDrop
+E rayon-core/src/broadcast/test.rs:244 broadcast_sleep_race test:rayon_core::broadcast::test::broadcast_sleep_race
+E rayon-core/src/broadcast/test.rs:258 broadcast_after_spawn_broadcast test:rayon_core::broadcast::test::broadcast_after_spawn_broadcast
+E rayon-core/src/broadcast/test.rs:274 broadcast_after_spawn test:rayon_core::broadcast::test::broadcast_after_spawn
+E rayon-core/src/join/mod.rs:93 join export:rayon_core::join
+E rayon-core/src/join/mod.rs:115 join_context export:rayon_core::join_context
+E rayon-core/src/join/test.rs:38 sort test:rayon_core::join::test::sort
+E rayon-core/src/join/test.rs:49 sort_in_pool test:rayon_core::join::test::sort_in_pool
+E rayon-core/src/join/test.rs:62 panic_propagate_a test:rayon_core::join::test::panic_propagate_a
+E rayon-core/src/join/test.rs:68 panic_propagate_b test:rayon_core::join::test::panic_propagate_b
+E rayon-core/src/join/test.rs:74 panic_propagate_both test:rayon_core::join::test::panic_propagate_both
+E rayon-core/src/join/test.rs:80 panic_b_still_executes test:rayon_core::join::test::panic_b_still_executes
+E rayon-core/src/join/test.rs:90 join_context_both test:rayon_core::join::test::join_context_both
+E rayon-core/src/join/test.rs:99 join_context_neither test:rayon_core::join::test::join_context_neither
+E rayon-core/src/join/test.rs:110 join_context_second test:rayon_core::join::test::join_context_second
+E rayon-core/src/join/test.rs:134 join_counter_overflow test:rayon_core::join::test::join_counter_overflow
+E rayon-core/src/latch.rs:351 fmt trait-impl:Debug::fmt for CountLatchKind
+E rayon-core/src/latch.rs:457 deref trait-impl:Deref::deref for LatchRef
+E rayon-core/src/lib.rs:108 max_num_threads export:rayon_core::max_num_threads
+E rayon-core/src/lib.rs:131 current_num_threads export:rayon_core::current_num_threads
+E rayon-core/src/lib.rs:222 default trait-impl:Default::default for ThreadPoolBuilder
+E rayon-core/src/lib.rs:239 new export:rayon_core::ThreadPoolBuilder::new
+E rayon-core/src/lib.rs:252 build export:rayon_core::ThreadPoolBuilder::build
+E rayon-core/src/lib.rs:273 build_global export:rayon_core::ThreadPoolBuilder::build_global
+E rayon-core/src/lib.rs:318 build_scoped export:rayon_core::ThreadPoolBuilder::build_scoped
+E rayon-core/src/lib.rs:429 spawn_handler export:rayon_core::ThreadPoolBuilder::spawn_handler
+E rayon-core/src/lib.rs:492 thread_name export:rayon_core::ThreadPoolBuilder::thread_name
+E rayon-core/src/lib.rs:525 num_threads export:rayon_core::ThreadPoolBuilder::num_threads
+E rayon-core/src/lib.rs:543 use_current_thread export:rayon_core::ThreadPoolBuilder::use_current_thread
+E rayon-core/src/lib.rs:567 panic_handler export:rayon_core::ThreadPoolBuilder::panic_handler
+E rayon-core/src/lib.rs:581 stack_size export:rayon_core::ThreadPoolBuilder::stack_size
+E rayon-core/src/lib.rs:614 breadth_first export:rayon_core::ThreadPoolBuilder::breadth_first
+E rayon-core/src/lib.rs:634 start_handler export:rayon_core::ThreadPoolBuilder::start_handler
+E rayon-core/src/lib.rs:653 exit_handler export:rayon_core::ThreadPoolBuilder::exit_handler
+E rayon-core/src/lib.rs:665 new export:rayon_core::Configuration::new
+E rayon-core/src/lib.rs:672 build export:rayon_core::Configuration::build
+E rayon-core/src/lib.rs:677 thread_name export:rayon_core::Configuration::thread_name
+E rayon-core/src/lib.rs:686 num_threads export:rayon_core::Configuration::num_threads
+E rayon-core/src/lib.rs:692 panic_handler export:rayon_core::Configuration::panic_handler
+E rayon-core/src/lib.rs:701 stack_size export:rayon_core::Configuration::stack_size
+E rayon-core/src/lib.rs:707 breadth_first export:rayon_core::Configuration::breadth_first
+E rayon-core/src/lib.rs:713 start_handler export:rayon_core::Configuration::start_handler
+E rayon-core/src/lib.rs:722 exit_handler export:rayon_core::Configuration::exit_handler
+E rayon-core/src/lib.rs:754 description trait-impl:Error::description for ThreadPoolBuildError
+E rayon-core/src/lib.rs:762 source trait-impl:Error::source for ThreadPoolBuildError
+E rayon-core/src/lib.rs:771 fmt trait-impl:Display::fmt for ThreadPoolBuildError
+E rayon-core/src/lib.rs:783 initialize export:rayon_core::initialize
+E rayon-core/src/lib.rs:788 fmt trait-impl:Debug::fmt for ThreadPoolBuilder
+E rayon-core/src/lib.rs:805 fmt trait-impl:Debug::fmt for ClosurePlaceholder
+E rayon-core/src/lib.rs:829 fmt trait-impl:Debug::fmt for Configuration
+E rayon-core/src/lib.rs:857 migrated export:rayon_core::FnContext::migrated
+E rayon-core/src/registry.rs:33 index export:rayon_core::ThreadBuilder::index
+E rayon-core/src/registry.rs:38 name export:rayon_core::ThreadBuilder::name
+E rayon-core/src/registry.rs:43 stack_size export:rayon_core::ThreadBuilder::stack_size
+E rayon-core/src/registry.rs:49 run export:rayon_core::ThreadBuilder::run
+E rayon-core/src/registry.rs:55 fmt trait-impl:Debug::fmt for ThreadBuilder
+E rayon-core/src/registry.rs:231 drop trait-impl:Drop::drop for Terminator
+E rayon-core/src/registry.rs:675 from trait-impl:From::from for WorkerThread
+E rayon-core/src/registry.rs:688 drop trait-impl:Drop::drop for WorkerThread
+E rayon-core/src/scope/mod.rs:306 scope export:rayon_core::scope
+E rayon-core/src/scope/mod.rs:395 scope_fifo export:rayon_core::scope_fifo
+E rayon-core/src/scope/mod.rs:434 in_place_scope export:rayon_core::in_place_scope
+E rayon-core/src/scope/mod.rs:492 in_place_scope_fifo export:rayon_core::in_place_scope_fifo
+E rayon-core/src/scope/mod.rs:566 spawn export:rayon_core::Scope::spawn
+E rayon-core/src/scope/mod.rs:582 spawn_broadcast export:rayon_core::Scope::spawn_broadcast
+E rayon-core/src/scope/mod.rs:611 spawn_fifo export:rayon_core::ScopeFifo::spawn_fifo
+E rayon-core/src/scope/mod.rs:633 spawn_broadcast export:rayon_core::ScopeFifo::spawn_broadcast
+E rayon-core/src/scope/mod.rs:772 fmt trait-impl:Debug::fmt for Scope
+E rayon-core/src/scope/mod.rs:782 fmt trait-impl:Debug::fmt for ScopeFifo
+E rayon-core/src/scope/mod.rs:869 drop trait-impl:Drop::drop for ScopeBroadcast
+E rayon-core/src/scope/test.rs:12 scope_empty test:rayon_core::scope::test::scope_empty
+E rayon-core/src/scope/test.rs:17 scope_result test:rayon_core::scope::test::scope_result
+E rayon-core/src/scope/test.rs:23 scope_two test:rayon_core::scope::test::scope_two
+E rayon-core/src/scope/test.rs:39 scope_divide_and_conquer test:rayon_core::scope::test::scope_divide_and_conquer
+E rayon-core/src/scope/test.rs:133 update_tree test:rayon_core::scope::test::update_tree
+E rayon-core/src/scope/test.rs:150 linear_stack_growth test:rayon_core::scope::test::linear_stack_growth
+E rayon-core/src/scope/test.rs:191 panic_propagate_scope test:rayon_core::scope::test::panic_propagate_scope
+E rayon-core/src/scope/test.rs:197 panic_propagate_spawn test:rayon_core::scope::test::panic_propagate_spawn
+E rayon-core/src/scope/test.rs:203 panic_propagate_nested_spawn test:rayon_core::scope::test::panic_propagate_nested_spawn
+E rayon-core/src/scope/test.rs:209 panic_propagate_nested_scope_spawn test:rayon_core::scope::test::panic_propagate_nested_scope_spawn
+E rayon-core/src/scope/test.rs:215 panic_propagate_still_execute_1 test:rayon_core::scope::test::panic_propagate_still_execute_1
+E rayon-core/src/scope/test.rs:231 panic_propagate_still_execute_2 test:rayon_core::scope::test::panic_propagate_still_execute_2
+E rayon-core/src/scope/test.rs:247 panic_propagate_still_execute_3 test:rayon_core::scope::test::panic_propagate_still_execute_3
+E rayon-core/src/scope/test.rs:263 panic_propagate_still_execute_4 test:rayon_core::scope::test::panic_propagate_still_execute_4
+E rayon-core/src/scope/test.rs:302 lifo_order test:rayon_core::scope::test::lifo_order
+E rayon-core/src/scope/test.rs:311 fifo_order test:rayon_core::scope::test::fifo_order
+E rayon-core/src/scope/test.rs:346 nested_lifo_order test:rayon_core::scope::test::nested_lifo_order
+E rayon-core/src/scope/test.rs:355 nested_fifo_order test:rayon_core::scope::test::nested_fifo_order
+E rayon-core/src/scope/test.rs:364 nested_lifo_fifo_order test:rayon_core::scope::test::nested_lifo_fifo_order
+E rayon-core/src/scope/test.rs:376 nested_fifo_lifo_order test:rayon_core::scope::test::nested_fifo_lifo_order
+E rayon-core/src/scope/test.rs:419 mixed_lifo_order test:rayon_core::scope::test::mixed_lifo_order
+E rayon-core/src/scope/test.rs:429 mixed_fifo_order test:rayon_core::scope::test::mixed_fifo_order
+E rayon-core/src/scope/test.rs:437 mixed_lifo_fifo_order test:rayon_core::scope::test::mixed_lifo_fifo_order
+E rayon-core/src/scope/test.rs:447 mixed_fifo_lifo_order test:rayon_core::scope::test::mixed_fifo_lifo_order
+E rayon-core/src/scope/test.rs:454 static_scope test:rayon_core::scope::test::static_scope
+E rayon-core/src/scope/test.rs:476 static_scope_fifo test:rayon_core::scope::test::static_scope_fifo
+E rayon-core/src/scope/test.rs:498 mixed_lifetime_scope test:rayon_core::scope::test::mixed_lifetime_scope
+E rayon-core/src/scope/test.rs:516 mixed_lifetime_scope_fifo test:rayon_core::scope::test::mixed_lifetime_scope_fifo
+E rayon-core/src/scope/test.rs:534 scope_spawn_broadcast test:rayon_core::scope::test::scope_spawn_broadcast
+E rayon-core/src/scope/test.rs:546 scope_fifo_spawn_broadcast test:rayon_core::scope::test::scope_fifo_spawn_broadcast
+E rayon-core/src/scope/test.rs:558 scope_spawn_broadcast_nested test:rayon_core::scope::test::scope_spawn_broadcast_nested
+E rayon-core/src/scope/test.rs:573 scope_spawn_broadcast_barrier test:rayon_core::scope::test::scope_spawn_broadcast_barrier
+E rayon-core/src/scope/test.rs:586 scope_spawn_broadcast_panic_one test:rayon_core::scope::test::scope_spawn_broadcast_panic_one
+E rayon-core/src/scope/test.rs:605 scope_spawn_broadcast_panic_many test:rayon_core::scope::test::scope_spawn_broadcast_panic_many
+E rayon-core/src/scope/test.rs:624 scope_spawn_broadcast_panic_drop test:rayon_core::scope::test::scope_spawn_broadcast_panic_drop
+E rayon-core/src/scope/test.rs:627 drop trait-impl:Drop::drop for PanicOnDrop
+E rayon-core/src/scope/test.rs:646 scope_spawn_broadcast_drop test:rayon_core::scope::test::scope_spawn_broadcast_drop
+E rayon-core/src/scope/test.rs:654 drop trait-impl:Drop::drop for Guard
+E rayon-core/src/sleep/counters.rs:265 fmt trait-impl:Debug::fmt for Counters
+E rayon-core/src/spawn/mod.rs:58 spawn export:rayon_core::spawn
+E rayon-core/src/spawn/mod.rs:130 spawn_fifo export:rayon_core::spawn_fifo
+E rayon-core/src/spawn/test.rs:11 spawn_then_join_in_worker test:rayon_core::spawn::test::spawn_then_join_in_worker
+E rayon-core/src/spawn/test.rs:21 spawn_then_join_outside_worker test:rayon_core::spawn::test::spawn_then_join_outside_worker
+E rayon-core/src/spawn/test.rs:29 panic_fwd test:rayon_core::spawn::test::panic_fwd
+E rayon-core/src/spawn/test.rs:61 termination_while_things_are_executing test:rayon_core::spawn::test::termination_while_things_are_executing
+E rayon-core/src/spawn/test.rs:88 custom_panic_handler_and_spawn test:rayon_core::spawn::test::custom_panic_handler_and_spawn
+E rayon-core/src/spawn/test.rs:116 custom_panic_handler_and_nested_spawn test:rayon_core::spawn::test::custom_panic_handler_and_nested_spawn
+E rayon-core/src/spawn/test.rs:175 lifo_order test:rayon_core::spawn::test::lifo_order
+E rayon-core/src/spawn/test.rs:184 fifo_order test:rayon_core::spawn::test::fifo_order
+E rayon-core/src/spawn/test.rs:193 lifo_fifo_order test:rayon_core::spawn::test::lifo_fifo_order
+E rayon-core/src/spawn/test.rs:205 fifo_lifo_order test:rayon_core::spawn::test::fifo_lifo_order
+E rayon-core/src/spawn/test.rs:243 mixed_lifo_fifo_order test:rayon_core::spawn::test::mixed_lifo_fifo_order
+E rayon-core/src/spawn/test.rs:251 mixed_fifo_lifo_order test:rayon_core::spawn::test::mixed_fifo_lifo_order
+E rayon-core/src/test.rs:9 worker_thread_index test:rayon_core::test::worker_thread_index
+E rayon-core/src/test.rs:19 start_callback_called test:rayon_core::test::start_callback_called
+E rayon-core/src/test.rs:46 exit_callback_called test:rayon_core::test::exit_callback_called
+E rayon-core/src/test.rs:76 handler_panics_handled_correctly test:rayon_core::test::handler_panics_handled_correctly
+E rayon-core/src/test.rs:127 check_config_build test:rayon_core::test::check_config_build
+E rayon-core/src/test.rs:136 check_error_send_sync test:rayon_core::test::check_error_send_sync
+E rayon-core/src/test.rs:143 configuration test:rayon_core::test::configuration
+E rayon-core/src/test.rs:164 default_pool test:rayon_core::test::default_pool
+E rayon-core/src/test.rs:173 cleared_current_thread test:rayon_core::test::cleared_current_thread
+E rayon-core/src/thread_pool/mod.rs:54 new export:rayon_core::ThreadPool::new
+E rayon-core/src/thread_pool/mod.rs:137 install export:rayon_core::ThreadPool::install
+E rayon-core/src/thread_pool/mod.rs:187 broadcast export:rayon_core::ThreadPool::broadcast
+E rayon-core/src/thread_pool/mod.rs:207 current_num_threads export:rayon_core::ThreadPool::current_num_threads
+E rayon-core/src/thread_pool/mod.rs:232 current_thread_index export:rayon_core::ThreadPool::current_thread_index
+E rayon-core/src/thread_pool/mod.rs:259 current_thread_has_pending_tasks export:rayon_core::ThreadPool::current_thread_has_pending_tasks
+E rayon-core/src/thread_pool/mod.rs:267 join export:rayon_core::ThreadPool::join
+E rayon-core/src/thread_pool/mod.rs:283 scope export:rayon_core::ThreadPool::scope
+E rayon-core/src/thread_pool/mod.rs:298 scope_fifo export:rayon_core::ThreadPool::scope_fifo
+E rayon-core/src/thread_pool/mod.rs:311 in_place_scope export:rayon_core::ThreadPool::in_place_scope
+E rayon-core/src/thread_pool/mod.rs:323 in_place_scope_fifo export:rayon_core::ThreadPool::in_place_scope_fifo
+E rayon-core/src/thread_pool/mod.rs:338 spawn export:rayon_core::ThreadPool::spawn
+E rayon-core/src/thread_pool/mod.rs:354 spawn_fifo export:rayon_core::ThreadPool::spawn_fifo
+E rayon-core/src/thread_pool/mod.rs:366 spawn_broadcast export:rayon_core::ThreadPool::spawn_broadcast
+E rayon-core/src/thread_pool/mod.rs:381 yield_now export:rayon_core::ThreadPool::yield_now
+E rayon-core/src/thread_pool/mod.rs:393 yield_local export:rayon_core::ThreadPool::yield_local
+E rayon-core/src/thread_pool/mod.rs:400 drop trait-impl:Drop::drop for ThreadPool
+E rayon-core/src/thread_pool/mod.rs:406 fmt trait-impl:Debug::fmt for ThreadPool
+E rayon-core/src/thread_pool/mod.rs:438 current_thread_index export:rayon_core::current_thread_index
+E rayon-core/src/thread_pool/mod.rs:452 current_thread_has_pending_tasks export:rayon_core::current_thread_has_pending_tasks
+E rayon-core/src/thread_pool/mod.rs:471 yield_now export:rayon_core::yield_now
+E rayon-core/src/thread_pool/mod.rs:488 yield_local export:rayon_core::yield_local
+E rayon-core/src/thread_pool/test.rs:11 panic_propagate test:rayon_core::thread_pool::test::panic_propagate
+E rayon-core/src/thread_pool/test.rs:20 workers_stop test:rayon_core::thread_pool::test::workers_stop
+E rayon-core/src/thread_pool/test.rs:48 sleeper_stop test:rayon_core::thread_pool::test::sleeper_stop
+E rayon-core/src/thread_pool/test.rs:95 failed_thread_stack test:rayon_core::thread_pool::test::failed_thread_stack
+E rayon-core/src/thread_pool/test.rs:122 panic_thread_name test:rayon_core::thread_pool::test::panic_thread_name
+E rayon-core/src/thread_pool/test.rs:147 self_install test:rayon_core::thread_pool::test::self_install
+E rayon-core/src/thread_pool/test.rs:156 mutual_install test:rayon_core::thread_pool::test::mutual_install
+E rayon-core/src/thread_pool/test.rs:176 mutual_install_sleepy test:rayon_core::thread_pool::test::mutual_install_sleepy
+E rayon-core/src/thread_pool/test.rs:205 check_thread_pool_new test:rayon_core::thread_pool::test::check_thread_pool_new
+E rayon-core/src/thread_pool/test.rs:231 scope_lifo_order test:rayon_core::thread_pool::test::scope_lifo_order
+E rayon-core/src/thread_pool/test.rs:239 scope_fifo_order test:rayon_core::thread_pool::test::scope_fifo_order
+E rayon-core/src/thread_pool/test.rs:264 spawn_lifo_order test:rayon_core::thread_pool::test::spawn_lifo_order
+E rayon-core/src/thread_pool/test.rs:272 spawn_fifo_order test:rayon_core::thread_pool::test::spawn_fifo_order
+E rayon-core/src/thread_pool/test.rs:280 nested_scopes test:rayon_core::thread_pool::test::nested_scopes
+E rayon-core/src/thread_pool/test.rs:317 nested_fifo_scopes test:rayon_core::thread_pool::test::nested_fifo_scopes
+E rayon-core/src/thread_pool/test.rs:354 in_place_scope_no_deadlock test:rayon_core::thread_pool::test::in_place_scope_no_deadlock
+E rayon-core/src/thread_pool/test.rs:370 in_place_scope_fifo_no_deadlock test:rayon_core::thread_pool::test::in_place_scope_fifo_no_deadlock
+E rayon-core/src/thread_pool/test.rs:385 yield_now_to_spawn test:rayon_core::thread_pool::test::yield_now_to_spawn
+E rayon-core/src/thread_pool/test.rs:403 yield_local_to_spawn test:rayon_core::thread_pool::test::yield_local_to_spawn
+E rayon-core/src/unwind.rs:27 drop trait-impl:Drop::drop for AbortIfPanic
+E rayon-core/tests/double_init_fail.rs:6 double_init_fail test:double_init_fail::double_init_fail
+E rayon-core/tests/init_zero_threads.rs:5 init_zero_threads test:init_zero_threads::init_zero_threads
+E rayon-core/tests/miri-tree-borrows.rs:21 dangling_scope_spawn test:miri_tree_borrows::dangling_scope_spawn
+E rayon-core/tests/miri-tree-borrows.rs:46 dangling_scope_fifo_spawn test:miri_tree_borrows::dangling_scope_fifo_spawn
+E rayon-core/tests/scope_join.rs:41 scope_join test:scope_join::scope_join
+E rayon-core/tests/scoped_threadpool.rs:11 missing_scoped_tls test:scoped_threadpool::missing_scoped_tls
+E rayon-core/tests/scoped_threadpool.rs:26 spawn_scoped_tls_threadpool test:scoped_threadpool::spawn_scoped_tls_threadpool
+E rayon-core/tests/scoped_threadpool.rs:69 build_scoped_tls_threadpool test:scoped_threadpool::build_scoped_tls_threadpool
+E rayon-core/tests/simple_panic.rs:5 simple_panic test:simple_panic::simple_panic
+E rayon-core/tests/stack_overflow_crash.rs:44 stack_overflow_crash test:stack_overflow_crash::stack_overflow_crash
+E rayon-core/tests/stack_overflow_crash.rs:77 run_with_small_stack test:stack_overflow_crash::run_with_small_stack
+E rayon-core/tests/stack_overflow_crash.rs:83 run_with_large_stack test:stack_overflow_crash::run_with_large_stack
+E rayon-core/tests/use_current_thread.rs:7 use_current_thread_basic test:use_current_thread::use_current_thread_basic
+E rayon-demo/examples/cpu_monitor.rs:31 main main:cpu_monitor main
+E rayon-demo/src/factorial/mod.rs:16 factorial_iterator bench:rayon_demo::factorial::factorial_iterator
+E rayon-demo/src/factorial/mod.rs:23 factorial_par_iter bench:rayon_demo::factorial::factorial_par_iter
+E rayon-demo/src/factorial/mod.rs:38 factorial_fold_with bench:rayon_demo::factorial::factorial_fold_with
+E rayon-demo/src/factorial/mod.rs:54 factorial_fold_chunks_with bench:rayon_demo::factorial::factorial_fold_chunks_with
+E rayon-demo/src/factorial/mod.rs:69 factorial_recursion bench:rayon_demo::factorial::factorial_recursion
+E rayon-demo/src/factorial/mod.rs:84 factorial_join bench:rayon_demo::factorial::factorial_join
+E rayon-demo/src/fibonacci/mod.rs:40 fibonacci_recursive bench:rayon_demo::fibonacci::fibonacci_recursive
+E rayon-demo/src/fibonacci/mod.rs:47 fibonacci_join_1_2 bench:rayon_demo::fibonacci::fibonacci_join_1_2
+E rayon-demo/src/fibonacci/mod.rs:63 fibonacci_join_2_1 bench:rayon_demo::fibonacci::fibonacci_join_2_1
+E rayon-demo/src/fibonacci/mod.rs:78 fibonacci_split_recursive bench:rayon_demo::fibonacci::fibonacci_split_recursive
+E rayon-demo/src/fibonacci/mod.rs:98 fibonacci_split_iterative bench:rayon_demo::fibonacci::fibonacci_split_iterative
+E rayon-demo/src/fibonacci/mod.rs:119 fibonacci_iterative bench:rayon_demo::fibonacci::fibonacci_iterative
+E rayon-demo/src/join_microbench.rs:7 increment_all bench:rayon_demo::join_microbench::increment_all
+E rayon-demo/src/join_microbench.rs:15 increment_all_min bench:rayon_demo::join_microbench::increment_all_min
+E rayon-demo/src/join_microbench.rs:26 increment_all_serialized bench:rayon_demo::join_microbench::increment_all_serialized
+E rayon-demo/src/join_microbench.rs:37 increment_all_max bench:rayon_demo::join_microbench::increment_all_max
+E rayon-demo/src/join_microbench.rs:48 increment_all_atomized bench:rayon_demo::join_microbench::increment_all_atomized
+E rayon-demo/src/join_microbench.rs:59 join_recursively bench:rayon_demo::join_microbench::join_recursively
+E rayon-demo/src/life/bench.rs:4 generations bench:rayon_demo::life::bench::generations
+E rayon-demo/src/life/bench.rs:9 par_iter_generations bench:rayon_demo::life::bench::par_iter_generations
+E rayon-demo/src/life/bench.rs:14 par_bridge_generations bench:rayon_demo::life::bench::par_bridge_generations
+E rayon-demo/src/life/mod.rs:162 test_life test:rayon_demo::life::test_life
+E rayon-demo/src/main.rs:73 main main:rayon_demo main
+E rayon-demo/src/matmul/bench.rs:4 bench_matmul_strassen bench:rayon_demo::matmul::bench::bench_matmul_strassen
+E rayon-demo/src/matmul/mod.rs:63 next trait-impl:Iterator::next for SplayedBitsCounter
+E rayon-demo/src/matmul/mod.rs:79 test_splayed_counter test:rayon_demo::matmul::test_splayed_counter
+E rayon-demo/src/matmul/mod.rs:341 test_matmul test:rayon_demo::matmul::test_matmul
+E rayon-demo/src/mergesort/bench.rs:16 merge_sort_par_bench bench:rayon_demo::mergesort::bench::merge_sort_par_bench
+E rayon-demo/src/mergesort/bench.rs:21 merge_sort_seq_bench bench:rayon_demo::mergesort::bench::merge_sort_seq_bench
+E rayon-demo/src/mergesort/mod.rs:157 test_merge_sort test:rayon_demo::mergesort::test_merge_sort
+E rayon-demo/src/nbody/bench.rs:22 nbody_seq bench:rayon_demo::nbody::bench::nbody_seq
+E rayon-demo/src/nbody/bench.rs:29 nbody_par_iter bench:rayon_demo::nbody::bench::nbody_par_iter
+E rayon-demo/src/nbody/bench.rs:36 nbody_par_bridge bench:rayon_demo::nbody::bench::nbody_par_bridge
+E rayon-demo/src/nbody/bench.rs:43 nbody_parreduce bench:rayon_demo::nbody::bench::nbody_parreduce
+E rayon-demo/src/pythagoras/mod.rs:61 euclid_serial bench:rayon_demo::pythagoras::euclid_serial
+E rayon-demo/src/pythagoras/mod.rs:68 euclid_faux_serial bench:rayon_demo::pythagoras::euclid_faux_serial
+E rayon-demo/src/pythagoras/mod.rs:76 euclid_parallel_weightless bench:rayon_demo::pythagoras::euclid_parallel_weightless
+E rayon-demo/src/pythagoras/mod.rs:83 euclid_parallel_one bench:rayon_demo::pythagoras::euclid_parallel_one
+E rayon-demo/src/pythagoras/mod.rs:90 euclid_parallel_outer bench:rayon_demo::pythagoras::euclid_parallel_outer
+E rayon-demo/src/pythagoras/mod.rs:98 euclid_parallel_full bench:rayon_demo::pythagoras::euclid_parallel_full
+E rayon-demo/src/quicksort/bench.rs:18 quick_sort_par_bench bench:rayon_demo::quicksort::bench::quick_sort_par_bench
+E rayon-demo/src/quicksort/bench.rs:23 quick_sort_seq_bench bench:rayon_demo::quicksort::bench::quick_sort_seq_bench
+E rayon-demo/src/quicksort/bench.rs:28 quick_sort_splitter bench:rayon_demo::quicksort::bench::quick_sort_splitter
+E rayon-demo/src/sieve/bench.rs:16 sieve_serial bench:rayon_demo::sieve::bench::sieve_serial
+E rayon-demo/src/sieve/bench.rs:21 sieve_chunks bench:rayon_demo::sieve::bench::sieve_chunks
+E rayon-demo/src/sieve/bench.rs:26 sieve_parallel bench:rayon_demo::sieve::bench::sieve_parallel
+E rayon-demo/src/str_split.rs:25 parallel_space_char bench:rayon_demo::str_split::parallel_space_char
+E rayon-demo/src/str_split.rs:31 parallel_space_chars bench:rayon_demo::str_split::parallel_space_chars
+E rayon-demo/src/str_split.rs:37 parallel_space_fn bench:rayon_demo::str_split::parallel_space_fn
+E rayon-demo/src/str_split.rs:43 serial_space_char bench:rayon_demo::str_split::serial_space_char
+E rayon-demo/src/str_split.rs:49 serial_space_chars bench:rayon_demo::str_split::serial_space_chars
+E rayon-demo/src/str_split.rs:56 serial_space_fn bench:rayon_demo::str_split::serial_space_fn
+E rayon-demo/src/str_split.rs:62 serial_space_str bench:rayon_demo::str_split::serial_space_str
+E rayon-demo/src/tree.rs:8 tree_prefix_collect bench:rayon_demo::tree::tree_prefix_collect
+E rayon-demo/src/tree.rs:28 tree_postfix_collect bench:rayon_demo::tree::tree_postfix_collect
+E rayon-demo/src/tree.rs:48 tree_prefix_sum bench:rayon_demo::tree::tree_prefix_sum
+E rayon-demo/src/tree.rs:65 tree_postfix_sum bench:rayon_demo::tree::tree_postfix_sum
+E rayon-demo/src/tsp/bench.rs:40 dj10 bench:rayon_demo::tsp::bench::dj10
+E rayon-demo/src/tsp/tour.rs:45 eq trait-impl:PartialEq::eq for TourPrefix
+E rayon-demo/src/tsp/tour.rs:53 partial_cmp trait-impl:PartialOrd::partial_cmp for TourPrefix
+E rayon-demo/src/tsp/tour.rs:59 cmp trait-impl:Ord::cmp for TourPrefix
+E rayon-demo/src/tsp/weight.rs:46 add trait-impl:Add::add for Weight
+E rayon-demo/src/tsp/weight.rs:52 add_assign trait-impl:AddAssign::add_assign for Weight
+E rayon-demo/src/tsp/weight.rs:60 sub trait-impl:Sub::sub for Weight
+E rayon-demo/src/tsp/weight.rs:66 sub_assign trait-impl:SubAssign::sub_assign for Weight
+E rayon-demo/src/vec_collect.rs:193 with_collect_into_vec bench:rayon_demo::vec_collect::vec_i::with_collect_into_vec
+E rayon-demo/src/vec_collect.rs:204 with_collect_into_vec_reused bench:rayon_demo::vec_collect::vec_i::with_collect_into_vec_reused
+E src/collections/binary_heap.rs:42 clone trait-impl:Clone::clone for Iter
+E src/collections/binary_heap.rs:123 drop trait-impl:Drop::drop for Drain
+E src/collections/btree_map.rs:35 clone trait-impl:Clone::clone for Iter
+E src/collections/btree_set.rs:35 clone trait-impl:Clone::clone for Iter
+E src/collections/hash_map.rs:36 clone trait-impl:Clone::clone for Iter
+E src/collections/hash_set.rs:36 clone trait-impl:Clone::clone for Iter
+E src/collections/linked_list.rs:35 clone trait-impl:Clone::clone for Iter
+E src/collections/mod.rs:65 drop trait-impl:Drop::drop for DrainGuard
+E src/collections/vec_deque.rs:44 clone trait-impl:Clone::clone for Iter
+E src/collections/vec_deque.rs:152 drop trait-impl:Drop::drop for Drain
+E src/delegate.rs:64 unindexed_example test:rayon::delegate::unindexed_example
+E src/delegate.rs:89 indexed_example test:rayon::delegate::indexed_example
+E src/iter/chain.rs:233 next trait-impl:Iterator::next for ChainSeq
+E src/iter/chain.rs:237 size_hint trait-impl:Iterator::size_hint for ChainSeq
+E src/iter/chain.rs:254 next_back trait-impl:DoubleEndedIterator::next_back for ChainSeq
+E src/iter/chunks.rs:164 next trait-impl:Iterator::next for ChunkSeq
+E src/iter/chunks.rs:178 size_hint trait-impl:Iterator::size_hint for ChunkSeq
+E src/iter/chunks.rs:189 len trait-impl:ExactSizeIterator::len for ChunkSeq
+E src/iter/chunks.rs:198 next_back trait-impl:DoubleEndedIterator::next_back for ChunkSeq
+E src/iter/collect/consumer.rs:73 drop trait-impl:Drop::drop for CollectResult
+E src/iter/collect/test.rs:21 produce_too_many_items test:rayon::iter::collect::test::produce_too_many_items
+E src/iter/collect/test.rs:36 produce_fewer_items test:rayon::iter::collect::test::produce_fewer_items
+E src/iter/collect/test.rs:49 left_produces_items_with_no_complete test:rayon::iter::collect::test::left_produces_items_with_no_complete
+E src/iter/collect/test.rs:65 right_produces_items_with_no_complete test:rayon::iter::collect::test::right_produces_items_with_no_complete
+E src/iter/collect/test.rs:80 produces_items_with_no_complete test:rayon::iter::collect::test::produces_items_with_no_complete
+E src/iter/collect/test.rs:100 left_produces_too_many_items test:rayon::iter::collect::test::left_produces_too_many_items
+E src/iter/collect/test.rs:117 right_produces_too_many_items test:rayon::iter::collect::test::right_produces_too_many_items
+E src/iter/collect/test.rs:134 left_produces_fewer_items test:rayon::iter::collect::test::left_produces_fewer_items
+E src/iter/collect/test.rs:153 only_left_result test:rayon::iter::collect::test::only_left_result
+E src/iter/collect/test.rs:171 only_right_result test:rayon::iter::collect::test::only_right_result
+E src/iter/collect/test.rs:188 reducer_does_not_preserve_order test:rayon::iter::collect::test::reducer_does_not_preserve_order
+E src/iter/collect/test.rs:207 right_produces_fewer_items test:rayon::iter::collect::test::right_produces_fewer_items
+E src/iter/collect/test.rs:226 left_panics test:rayon::iter::collect::test::left_panics
+E src/iter/collect/test.rs:252 right_panics test:rayon::iter::collect::test::right_panics
+E src/iter/collect/test.rs:278 left_produces_fewer_items_drops test:rayon::iter::collect::test::left_produces_fewer_items_drops
+E src/iter/collect/test.rs:337 drop trait-impl:Drop::drop for Element
+E src/iter/empty.rs:23 empty export:rayon::iter::empty
+E src/iter/empty.rs:37 clone trait-impl:Clone::clone for Empty
+E src/iter/empty.rs:45 fmt trait-impl:Debug::fmt for Empty
+E src/iter/filter.rs:17 fmt trait-impl:Debug::fmt for Filter
+E src/iter/filter_map.rs:17 fmt trait-impl:Debug::fmt for FilterMap
+E src/iter/find_first_last/test.rs:4 same_range_first_consumers_return_correct_answer test:rayon::iter::find_first_last::test::same_range_first_consumers_return_correct_answer
+E src/iter/find_first_last/test.rs:38 same_range_last_consumers_return_correct_answer test:rayon::iter::find_first_last::test::same_range_last_consumers_return_correct_answer
+E src/iter/find_first_last/test.rs:76 find_first_folder_does_not_clobber_first_found test:rayon::iter::find_first_last::test::find_first_folder_does_not_clobber_first_found
+E src/iter/find_first_last/test.rs:91 find_last_folder_yields_last_match test:rayon::iter::find_first_last::test::find_last_folder_yields_last_match
+E src/iter/flat_map.rs:17 fmt trait-impl:Debug::fmt for FlatMap
+E src/iter/flat_map_iter.rs:17 fmt trait-impl:Debug::fmt for FlatMapIter
+E src/iter/fold.rs:28 fmt trait-impl:Debug::fmt for Fold
+E src/iter/fold.rs:197 fmt trait-impl:Debug::fmt for FoldWith
+E src/iter/fold_chunks.rs:22 fmt trait-impl:Debug::fmt for FoldChunks
+E src/iter/fold_chunks.rs:130 check_fold_chunks test:rayon::iter::fold_chunks::test::check_fold_chunks
+E src/iter/fold_chunks.rs:157 check_fold_chunks_zero_size test:rayon::iter::fold_chunks::test::check_fold_chunks_zero_size
+E src/iter/fold_chunks.rs:165 check_fold_chunks_even_size test:rayon::iter::fold_chunks::test::check_fold_chunks_even_size
+E src/iter/fold_chunks.rs:176 check_fold_chunks_empty test:rayon::iter::fold_chunks::test::check_fold_chunks_empty
+E src/iter/fold_chunks.rs:188 check_fold_chunks_len test:rayon::iter::fold_chunks::test::check_fold_chunks_len
+E src/iter/fold_chunks.rs:197 check_fold_chunks_uneven test:rayon::iter::fold_chunks::test::check_fold_chunks_uneven
+E src/iter/fold_chunks_with.rs:22 fmt trait-impl:Debug::fmt for FoldChunksWith
+E src/iter/fold_chunks_with.rs:129 check_fold_chunks_with test:rayon::iter::fold_chunks_with::test::check_fold_chunks_with
+E src/iter/fold_chunks_with.rs:153 check_fold_chunks_zero_size test:rayon::iter::fold_chunks_with::test::check_fold_chunks_zero_size
+E src/iter/fold_chunks_with.rs:161 check_fold_chunks_even_size test:rayon::iter::fold_chunks_with::test::check_fold_chunks_even_size
+E src/iter/fold_chunks_with.rs:172 check_fold_chunks_with_empty test:rayon::iter::fold_chunks_with::test::check_fold_chunks_with_empty
+E src/iter/fold_chunks_with.rs:184 check_fold_chunks_len test:rayon::iter::fold_chunks_with::test::check_fold_chunks_len
+E src/iter/fold_chunks_with.rs:193 check_fold_chunks_uneven test:rayon::iter::fold_chunks_with::test::check_fold_chunks_uneven
+E src/iter/inspect.rs:20 fmt trait-impl:Debug::fmt for Inspect
+E src/iter/interleave.rs:264 next trait-impl:Iterator::next for InterleaveSeq
+E src/iter/interleave.rs:279 size_hint trait-impl:Iterator::size_hint for InterleaveSeq
+E src/iter/interleave.rs:301 next_back trait-impl:DoubleEndedIterator::next_back for InterleaveSeq
+E src/iter/interleave.rs:322 len trait-impl:ExactSizeIterator::len for InterleaveSeq
+E src/iter/intersperse.rs:216 next trait-impl:Iterator::next for IntersperseIter
+E src/iter/intersperse.rs:232 size_hint trait-impl:Iterator::size_hint for IntersperseIter
+E src/iter/intersperse.rs:242 next_back trait-impl:DoubleEndedIterator::next_back for IntersperseIter
+E src/iter/intersperse.rs:263 len trait-impl:ExactSizeIterator::len for IntersperseIter
+E src/iter/map.rs:19 fmt trait-impl:Debug::fmt for Map
+E src/iter/map_with.rs:19 fmt trait-impl:Debug::fmt for MapWith
+E src/iter/map_with.rs:191 next trait-impl:Iterator::next for MapWithIter
+E src/iter/map_with.rs:196 size_hint trait-impl:Iterator::size_hint for MapWithIter
+E src/iter/map_with.rs:207 next_back trait-impl:DoubleEndedIterator::next_back for MapWithIter
+E src/iter/map_with.rs:347 fmt trait-impl:Debug::fmt for MapInit
+E src/iter/mod.rs:251 into_par_iter export:rayon::iter::IntoParallelIterator::into_par_iter
+E src/iter/mod.rs:287 par_iter export:rayon::iter::IntoParallelRefIterator::par_iter
+E src/iter/mod.rs:331 par_iter_mut export:rayon::iter::IntoParallelRefMutIterator::par_iter_mut
+E src/iter/mod.rs:376 for_each export:rayon::iter::ParallelIterator::for_each
+E src/iter/mod.rs:406 for_each_with export:rayon::iter::ParallelIterator::for_each_with
+E src/iter/mod.rs:440 for_each_init export:rayon::iter::ParallelIterator::for_each_init
+E src/iter/mod.rs:469 try_for_each export:rayon::iter::ParallelIterator::try_for_each
+E src/iter/mod.rs:509 try_for_each_with export:rayon::iter::ParallelIterator::try_for_each_with
+E src/iter/mod.rs:552 try_for_each_init export:rayon::iter::ParallelIterator::try_for_each_init
+E src/iter/mod.rs:576 count export:rayon::iter::ParallelIterator::count
+E src/iter/mod.rs:598 map export:rayon::iter::ParallelIterator::map
+E src/iter/mod.rs:635 map_with export:rayon::iter::ParallelIterator::map_with
+E src/iter/mod.rs:672 map_init export:rayon::iter::ParallelIterator::map_init
+E src/iter/mod.rs:702 cloned export:rayon::iter::ParallelIterator::cloned
+E src/iter/mod.rs:731 copied export:rayon::iter::ParallelIterator::copied
+E src/iter/mod.rs:768 inspect export:rayon::iter::ParallelIterator::inspect
+E src/iter/mod.rs:788 update export:rayon::iter::ParallelIterator::update
+E src/iter/mod.rs:809 filter export:rayon::iter::ParallelIterator::filter
+E src/iter/mod.rs:834 filter_map export:rayon::iter::ParallelIterator::filter_map
+E src/iter/mod.rs:860 flat_map export:rayon::iter::ParallelIterator::flat_map
+E src/iter/mod.rs:906 flat_map_iter export:rayon::iter::ParallelIterator::flat_map_iter
+E src/iter/mod.rs:928 flatten export:rayon::iter::ParallelIterator::flatten
+E src/iter/mod.rs:951 flatten_iter export:rayon::iter::ParallelIterator::flatten_iter
+E src/iter/mod.rs:988 reduce export:rayon::iter::ParallelIterator::reduce
+E src/iter/mod.rs:1022 reduce_with export:rayon::iter::ParallelIterator::reduce_with
+E src/iter/mod.rs:1077 try_reduce export:rayon::iter::ParallelIterator::try_reduce
+E src/iter/mod.rs:1122 try_reduce_with export:rayon::iter::ParallelIterator::try_reduce_with
+E src/iter/mod.rs:1263 fold export:rayon::iter::ParallelIterator::fold
+E src/iter/mod.rs:1291 fold_with export:rayon::iter::ParallelIterator::fold_with
+E src/iter/mod.rs:1325 try_fold export:rayon::iter::ParallelIterator::try_fold
+E src/iter/mod.rs:1353 try_fold_with export:rayon::iter::ParallelIterator::try_fold_with
+E src/iter/mod.rs:1386 sum export:rayon::iter::ParallelIterator::sum
+E src/iter/mod.rs:1419 product export:rayon::iter::ParallelIterator::product
+E src/iter/mod.rs:1449 min export:rayon::iter::ParallelIterator::min
+E src/iter/mod.rs:1473 min_by export:rayon::iter::ParallelIterator::min_by
+E src/iter/mod.rs:1504 min_by_key export:rayon::iter::ParallelIterator::min_by_key
+E src/iter/mod.rs:1547 max export:rayon::iter::ParallelIterator::max
+E src/iter/mod.rs:1571 max_by export:rayon::iter::ParallelIterator::max_by
+E src/iter/mod.rs:1602 max_by_key export:rayon::iter::ParallelIterator::max_by_key
+E src/iter/mod.rs:1638 chain export:rayon::iter::ParallelIterator::chain
+E src/iter/mod.rs:1668 find_any export:rayon::iter::ParallelIterator::find_any
+E src/iter/mod.rs:1701 find_first export:rayon::iter::ParallelIterator::find_first
+E src/iter/mod.rs:1730 find_last export:rayon::iter::ParallelIterator::find_last
+E src/iter/mod.rs:1760 find_map_any export:rayon::iter::ParallelIterator::find_map_any
+E src/iter/mod.rs:1794 find_map_first export:rayon::iter::ParallelIterator::find_map_first
+E src/iter/mod.rs:1828 find_map_last export:rayon::iter::ParallelIterator::find_map_last
+E src/iter/mod.rs:1842 find export:rayon::iter::ParallelIterator::find
+E src/iter/mod.rs:1866 any export:rayon::iter::ParallelIterator::any
+E src/iter/mod.rs:1888 all export:rayon::iter::ParallelIterator::all
+E src/iter/mod.rs:1922 while_some export:rayon::iter::ParallelIterator::while_some
+E src/iter/mod.rs:1960 panic_fuse export:rayon::iter::ParallelIterator::panic_fuse
+E src/iter/mod.rs:2063 collect export:rayon::iter::ParallelIterator::collect
+E src/iter/mod.rs:2104 unzip export:rayon::iter::ParallelIterator::unzip
+E src/iter/mod.rs:2134 partition export:rayon::iter::ParallelIterator::partition
+E src/iter/mod.rs:2186 partition_map export:rayon::iter::ParallelIterator::partition_map
+E src/iter/mod.rs:2209 intersperse export:rayon::iter::ParallelIterator::intersperse
+E src/iter/mod.rs:2237 take_any export:rayon::iter::ParallelIterator::take_any
+E src/iter/mod.rs:2262 skip_any export:rayon::iter::ParallelIterator::skip_any
+E src/iter/mod.rs:2312 take_any_while export:rayon::iter::ParallelIterator::take_any_while
+E src/iter/mod.rs:2346 skip_any_while export:rayon::iter::ParallelIterator::skip_any_while
+E src/iter/mod.rs:2385 collect_vec_list export:rayon::iter::ParallelIterator::collect_vec_list
+E src/iter/mod.rs:2410 drive_unindexed export:rayon::iter::ParallelIterator::drive_unindexed
+E src/iter/mod.rs:2428 opt_len export:rayon::iter::ParallelIterator::opt_len
+E src/iter/mod.rs:2483 by_exponential_blocks export:rayon::iter::IndexedParallelIterator::by_exponential_blocks
+E src/iter/mod.rs:2509 by_uniform_blocks export:rayon::iter::IndexedParallelIterator::by_uniform_blocks
+E src/iter/mod.rs:2532 collect_into_vec export:rayon::iter::IndexedParallelIterator::collect_into_vec
+E src/iter/mod.rs:2557 unzip_into_vecs export:rayon::iter::IndexedParallelIterator::unzip_into_vecs
+E src/iter/mod.rs:2584 zip export:rayon::iter::IndexedParallelIterator::zip
+E src/iter/mod.rs:2611 zip_eq export:rayon::iter::IndexedParallelIterator::zip_eq
+E src/iter/mod.rs:2638 interleave export:rayon::iter::IndexedParallelIterator::interleave
+E src/iter/mod.rs:2656 interleave_shortest export:rayon::iter::IndexedParallelIterator::interleave_shortest
+E src/iter/mod.rs:2686 chunks export:rayon::iter::IndexedParallelIterator::chunks
+E src/iter/mod.rs:2722 fold_chunks export:rayon::iter::IndexedParallelIterator::fold_chunks
+E src/iter/mod.rs:2760 fold_chunks_with export:rayon::iter::IndexedParallelIterator::fold_chunks_with
+E src/iter/mod.rs:2788 cmp export:rayon::iter::IndexedParallelIterator::cmp
+E src/iter/mod.rs:2826 partial_cmp export:rayon::iter::IndexedParallelIterator::partial_cmp
+E src/iter/mod.rs:2851 eq export:rayon::iter::IndexedParallelIterator::eq
+E src/iter/mod.rs:2867 ne export:rayon::iter::IndexedParallelIterator::ne
+E src/iter/mod.rs:2877 lt export:rayon::iter::IndexedParallelIterator::lt
+E src/iter/mod.rs:2887 le export:rayon::iter::IndexedParallelIterator::le
+E src/iter/mod.rs:2898 gt export:rayon::iter::IndexedParallelIterator::gt
+E src/iter/mod.rs:2908 ge export:rayon::iter::IndexedParallelIterator::ge
+E src/iter/mod.rs:2932 enumerate export:rayon::iter::IndexedParallelIterator::enumerate
+E src/iter/mod.rs:2951 step_by export:rayon::iter::IndexedParallelIterator::step_by
+E src/iter/mod.rs:2969 skip export:rayon::iter::IndexedParallelIterator::skip
+E src/iter/mod.rs:2987 take export:rayon::iter::IndexedParallelIterator::take
+E src/iter/mod.rs:3009 position_any export:rayon::iter::IndexedParallelIterator::position_any
+E src/iter/mod.rs:3046 position_first export:rayon::iter::IndexedParallelIterator::position_first
+E src/iter/mod.rs:3083 position_last export:rayon::iter::IndexedParallelIterator::position_last
+E src/iter/mod.rs:3101 position export:rayon::iter::IndexedParallelIterator::position
+E src/iter/mod.rs:3126 positions export:rayon::iter::IndexedParallelIterator::positions
+E src/iter/mod.rs:3148 rev export:rayon::iter::IndexedParallelIterator::rev
+E src/iter/mod.rs:3174 with_min_len export:rayon::iter::IndexedParallelIterator::with_min_len
+E src/iter/mod.rs:3202 with_max_len export:rayon::iter::IndexedParallelIterator::with_max_len
+E src/iter/mod.rs:3220 len export:rayon::iter::IndexedParallelIterator::len
+E src/iter/mod.rs:3236 drive export:rayon::iter::IndexedParallelIterator::drive
+E src/iter/mod.rs:3253 with_producer export:rayon::iter::IndexedParallelIterator::with_producer
+E src/iter/mod.rs:3310 from_par_iter export:rayon::iter::FromParallelIterator::from_par_iter
+E src/iter/mod.rs:3360 par_extend export:rayon::iter::ParallelExtend::par_extend
+E src/iter/mod.rs:3403 par_drain export:rayon::iter::ParallelDrainFull::par_drain
+E src/iter/mod.rs:3476 par_drain export:rayon::iter::ParallelDrainRange::par_drain
+E src/iter/once.rs:23 once export:rayon::iter::once
+E src/iter/panic_fuse.rs:23 drop trait-impl:Drop::drop for Fuse
+E src/iter/panic_fuse.rs:184 next trait-impl:Iterator::next for PanicFuseIter
+E src/iter/panic_fuse.rs:192 size_hint trait-impl:Iterator::size_hint for PanicFuseIter
+E src/iter/panic_fuse.rs:201 next_back trait-impl:DoubleEndedIterator::next_back for PanicFuseIter
+E src/iter/panic_fuse.rs:214 len trait-impl:ExactSizeIterator::len for PanicFuseIter
+E src/iter/par_bridge.rs:55 par_bridge export:rayon::iter::ParallelBridge::par_bridge
+E src/iter/plumbing/mod.rs:27 callback export:rayon::iter::plumbing::ProducerCallback::callback
+E src/iter/plumbing/mod.rs:66 into_iter export:rayon::iter::plumbing::Producer::into_iter
+E src/iter/plumbing/mod.rs:78 min_len export:rayon::iter::plumbing::Producer::min_len
+E src/iter/plumbing/mod.rs:91 max_len export:rayon::iter::plumbing::Producer::max_len
+E src/iter/plumbing/mod.rs:97 split_at export:rayon::iter::plumbing::Producer::split_at
+E src/iter/plumbing/mod.rs:103 fold_with export:rayon::iter::plumbing::Producer::fold_with
+E src/iter/plumbing/mod.rs:137 split_at export:rayon::iter::plumbing::Consumer::split_at
+E src/iter/plumbing/mod.rs:141 into_folder export:rayon::iter::plumbing::Consumer::into_folder
+E src/iter/plumbing/mod.rs:145 full export:rayon::iter::plumbing::Consumer::full
+E src/iter/plumbing/mod.rs:159 consume export:rayon::iter::plumbing::Folder::consume
+E src/iter/plumbing/mod.rs:169 consume_iter export:rayon::iter::plumbing::Folder::consume_iter
+E src/iter/plumbing/mod.rs:183 complete export:rayon::iter::plumbing::Folder::complete
+E src/iter/plumbing/mod.rs:187 full export:rayon::iter::plumbing::Folder::full
+E src/iter/plumbing/mod.rs:200 reduce export:rayon::iter::plumbing::Reducer::reduce
+E src/iter/plumbing/mod.rs:216 split_off_left export:rayon::iter::plumbing::UnindexedConsumer::split_off_left
+E src/iter/plumbing/mod.rs:220 to_reducer export:rayon::iter::plumbing::UnindexedConsumer::to_reducer
+E src/iter/plumbing/mod.rs:236 split export:rayon::iter::plumbing::UnindexedProducer::split
+E src/iter/plumbing/mod.rs:240 fold_with export:rayon::iter::plumbing::UnindexedProducer::fold_with
+E src/iter/plumbing/mod.rs:346 bridge export:rayon::iter::plumbing::bridge
+E src/iter/plumbing/mod.rs:385 bridge_producer_consumer export:rayon::iter::plumbing::bridge_producer_consumer
+E src/iter/plumbing/mod.rs:438 bridge_unindexed export:rayon::iter::plumbing::bridge_unindexed
+E src/iter/positions.rs:19 fmt trait-impl:Debug::fmt for Positions
+E src/iter/reduce.rs:26 clone trait-impl:Clone::clone for ReduceConsumer
+E src/iter/repeat.rs:29 repeat export:rayon::iter::repeat
+E src/iter/repeat.rs:44 take export:rayon::iter::Repeat::take
+E src/iter/repeat.rs:52 zip export:rayon::iter::Repeat::zip
+E src/iter/repeat.rs:125 repeat_n export:rayon::iter::repeat_n
+E src/iter/repeat.rs:138 repeatn export:rayon::iter::repeatn
+E src/iter/repeat.rs:143 fmt trait-impl:Debug::fmt for RepeatN
+E src/iter/skip_any_while.rs:18 fmt trait-impl:Debug::fmt for SkipAnyWhile
+E src/iter/splitter.rs:105 split export:rayon::iter::split
+E src/iter/splitter.rs:122 fmt trait-impl:Debug::fmt for Split
+E src/iter/take_any_while.rs:18 fmt trait-impl:Debug::fmt for TakeAnyWhile
+E src/iter/test.rs:24 execute test:rayon::iter::test::execute
+E src/iter/test.rs:33 execute_cloned test:rayon::iter::test::execute_cloned
+E src/iter/test.rs:42 execute_range test:rayon::iter::test::execute_range
+E src/iter/test.rs:51 execute_unindexed_range test:rayon::iter::test::execute_unindexed_range
+E src/iter/test.rs:59 execute_pseudo_indexed_range test:rayon::iter::test::execute_pseudo_indexed_range
+E src/iter/test.rs:72 check_map_indexed test:rayon::iter::test::check_map_indexed
+E src/iter/test.rs:78 map_sum test:rayon::iter::test::map_sum
+E src/iter/test.rs:86 map_reduce test:rayon::iter::test::map_reduce
+E src/iter/test.rs:94 map_reduce_with test:rayon::iter::test::map_reduce_with
+E src/iter/test.rs:102 fold_map_reduce test:rayon::iter::test::fold_map_reduce
+E src/iter/test.rs:165 fold_is_full test:rayon::iter::test::fold_is_full
+E src/iter/test.rs:179 check_step_by test:rayon::iter::test::check_step_by
+E src/iter/test.rs:187 check_step_by_unaligned test:rayon::iter::test::check_step_by_unaligned
+E src/iter/test.rs:195 check_step_by_rev test:rayon::iter::test::check_step_by_rev
+E src/iter/test.rs:203 check_enumerate test:rayon::iter::test::check_enumerate
+E src/iter/test.rs:215 check_enumerate_rev test:rayon::iter::test::check_enumerate_rev
+E src/iter/test.rs:228 check_indices_after_enumerate_split test:rayon::iter::test::check_indices_after_enumerate_split
+E src/iter/test.rs:253 check_increment test:rayon::iter::test::check_increment
+E src/iter/test.rs:262 check_skip test:rayon::iter::test::check_skip
+E src/iter/test.rs:292 check_take test:rayon::iter::test::check_take
+E src/iter/test.rs:312 check_inspect test:rayon::iter::test::check_inspect
+E src/iter/test.rs:327 check_move test:rayon::iter::test::check_move
+E src/iter/test.rs:339 check_drops test:rayon::iter::test::check_drops
+E src/iter/test.rs:358 drop trait-impl:Drop::drop for DropCounter
+E src/iter/test.rs:377 check_slice_indexed test:rayon::iter::test::check_slice_indexed
+E src/iter/test.rs:383 check_slice_mut_indexed test:rayon::iter::test::check_slice_mut_indexed
+E src/iter/test.rs:389 check_vec_indexed test:rayon::iter::test::check_vec_indexed
+E src/iter/test.rs:395 check_range_indexed test:rayon::iter::test::check_range_indexed
+E src/iter/test.rs:400 check_cmp_direct test:rayon::iter::test::check_cmp_direct
+E src/iter/test.rs:410 check_cmp_to_seq test:rayon::iter::test::check_cmp_to_seq
+E src/iter/test.rs:418 check_cmp_rng_to_seq test:rayon::iter::test::check_cmp_rng_to_seq
+E src/iter/test.rs:432 check_cmp_lt_direct test:rayon::iter::test::check_cmp_lt_direct
+E src/iter/test.rs:442 check_cmp_lt_to_seq test:rayon::iter::test::check_cmp_lt_to_seq
+E src/iter/test.rs:450 check_cmp_gt_direct test:rayon::iter::test::check_cmp_gt_direct
+E src/iter/test.rs:460 check_cmp_gt_to_seq test:rayon::iter::test::check_cmp_gt_to_seq
+E src/iter/test.rs:469 check_cmp_short_circuit test:rayon::iter::test::check_cmp_short_circuit
+E src/iter/test.rs:499 check_partial_cmp_short_circuit test:rayon::iter::test::check_partial_cmp_short_circuit
+E src/iter/test.rs:529 check_partial_cmp_nan_short_circuit test:rayon::iter::test::check_partial_cmp_nan_short_circuit
+E src/iter/test.rs:558 check_partial_cmp_direct test:rayon::iter::test::check_partial_cmp_direct
+E src/iter/test.rs:568 check_partial_cmp_to_seq test:rayon::iter::test::check_partial_cmp_to_seq
+E src/iter/test.rs:575 check_partial_cmp_rng_to_seq test:rayon::iter::test::check_partial_cmp_rng_to_seq
+E src/iter/test.rs:589 check_partial_cmp_lt_direct test:rayon::iter::test::check_partial_cmp_lt_direct
+E src/iter/test.rs:599 check_partial_cmp_lt_to_seq test:rayon::iter::test::check_partial_cmp_lt_to_seq
+E src/iter/test.rs:606 check_partial_cmp_gt_direct test:rayon::iter::test::check_partial_cmp_gt_direct
+E src/iter/test.rs:616 check_partial_cmp_gt_to_seq test:rayon::iter::test::check_partial_cmp_gt_to_seq
+E src/iter/test.rs:623 check_partial_cmp_none_direct test:rayon::iter::test::check_partial_cmp_none_direct
+E src/iter/test.rs:633 check_partial_cmp_none_to_seq test:rayon::iter::test::check_partial_cmp_none_to_seq
+E src/iter/test.rs:644 check_partial_cmp_late_nan_direct test:rayon::iter::test::check_partial_cmp_late_nan_direct
+E src/iter/test.rs:654 check_partial_cmp_late_nan_to_seq test:rayon::iter::test::check_partial_cmp_late_nan_to_seq
+E src/iter/test.rs:665 check_cmp_lengths test:rayon::iter::test::check_cmp_lengths
+E src/iter/test.rs:675 check_eq_direct test:rayon::iter::test::check_eq_direct
+E src/iter/test.rs:685 check_eq_to_seq test:rayon::iter::test::check_eq_to_seq
+E src/iter/test.rs:693 check_ne_direct test:rayon::iter::test::check_ne_direct
+E src/iter/test.rs:703 check_ne_to_seq test:rayon::iter::test::check_ne_to_seq
+E src/iter/test.rs:711 check_ne_lengths test:rayon::iter::test::check_ne_lengths
+E src/iter/test.rs:721 check_lt_direct test:rayon::iter::test::check_lt_direct
+E src/iter/test.rs:727 check_lt_to_seq test:rayon::iter::test::check_lt_to_seq
+E src/iter/test.rs:735 check_le_equal_direct test:rayon::iter::test::check_le_equal_direct
+E src/iter/test.rs:740 check_le_equal_to_seq test:rayon::iter::test::check_le_equal_to_seq
+E src/iter/test.rs:748 check_le_less_direct test:rayon::iter::test::check_le_less_direct
+E src/iter/test.rs:753 check_le_less_to_seq test:rayon::iter::test::check_le_less_to_seq
+E src/iter/test.rs:761 check_gt_direct test:rayon::iter::test::check_gt_direct
+E src/iter/test.rs:766 check_gt_to_seq test:rayon::iter::test::check_gt_to_seq
+E src/iter/test.rs:774 check_ge_equal_direct test:rayon::iter::test::check_ge_equal_direct
+E src/iter/test.rs:779 check_ge_equal_to_seq test:rayon::iter::test::check_ge_equal_to_seq
+E src/iter/test.rs:787 check_ge_greater_direct test:rayon::iter::test::check_ge_greater_direct
+E src/iter/test.rs:792 check_ge_greater_to_seq test:rayon::iter::test::check_ge_greater_to_seq
+E src/iter/test.rs:800 check_zip test:rayon::iter::test::check_zip
+E src/iter/test.rs:810 check_zip_into_par_iter test:rayon::iter::test::check_zip_into_par_iter
+E src/iter/test.rs:822 check_zip_into_mut_par_iter test:rayon::iter::test::check_zip_into_mut_par_iter
+E src/iter/test.rs:832 check_zip_range test:rayon::iter::test::check_zip_range
+E src/iter/test.rs:843 check_zip_eq test:rayon::iter::test::check_zip_eq
+E src/iter/test.rs:853 check_zip_eq_into_par_iter test:rayon::iter::test::check_zip_eq_into_par_iter
+E src/iter/test.rs:865 check_zip_eq_into_mut_par_iter test:rayon::iter::test::check_zip_eq_into_mut_par_iter
+E src/iter/test.rs:875 check_zip_eq_range test:rayon::iter::test::check_zip_eq_range
+E src/iter/test.rs:886 check_sum_filtered_ints test:rayon::iter::test::check_sum_filtered_ints
+E src/iter/test.rs:894 check_sum_filtermap_ints test:rayon::iter::test::check_sum_filtermap_ints
+E src/iter/test.rs:908 check_flat_map_nested_ranges test:rayon::iter::test::check_flat_map_nested_ranges
+E src/iter/test.rs:926 check_empty_flat_map_sum test:rayon::iter::test::check_empty_flat_map_sum
+E src/iter/test.rs:940 check_flatten_vec test:rayon::iter::test::check_flatten_vec
+E src/iter/test.rs:953 check_flatten_vec_empty test:rayon::iter::test::check_flatten_vec_empty
+E src/iter/test.rs:961 check_slice_split test:rayon::iter::test::check_slice_split
+E src/iter/test.rs:984 check_slice_split_inclusive test:rayon::iter::test::check_slice_split_inclusive
+E src/iter/test.rs:1003 check_slice_split_mut test:rayon::iter::test::check_slice_split_mut
+E src/iter/test.rs:1021 check_slice_split_inclusive_mut test:rayon::iter::test::check_slice_split_inclusive_mut
+E src/iter/test.rs:1041 check_chunks test:rayon::iter::test::check_chunks
+E src/iter/test.rs:1055 check_chunks_mut test:rayon::iter::test::check_chunks_mut
+E src/iter/test.rs:1072 check_windows test:rayon::iter::test::check_windows
+E src/iter/test.rs:1100 check_options test:rayon::iter::test::check_options
+E src/iter/test.rs:1114 check_results test:rayon::iter::test::check_results
+E src/iter/test.rs:1133 check_binary_heap test:rayon::iter::test::check_binary_heap
+E src/iter/test.rs:1143 check_btree_map test:rayon::iter::test::check_btree_map
+E src/iter/test.rs:1157 check_btree_set test:rayon::iter::test::check_btree_set
+E src/iter/test.rs:1167 check_hash_map test:rayon::iter::test::check_hash_map
+E src/iter/test.rs:1181 check_hash_set test:rayon::iter::test::check_hash_set
+E src/iter/test.rs:1191 check_linked_list test:rayon::iter::test::check_linked_list
+E src/iter/test.rs:1204 check_vec_deque test:rayon::iter::test::check_vec_deque
+E src/iter/test.rs:1221 check_chain test:rayon::iter::test::check_chain
+E src/iter/test.rs:1277 check_count test:rayon::iter::test::check_count
+E src/iter/test.rs:1287 find_any test:rayon::iter::test::find_any
+E src/iter/test.rs:1312 find_first_or_last test:rayon::iter::test::find_first_or_last
+E src/iter/test.rs:1351 find_map_first_or_last_or_any test:rayon::iter::test::find_map_first_or_last_or_any
+E src/iter/test.rs:1387 check_find_not_present test:rayon::iter::test::check_find_not_present
+E src/iter/test.rs:1398 check_find_is_present test:rayon::iter::test::check_find_is_present
+E src/iter/test.rs:1410 check_while_some test:rayon::iter::test::check_while_some
+E src/iter/test.rs:1428 par_iter_collect_option test:rayon::iter::test::par_iter_collect_option
+E src/iter/test.rs:1441 par_iter_collect_result test:rayon::iter::test::par_iter_collect_result
+E src/iter/test.rs:1460 par_iter_collect test:rayon::iter::test::par_iter_collect
+E src/iter/test.rs:1468 par_iter_collect_vecdeque test:rayon::iter::test::par_iter_collect_vecdeque
+E src/iter/test.rs:1476 par_iter_collect_binaryheap test:rayon::iter::test::par_iter_collect_binaryheap
+E src/iter/test.rs:1488 par_iter_collect_hashmap test:rayon::iter::test::par_iter_collect_hashmap
+E src/iter/test.rs:1496 par_iter_collect_hashset test:rayon::iter::test::par_iter_collect_hashset
+E src/iter/test.rs:1503 par_iter_collect_btreemap test:rayon::iter::test::par_iter_collect_btreemap
+E src/iter/test.rs:1511 par_iter_collect_btreeset test:rayon::iter::test::par_iter_collect_btreeset
+E src/iter/test.rs:1518 par_iter_collect_linked_list test:rayon::iter::test::par_iter_collect_linked_list
+E src/iter/test.rs:1526 par_iter_collect_linked_list_flat_map_filter test:rayon::iter::test::par_iter_collect_linked_list_flat_map_filter
+E src/iter/test.rs:1540 par_iter_collect_cows test:rayon::iter::test::par_iter_collect_cows
+E src/iter/test.rs:1581 par_iter_unindexed_flat_map test:rayon::iter::test::par_iter_unindexed_flat_map
+E src/iter/test.rs:1588 min_max test:rayon::iter::test::min_max
+E src/iter/test.rs:1599 min_max_by test:rayon::iter::test::min_max_by
+E src/iter/test.rs:1618 min_max_by_key test:rayon::iter::test::min_max_by_key
+E src/iter/test.rs:1637 check_rev test:rayon::iter::test::check_rev
+E src/iter/test.rs:1645 scope_mix test:rayon::iter::test::scope_mix
+E src/iter/test.rs:1671 check_split test:rayon::iter::test::check_split
+E src/iter/test.rs:1690 check_lengths test:rayon::iter::test::check_lengths
+E src/iter/test.rs:1720 check_map_with test:rayon::iter::test::check_map_with
+E src/iter/test.rs:1734 check_fold_with test:rayon::iter::test::check_fold_with
+E src/iter/test.rs:1751 check_for_each_with test:rayon::iter::test::check_for_each_with
+E src/iter/test.rs:1764 check_extend_items test:rayon::iter::test::check_extend_items
+E src/iter/test.rs:1798 check_extend_heap test:rayon::iter::test::check_extend_heap
+E src/iter/test.rs:1818 check_extend_pairs test:rayon::iter::test::check_extend_pairs
+E src/iter/test.rs:1850 check_unzip_into_vecs test:rayon::iter::test::check_unzip_into_vecs
+E src/iter/test.rs:1865 check_unzip test:rayon::iter::test::check_unzip
+E src/iter/test.rs:1895 check_partition test:rayon::iter::test::check_partition
+E src/iter/test.rs:1903 check_partition_map test:rayon::iter::test::check_partition_map
+E src/iter/test.rs:1917 check_either test:rayon::iter::test::check_either
+E src/iter/test.rs:1937 check_either_extend test:rayon::iter::test::check_either_extend
+E src/iter/test.rs:1954 check_interleave_eq test:rayon::iter::test::check_interleave_eq
+E src/iter/test.rs:1972 check_interleave_uneven test:rayon::iter::test::check_interleave_uneven
+E src/iter/test.rs:2027 check_interleave_shortest test:rayon::iter::test::check_interleave_shortest
+E src/iter/test.rs:2075 check_chunks_zero_size test:rayon::iter::test::check_chunks_zero_size
+E src/iter/test.rs:2080 check_chunks_even_size test:rayon::iter::test::check_chunks_even_size
+E src/iter/test.rs:2088 check_chunks_empty test:rayon::iter::test::check_chunks_empty
+E src/iter/test.rs:2098 check_chunks_len test:rayon::iter::test::check_chunks_len
+E src/iter/test.rs:2107 check_chunks_uneven test:rayon::iter::test::check_chunks_uneven
+E src/iter/test.rs:2146 check_repeat_find_any test:rayon::iter::test::check_repeat_find_any
+E src/iter/test.rs:2152 check_repeat_take test:rayon::iter::test::check_repeat_take
+E src/iter/test.rs:2158 check_repeat_zip test:rayon::iter::test::check_repeat_zip
+E src/iter/test.rs:2168 check_repeat_n_zip_left test:rayon::iter::test::check_repeat_n_zip_left
+E src/iter/test.rs:2178 check_repeat_n_zip_right test:rayon::iter::test::check_repeat_n_zip_right
+E src/iter/test.rs:2188 count_repeat_n_clones test:rayon::iter::test::count_repeat_n_clones
+E src/iter/test.rs:2197 clone trait-impl:Clone::clone for Counter
+E src/iter/test.rs:2204 drop trait-impl:Drop::drop for Counter
+E src/iter/test.rs:2252 check_empty test:rayon::iter::test::check_empty
+E src/iter/test.rs:2267 check_once test:rayon::iter::test::check_once
+E src/iter/test.rs:2282 check_update test:rayon::iter::test::check_update
+E src/iter/test.rs:2290 walk_tree_prefix test:rayon::iter::test::walk_tree_prefix
+E src/iter/test.rs:2305 walk_tree_postfix test:rayon::iter::test::walk_tree_postfix
+E src/iter/test.rs:2320 walk_flat_tree_prefix test:rayon::iter::test::walk_flat_tree_prefix
+E src/iter/test.rs:2327 walk_flat_tree_postfix test:rayon::iter::test::walk_flat_tree_postfix
+E src/iter/test.rs:2334 walk_tree_prefix_degree5 test:rayon::iter::test::walk_tree_prefix_degree5
+E src/iter/test.rs:2350 walk_tree_postfix_degree5 test:rayon::iter::test::walk_tree_postfix_degree5
+E src/iter/test.rs:2366 blocks test:rayon::iter::test::blocks
+E src/iter/try_fold.rs:34 fmt trait-impl:Debug::fmt for TryFold
+E src/iter/try_fold.rs:190 fmt trait-impl:Debug::fmt for TryFoldWith
+E src/iter/try_reduce.rs:33 clone trait-impl:Clone::clone for TryReduceConsumer
+E src/iter/try_reduce_with.rs:30 clone trait-impl:Clone::clone for TryReduceWithConsumer
+E src/iter/unzip.rs:506 default trait-impl:Default::default for Collector
+E src/iter/update.rs:19 fmt trait-impl:Debug::fmt for Update
+E src/iter/update.rs:279 next trait-impl:Iterator::next for UpdateSeq
+E src/iter/update.rs:285 size_hint trait-impl:Iterator::size_hint for UpdateSeq
+E src/iter/update.rs:289 fold trait-impl:Iterator::fold for UpdateSeq
+E src/iter/update.rs:297 collect trait-impl:Iterator::collect for UpdateSeq
+E src/iter/update.rs:317 next_back trait-impl:DoubleEndedIterator::next_back for UpdateSeq
+E src/iter/walk_tree.rs:203 walk_tree_prefix export:rayon::iter::walk_tree_prefix
+E src/iter/walk_tree.rs:442 walk_tree_postfix export:rayon::iter::walk_tree_postfix
+E src/iter/walk_tree.rs:495 walk_tree export:rayon::iter::walk_tree
+E src/lib.rs:145 clone trait-impl:Clone::clone for SendPtr
+E src/option.rs:88 clone trait-impl:Clone::clone for Iter
+E src/range.rs:73 into_iter trait-impl:IntoIterator::into_iter for IterProducer
+E src/range.rs:351 test_char_range_at_surrogate_boundary test:rayon::range::test_char_range_at_surrogate_boundary
+E src/range.rs:368 check_range_split_at_overflow test:rayon::range::check_range_split_at_overflow
+E src/range.rs:378 test_i128_len_doesnt_overflow test:rayon::range::test_i128_len_doesnt_overflow
+E src/range.rs:395 test_u64_opt_len test:rayon::range::test_u64_opt_len
+E src/range.rs:413 test_u128_opt_len test:rayon::range::test_u128_opt_len
+E src/range.rs:427 test_usize_i64_overflow test:rayon::range::test_usize_i64_overflow
+E src/range.rs:439 test_issue_833 test:rayon::range::test_issue_833
+E src/range_inclusive.rs:298 test_char_range_inclusive_at_surrogate_boundary test:rayon::range_inclusive::test_char_range_inclusive_at_surrogate_boundary
+E src/range_inclusive.rs:316 test_u32_opt_len test:rayon::range_inclusive::test_u32_opt_len
+E src/range_inclusive.rs:329 test_u64_opt_len test:rayon::range_inclusive::test_u64_opt_len
+E src/range_inclusive.rs:340 test_u128_opt_len test:rayon::range_inclusive::test_u128_opt_len
+E src/range_inclusive.rs:354 test_usize_i64_overflow test:rayon::range_inclusive::test_usize_i64_overflow
+E src/range_inclusive.rs:366 test_issue_833 test:rayon::range_inclusive::test_issue_833
+E src/result.rs:43 clone trait-impl:Clone::clone for Iter
+E src/slice/chunk_by.rs:148 clone trait-impl:Clone::clone for ChunkBy
+E src/slice/chunk_by.rs:157 fmt trait-impl:Debug::fmt for ChunkBy
+E src/slice/chunk_by.rs:205 fmt trait-impl:Debug::fmt for ChunkByMut
+E src/slice/chunks.rs:18 clone trait-impl:Clone::clone for Chunks
+E src/slice/chunks.rs:113 remainder export:rayon::slice::ChunksExact::remainder
+E src/slice/chunks.rs:119 clone trait-impl:Clone::clone for ChunksExact
+E src/slice/chunks.rs:300 into_remainder export:rayon::slice::ChunksExactMut::into_remainder
+E src/slice/chunks.rs:310 remainder export:rayon::slice::ChunksExactMut::remainder
+E src/slice/chunks.rs:317 take_remainder export:rayon::slice::ChunksExactMut::take_remainder
+E src/slice/mod.rs:34 as_parallel_slice export:rayon::slice::ParallelSlice::as_parallel_slice
+E src/slice/mod.rs:49 par_split export:rayon::slice::ParallelSlice::par_split
+E src/slice/mod.rs:72 par_split_inclusive export:rayon::slice::ParallelSlice::par_split_inclusive
+E src/slice/mod.rs:92 par_windows export:rayon::slice::ParallelSlice::par_windows
+E src/slice/mod.rs:106 par_array_windows export:rayon::slice::ParallelSlice::par_array_windows
+E src/slice/mod.rs:125 par_chunks export:rayon::slice::ParallelSlice::par_chunks
+E src/slice/mod.rs:145 par_chunks_exact export:rayon::slice::ParallelSlice::par_chunks_exact
+E src/slice/mod.rs:165 par_rchunks export:rayon::slice::ParallelSlice::par_rchunks
+E src/slice/mod.rs:185 par_rchunks_exact export:rayon::slice::ParallelSlice::par_rchunks_exact
+E src/slice/mod.rs:206 par_chunk_by export:rayon::slice::ParallelSlice::par_chunk_by
+E src/slice/mod.rs:225 as_parallel_slice_mut export:rayon::slice::ParallelSliceMut::as_parallel_slice_mut
+E src/slice/mod.rs:239 par_split_mut export:rayon::slice::ParallelSliceMut::par_split_mut
+E src/slice/mod.rs:261 par_split_inclusive_mut export:rayon::slice::ParallelSliceMut::par_split_inclusive_mut
+E src/slice/mod.rs:288 par_chunks_mut export:rayon::slice::ParallelSliceMut::par_chunks_mut
+E src/slice/mod.rs:310 par_chunks_exact_mut export:rayon::slice::ParallelSliceMut::par_chunks_exact_mut
+E src/slice/mod.rs:332 par_rchunks_mut export:rayon::slice::ParallelSliceMut::par_rchunks_mut
+E src/slice/mod.rs:354 par_rchunks_exact_mut export:rayon::slice::ParallelSliceMut::par_rchunks_exact_mut
+E src/slice/mod.rs:392 par_sort export:rayon::slice::ParallelSliceMut::par_sort
+E src/slice/mod.rs:453 par_sort_by export:rayon::slice::ParallelSliceMut::par_sort_by
+E src/slice/mod.rs:500 par_sort_by_key export:rayon::slice::ParallelSliceMut::par_sort_by_key
+E src/slice/mod.rs:548 par_sort_by_cached_key export:rayon::slice::ParallelSliceMut::par_sort_by_cached_key
+E src/slice/mod.rs:631 par_sort_unstable export:rayon::slice::ParallelSliceMut::par_sort_unstable
+E src/slice/mod.rs:692 par_sort_unstable_by export:rayon::slice::ParallelSliceMut::par_sort_unstable_by
+E src/slice/mod.rs:736 par_sort_unstable_by_key export:rayon::slice::ParallelSliceMut::par_sort_unstable_by_key
+E src/slice/mod.rs:761 par_chunk_by_mut export:rayon::slice::ParallelSliceMut::par_chunk_by_mut
+E src/slice/mod.rs:819 clone trait-impl:Clone::clone for Iter
+E src/slice/mod.rs:946 clone trait-impl:Clone::clone for Split
+E src/slice/mod.rs:955 fmt trait-impl:Debug::fmt for Split
+E src/slice/mod.rs:984 clone trait-impl:Clone::clone for SplitInclusive
+E src/slice/mod.rs:993 fmt trait-impl:Debug::fmt for SplitInclusive
+E src/slice/mod.rs:1072 fmt trait-impl:Debug::fmt for SplitMut
+E src/slice/mod.rs:1103 fmt trait-impl:Debug::fmt for SplitInclusiveMut
+E src/slice/rchunks.rs:18 clone trait-impl:Clone::clone for RChunks
+E src/slice/rchunks.rs:112 remainder export:rayon::slice::RChunksExact::remainder
+E src/slice/rchunks.rs:118 clone trait-impl:Clone::clone for RChunksExact
+E src/slice/rchunks.rs:298 into_remainder export:rayon::slice::RChunksExactMut::into_remainder
+E src/slice/rchunks.rs:308 remainder export:rayon::slice::RChunksExactMut::remainder
+E src/slice/rchunks.rs:315 take_remainder export:rayon::slice::RChunksExactMut::take_remainder
+E src/slice/sort.rs:33 drop trait-impl:Drop::drop for InsertionHole
+E src/slice/sort.rs:1062 drop trait-impl:Drop::drop for MergeHole
+E src/slice/sort.rs:1410 drop trait-impl:Drop::drop for State
+E src/slice/sort.rs:1622 test_heapsort test:rayon::slice::sort::tests::test_heapsort
+E src/slice/sort.rs:1656 test_split_for_merge test:rayon::slice::sort::tests::test_split_for_merge
+E src/slice/test.rs:96 test_par_sort_stability test:rayon::slice::test::test_par_sort_stability
+E src/slice/test.rs:130 test_par_chunks_exact_remainder test:rayon::slice::test::test_par_chunks_exact_remainder
+E src/slice/test.rs:138 test_par_chunks_exact_mut_remainder test:rayon::slice::test::test_par_chunks_exact_mut_remainder
+E src/slice/test.rs:152 test_par_rchunks_exact_remainder test:rayon::slice::test::test_par_rchunks_exact_remainder
+E src/slice/test.rs:160 test_par_rchunks_exact_mut_remainder test:rayon::slice::test::test_par_rchunks_exact_mut_remainder
+E src/slice/test.rs:174 slice_chunk_by test:rayon::slice::test::slice_chunk_by
+E src/slice/test.rs:195 slice_chunk_by_mut test:rayon::slice::test::slice_chunk_by_mut
+E src/slice/windows.rs:18 clone trait-impl:Clone::clone for Windows
+E src/slice/windows.rs:105 clone trait-impl:Clone::clone for ArrayWindows
+E src/str.rs:62 as_parallel_string export:rayon::str::ParallelString::as_parallel_string
+E src/str.rs:73 par_chars export:rayon::str::ParallelString::par_chars
+E src/str.rs:88 par_char_indices export:rayon::str::ParallelString::par_char_indices
+E src/str.rs:108 par_bytes export:rayon::str::ParallelString::par_bytes
+E src/str.rs:132 par_encode_utf16 export:rayon::str::ParallelString::par_encode_utf16
+E src/str.rs:156 par_split export:rayon::str::ParallelString::par_split
+E src/str.rs:178 par_split_inclusive export:rayon::str::ParallelString::par_split_inclusive
+E src/str.rs:201 par_split_terminator export:rayon::str::ParallelString::par_split_terminator
+E src/str.rs:220 par_lines export:rayon::str::ParallelString::par_lines
+E src/str.rs:259 par_split_whitespace export:rayon::str::ParallelString::par_split_whitespace
+E src/str.rs:296 par_split_ascii_whitespace export:rayon::str::ParallelString::par_split_ascii_whitespace
+E src/str.rs:318 par_matches export:rayon::str::ParallelString::par_matches
+E src/str.rs:342 par_match_indices export:rayon::str::ParallelString::par_match_indices
+E src/string.rs:44 drop trait-impl:Drop::drop for Drain
+E src/vec.rs:162 drop trait-impl:Drop::drop for Drain
+E src/vec.rs:238 drop trait-impl:Drop::drop for DrainProducer
+E src/vec.rs:255 next trait-impl:Iterator::next for SliceDrain
+E src/vec.rs:262 size_hint trait-impl:Iterator::size_hint for SliceDrain
+E src/vec.rs:266 count trait-impl:Iterator::count for SliceDrain
+E src/vec.rs:272 next_back trait-impl:DoubleEndedIterator::next_back for SliceDrain
+E src/vec.rs:281 len trait-impl:ExactSizeIterator::len for SliceDrain
+E src/vec.rs:289 drop trait-impl:Drop::drop for SliceDrain
+E tests/chars.rs:4 half_open_correctness test:chars::half_open_correctness
+E tests/chars.rs:22 closed_correctness test:chars::closed_correctness
+E tests/clones.rs:21 clone_binary_heap test:clones::clone_binary_heap
+E tests/clones.rs:29 clone_btree_map test:clones::clone_btree_map
+E tests/clones.rs:36 clone_btree_set test:clones::clone_btree_set
+E tests/clones.rs:43 clone_hash_map test:clones::clone_hash_map
+E tests/clones.rs:50 clone_hash_set test:clones::clone_hash_set
+E tests/clones.rs:57 clone_linked_list test:clones::clone_linked_list
+E tests/clones.rs:65 clone_vec_deque test:clones::clone_vec_deque
+E tests/clones.rs:73 clone_option test:clones::clone_option
+E tests/clones.rs:80 clone_result test:clones::clone_result
+E tests/clones.rs:87 clone_range test:clones::clone_range
+E tests/clones.rs:92 clone_range_inclusive test:clones::clone_range_inclusive
+E tests/clones.rs:97 clone_str test:clones::clone_str
+E tests/clones.rs:109 clone_vec test:clones::clone_vec
+E tests/clones.rs:125 clone_array test:clones::clone_array
+E tests/clones.rs:131 clone_adaptors test:clones::clone_adaptors
+E tests/clones.rs:180 clone_counted_adaptors test:clones::clone_counted_adaptors
+E tests/clones.rs:187 clone_empty test:clones::clone_empty
+E tests/clones.rs:192 clone_once test:clones::clone_once
+E tests/clones.rs:197 clone_repeat test:clones::clone_repeat
+E tests/clones.rs:204 clone_splitter test:clones::clone_splitter
+E tests/clones.rs:209 clone_multizip test:clones::clone_multizip
+E tests/collect.rs:10 collect_drop_on_unwind test:collect::collect_drop_on_unwind
+E tests/collect.rs:14 drop trait-impl:Drop::drop for Recorddrop
+E tests/collect.rs:66 collect_drop_on_unwind_zst test:collect::collect_drop_on_unwind_zst
+E tests/collect.rs:73 drop trait-impl:Drop::drop for RecorddropZst
+E tests/cross-pool.rs:6 cross_pool_busy test:cross_pool::cross_pool_busy
+E tests/debug.rs:12 debug_binary_heap test:debug::debug_binary_heap
+E tests/debug.rs:21 debug_btree_map test:debug::debug_btree_map
+E tests/debug.rs:30 debug_btree_set test:debug::debug_btree_set
+E tests/debug.rs:38 debug_hash_map test:debug::debug_hash_map
+E tests/debug.rs:48 debug_hash_set test:debug::debug_hash_set
+E tests/debug.rs:57 debug_linked_list test:debug::debug_linked_list
+E tests/debug.rs:66 debug_vec_deque test:debug::debug_vec_deque
+E tests/debug.rs:76 debug_option test:debug::debug_option
+E tests/debug.rs:84 debug_result test:debug::debug_result
+E tests/debug.rs:92 debug_range test:debug::debug_range
+E tests/debug.rs:97 debug_range_inclusive test:debug::debug_range_inclusive
+E tests/debug.rs:102 debug_str test:debug::debug_str
+E tests/debug.rs:114 debug_string test:debug::debug_string
+E tests/debug.rs:120 debug_vec test:debug::debug_vec
+E tests/debug.rs:145 debug_array test:debug::debug_array
+E tests/debug.rs:151 debug_adaptors test:debug::debug_adaptors
+E tests/debug.rs:198 debug_empty test:debug::debug_empty
+E tests/debug.rs:203 debug_once test:debug::debug_once
+E tests/debug.rs:208 debug_repeat test:debug::debug_repeat
+E tests/debug.rs:215 debug_splitter test:debug::debug_splitter
+E tests/debug.rs:220 debug_multizip test:debug::debug_multizip
+E tests/drain_vec.rs:4 drain_vec_yielded test:drain_vec::drain_vec_yielded
+E tests/drain_vec.rs:14 drain_vec_dropped test:drain_vec::drain_vec_dropped
+E tests/drain_vec.rs:24 drain_vec_empty_range_yielded test:drain_vec::drain_vec_empty_range_yielded
+E tests/drain_vec.rs:34 drain_vec_empty_range_dropped test:drain_vec::drain_vec_empty_range_dropped
+E tests/intersperse.rs:4 check_intersperse test:intersperse::check_intersperse
+E tests/intersperse.rs:13 check_intersperse_again test:intersperse::check_intersperse_again
+E tests/intersperse.rs:31 check_intersperse_unindexed test:intersperse::check_intersperse_unindexed
+E tests/intersperse.rs:40 check_intersperse_producer test:intersperse::check_intersperse_producer
+E tests/intersperse.rs:51 check_intersperse_rev test:intersperse::check_intersperse_rev
+E tests/issue671-unzip.rs:6 type_length_limit test:issue671_unzip::type_length_limit
+E tests/issue671.rs:6 type_length_limit test:issue671::type_length_limit
+E tests/iter_panic.rs:18 iter_panic test:iter_panic::iter_panic
+E tests/iter_panic.rs:24 iter_panic_fuse test:iter_panic::iter_panic_fuse
+E tests/named-threads.rs:8 named_threads test:named_threads::named_threads
+E tests/octillion.rs:41 find_first_octillion test:octillion::find_first_octillion
+E tests/octillion.rs:48 find_first_octillion_inclusive test:octillion::find_first_octillion_inclusive
+E tests/octillion.rs:55 find_first_octillion_flat test:octillion::find_first_octillion_flat
+E tests/octillion.rs:79 find_last_octillion test:octillion::find_last_octillion
+E tests/octillion.rs:96 find_last_octillion_inclusive test:octillion::find_last_octillion_inclusive
+E tests/octillion.rs:110 find_last_octillion_flat test:octillion::find_last_octillion_flat
+E tests/octillion.rs:117 find_any_octillion test:octillion::find_any_octillion
+E tests/octillion.rs:124 find_any_octillion_flat test:octillion::find_any_octillion_flat
+E tests/octillion.rs:131 filter_find_any_octillion test:octillion::filter_find_any_octillion
+E tests/octillion.rs:142 filter_find_any_octillion_flat test:octillion::filter_find_any_octillion_flat
+E tests/octillion.rs:153 fold_find_any_octillion_flat test:octillion::fold_find_any_octillion_flat
+E tests/par_bridge_recursion.rs:8 par_bridge_recursion test:par_bridge_recursion::par_bridge_recursion
+E tests/producer_split_at.rs:107 array test:producer_split_at::array
+E tests/producer_split_at.rs:113 empty test:producer_split_at::empty
+E tests/producer_split_at.rs:118 once test:producer_split_at::once
+E tests/producer_split_at.rs:123 option test:producer_split_at::option
+E tests/producer_split_at.rs:128 range test:producer_split_at::range
+E tests/producer_split_at.rs:134 range_inclusive test:producer_split_at::range_inclusive
+E tests/producer_split_at.rs:140 repeat_n test:producer_split_at::repeat_n
+E tests/producer_split_at.rs:146 slice_iter test:producer_split_at::slice_iter
+E tests/producer_split_at.rs:153 slice_iter_mut test:producer_split_at::slice_iter_mut
+E tests/producer_split_at.rs:165 slice_chunks test:producer_split_at::slice_chunks
+E tests/producer_split_at.rs:174 slice_chunks_exact test:producer_split_at::slice_chunks_exact
+E tests/producer_split_at.rs:183 slice_chunks_mut test:producer_split_at::slice_chunks_mut
+E tests/producer_split_at.rs:196 slice_chunks_exact_mut test:producer_split_at::slice_chunks_exact_mut
+E tests/producer_split_at.rs:209 slice_rchunks test:producer_split_at::slice_rchunks
+E tests/producer_split_at.rs:218 slice_rchunks_exact test:producer_split_at::slice_rchunks_exact
+E tests/producer_split_at.rs:227 slice_rchunks_mut test:producer_split_at::slice_rchunks_mut
+E tests/producer_split_at.rs:240 slice_rchunks_exact_mut test:producer_split_at::slice_rchunks_exact_mut
+E tests/producer_split_at.rs:253 slice_windows test:producer_split_at::slice_windows
+E tests/producer_split_at.rs:260 slice_array_windows test:producer_split_at::slice_array_windows
+E tests/producer_split_at.rs:267 vec test:producer_split_at::vec
+E tests/producer_split_at.rs:275 chain test:producer_split_at::chain
+E tests/producer_split_at.rs:281 cloned test:producer_split_at::cloned
+E tests/producer_split_at.rs:287 copied test:producer_split_at::copied
+E tests/producer_split_at.rs:293 enumerate test:producer_split_at::enumerate
+E tests/producer_split_at.rs:299 step_by test:producer_split_at::step_by
+E tests/producer_split_at.rs:305 step_by_unaligned test:producer_split_at::step_by_unaligned
+E tests/producer_split_at.rs:311 inspect test:producer_split_at::inspect
+E tests/producer_split_at.rs:317 update test:producer_split_at::update
+E tests/producer_split_at.rs:323 interleave test:producer_split_at::interleave
+E tests/producer_split_at.rs:333 intersperse test:producer_split_at::intersperse
+E tests/producer_split_at.rs:339 chunks test:producer_split_at::chunks
+E tests/producer_split_at.rs:346 map test:producer_split_at::map
+E tests/producer_split_at.rs:352 map_with test:producer_split_at::map_with
+E tests/producer_split_at.rs:358 map_init test:producer_split_at::map_init
+E tests/producer_split_at.rs:364 panic_fuse test:producer_split_at::panic_fuse
+E tests/producer_split_at.rs:370 rev test:producer_split_at::rev
+E tests/producer_split_at.rs:376 with_max_len test:producer_split_at::with_max_len
+E tests/producer_split_at.rs:382 with_min_len test:producer_split_at::with_min_len
+E tests/producer_split_at.rs:388 zip test:producer_split_at::zip
+E tests/sort-panic-safe.rs:25 eq trait-impl:PartialEq::eq for DropCounter
+E tests/sort-panic-safe.rs:32 partial_cmp trait-impl:PartialOrd::partial_cmp for DropCounter
+E tests/sort-panic-safe.rs:41 cmp trait-impl:Ord::cmp for DropCounter
+E tests/sort-panic-safe.rs:47 drop trait-impl:Drop::drop for DropCounter
+E tests/sort-panic-safe.rs:122 sort_panic_safe test:sort_panic_safe::sort_panic_safe
+E tests/str.rs:12 execute_strings export:str::execute_strings,test:str::execute_strings
+E tests/str.rs:44 execute_strings_split export:str::execute_strings_split,test:str::execute_strings_split
+TIMING {"queriesMs":20337,"entryMs":33127,"totalMs":53464}
+Done
+# WALL 53.581370937 s  EXIT 0

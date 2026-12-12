@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"def","file":"tests/expression_ast.rs","line":86,"name":"precedence"},
+{"id":"q2","api":"refs","file":"examples/s_expression.rs","line":244,"name":"parse_expr"},
+{"id":"q3","api":"callers","file":"nom-language/src/precedence/mod.rs","line":203,"name":"precedence"},
+{"id":"q4","api":"def","file":"examples/s_expression.rs","line":151,"name":"map"},
+{"id":"q5","api":"callees","file":"examples/s_expression.rs","line":196,"name":"parse_if"},
+{"id":"q6","api":"def","file":"examples/s_expression.rs","line":17,"name":"VerboseError"},
+{"id":"q7","api":"def","file":"examples/s_expression.rs","line":220,"name":"parse"},
+{"id":"q8","api":"uses","file":"examples/s_expression.rs","line":197,"name":"if_inner"},
+{"id":"q9","api":"def","file":"examples/s_expression.rs","line":204,"name":"tag"},
+{"id":"q10","api":"callers","file":"src/error.rs","line":218,"name":"context"}
+]}

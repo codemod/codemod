@@ -1,0 +1,14 @@
+# 2026-12-12T01:38:02Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-tuple-cross-package commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-tuple-cross-package --param spec=@specs/fx-ts-tuple-cross-package.json --no-interactive --allow-dirty --disable-analytics
+Run 1276c85d-3b4c-45f0-87c7-8f135994edd5
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"pkg-b/src/index.ts:7 go","node":"pkg-b/src/index.ts:7:5 <property_identifier>","ans":["pkg-a/src/index.ts:1:18 kind=external name=pkg-a/src/index.ts:1:18 go export=null | go"],"ms":2}
+Q {"id":"q2","api":"def","at":"pkg-b/src/index.ts:9 go","node":"pkg-b/src/index.ts:9:5 <property_identifier>","ans":["pkg-a/src/index.ts:1:18 kind=external name=pkg-a/src/index.ts:1:18 go export=null | go"],"ms":0}
+Q {"id":"q3","api":"def","at":"pkg-b/src/index.ts:11 go","node":"pkg-b/src/index.ts:11:5 <property_identifier>","ans":["pkg-a/src/index.ts:1:18 kind=external name=pkg-a/src/index.ts:1:18 go export=null | go"],"ms":0}
+Q {"id":"q4","api":"def","at":"pkg-b/src/index.ts:13 go","node":"pkg-b/src/index.ts:13:8 <property_identifier>","ans":["pkg-a/src/index.ts:1:18 kind=external name=pkg-a/src/index.ts:1:18 go export=null | go"],"ms":1}
+Q {"id":"q5","api":"callers","at":"pkg-a/src/index.ts:1 go","node":"pkg-a/src/index.ts:1:18 <property_identifier>","fn":"pkg-a/src/index.ts:1:18 go","count":4,"ans":["method use @pkg-b/src/index.ts:5:8 site=pkg-b/src/index.ts:7:3 a.go()","method use @pkg-b/src/index.ts:5:8 site=pkg-b/src/index.ts:9:3 b.go()","method use @pkg-b/src/index.ts:5:8 site=pkg-b/src/index.ts:11:3 c.go()","method use @pkg-b/src/index.ts:5:8 site=pkg-b/src/index.ts:13:3 t[0].go()"],"ms":4}
+TIMING {"queriesMs":41,"entryMs":0,"totalMs":41}
+Done
+# WALL .057547500 s  EXIT 0

@@ -1,0 +1,20 @@
+# 2026-12-12T01:47:46Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-ctor-cast-declare commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-ctor-cast-declare --param spec=@specs/fx-ts-ctor-cast-declare.json --no-interactive --allow-dirty --disable-analytics
+Run 6c5bc47d-66ed-4c5e-a7a6-349c2621b036
+▸ point queries
+Experimental: symbols(lang).references may change in a minor release.
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"src/use.ts:4 register","node":"src/use.ts:4:5 <property_identifier>","ans":["src/a.ts:5:5 kind=external name=src/a.ts:5:5 register export=null | register"],"ms":0}
+Q {"id":"q2","api":"def","at":"src/use.ts:5 register","node":"src/use.ts:5:12 <property_identifier>","ans":["src/a.ts:13:3 kind=external name=src/a.ts:13:3 register export=null | register"],"ms":1}
+Q {"id":"q3","api":"def","at":"src/use.ts:6 register","node":"src/use.ts:6:8 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q4","api":"refs","at":"src/types/app.ts:2 register","node":"src/types/app.ts:2:3 <property_identifier>","count":0,"ans":[],"ms":4}
+Q {"id":"q5","api":"callers","at":"src/a.ts:5 register","node":"src/a.ts:5:5 <property_identifier>","fn":"src/a.ts:5:5 register","count":2,"ans":["method app.register(1) @src/use.ts:4:1 site=src/use.ts:4:1 app.register(1)","method make().register(3) @src/use.ts:6:1 site=src/use.ts:6:1 make().register(3)"],"ms":6}
+Q {"id":"q6","api":"def","at":"src/use.ts:10 register","node":"src/use.ts:10:6 <property_identifier>","ans":["src/a.ts:24:5 kind=external name=src/a.ts:24:5 register export=null | register"],"ms":0}
+Q {"id":"q7","api":"callers","at":"src/a.ts:24 register","node":"src/a.ts:24:5 <property_identifier>","fn":"src/a.ts:24:5 register","count":1,"ans":["method app3.register(4) @src/use.ts:10:1 site=src/use.ts:10:1 app3.register(4)"],"ms":0}
+▸ entry points
+✓ entry points (0.0s)
+ENTRY {"size":0,"byKind":{},"ms":2}
+TIMING {"queriesMs":32,"entryMs":6,"totalMs":38}
+Done
+# WALL .051694753 s  EXIT 0

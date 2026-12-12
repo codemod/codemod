@@ -1,0 +1,12 @@
+{"lang":"python","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/structlog/_config.py","line":87,"name":"is_configured"},
+{"id":"q2","api":"callers","file":"src/structlog/contextvars.py","line":119,"name":"bind_contextvars"},
+{"id":"q3","api":"callers","file":"src/structlog/_frames.py","line":39,"name":"_find_first_app_frame_and_name"},
+{"id":"q4","api":"def","file":"tests/test_stdlib.py","line":348,"name":"get_context"},
+{"id":"q5","api":"callees","file":"src/structlog/contextvars.py","line":177,"name":"bound_contextvars"},
+{"id":"q6","api":"sources","file":"src/structlog/_config.py","line":375,"name":"_logger"},
+{"id":"q7","api":"uses","file":"src/structlog/_config.py","line":374,"name":"logger"},
+{"id":"q8","api":"refs","file":"src/structlog/_base.py","line":229,"name":"get_context"},
+{"id":"q9","api":"def","file":"src/structlog/contextvars.py","line":77,"name":"get_context"},
+{"id":"q10","api":"callers","file":"src/structlog/_base.py","line":123,"name":"_process_event"}
+]}

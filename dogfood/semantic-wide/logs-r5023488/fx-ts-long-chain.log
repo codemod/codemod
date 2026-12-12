@@ -1,0 +1,20 @@
+# 2026-12-12T01:34:52Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-long-chain commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-long-chain --param spec=@specs/fx-ts-long-chain.json --no-interactive --allow-dirty --disable-analytics
+Run a1f09e00-87f0-441c-8503-eabb6e66b6a3
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"c","api":"callers","at":"src/a.ts:2 m","node":"src/a.ts:2:3 <property_identifier>","fn":"src/a.ts:2:3 m","count":9,"ans":["method new B() .m(1) .m(2) .m(3) .m(4) .m(5) .m(6) .m(7) .m(8) .m(9) @src/use.ts:3:1 site=src/use.ts:3:1 new B() .m(1) .m(2) .m(3) .m(4) .m(5) .m(6) .m(7) .m(8) .m(9)","method new B() .m(1) .m(2) .m(3) .m(4) .m(5) .m(6) .m(7) .m(8) @src/use.ts:3:1 site=src/use.ts:3:1 new B() .m(1) .m(2) .m(3) .m(4) .m(5) .m(6) .m(7) .m(8)","method new B() .m(1) .m(2) .m(3) .m(4) .m(5) .m(6) .m(7) @src/use.ts:3:1 site=src/use.ts:3:1 new B() .m(1) .m(2) .m(3) .m(4) .m(5) .m(6) .m(7)","method new B() .m(1) .m(2) .m(3) .m(4) .m(5) .m(6) @src/use.ts:3:1 site=src/use.ts:3:1 new B() .m(1) .m(2) .m(3) .m(4) .m(5) .m(6)","method new B() .m(1) .m(2) .m(3) .m(4) .m(5) @src/use.ts:3:1 site=src/use.ts:3:1 new B() .m(1) .m(2) .m(3) .m(4) .m(5)","method new B() .m(1) .m(2) .m(3) .m(4) @src/use.ts:3:1 site=src/use.ts:3:1 new B() .m(1) .m(2) .m(3) .m(4)","method new B() .m(1) .m(2) .m(3) @src/use.ts:3:1 site=src/use.ts:3:1 new B() .m(1) .m(2) .m(3)","method new B() .m(1) .m(2) @src/use.ts:3:1 site=src/use.ts:3:1 new B() .m(1) .m(2)","method new B() .m(1) @src/use.ts:3:1 site=src/use.ts:3:1 new B() .m(1)"],"ms":5}
+Q {"id":"q1","api":"def","at":"src/use.ts:4 m","node":"src/use.ts:4:4 <property_identifier>","ans":["src/a.ts:2:3 kind=external name=src/a.ts:2:3 m export=null | m"],"ms":1}
+Q {"id":"q10","api":"def","at":"src/use.ts:13 m","node":"src/use.ts:13:4 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q11","api":"def","at":"src/use.ts:14 m","node":"src/use.ts:14:4 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q12","api":"def","at":"src/use.ts:15 m","node":"src/use.ts:15:4 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q16","api":"def","at":"src/use.ts:19 m","node":"src/use.ts:19:4 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q20","api":"def","at":"src/use.ts:23 m","node":"src/use.ts:23:4 <property_identifier>","ans":[],"ms":0}
+Q {"id":"q5","api":"def","at":"src/use.ts:8 m","node":"src/use.ts:8:4 <property_identifier>","ans":["src/a.ts:2:3 kind=external name=src/a.ts:2:3 m export=null | m"],"ms":0}
+Q {"id":"q8","api":"def","at":"src/use.ts:11 m","node":"src/use.ts:11:4 <property_identifier>","ans":["src/a.ts:2:3 kind=external name=src/a.ts:2:3 m export=null | m"],"ms":0}
+Q {"id":"q9","api":"def","at":"src/use.ts:12 m","node":"src/use.ts:12:4 <property_identifier>","ans":["src/a.ts:2:3 kind=external name=src/a.ts:2:3 m export=null | m"],"ms":1}
+Q {"id":"z","api":"def","at":"src/use.ts:24 z","node":"src/use.ts:24:4 <property_identifier>","ans":[],"ms":0}
+TIMING {"queriesMs":37,"entryMs":0,"totalMs":37}
+Done
+# WALL .051201895 s  EXIT 0

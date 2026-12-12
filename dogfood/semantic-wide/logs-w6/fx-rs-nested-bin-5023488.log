@@ -1,0 +1,13 @@
+# 2026-12-12T01:50:32Z codemod 2.2.0 target=/home/user/wide/targets/fx/rs-nested-bin commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/rs-nested-bin --param spec=@specs/fx-rs-nested-bin.json --no-interactive --allow-dirty --disable-analytics
+Run fb1d7153-4d7c-43cd-8cce-4a346ba01016
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (3.1s)
+Q {"id":"q1","api":"callers","at":"core/src/lib.rs:1 parse","node":"core/src/lib.rs:1:8 <identifier>","fn":"core/src/lib.rs:1:1 parse","count":1,"ans":["direct inside @core/src/lib.rs:5:1 site=core/src/lib.rs:6:5 parse(\"a\")"],"ms":2618}
+Q {"id":"q2","api":"def","at":"tool/fuzzers/one.rs:4 parse","node":"tool/fuzzers/one.rs:4:13 <identifier>","ans":[],"ms":0}
+Q {"id":"q3","api":"def","at":"tool2/fuzzers/two.rs:4 parse","node":"tool2/fuzzers/two.rs:4:13 <identifier>","ans":[],"ms":1}
+Q {"id":"q4","api":"def","at":"tool3/src/main.rs:4 parse","node":"tool3/src/main.rs:4:13 <identifier>","ans":[],"ms":1}
+TIMING {"queriesMs":3124,"entryMs":0,"totalMs":3124}
+Done
+# WALL 3.157737584 s  EXIT 0

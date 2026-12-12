@@ -1,0 +1,12 @@
+# 2026-12-12T01:47:46Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-ctor-no-init commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-ctor-no-init --param spec=@specs/fx-py-ctor-no-init.json --no-interactive --allow-dirty --disable-analytics
+Run 6140ab74-2f6a-453c-b1cd-3ccd3e6c01bf
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"callees","at":"app.py:21 build","node":"app.py:21:5 <identifier>","fn":"app.py:21:1 build","count":1,"ans":["constructor __init__ @app.py:9:5 site=app.py:23:5 Child(2)"],"ms":0}
+Q {"id":"q2","api":"callers","at":"app.py:4 Plain","node":"app.py:4:7 <identifier>","error":"no enclosing function","ms":0}
+Q {"id":"q3","api":"callers","at":"app.py:13 Child","node":"app.py:13:7 <identifier>","error":"no enclosing function","ms":0}
+Q {"id":"q4","api":"callers","at":"app.py:9 __init__","node":"app.py:9:9 <identifier>","fn":"app.py:9:5 __init__","count":1,"ans":["constructor build @app.py:21:1 site=app.py:23:5 Child(2)"],"ms":1}
+TIMING {"queriesMs":40,"entryMs":0,"totalMs":40}
+Done
+# WALL .054345678 s  EXIT 0

@@ -1,11 +1,16 @@
 # codemod/semantic wide dogfood on dev/2.2.2-semantic-fixes
 
-> **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more) and reruns on newer builds are appended at the end.
+> **Update, Dec 12:** wave 2 (15 more repos), wave 3 (8 more), wave 4 (7 more), wave 5 (8 more), wave 6 (8 more)
+> and reruns on newer builds are appended at the end.
 > On `dev/2.2.2-semantic-fixes-3` at **5023488** (builds with no patch) the 300 wave 1 and 2 answers come to
 > **254 right** (wave 1 136, wave 2 118), up from 234 on 81d2c95; wave 3 is **66 right of 80**; 15 of 16 joins
 > are right (R1 fixed on axum). Wave 4 (7 more repos, on 5023488) is **56 right of 70**, with 2 new findings
 > (P15, R13). Wave 5 (8 more, including a nested Cargo workspace and a TS monorepo linked by
 > project references) is **56 right of 80**, with 7 new findings (P16, T13-T16, R14, R15).
+> On **`dev/2.2.2-semantic-fixes-4` at 171cd09**, waves 3 to 5 come to **73 of 80, 57 of 70 and 56 of 80**
+> (+8 over 5023488, nothing worse; fixes-3 at 552741a: 67, 57, 56). What is left of T11 and R15 is reproduced
+> (T18, R15 rest), plus a new R16. Wave 6 (8 more, on fixes-4) is **75 right of 80** with Rust deps fetched,
+> with 2 new findings (P17, T17); before `cargo fetch` all 3 new Rust repos lose answers (R14 is wider).
 
 Binary: `cargo build --release -p codemod` at **81d2c95** (branch `dev/2.2.2-semantic-fixes`, prints `codemod 2.2.0`).
 Run on Dec 11, 2026, Linux, 4 vCPU. 15 repos pinned to a commit: 5 TypeScript, 5 Python (deps installed in a
@@ -972,3 +977,145 @@ than reported. The two monorepo-shape repos account for 12 of the 24.
 | rs-nested-workspace | R15 | callers of `parse` = 2; def from tool/ | 1; empty | same | same |
 | ts-project-refs-refs | T16 | def of `hello` in pkg-b; callers = 1 | import line; 0 | same | same |
 | ts-project-refs-workspaces | T16 control | same | right | right | right |
+
+# Reruns of waves 3 to 5 on fixes-3 (552741a) and fixes-4 (171cd09)
+
+Same specs and targets as waves 3 to 5, run on three builds from a clean start: **5023488** (the build those waves
+were graded on), the head of `dev/2.2.2-semantic-fixes-3` at **552741a**, and the head of
+`dev/2.2.2-semantic-fixes-4` at **171cd09** (based on 552741a, 12 commits). Every answer that changed from 5023488
+was graded by hand; the fresh 5023488 run matches the logs the earlier waves were graded on. Logs in
+`logs-r5023488/`, `logs-r552741a/`, `logs-r171cd09/`.
+
+**Result on fixes-4: wave 3 73 right of 80 (+7), wave 4 57 of 70 (+1), wave 5 56 of 80 (no change).** On fixes-3:
+67, 57, 56. No answer got worse on either build.
+
+| Repo | Wave | 5023488 | 552741a | 171cd09 | What changed |
+|---|---|---|---|---|---|
+| jinja | 3 | 6 | 7 | 7 | q2 refs of `select_autoescape` now include the `__init__.py` re-export (P5) |
+| sqlmodel | 3 | 9 | 9 | 10 | q7 callers of `Field` inside `Annotated[...]` (P14) |
+| h3 | 3 | 8 | 8 | 10 | q4 def through the package's own name to src (T9); q8 callers of `H3.register` = 7 (T10) |
+| elysia | 3 | 7 | 7 | 9 | q9 callers of `onError` (T11 for `new Elysia()` receivers, T12 long chains); q10 def through own name (T9) |
+| mdBook | 3 | 8 | 8 | 9 | q2 callees reach the 2 `Renderer` impls declared in a fn body and in tests (R11) |
+| httpie, ripgrep, thiserror | 3 | 28 | 28 | 28 | |
+| jotai | 4 | 9 | 10 | 10 | q6 overloaded `atom` is an entry point (T6) |
+| marshmallow, werkzeug, uvicorn, ofetch, hyper, rayon | 4 | 47 | 47 | 47 | |
+| all 8 | 5 | 56 | 56 | 56 | itertools counted before `cargo fetch` as in wave 5 (60 with deps fetched, as rerun) |
+
+Also on fixes-4: jinja q9 gains the `get_spontaneous_environment` caller (P13) but still misses the P9 loop calls;
+mdBook q10 gains `pre.run(...)` on a `&dyn Preprocessor` but still misses the `IndexMap` values loop (R10).
+
+Fixtures that now pass on fixes-4: py-typevar-return (P13), py-call-in-annotation (P14), ts-self-reference-cond and
+ts-self-reference-dist-flat (T9), ts-ctor-cast-declare q6/q7 (T10), ts-callback-param (T11), ts-long-chain (T12),
+rs-nested-workspace (R15). Still failing: rs-cfg-default-offline (R14), ts-main-reexport (T15),
+ts-project-refs-refs (T16), ts-union-method-def (T13, T14, T7), py-self-method-def (P16), py-self-attr-def (P15),
+py-sources-loop-kill (P2).
+
+## What is left of the fixed findings
+
+- **T11 rest (now T18) medium. A callback parameter still has no type when the receiver's type has type arguments.**
+  elysia q2 still misses 2 of 4 (`group.test.ts:230`, `guard.test.ts:191`): there the receiver is
+  `new Elysia().decorate(...).state(...)...`, an `Elysia<...>` with arguments. Fixture `ts-callback-block`, src/use.ts:
+
+  ```ts
+  const plain = new App();
+  plain.group("/v5", (app) => app.decorate("g"));   // fixes-4: right
+  const typed: App<{ x: 1 }> = new App();
+  typed.group("/v6", (app) => app.decorate("h"));   // fixes-4: def empty, not a caller
+  new App().decorate("y").group("/v3", (app) => app.decorate("e"));  // same (decorate returns App<T & {...}>)
+  ```
+
+  callers of `decorate`: 3 of 11 on 5023488, 7 of 11 on fixes-4.
+
+- **R15 rest high. A nested workspace whose own dependencies aren't in the local cargo cache is still skipped.**
+  On fixes-4, rustls' fuzz/ workspace (which needs libfuzzer-sys) still answers nothing: rustls stays 4/10. After
+  `cargo fetch` in fuzz/, the 3 `definition` queries are right (7/10). Fixture `rs-nested-bin`: three nested
+  workspaces excluded from the root, each calling `core_lib::parse`; `tool/` (no outside deps) is found on fixes-4,
+  `tool2/` and `tool3/` (one dependency on a crate that isn't downloaded) are not: callers = 2 of 4, def from tool2
+  or tool3 empty.
+
+- **R16 high (new). `callers` misses a call inside a macro invocation at the top level of a file.** The 4 remaining
+  rustls misses after fetching are calls inside libfuzzer's `fuzz_target!(|bytes| fuzz_deframer(bytes));`. `definition`
+  and `references` see them; `callers` doesn't. Fixture `rs-macro-caller`, src/lib.rs:
+
+  ```rust
+  macro_rules! target {
+      (|$x:ident: $t:ty| $body:expr) => {
+          pub extern "C" fn run_target(data: *const u8, len: usize) { let $x: $t = /* ... */; $body; }
+      };
+  }
+  target!(|s: &str| parse(s));         // not a caller of parse on 5023488 or fixes-4
+  pub fn direct() -> usize { parse("a") }   // found
+  ```
+
+# Sixth wave: 8 more repos on fixes-3 and fixes-4
+
+Binaries: `dev/2.2.2-semantic-fixes-3` at **552741a** for the 5 Python and TypeScript repos, then
+`dev/2.2.2-semantic-fixes-4` at **171cd09** for all 8 (the 5 give the same answers on both). Same method: 10
+point queries per repo, each checked by hand with `rg` and reading the code. Logs in `logs-w6/` (552741a) and
+`logs-w6/r171cd09/`, notes in `notes/`.
+
+The 3 Rust repos were first run as cloned, like every earlier wave. In all 3, `cargo metadata --offline` fails
+because a bench or CLI member needs crates that aren't downloaded, and between 1 and 5 `definition` and
+`references` answers came back empty. They are scored after `cargo fetch` (as itertools was in wave 5), and the
+offline result is listed beside them (R14 below).
+
+**Result on fixes-4: 75 right of 80** (Rust after `cargo fetch`; 66 before). 2 new findings (P17, T17).
+
+| Repo | Lang | Commit | Right | Wrong (finding) | Wall |
+|---|---|---|---|---|---|
+| attrs | Python | d58e3a2 | 9 | q10 P16 | 0.3s |
+| black | Python | 6afc958 | 8 | q9 **P17**, q10 P15 | 0.9s |
+| structlog | Python | 41cbe4d | 10 | | 0.2s |
+| valibot | TS | b9ca45a | 9 | q6 T7 | 2.6s |
+| xstate (pnpm workspace) | TS | 6a71496 | 9 | q9 **T17** | 1.5s |
+| regex (7-crate workspace) | Rust | fde4946 | 10 | (9 before `cargo fetch`: q2 R14) | 65s |
+| nom | Rust | 51c3c4e | 10 | (7 before `cargo fetch`: q2, q4, q8 R14) | 73s |
+| crossbeam (crate nested in a member's folder) | Rust | 58a39b3 | 10 | (5 before `cargo fetch`: q1, q2, q3, q9, q10 R14) | 85s |
+
+Worth noting as right: valibot's overloaded `pipe` and `object` are entry points and callers of `pipe` = 473 (the
+fixes-3 overload fix, T6, on a big repo); xstate's preconstruct packages map `dist/` exports back to `src/` (52
+entries) and callers of `restoreActor` reach 243 calls across 8 packages; crossbeam's `let (tx, rx) = new(cap);
+tx.send(..)` resolves through a tuple return (the shape xstate fails on in TS).
+
+## New findings in wave 6
+
+- **P17 medium. `definition` of a class call answers an inherited `__new__` instead of the class, and `callers` of
+  that `__new__` is 0.** black linegen.py:617 `Node(syms.atom, ...)` answers blib2to3/pytree.py:67 `Base.__new__`
+  instead of `class Node` (217). Same on 81d2c95, 5023488, 552741a and 171cd09. Fixture `py-ctor-new-def`, app.py:
+
+  ```python
+  class Base:
+      def __new__(cls, *args, **kwds): ...
+  class Node(Base):
+      def __init__(self, x): ...
+  Node(1)      # def -> Base.__new__ (line 2); expected class Node. callers of __new__ = 0
+  Plain(1)     # class without __new__: def -> class Plain, right
+  ```
+
+- **T17 medium. `definition` and `callers` miss a method call on an element of a tuple or array of xstate's
+  `Actor`.** xstate-react useActorRef.ts:198: `const [actorRef, setActorRef] = useIdleActorRef(...)` (returns
+  `[Actor<TLogic>, ...]`), then `actorRef.subscribe(...)`: def empty, expected createActor.ts:1267, and callers of
+  `Actor.subscribe` (316 found) miss this call and useActor.ts:63. In the repo, `f(): Actor<any>` works while
+  `f(): [Actor<any>]`, `f(): Actor<any>[]` and `t[0].subscribe()` don't. Not reproduced small: 6 fixtures under
+  `ts-tuple-destructure` and `ts-tuple-cross-package` (local, cross-package, generic and re-exported classes in
+  tuples and arrays) all work, so the repro is in-repo:
+  `def xstate packages/xstate-react/src/useActorRef.ts:198 subscribe` (spec `xstate.json` q9).
+
+- **R14 wider high. Before `cargo fetch`, Rust repos whose workspace has a member with undownloaded deps lose
+  `definition` and `references` far from that member.** 3 of 3 new Rust repos: regex (`.build(&pattern)` in
+  src/builders.rs:82), nom (refs of `parse_expr`, def of `map`, uses of `if_inner`, all in examples/), crossbeam (5
+  queries, including def of `crossbeam::epoch::pin()` in tests/subcrates.rs). All right after `cargo fetch`.
+  Not reproduced small: `rs-offline-example` (examples, tests and an undownloadable dev-dependency) works offline,
+  and so did a copy with a workspace member that needs an undownloadable crate. Repro: clone crossbeam at 58a39b3
+  with an empty `~/.cargo/registry`, then `def crossbeam/tests/subcrates.rs:24 pin` is empty.
+
+## Fixtures added in wave 6 and with the reruns
+
+| Fixture | Finding | Expected | 5023488 | 552741a | 171cd09 |
+|---|---|---|---|---|---|
+| py-ctor-new-def | P17 | def of `Node(1)` = class Node; callers of `__new__` = 2 | `__new__`; 0 | same | same |
+| ts-tuple-destructure (6 specs), ts-tuple-cross-package | T17 controls | def through tuple and array elements | right | right | right |
+| ts-callback-block | T18 | callers of `decorate` = 11 | 3 | not run | 7 |
+| rs-nested-bin | R15 rest | callers of `parse` = 4; def from tool/, tool2/, tool3/ | 1; empty x3 | not run | 2; right, empty, empty |
+| rs-macro-caller | R16 | callers of `parse` = 2 | 1 | not run | 1 |
+| rs-offline-example | R14 control | def from examples/ and tests/ offline | right | not run | right |

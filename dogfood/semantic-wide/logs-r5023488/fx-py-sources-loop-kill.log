@@ -1,0 +1,12 @@
+# 2026-12-12T01:34:59Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-sources-loop-kill commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-sources-loop-kill --param spec=@specs/fx-py-sources-loop-kill.json --no-interactive --allow-dirty --disable-analytics
+Run 68e8669c-e47d-429d-b369-9a63e6f236f1
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"app.py:7 h","node":"app.py:7:15 <identifier>","ans":["variable/read name=h app.py:2:5 h","variable/read name=h app.py:6:13 h"],"ms":0}
+Q {"id":"q2","api":"sources","at":"app.py:16 h","node":"app.py:16:15 <identifier>","ans":["variable/read name=h app.py:11:5 h","variable/read name=h app.py:15:13 h"],"ms":0}
+Q {"id":"q3","api":"sources","at":"app.py:23 h","node":"app.py:23:15 <identifier>","ans":["variable/read name=h app.py:20:5 h"],"ms":0}
+Q {"id":"q4","api":"sources","at":"app.py:29 h","node":"app.py:29:11 <identifier>","ans":["variable/read name=h app.py:28:5 h"],"ms":1}
+TIMING {"queriesMs":30,"entryMs":0,"totalMs":30}
+Done
+# WALL .045827330 s  EXIT 0

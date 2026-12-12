@@ -1,0 +1,14 @@
+# 2026-12-12T01:36:50Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-tuple-destructure commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-tuple-destructure --param spec=@specs/fx-ts-overload-method-def.json --no-interactive --allow-dirty --disable-analytics
+Run 1aecf3a7-acf7-473a-b593-a9ef278a8b64
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"b.ts:10 sub","node":"b.ts:10:5 <property_identifier>","ans":["b.ts:2:3 kind=local name=b.ts:2:3 sub export=null | sub"],"ms":0}
+Q {"id":"q2","api":"def","at":"b.ts:11 plain","node":"b.ts:11:5 <property_identifier>","ans":["b.ts:5:3 kind=local name=b.ts:5:3 plain export=null | plain"],"ms":1}
+Q {"id":"q3","api":"def","at":"b.ts:13 sub","node":"b.ts:13:5 <property_identifier>","ans":["b.ts:2:3 kind=local name=b.ts:2:3 sub export=null | sub"],"ms":0}
+Q {"id":"q4","api":"callers","at":"b.ts:4 sub","node":"b.ts:4:3 <property_identifier>","fn":"b.ts:4:3 sub","count":2,"ans":["method useG @b.ts:8:8 site=b.ts:10:3 g.sub(1)","method useG @b.ts:8:8 site=b.ts:13:3 h.sub(1)"],"ms":4}
+Q {"id":"q5","api":"callers","at":"b.ts:2 sub","node":"b.ts:2:3 <property_identifier>","error":"no enclosing function","ms":0}
+TIMING {"queriesMs":31,"entryMs":0,"totalMs":31}
+Done
+# WALL .045903980 s  EXIT 0

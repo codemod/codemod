@@ -1,0 +1,11 @@
+# 2026-12-12T01:35:22Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-union-method-def commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-union-method-def --param spec=@specs/fx-ts-sources-branch.json --no-interactive --allow-dirty --disable-analytics
+Run a6202410-3044-433a-a218-5c9b6d70b995
+▸ point queries
+✓ point queries (0.0s)
+Q {"id":"q1","api":"sources","at":"b.ts:6 acc","node":"b.ts:6:10 <identifier>","ans":["variable/read name=acc b.ts:2:7 acc"],"ms":0}
+Q {"id":"q2","api":"sources","at":"b.ts:13 acc","node":"b.ts:13:10 <identifier>","ans":["variable/read name=acc b.ts:9:7 acc"],"ms":0}
+Q {"id":"q3","api":"sources","at":"b.ts:18 acc","node":"b.ts:18:10 <identifier>","ans":["variable/read name=acc b.ts:16:7 acc"],"ms":0}
+TIMING {"queriesMs":39,"entryMs":0,"totalMs":39}
+Done
+# WALL .054289353 s  EXIT 0

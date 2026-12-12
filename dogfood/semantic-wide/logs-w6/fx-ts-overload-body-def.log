@@ -1,0 +1,12 @@
+# 2026-12-12T01:37:20Z codemod 2.2.0 target=/home/user/wide/targets/fx/ts-tuple-destructure commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/ts-tuple-destructure --param spec=@specs/fx-ts-overload-body-def.json --no-interactive --allow-dirty --disable-analytics
+Run eb83c737-c784-4817-9156-c13b5c957639
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"d.ts:6 go","node":"d.ts:6:5 <property_identifier>","ans":["a.ts:1:18 kind=external name=a.ts:1:18 go export=null | go"],"ms":0}
+Q {"id":"q2","api":"def","at":"d.ts:8 go","node":"d.ts:8:5 <property_identifier>","ans":["a.ts:1:18 kind=external name=a.ts:1:18 go export=null | go"],"ms":1}
+Q {"id":"q3","api":"def","at":"d.ts:13 go","node":"d.ts:13:5 <property_identifier>","ans":["a.ts:1:18 kind=external name=a.ts:1:18 go export=null | go"],"ms":0}
+TIMING {"queriesMs":33,"entryMs":0,"totalMs":33}
+Done
+# WALL .047046775 s  EXIT 0

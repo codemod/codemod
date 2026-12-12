@@ -1,0 +1,14 @@
+# 2026-12-12T01:47:54Z codemod 2.2.0 target=/home/user/wide/targets/fx/py-self-method-def commit=
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/fx/py-self-method-def --param spec=@specs/fx-py-self-method-def.json --no-interactive --allow-dirty --disable-analytics
+Run a73fdbde-c6b7-4b33-a028-4ad1a0780c2b
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+✓ point queries (0.0s)
+Q {"id":"q1","api":"def","at":"e.py:3 helper","node":"e.py:3:21 <identifier>","ans":[],"ms":2}
+Q {"id":"q2","api":"def","at":"e.py:10 helper","node":"e.py:10:14 <identifier>","ans":["e.py:5:9 kind=local name=e.py:5:9 helper export=null | helper"],"ms":17}
+Q {"id":"q3","api":"def","at":"f.py:7 helper","node":"f.py:7:11 <identifier>","ans":[],"ms":17}
+Q {"id":"q4","api":"def","at":"f.py:12 helper","node":"f.py:12:11 <identifier>","ans":["e.py:5:9 kind=external name=e.py:5:9 helper export=null | helper"],"ms":0}
+Q {"id":"q5","api":"callers","at":"e.py:5 helper","node":"e.py:5:9 <identifier>","fn":"e.py:5:5 helper","count":4,"ans":["method run @e.py:2:5 site=e.py:3:16 self.helper()","method plain @e.py:9:1 site=e.py:10:12 e.helper()","method opt @f.py:4:1 site=f.py:7:9 h.helper()","method opt2 @f.py:10:1 site=f.py:12:9 h.helper()"],"ms":1}
+TIMING {"queriesMs":54,"entryMs":0,"totalMs":54}
+Done
+# WALL .072888673 s  EXIT 0

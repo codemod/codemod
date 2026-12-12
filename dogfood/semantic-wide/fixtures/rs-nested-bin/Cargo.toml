@@ -1,0 +1,4 @@
+[workspace]
+members = ["core"]
+exclude = ["tool", "tool2", "tool3"]
+resolver = "2"

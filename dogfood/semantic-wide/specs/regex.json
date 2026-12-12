@@ -1,0 +1,12 @@
+{"lang":"rust","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"src/builders.rs","line":70,"name":"build_one_string"},
+{"id":"q2","api":"def","file":"src/builders.rs","line":82,"name":"build"},
+{"id":"q3","api":"def","file":"src/lib.rs","line":1379,"name":"escape"},
+{"id":"q4","api":"callers","file":"regex-syntax/src/lib.rs","line":203,"name":"escape"},
+{"id":"q5","api":"callees","file":"src/builders.rs","line":70,"name":"build_one_string"},
+{"id":"q6","api":"refs","file":"src/lib.rs","line":1378,"name":"escape"},
+{"id":"q7","api":"sources","file":"src/builders.rs","line":82,"name":"pattern"},
+{"id":"q8","api":"uses","file":"src/builders.rs","line":72,"name":"metac"},
+{"id":"q9","api":"def","file":"src/regex/string.rs","line":183,"name":"new"},
+{"id":"q10","api":"callers","file":"regex-automata/src/meta/regex.rs","line":3538,"name":"build"}
+]}

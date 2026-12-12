@@ -1,0 +1,15 @@
+# 2026-12-12T01:38:29Z codemod 2.2.0 target=/home/user/wide/targets/itertools commit=e4c01348b00159c93ee6fc99d23f6af6827f2e29
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/itertools --param spec=@specs/itertools-after-fetch.json --no-interactive --allow-dirty --disable-analytics
+Run 2c70a70d-2f4d-4086-9ae2-503b8e058c0f
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (12.0s)
+Q {"id":"q10","api":"refs","at":"src/kmerge_impl.rs:73 KMergeByLt","node":"src/kmerge_impl.rs:73:12 <type_identifier>","count":3,"ans":["src/kmerge_impl.rs:66:34 KMergeByLt","src/kmerge_impl.rs:75:44 KMergeByLt","src/kmerge_impl.rs:106:25 KMergeByLt"],"ms":106}
+Q {"id":"q3","api":"def","at":"src/kmerge_impl.rs:148 new","node":"src/kmerge_impl.rs:148:48 <identifier>","ans":["src/kmerge_impl.rs:30:8 kind=local name=src/kmerge_impl.rs:30:8 new export=null | new"],"ms":4897}
+Q {"id":"q5","api":"def","at":"src/kmerge_impl.rs:149 heapify","node":"src/kmerge_impl.rs:149:5 <identifier>","ans":["src/heap.rs:6:15 kind=external name=src/heap.rs:6:15 heapify export=null | heapify"],"ms":1}
+Q {"id":"q7","api":"def","at":"src/lib.rs:1218 merge","node":"src/lib.rs:1218:9 <identifier>","ans":["src/merge_join.rs:37:8 kind=external name=src/merge_join.rs:37:8 merge export=null | merge"],"ms":4865}
+Q {"id":"q9","api":"uses","at":"src/kmerge_impl.rs:147 heap","node":"src/kmerge_impl.rs:147:13 <identifier>","ans":["reference/read name=heap src/kmerge_impl.rs:148:5 heap","reference/read name=heap src/kmerge_impl.rs:149:18 heap","reference/read name=heap src/kmerge_impl.rs:150:16 heap"],"ms":5302}
+TIMING {"queriesMs":12052,"entryMs":0,"totalMs":12052}
+Done
+# WALL 12.119747628 s  EXIT 0

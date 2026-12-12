@@ -1,0 +1,12 @@
+{"lang":"typescript","entry":true,"queries":[
+{"id":"q1","api":"callers","file":"packages/core/src/State.ts","line":109,"name":"isMachineSnapshot"},
+{"id":"q2","api":"callers","file":"packages/core/src/utils.ts","line":293,"name":"toObserver"},
+{"id":"q3","api":"def","file":"packages/xstate-react/src/useActorRef.ts","line":53,"name":"createActor"},
+{"id":"q4","api":"def","file":"packages/xstate-effect/src/invocationConformance.test.ts","line":364,"name":"restoreActor"},
+{"id":"q5","api":"callees","file":"packages/core/src/persist/index.ts","line":85,"name":"restoreActor"},
+{"id":"q6","api":"sources","file":"packages/core/src/persist/index.ts","line":97,"name":"system"},
+{"id":"q7","api":"uses","file":"packages/core/src/persist/index.ts","line":93,"name":"resolvedOptions"},
+{"id":"q8","api":"refs","file":"packages/core/src/utils.ts","line":293,"name":"toObserver"},
+{"id":"q9","api":"def","file":"packages/xstate-react/src/useActorRef.ts","line":198,"name":"subscribe"},
+{"id":"q10","api":"callers","file":"packages/core/src/persist/index.ts","line":85,"name":"restoreActor"}
+]}

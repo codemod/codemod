@@ -1,0 +1,7 @@
+{"lang":"python","queries":[
+{"id":"q1","api":"def","file":"app.py","line":21,"name":"Node"},
+{"id":"q2","api":"def","file":"app.py","line":22,"name":"Plain"},
+{"id":"q3","api":"def","file":"app.py","line":23,"name":"OnlyNew"},
+{"id":"q4","api":"callers","file":"app.py","line":7,"name":"__init__"},
+{"id":"q5","api":"callers","file":"app.py","line":2,"name":"__new__"}
+]}

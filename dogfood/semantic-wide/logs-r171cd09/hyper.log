@@ -1,0 +1,270 @@
+# 2026-12-12T01:44:40Z codemod 2.2.0 target=/home/user/wide/targets/hyper commit=fca57ce2fd06196bdae7d9911ac058cd9f9f3599
+# cmd: codemod workflow run -w src/workflow.ts -t /home/user/wide/targets/hyper --param spec=@specs/hyper.json --no-interactive --allow-dirty --disable-analytics
+Run 3f509697-1207-4621-80c7-c0117a0869e9
+▸ point queries
+Experimental: symbols(lang).definition may change in a minor release.
+Experimental: symbols(lang).references may change in a minor release.
+✓ point queries (13.2s)
+Q {"id":"q1","api":"callers","at":"src/error.rs:361 new_canceled","node":"src/error.rs:361:19 <identifier>","fn":"src/error.rs:361:5 new_canceled","count":1,"ans":["direct |res| match res { Ok(Ok(upgraded)) => Ok(upgraded), Ok(Err(err)) => Er @src/upgrade.rs:235:26 site=src/upgrade.rs:239:33 crate::Error::new_canceled()"],"ms":12054}
+Q {"id":"q10","api":"callees","at":"src/upgrade.rs:154 downcast","node":"src/upgrade.rs:154:12 <identifier>","fn":"src/upgrade.rs:154:5 downcast","count":3,"ans":["method into_inner @src/common/io/rewind.rs:46:5 site=src/upgrade.rs:155:25 self.io.into_inner()","direct new_buffered @src/common/io/rewind.rs:29:5 site=src/upgrade.rs:162:21 Rewind::new_buffered(io, buf)","method __hyper_downcast @src/upgrade.rs:310:5 site=src/upgrade.rs:156:15 io.__hyper_downcast()"],"ms":1}
+Q {"id":"q2","api":"callers","at":"src/error.rs:366 new_incomplete","node":"src/error.rs:366:19 <identifier>","fn":"src/error.rs:366:5 new_incomplete","count":1,"ans":["direct error_queued_behind_accepted_data @src/body/chan.rs:254:5 site=src/body/chan.rs:257:23 crate::Error::new_incomplete()"],"ms":3}
+Q {"id":"q3","api":"callees","at":"src/error.rs:329 with","node":"src/error.rs:329:19 <identifier>","fn":"src/error.rs:329:5 with","count":0,"ans":[],"ms":6}
+Q {"id":"q4","api":"def","at":"src/proto/h1/dispatch.rs:336 new_channel","node":"src/proto/h1/dispatch.rs:336:43 <identifier>","ans":[],"ms":2098}
+Q {"id":"q5","api":"callers","at":"src/body/incoming.rs:89 new_channel","node":"src/body/incoming.rs:89:19 <identifier>","fn":"src/body/incoming.rs:89:5 new_channel","count":8,"ans":["direct channel @src/body/incoming.rs:84:5 site=src/body/incoming.rs:85:9 Self::new_channel(DecodedLength::CHUNKED, /*wanter =*/ false)","direct || { let _ = test::black_box(Incoming::new_channel( DecodedLength::CHU @src/body/incoming.rs:351:16 site=src/body/incoming.rs:352:37 Incoming::new_channel( DecodedLength::CHUNKED, /* wanter = */ false, )","direct bench_channel_data_handoff @src/body/incoming.rs:361:5 site=src/body/incoming.rs:363:13 Incoming::new_channel(DecodedLength::CHUNKED, /* wanter = */ false)","direct || { let (mut tx, mut body) = Incoming::new_channel(DecodedLength::CHU @src/body/incoming.rs:383:16 site=src/body/incoming.rs:385:17 Incoming::new_channel(DecodedLength::CHUNKED, /* wanter = */ true)","direct size_hint @src/body/incoming.rs:395:5 site=src/body/incoming.rs:407:14 Incoming::new_channel(DecodedLength::new(4), /*wanter =*/ false)","direct channel_ready @src/body/incoming.rs:471:5 site=src/body/incoming.rs:472:29 Incoming::new_channel(DecodedLength::CHUNKED, /*wanter = */ false)","direct channel_wanter @src/body/incoming.rs:481:5 site=src/body/incoming.rs:483:13 Incoming::new_channel(DecodedLength::CHUNKED, /*wanter = */ true)","direct channel_notices_closure @src/body/incoming.rs:504:5 site=src/body/incoming.rs:505:28 Incoming::new_channel(DecodedLength::CHUNKED, /*wanter = */ true)"],"ms":12054}
+Q {"id":"q6","api":"refs","at":"src/error.rs:425 new_user","node":"src/error.rs:425:8 <identifier>","count":1,"ans":["src/error.rs:447:16 new_user"],"ms":25}
+Q {"id":"q7","api":"entry","at":"src/upgrade.rs:106 on","node":"src/upgrade.rs:106:8 <identifier>","fn":"src/upgrade.rs:106:1 on","ans":[{"kind":"export","label":"hyper::upgrade::on"}],"ms":12111}
+Q {"id":"q8","api":"callers","at":"src/upgrade.rs:106 on","node":"src/upgrade.rs:106:8 <identifier>","fn":"src/upgrade.rs:106:1 on","count":20,"ans":["direct proxy @examples/http_proxy.rs:52:1 site=examples/http_proxy.rs:73:23 hyper::upgrade::on(req)","direct server_upgrade @examples/upgrades.rs:46:1 site=examples/upgrades.rs:64:15 hyper::upgrade::on(&mut req)","direct client_upgrade_request @examples/upgrades.rs:98:1 site=examples/upgrades.rs:122:11 hyper::upgrade::on(res)","direct move |req: Request<hyper::body::Incoming>| { tokio::task::spawn(async  @tests/client.rs:2670:38 site=tests/client.rs:2672:48 hyper::upgrade::on(req)","direct http2_connect_detect_close @tests/client.rs:2657:5 site=tests/client.rs:2716:27 hyper::upgrade::on(resp)","direct h2_connect @tests/client.rs:3179:5 site=tests/client.rs:3222:41 hyper::upgrade::on(res)","direct h2_idle_upgraded_does_not_pin_connection_window @tests/client.rs:3862:5 site=tests/client.rs:3931:41 hyper::upgrade::on(res_a)","direct move |req: Request<IncomingBody>| { let on_upgrade = hyper::upgrade::o @tests/server.rs:1388:26 site=tests/server.rs:1389:26 hyper::upgrade::on(req)","direct move |req: Request<IncomingBody>| { let on_upgrade = hyper::upgrade::o @tests/server.rs:1971:26 site=tests/server.rs:1972:26 hyper::upgrade::on(req)","direct move |mut req: Request<IncomingBody>| { upgrade_tx.send(hyper::upgrade @tests/server.rs:2067:34 site=tests/server.rs:2068:29 hyper::upgrade::on(&mut req)","direct move |req: Request<IncomingBody>| { let on_upgrade = hyper::upgrade::o @tests/server.rs:2124:26 site=tests/server.rs:2125:26 hyper::upgrade::on(req)","direct move |req: Request<IncomingBody>| { let on_upgrade = hyper::upgrade::o @tests/server.rs:2194:26 site=tests/server.rs:2195:26 hyper::upgrade::on(req)","direct move |req: Request<IncomingBody>| { let authority = req.uri().authorit @tests/server.rs:2350:26 site=tests/server.rs:2352:26 hyper::upgrade::on(req)","direct move |req: Request<IncomingBody>| { let on_upgrade = hyper::upgrade::o @tests/server.rs:2444:26 site=tests/server.rs:2445:26 hyper::upgrade::on(req)","direct move |req: Request<IncomingBody>| { let on_upgrade = hyper::upgrade::o @tests/server.rs:2516:26 site=tests/server.rs:2517:26 hyper::upgrade::on(req)","direct move |req: Request<IncomingBody>| { let on_upgrade = hyper::upgrade::o @tests/server.rs:2586:26 site=tests/server.rs:2587:26 hyper::upgrade::on(req)","direct move |req: Request<IncomingBody>| { let on_upgrade = hyper::upgrade::o @tests/server.rs:2654:26 site=tests/server.rs:2655:26 hyper::upgrade::on(req)","direct move |req: Request<IncomingBody>| { let on_upgrade = hyper::upgrade::o @tests/server.rs:2718:26 site=tests/server.rs:2719:26 hyper::upgrade::on(req)","direct move |req: Request<IncomingBody>| { let on_upgrade = hyper::upgrade::o @tests/server.rs:2797:26 site=tests/server.rs:2798:26 hyper::upgrade::on(req)","direct move |req: Request<IncomingBody>| { let on_upgrade = hyper::upgrade::o @tests/server.rs:2877:26 site=tests/server.rs:2878:26 hyper::upgrade::on(req)"],"ms":3}
+Q {"id":"q9","api":"uses","at":"src/upgrade.rs:155 io","node":"src/upgrade.rs:155:14 <identifier>","ans":["reference/read name=io src/upgrade.rs:156:15 io"],"ms":1}
+▸ entry points
+✓ entry points (16.1s)
+ENTRY {"size":247,"byKind":{"bench":28,"trait-impl":31,"main":16,"export":36,"test":136},"ms":14742}
+E benches/end_to_end.rs:22 http1_consecutive_x1_empty bench:end_to_end::http1_consecutive_x1_empty
+E benches/end_to_end.rs:27 http1_consecutive_x1_req_10b bench:end_to_end::http1_consecutive_x1_req_10b
+E benches/end_to_end.rs:35 http1_consecutive_x1_both_100kb bench:end_to_end::http1_consecutive_x1_both_100kb
+E benches/end_to_end.rs:45 http1_consecutive_x1_both_10mb bench:end_to_end::http1_consecutive_x1_both_10mb
+E benches/end_to_end.rs:56 http1_parallel_x10_empty bench:end_to_end::http1_parallel_x10_empty
+E benches/end_to_end.rs:62 http1_parallel_x10_req_10mb bench:end_to_end::http1_parallel_x10_req_10mb
+E benches/end_to_end.rs:73 http1_parallel_x10_req_10kb_100_chunks bench:end_to_end::http1_parallel_x10_req_10kb_100_chunks
+E benches/end_to_end.rs:84 http1_parallel_x10_res_1mb bench:end_to_end::http1_parallel_x10_res_1mb
+E benches/end_to_end.rs:91 http1_parallel_x10_res_10mb bench:end_to_end::http1_parallel_x10_res_10mb
+E benches/end_to_end.rs:101 http2_consecutive_x1_empty bench:end_to_end::http2_consecutive_x1_empty
+E benches/end_to_end.rs:106 http2_consecutive_x1_req_10b bench:end_to_end::http2_consecutive_x1_req_10b
+E benches/end_to_end.rs:115 http2_consecutive_x1_req_100kb bench:end_to_end::http2_consecutive_x1_req_100kb
+E benches/end_to_end.rs:125 http2_parallel_x10_empty bench:end_to_end::http2_parallel_x10_empty
+E benches/end_to_end.rs:130 http2_parallel_x10_req_10mb bench:end_to_end::http2_parallel_x10_req_10mb
+E benches/end_to_end.rs:143 http2_parallel_x10_req_10kb_100_chunks bench:end_to_end::http2_parallel_x10_req_10kb_100_chunks
+E benches/end_to_end.rs:154 http2_parallel_x10_req_10kb_100_chunks_adaptive_window bench:end_to_end::http2_parallel_x10_req_10kb_100_chunks_adaptive_window
+E benches/end_to_end.rs:166 http2_parallel_x10_req_10kb_100_chunks_max_window bench:end_to_end::http2_parallel_x10_req_10kb_100_chunks_max_window
+E benches/end_to_end.rs:179 http2_parallel_x10_res_1mb bench:end_to_end::http2_parallel_x10_res_1mb
+E benches/end_to_end.rs:191 http2_parallel_x10_res_10mb bench:end_to_end::http2_parallel_x10_res_10mb
+E benches/pipeline.rs:26 hello_world_16 bench:pipeline::hello_world_16
+E benches/server.rs:100 throughput_fixedsize_small_payload bench:server::throughput_fixedsize_small_payload
+E benches/server.rs:105 throughput_fixedsize_large_payload bench:server::throughput_fixedsize_large_payload
+E benches/server.rs:112 throughput_fixedsize_many_chunks bench:server::throughput_fixedsize_many_chunks
+E benches/server.rs:122 throughput_chunked_small_payload bench:server::throughput_chunked_small_payload
+E benches/server.rs:129 throughput_chunked_large_payload bench:server::throughput_chunked_large_payload
+E benches/server.rs:136 throughput_chunked_many_chunks bench:server::throughput_chunked_many_chunks
+E benches/server.rs:146 raw_tcp_throughput_small_payload bench:server::raw_tcp_throughput_small_payload
+E benches/server.rs:184 raw_tcp_throughput_large_payload bench:server::raw_tcp_throughput_large_payload
+E benches/support/tokiort.rs:75 poll trait-impl:Future::poll
+E examples/client.rs:19 main main:client main
+E examples/client_json.rs:18 main main:client_json main
+E examples/echo.rs:92 main main:echo main
+E examples/gateway.rs:12 main main:gateway main
+E examples/graceful_shutdown.rs:32 main main:graceful_shutdown main
+E examples/hello-http2.rs:87 main main:hello_http2 main
+E examples/hello.rs:26 main main:hello main
+E examples/http_proxy.rs:28 main main:http_proxy main
+E examples/multi_server.rs:30 main main:multi_server main
+E examples/params.rs:121 main main:params main
+E examples/send_file.rs:23 main main:send_file main
+E examples/service_struct_impl.rs:20 main main:service_struct_impl main
+E examples/single_threaded.rs:42 from trait-impl:From::from for Body
+E examples/single_threaded.rs:62 main main:single_threaded main
+E examples/state.rs:20 main main:state main
+E examples/upgrades.rs:135 main main:upgrades main
+E examples/web_api.rs:108 main main:web_api main
+E src/body/incoming.rs:272 fmt trait-impl:Debug::fmt for Incoming
+E src/error.rs:181 is_parse export:hyper::Error::is_parse
+E src/error.rs:202 is_parse_status export:hyper::Error::is_parse_status
+E src/error.rs:222 is_user export:hyper::Error::is_user
+E src/error.rs:231 is_canceled export:hyper::Error::is_canceled
+E src/error.rs:240 is_closed export:hyper::Error::is_closed
+E src/error.rs:271 is_incomplete_message export:hyper::Error::is_incomplete_message
+E src/error.rs:284 is_body_write_aborted export:hyper::Error::is_body_write_aborted
+E src/error.rs:302 is_shutdown export:hyper::Error::is_shutdown
+E src/error.rs:315 is_timeout export:hyper::Error::is_timeout
+E src/error.rs:602 fmt trait-impl:Debug::fmt for Error
+E src/error.rs:613 fmt trait-impl:Display::fmt for Error
+E src/error.rs:619 source trait-impl:Error::source for Error
+E src/error.rs:629 from trait-impl:From::from for Error
+E src/error.rs:668 from trait-impl:From::from for Parse
+E src/error.rs:674 from trait-impl:From::from for Parse
+E src/error.rs:680 from trait-impl:From::from for Parse
+E src/error.rs:686 from trait-impl:From::from for Parse
+E src/error.rs:694 fmt trait-impl:Display::fmt for TimedOut
+E src/error.rs:709 error_satisfies_send_sync test:hyper::error::tests::error_satisfies_send_sync
+E src/error.rs:714 error_size_of test:hyper::error::tests::error_size_of
+E src/rt/io.rs:84 poll_read export:hyper::rt::Read::poll_read
+E src/rt/io.rs:105 poll_write export:hyper::rt::Write::poll_write
+E src/rt/io.rs:118 poll_flush export:hyper::rt::Write::poll_flush
+E src/rt/io.rs:121 poll_shutdown export:hyper::rt::Write::poll_shutdown
+E src/rt/io.rs:130 is_write_vectored export:hyper::rt::Write::is_write_vectored
+E src/rt/io.rs:135 poll_write_vectored export:hyper::rt::Write::poll_write_vectored
+E src/rt/io.rs:237 new export:hyper::rt::ReadBuf::new
+E src/rt/io.rs:249 uninit export:hyper::rt::ReadBuf::uninit
+E src/rt/io.rs:259 filled export:hyper::rt::ReadBuf::filled
+E src/rt/io.rs:266 unfilled export:hyper::rt::ReadBuf::unfilled
+E src/rt/io.rs:314 fmt trait-impl:Debug::fmt for ReadBuf
+E src/rt/io.rs:331 as_mut export:hyper::rt::ReadBufCursor::as_mut
+E src/rt/io.rs:346 advance export:hyper::rt::ReadBufCursor::advance
+E src/rt/io.rs:356 remaining export:hyper::rt::ReadBufCursor::remaining
+E src/rt/io.rs:367 put_slice export:hyper::rt::ReadBufCursor::put_slice
+E src/rt/io.rs:393 initialize_unfilled export:hyper::rt::ReadBufCursor::initialize_unfilled
+E src/rt/io.rs:404 initialize_unfilled_to export:hyper::rt::ReadBufCursor::initialize_unfilled_to
+E src/rt/mod.rs:47 execute export:hyper::rt::Executor::execute
+E src/rt/timer.rs:72 sleep export:hyper::rt::Timer::sleep
+E src/rt/timer.rs:75 sleep_until export:hyper::rt::Timer::sleep_until
+E src/rt/timer.rs:80 now export:hyper::rt::Timer::now
+E src/rt/timer.rs:85 reset export:hyper::rt::Timer::reset
+E src/rt/timer.rs:94 __type_id export:hyper::rt::Sleep::__type_id
+E src/service/http.rs:37 call export:hyper::service::HttpService::call
+E src/service/service.rs:56 call export:hyper::service::Service::call
+E src/service/util.rs:30 service_fn export:hyper::service::service_fn
+E src/service/util.rs:65 fmt trait-impl:Debug::fmt for ServiceFn
+E src/service/util.rs:74 clone trait-impl:Clone::clone for ServiceFn
+E src/upgrade.rs:106 on export:hyper::upgrade::on
+E src/upgrade.rs:154 downcast export:hyper::upgrade::Upgraded::downcast
+E src/upgrade.rs:209 fmt trait-impl:Debug::fmt for Upgraded
+E src/upgrade.rs:230 poll trait-impl:Future::poll for OnUpgrade
+E src/upgrade.rs:249 fmt trait-impl:Debug::fmt for OnUpgrade
+E src/upgrade.rs:286 fmt trait-impl:Display::fmt for UpgradeExpected
+E tests/client.rs:96 fmt trait-impl:Display::fmt for Error
+E tests/client.rs:107 from trait-impl:From::from for Error
+E tests/client.rs:113 from trait-impl:From::from for Error
+E tests/client.rs:1657 get test:client::conn::get
+E tests/client.rs:1697 get_custom_reason_phrase test:client::conn::get_custom_reason_phrase
+E tests/client.rs:1749 incoming_content_length test:client::conn::incoming_content_length
+E tests/client.rs:1795 dropped_conn_sends_incomplete_body_error test:client::conn::dropped_conn_sends_incomplete_body_error
+E tests/client.rs:1850 aborted_body_isnt_completed test:client::conn::aborted_body_isnt_completed
+E tests/client.rs:1906 uri_absolute_form test:client::conn::uri_absolute_form
+E tests/client.rs:1951 http1_conn_coerces_http2_request test:client::conn::http1_conn_coerces_http2_request
+E tests/client.rs:1996 http1_conn_coerces_http2_streaming_request test:client::conn::http1_conn_coerces_http2_streaming_request
+E tests/client.rs:2040 pipeline test:client::conn::pipeline
+E tests/client.rs:2092 upgrade test:client::conn::upgrade
+E tests/client.rs:2177 connect_method test:client::conn::connect_method
+E tests/client.rs:2267 client_100_then_http09 test:client::conn::client_100_then_http09
+E tests/client.rs:2324 client_max_header_size_exceeded test:client::conn::client_max_header_size_exceeded
+E tests/client.rs:2357 client_max_header_size_accepted test:client::conn::client_max_header_size_accepted
+E tests/client.rs:2389 client_on_informational_ext test:client::conn::client_on_informational_ext
+E tests/client.rs:2429 test_try_send_request test:client::conn::test_try_send_request
+E tests/client.rs:2512 http2_shutdown_drains_queued_request_before_resolving test:client::conn::http2_shutdown_drains_queued_request_before_resolving
+E tests/client.rs:2576 http2_detect_conn_eof test:client::conn::http2_detect_conn_eof
+E tests/client.rs:2657 http2_connect_detect_close test:client::conn::http2_connect_detect_close
+E tests/client.rs:2731 http2_keep_alive_detects_unresponsive_server test:client::conn::http2_keep_alive_detects_unresponsive_server
+E tests/client.rs:2762 http2_keep_alive_not_while_idle test:client::conn::http2_keep_alive_not_while_idle
+E tests/client.rs:2796 http2_keep_alive_closes_open_streams test:client::conn::http2_keep_alive_closes_open_streams
+E tests/client.rs:2836 http2_keep_alive_with_responsive_server test:client::conn::http2_keep_alive_with_responsive_server
+E tests/client.rs:2891 http2_responds_before_consuming_request_body_no_trailers test:client::conn::http2_responds_before_consuming_request_body_no_trailers
+E tests/client.rs:2941 http2_responds_before_consuming_request_body_with_trailers test:client::conn::http2_responds_before_consuming_request_body_with_trailers
+E tests/client.rs:3028 h2_response_body_reset_without_end_stream test:client::conn::h2_response_body_reset_without_end_stream
+E tests/client.rs:3087 http2_head_response_size_hint test:client::conn::http2_head_response_size_hint
+E tests/client.rs:3179 h2_connect test:client::conn::h2_connect
+E tests/client.rs:3234 h2_pending_open_fails_with_connection_error_on_close test:client::conn::h2_pending_open_fails_with_connection_error_on_close
+E tests/client.rs:3296 h2_connect_rejected test:client::conn::h2_connect_rejected
+E tests/client.rs:3346 test_body_panics test:client::conn::test_body_panics
+E tests/client.rs:3470 http1_half_closed_peer_with_open_request_body_does_not_spin test:client::conn::http1_half_closed_peer_with_open_request_body_does_not_spin
+E tests/client.rs:3529 h2_pipe_task_cancelled_on_response_future_drop test:client::conn::h2_pipe_task_cancelled_on_response_future_drop
+E tests/client.rs:3574 h2_adaptive_window_update_while_settings_pending test:client::conn::h2_adaptive_window_update_while_settings_pending
+E tests/client.rs:3698 h2_idle_stream_does_not_pin_connection_window test:client::conn::h2_idle_stream_does_not_pin_connection_window
+E tests/client.rs:3862 h2_idle_upgraded_does_not_pin_connection_window test:client::conn::h2_idle_upgraded_does_not_pin_connection_window
+E tests/h1_flush_before_yield.rs:65 h1_server_flushes_end_of_body_buffered_by_write_recheck test:h1_flush_before_yield::h1_server_flushes_end_of_body_buffered_by_write_recheck
+E tests/h1_ready_in_flight.rs:64 h1_connection_is_not_ready_while_a_request_is_in_flight test:h1_ready_in_flight::h1_connection_is_not_ready_while_a_request_is_in_flight
+E tests/h1_shutdown_while_buffered.rs:143 test_no_premature_shutdown_while_buffered test:h1_shutdown_while_buffered::test_no_premature_shutdown_while_buffered
+E tests/ready_on_poll_stream.rs:139 body_test test:ready_on_poll_stream::body_test
+E tests/server.rs:38 h2_request_body_reset_without_end_stream test:server::h2_request_body_reset_without_end_stream
+E tests/server.rs:91 get_should_ignore_body test:server::get_should_ignore_body
+E tests/server.rs:112 get_with_body test:server::get_with_body
+E tests/server.rs:234 fixed_response_known test:server::response_body_lengths::fixed_response_known
+E tests/server.rs:245 fixed_response_unknown test:server::response_body_lengths::fixed_response_unknown
+E tests/server.rs:256 fixed_response_known_empty test:server::response_body_lengths::fixed_response_known_empty
+E tests/server.rs:267 chunked_response_known test:server::response_body_lengths::chunked_response_known
+E tests/server.rs:279 chunked_response_known_empty test:server::response_body_lengths::chunked_response_known_empty
+E tests/server.rs:290 chunked_response_unknown test:server::response_body_lengths::chunked_response_unknown
+E tests/server.rs:301 te_response_adds_chunked test:server::response_body_lengths::te_response_adds_chunked
+E tests/server.rs:316 chunked_response_trumps_length test:server::response_body_lengths::chunked_response_trumps_length
+E tests/server.rs:331 auto_response_with_unknown_length test:server::response_body_lengths::auto_response_with_unknown_length
+E tests/server.rs:343 auto_response_with_known_length test:server::response_body_lengths::auto_response_with_known_length
+E tests/server.rs:355 auto_response_known_empty test:server::response_body_lengths::auto_response_known_empty
+E tests/server.rs:367 http10_auto_response_with_unknown_length test:server::response_body_lengths::http10_auto_response_with_unknown_length
+E tests/server.rs:379 http10_chunked_response test:server::response_body_lengths::http10_chunked_response
+E tests/server.rs:392 http2_auto_response_with_known_length test:server::response_body_lengths::http2_auto_response_with_known_length
+E tests/server.rs:408 http2_auto_response_with_conflicting_lengths test:server::response_body_lengths::http2_auto_response_with_conflicting_lengths
+E tests/server.rs:427 http2_implicit_empty_size_hint test:server::response_body_lengths::http2_implicit_empty_size_hint
+E tests/server.rs:444 get_response_custom_reason_phrase test:server::get_response_custom_reason_phrase
+E tests/server.rs:471 get_chunked_response_with_ka test:server::get_chunked_response_with_ka
+E tests/server.rs:513 post_with_content_length_body test:server::post_with_content_length_body
+E tests/server.rs:531 post_with_invalid_prefix_content_length test:server::post_with_invalid_prefix_content_length
+E tests/server.rs:551 post_with_chunked_body test:server::post_with_chunked_body
+E tests/server.rs:577 post_with_chunked_overflow test:server::post_with_chunked_overflow
+E tests/server.rs:607 post_with_incomplete_body test:server::post_with_incomplete_body
+E tests/server.rs:629 post_with_chunked_missing_final_digit test:server::post_with_chunked_missing_final_digit
+E tests/server.rs:652 head_response_can_send_content_length test:server::head_response_can_send_content_length
+E tests/server.rs:681 head_response_doesnt_send_body test:server::head_response_doesnt_send_body
+E tests/server.rs:711 response_does_not_set_chunked_if_body_not_allowed test:server::response_does_not_set_chunked_if_body_not_allowed
+E tests/server.rs:744 keep_alive test:server::keep_alive
+E tests/server.rs:784 http_10_keep_alive test:server::http_10_keep_alive
+E tests/server.rs:833 http_10_close_on_no_ka test:server::http_10_close_on_no_ka
+E tests/server.rs:871 disable_keep_alive test:server::disable_keep_alive
+E tests/server.rs:897 header_connection_close test:server::header_connection_close
+E tests/server.rs:930 expect_continue_sends_100 test:server::expect_continue_sends_100
+E tests/server.rs:963 expect_continue_accepts_upper_cased_expectation test:server::expect_continue_accepts_upper_cased_expectation
+E tests/server.rs:996 expect_continue_but_http_10_is_ignored test:server::expect_continue_but_http_10_is_ignored
+E tests/server.rs:1029 expect_continue_but_no_body_is_ignored test:server::expect_continue_but_no_body_is_ignored
+E tests/server.rs:1076 expect_continue_waits_for_body_poll test:server::expect_continue_waits_for_body_poll
+E tests/server.rs:1125 pipeline_disabled test:server::pipeline_disabled
+E tests/server.rs:1169 pipeline_enabled test:server::pipeline_enabled
+E tests/server.rs:1222 http_10_request_receives_http_10_response test:server::http_10_request_receives_http_10_response
+E tests/server.rs:1242 http_11_uri_too_long test:server::http_11_uri_too_long
+E tests/server.rs:1259 disable_keep_alive_mid_request test:server::disable_keep_alive_mid_request
+E tests/server.rs:1313 disable_keep_alive_post_request test:server::disable_keep_alive_post_request
+E tests/server.rs:1362 http1_graceful_shutdown_after_upgrade test:server::http1_graceful_shutdown_after_upgrade
+E tests/server.rs:1423 empty_parse_eof_does_not_return_error test:server::empty_parse_eof_does_not_return_error
+E tests/server.rs:1438 nonempty_parse_eof_returns_error test:server::nonempty_parse_eof_returns_error
+E tests/server.rs:1517 returning_1xx_response_is_error test:server::returning_1xx_response_is_error
+E tests/server.rs:1549 header_name_too_long test:server::header_name_too_long
+E tests/server.rs:1566 header_read_timeout_slow_writes test:server::header_read_timeout_slow_writes
+E tests/server.rs:1613 header_read_timeout_starts_immediately test:server::header_read_timeout_starts_immediately
+E tests/server.rs:1634 header_read_timeout_slow_writes_multiple_requests test:server::header_read_timeout_slow_writes_multiple_requests
+E tests/server.rs:1710 header_read_timeout_as_idle_timeout test:server::header_read_timeout_as_idle_timeout
+E tests/server.rs:1754 header_read_timeout_reuses_timer test:server::header_read_timeout_reuses_timer
+E tests/server.rs:1825 upgrades test:server::upgrades
+E tests/server.rs:1881 http_connect test:server::http_connect
+E tests/server.rs:1934 upgrades_new test:server::upgrades_new
+E tests/server.rs:2009 upgrades_ignored test:server::upgrades_ignored
+E tests/server.rs:2052 rejected_upgrades_are_canceled test:server::rejected_upgrades_are_canceled
+E tests/server.rs:2097 http_connect_new test:server::http_connect_new
+E tests/server.rs:2160 h2_connect test:server::h2_connect
+E tests/server.rs:2226 h2_connect_with_content_length_only_resets_stream test:server::h2_connect_with_content_length_only_resets_stream
+E tests/server.rs:2295 h2_connect_multiplex test:server::h2_connect_multiplex
+E tests/server.rs:2405 h2_connect_large_body test:server::h2_connect_large_body
+E tests/server.rs:2478 h2_connect_empty_frames test:server::h2_connect_empty_frames
+E tests/server.rs:2548 h2_connect_backpressure_respected test:server::h2_connect_backpressure_respected
+E tests/server.rs:2618 h2_connect_zero_window_then_release test:server::h2_connect_zero_window_then_release
+E tests/server.rs:2682 h2_connect_shutdown_while_send_backpressured test:server::h2_connect_shutdown_while_send_backpressured
+E tests/server.rs:2756 h2_connect_reset_during_backpressure test:server::h2_connect_reset_during_backpressure
+E tests/server.rs:2836 h2_connect_backpressure_bidirectional test:server::h2_connect_backpressure_bidirectional
+E tests/server.rs:2913 parse_errors_send_4xx_response test:server::parse_errors_send_4xx_response
+E tests/server.rs:2935 illegal_request_length_returns_400_response test:server::illegal_request_length_returns_400_response
+E tests/server.rs:3145 streaming_body test:server::streaming_body
+E tests/server.rs:3170 http1_response_with_http2_version test:server::http1_response_with_http2_version
+E tests/server.rs:3187 http1_only test:server::http1_only
+E tests/server.rs:3202 http2_service_error_sends_reset_reason test:server::http2_service_error_sends_reset_reason
+E tests/server.rs:3230 http2_body_user_error_sends_reset_reason test:server::http2_body_user_error_sends_reset_reason
+E tests/server.rs:3263 skips_content_length_for_304_responses test:server::skips_content_length_for_304_responses
+E tests/server.rs:3286 skips_content_length_and_body_for_304_responses test:server::skips_content_length_and_body_for_304_responses
+E tests/server.rs:3315 no_implicit_zero_content_length_for_head_responses test:server::no_implicit_zero_content_length_for_head_responses
+E tests/server.rs:3335 http2_keep_alive_detects_unresponsive_client test:server::http2_keep_alive_detects_unresponsive_client
+E tests/server.rs:3382 http2_keep_alive_with_responsive_client test:server::http2_keep_alive_with_responsive_client
+E tests/server.rs:3415 http2_check_date_header_disabled test:server::http2_check_date_header_disabled
+E tests/server.rs:3482 http2_keep_alive_count_server_pings test:server::http2_keep_alive_count_server_pings
+E tests/server.rs:3537 http1_trailer_send_fields test:server::http1_trailer_send_fields
+E tests/server.rs:3582 http1_trailer_send_fields_titlecase test:server::http1_trailer_send_fields_titlecase
+E tests/server.rs:3627 http1_trailer_fields_not_allowed test:server::http1_trailer_fields_not_allowed
+E tests/server.rs:3670 http1_trailer_fields_allowed_with_comma_separated_te test:server::http1_trailer_fields_allowed_with_comma_separated_te
+E tests/server.rs:3706 http1_trailer_fields_allowed_with_multiple_te_headers test:server::http1_trailer_fields_allowed_with_multiple_te_headers
+E tests/server.rs:3743 http1_trailer_recv_fields test:server::http1_trailer_recv_fields
+E tests/server.rs:3772 http1_trailer_recv_keep_alive test:server::http1_trailer_recv_keep_alive
+E tests/server.rs:3957 drop trait-impl:Drop::drop for ReplyBuilder
+E tests/server.rs:3965 drop trait-impl:Drop::drop for Serve
+E tests/server.rs:4115 default trait-impl:Default::default for ServeOptions
+E tests/server.rs:4269 read trait-impl:Read::read for DebugStream
+E tests/server.rs:4275 write trait-impl:Write::write for DebugStream
+E tests/server.rs:4279 flush trait-impl:Write::flush for DebugStream
+E tests/server.rs:4329 drop trait-impl:Drop::drop for Dropped
+E tests/support/mod.rs:261 default trait-impl:Default::default for __CReq
+E tests/support/mod.rs:287 default trait-impl:Default::default for __SReq
+E tests/unbuffered_stream.rs:121 body_test test:unbuffered_stream::body_test
+TIMING {"queriesMs":13260,"entryMs":16073,"totalMs":29333}
+Done
+# WALL 29.440815962 s  EXIT 0
