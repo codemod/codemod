@@ -1222,7 +1222,38 @@ unsafe impl<'js> JsLifetime<'js> for SgNodeRjs<'js> {
 
 /// Helper to find the tightest node containing a byte range.
 #[cfg(feature = "native")]
+/// The outermost node below `root` with exactly this range, else the
+/// innermost node that contains it.
 fn find_node_at_range<'a>(
+    root: &'a Node<'a, TSDoc>,
+    start: usize,
+    end: usize,
+) -> Option<Node<'a, TSDoc>> {
+    // tree-sitter picks the later of two nodes that touch an empty range,
+    // where the walk below picks the earlier.
+    if start == end {
+        return find_node_at_range_by_walk(root, start, end);
+    }
+    let range = root.range();
+    if range.start > start || range.end < end {
+        return None;
+    }
+    let top = root.get_inner_node();
+    let inner = top.descendant_for_byte_range(start, end)?;
+    if inner.byte_range() != (start..end) {
+        return Some(root.root().adopt(inner));
+    }
+    let mut current = top;
+    while let Some(child) = current.child_with_descendant(inner) {
+        if child.byte_range() == (start..end) {
+            return Some(root.root().adopt(child));
+        }
+        current = child;
+    }
+    Some(root.clone())
+}
+
+fn find_node_at_range_by_walk<'a>(
     root: &'a Node<'a, TSDoc>,
     start: usize,
     end: usize,
@@ -3729,6 +3760,23 @@ mod kind_index_tests {
     use ast_grep_core::matcher::MatcherExt;
 
     const CODE: &str = "let a;\nfunction f(x) { a = g()(x); if (x) { a = (b = h(), 1); } }\nf(a)(b);\n";
+
+    #[test]
+    fn the_node_at_a_range_is_what_a_walk_from_the_root_finds() {
+        // `(b = h(), 1)` and `f(a)(b)` nest nodes that share a range.
+        let root = root_for_text(None, std::path::Path::new("/a.ts"), CODE.into(), None).unwrap();
+        let top = root.grep.root();
+        let key = |n: Option<Node<'_, TSDoc>>| n.map(|n| (n.range(), n.kind().to_string()));
+        for start in 0..=CODE.len() {
+            for end in start..=CODE.len() {
+                assert_eq!(
+                    key(super::find_node_at_range(&top, start, end)),
+                    key(super::find_node_at_range_by_walk(&top, start, end)),
+                    "{start}..{end}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_search_from_any_node_finds_what_a_walk_finds() {
