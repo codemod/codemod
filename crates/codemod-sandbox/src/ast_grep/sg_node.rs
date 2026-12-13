@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::ast_grep::types::JsEdit;
 use crate::ast_grep::types::JsNodeRange;
-use crate::ast_grep::utils::convert_matcher;
+use crate::ast_grep::utils::{convert_matcher, JsMatcherRjs};
 
 #[cfg(all(
     not(all(feature = "wasm", target_arch = "wasm32")),
@@ -107,6 +107,94 @@ impl SgRootInner {
     }
 }
 
+/// Where node kinds occur in a tree: for each kind a search has asked for,
+/// its nodes in pre-order with their positions in that order (tree-sitter's
+/// descendant indices). A search whose rule can only match a few kinds
+/// visits just those nodes, instead of walking every node under the one it
+/// starts from.
+#[cfg(feature = "native")]
+#[derive(Default)]
+pub(crate) struct KindIndex(Mutex<std::collections::HashMap<u16, Arc<[KindNode]>>>);
+
+/// A node of the tree its [`SgRootInner`] owns, which outlives the index.
+#[cfg(feature = "native")]
+#[derive(Clone, Copy)]
+struct KindNode(u32, tree_sitter::Node<'static>);
+
+// The tree is never changed after parsing, so its nodes may be read from
+// any thread, as `tree_sitter::Tree` itself is.
+#[cfg(feature = "native")]
+unsafe impl Send for KindNode {}
+#[cfg(feature = "native")]
+unsafe impl Sync for KindNode {}
+
+#[cfg(feature = "native")]
+impl SgRootInner {
+    /// The nodes under `node`, itself included, of the kinds `matcher` can
+    /// match, in the order a pre-order walk meets them: the only nodes that
+    /// walk would find a match at. `None` when the matcher can match any kind.
+    fn candidates<'a>(
+        &'a self,
+        node: &Node<'_, TSDoc>,
+        matcher: &impl ast_grep_core::Matcher,
+    ) -> Option<impl Iterator<Item = Node<'a, TSDoc>> + 'a> {
+        let kinds = matcher.potential_kinds()?;
+        let target = node.get_inner_node();
+        // Descending by byte offset can't single out an empty node.
+        if target.start_byte() == target.end_byte() {
+            return None;
+        }
+        let mut cursor = self.grep.root().get_inner_node().walk();
+        while cursor.node() != target {
+            cursor.goto_first_child_for_byte(target.start_byte())?;
+        }
+        let first = cursor.descendant_index();
+        let end = first + target.descendant_count();
+        let mut found = Vec::new();
+        let lists = self.nodes_of_kinds(kinds.iter().filter_map(|k| u16::try_from(k).ok()));
+        for list in &lists {
+            let from = list.partition_point(|n| (n.0 as usize) < first);
+            let to = list.partition_point(|n| (n.0 as usize) < end);
+            found.extend_from_slice(&list[from..to]);
+        }
+        if lists.len() > 1 {
+            found.sort_unstable_by_key(|n| n.0);
+        }
+        Some(found.into_iter().map(|n| self.grep.adopt(n.1)))
+    }
+
+    /// Each kind's nodes, listing the kinds not yet listed in one walk.
+    fn nodes_of_kinds(&self, kinds: impl Iterator<Item = u16>) -> Vec<Arc<[KindNode]>> {
+        let kinds: Vec<u16> = kinds.collect();
+        let mut index = self.kinds.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut missing: std::collections::HashMap<u16, Vec<KindNode>> = kinds
+            .iter()
+            .filter(|kind| !index.contains_key(kind))
+            .map(|&kind| (kind, Vec::new()))
+            .collect();
+        if !missing.is_empty() {
+            let mut cursor = self.grep.root().get_inner_node().walk();
+            'walk: loop {
+                let node = cursor.node();
+                if let Some(nodes) = missing.get_mut(&node.kind_id()) {
+                    // SAFETY: the tree lives as long as `self`, which owns the index.
+                    let node = unsafe { std::mem::transmute::<_, tree_sitter::Node<'static>>(node) };
+                    nodes.push(KindNode(cursor.descendant_index() as u32, node));
+                }
+                if !cursor.goto_first_child() {
+                    while !cursor.goto_next_sibling() {
+                        if !cursor.goto_parent() {
+                            break 'walk;
+                        }
+                    }
+                }
+            }
+            index.extend(missing.into_iter().map(|(kind, nodes)| (kind, nodes.into())));
+        }
+        kinds.iter().filter_map(|kind| index.get(kind).cloned()).collect()
+    }
+}
+
 /// [`SgRootInner::text_id`] of a tree parsed from `text`.
 pub(crate) fn text_id_of(text: &str) -> usize {
     use std::hash::{Hash, Hasher};
@@ -130,6 +218,9 @@ pub(crate) struct SgRootInner {
     /// so a lookup that gets the same snapshot back skips comparing them.
     #[cfg(feature = "native")]
     matched_snapshot: Mutex<Option<Arc<str>>>,
+    /// Built by the first `find` or `findAll` that can use it.
+    #[cfg(feature = "native")]
+    kinds: KindIndex,
     /// Optional semantic provider for symbol indexing (native only)
     #[cfg(feature = "native")]
     pub(crate) semantic_provider: Option<Arc<dyn SemanticProvider>>,
@@ -803,6 +894,8 @@ impl<'js> SgRootRjs<'js> {
                     text_id: std::sync::OnceLock::new(),
                     #[cfg(feature = "native")]
                     matched_snapshot: Mutex::new(None),
+                    #[cfg(feature = "native")]
+                    kinds: KindIndex::default(),
                 }),
                 _phantom: PhantomData,
             })
@@ -830,6 +923,8 @@ impl<'js> SgRootRjs<'js> {
                     text_id: std::sync::OnceLock::new(),
                     #[cfg(feature = "native")]
                     matched_snapshot: Mutex::new(None),
+                    #[cfg(feature = "native")]
+                    kinds: KindIndex::default(),
                     #[cfg(feature = "native")]
                     semantic_provider: None,
                     #[cfg(feature = "native")]
@@ -861,6 +956,8 @@ impl<'js> SgRootRjs<'js> {
                     #[cfg(feature = "native")]
                     matched_snapshot: Mutex::new(None),
                     #[cfg(feature = "native")]
+                    kinds: KindIndex::default(),
+                    #[cfg(feature = "native")]
                     semantic_provider: None,
                     #[cfg(feature = "native")]
                     current_file_path: None,
@@ -888,6 +985,8 @@ impl<'js> SgRootRjs<'js> {
                 text_id: std::sync::OnceLock::new(),
                 #[cfg(feature = "native")]
                 matched_snapshot: Mutex::new(None),
+                #[cfg(feature = "native")]
+                kinds: KindIndex::default(),
                 #[cfg(feature = "native")]
                 semantic_provider: None,
                 #[cfg(feature = "native")]
@@ -919,6 +1018,8 @@ impl<'js> SgRootRjs<'js> {
                 text_id: std::sync::OnceLock::new(),
                 #[cfg(feature = "native")]
                 matched_snapshot: Mutex::new(None),
+                #[cfg(feature = "native")]
+                kinds: KindIndex::default(),
                 semantic_provider,
                 current_file_path,
                 transformed_file: false,
@@ -1140,6 +1241,35 @@ fn find_node_at_range<'a>(
                 return None;
             }
         }
+    }
+}
+
+impl<'js> SgNodeRjs<'js> {
+    /// Up to `limit` matches under this node, in pre-order.
+    fn search(&self, matcher: &JsMatcherRjs, limit: usize) -> Vec<SgNodeRjs<'js>> {
+        let adopt = |node_match: NodeMatch<'_, TSDoc>| {
+            let static_node_match: NodeMatch<'static, TSDoc> =
+                unsafe { std::mem::transmute(node_match) };
+            SgNodeRjs {
+                root: self.root.clone(),
+                inner_node: static_node_match,
+                _phantom: PhantomData,
+            }
+        };
+        #[cfg(feature = "native")]
+        if let Some(candidates) = self.root.candidates(self.inner_node.get_node(), matcher) {
+            use ast_grep_core::matcher::MatcherExt;
+            return candidates
+                .filter_map(|node| matcher.match_node(node))
+                .take(limit)
+                .map(adopt)
+                .collect();
+        }
+        self.inner_node
+            .find_all(matcher)
+            .take(limit)
+            .map(adopt)
+            .collect()
     }
 }
 
@@ -1447,17 +1577,8 @@ impl<'js> SgNodeRjs<'js> {
     pub fn find(&self, matcher: Value<'js>, ctx: Ctx<'js>) -> Result<Value<'js>> {
         let lang = get_language(&self.root.grep);
         let matcher = convert_matcher(matcher, lang, &ctx)?;
-        match self.inner_node.find(&matcher) {
-            Some(node_match) => {
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                let sg_node = SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                };
-                sg_node.into_js(&ctx)
-            }
+        match self.search(&matcher, 1).pop() {
+            Some(sg_node) => sg_node.into_js(&ctx),
             None => Ok(Value::new_null(ctx)),
         }
     }
@@ -1466,19 +1587,7 @@ impl<'js> SgNodeRjs<'js> {
     pub fn find_all(&self, matcher: Value<'js>, ctx: Ctx<'js>) -> Result<Vec<SgNodeRjs<'js>>> {
         let lang = get_language(&self.root.grep);
         let matcher = convert_matcher(matcher, lang, &ctx)?;
-        Ok(self
-            .inner_node
-            .find_all(&matcher)
-            .map(|node_match| {
-                let static_node_match: NodeMatch<'static, TSDoc> =
-                    unsafe { std::mem::transmute(node_match) };
-                SgNodeRjs {
-                    root: self.root.clone(),
-                    inner_node: static_node_match,
-                    _phantom: PhantomData,
-                }
-            })
-            .collect())
+        Ok(self.search(&matcher, usize::MAX))
     }
 
     /// An edit that replaces this node with `text`: a string, or a node made
@@ -3602,5 +3711,40 @@ mod parses {
             }
         }
         grep
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod kind_index_tests {
+    use super::{root_for_text, Node, TSDoc};
+    use crate::ast_grep::utils::rule_matcher;
+    use ast_grep_core::matcher::MatcherExt;
+
+    const CODE: &str = "let a;\nfunction f(x) { a = g()(x); if (x) { a = (b = h(), 1); } }\nf(a)(b);\n";
+
+    #[test]
+    fn a_search_from_any_node_finds_what_a_walk_finds() {
+        let root = root_for_text(None, std::path::Path::new("/a.ts"), CODE.into(), None).unwrap();
+        let lang = super::get_language(&root.grep);
+        let rules = [
+            serde_json::json!({ "rule": { "kind": "call_expression" } }),
+            serde_json::json!({ "rule": { "pattern": "$A = $B" } }),
+            serde_json::json!({ "rule": { "any": [{ "kind": "identifier" }, { "kind": "call_expression" }] } }),
+            serde_json::json!({ "rule": { "kind": "assignment_expression", "has": { "field": "left", "regex": "^a$" } } }),
+        ];
+        let text = |nodes: Vec<Node<'_, TSDoc>>| -> Vec<(usize, String)> {
+            nodes.iter().map(|n| (n.range().start, n.text().to_string())).collect()
+        };
+        for rule in rules {
+            let matcher = rule_matcher(rule, lang).unwrap();
+            for node in root.grep.root().dfs() {
+                let walked = node.find_all(&matcher).map(|m| m.get_node().clone()).collect();
+                let Some(candidates) = root.candidates(&node, &matcher) else {
+                    continue;
+                };
+                let indexed = candidates.filter_map(|n| matcher.match_node(n)).map(|m| m.get_node().clone()).collect();
+                assert_eq!(text(indexed), text(walked), "from {}", node.text());
+            }
+        }
     }
 }
