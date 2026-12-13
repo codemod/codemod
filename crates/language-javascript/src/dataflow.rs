@@ -95,9 +95,10 @@ mod declared_types;
 
 /// How much memory, by [`FileFlow::bytes`], the facts cache keeps by default.
 /// At 13 MB of source the facts take ~100 MB, so most repositories never
-/// reach it; past it, memory stays flat and dropped facts cost a re-parse.
-/// `CODEMOD_FLOW_CACHE_MB` overrides it.
-const DEFAULT_FLOW_CACHE_BYTES: usize = 256 << 20;
+/// reach it. Past it, every question that walks the workspace re-parses the
+/// files dropped since, which on n8n (15k files) made one step take ~45 min
+/// instead of 17. `CODEMOD_FLOW_CACHE_MB` overrides it.
+const DEFAULT_FLOW_CACHE_BYTES: usize = 4096 << 20;
 
 struct CachedFlow {
     hash: u64,
