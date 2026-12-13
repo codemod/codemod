@@ -213,6 +213,10 @@ pub struct AccurateAnalyzer {
     /// By package directory: the declarations its public entry modules
     /// export (file, name range), with each one's label (`@acme/ui#Button`).
     package_exports: RwLock<HashMap<PathBuf, Arc<PackageExports>>>,
+    /// By directory: the workspace package its files belong to. Entry
+    /// points ask for every function, and each answer walks up reading and
+    /// parsing `package.json`s.
+    packages: RwLock<HashMap<PathBuf, Option<Arc<PackageInfo>>>>,
 }
 
 /// Importing file's directory, module specifier, export name.
@@ -282,6 +286,7 @@ impl AccurateAnalyzer {
             type_texts: Default::default(),
             entry_point_rules: Default::default(),
             package_exports: Default::default(),
+            packages: Default::default(),
         }
     }
 
@@ -1363,7 +1368,17 @@ impl AccurateAnalyzer {
     /// The workspace package a file belongs to: the nearest `package.json`
     /// at or below the workspace root, read through the analyzer's
     /// filesystem. None outside any package.
-    fn package_of(&self, file: &Path) -> Option<PackageInfo> {
+    fn package_of(&self, file: &Path) -> Option<Arc<PackageInfo>> {
+        let dir = file.parent()?;
+        if let Some(found) = self.packages.read().get(dir) {
+            return found.clone();
+        }
+        let found = self.read_package(file).map(Arc::new);
+        self.packages.write().insert(dir.to_path_buf(), found.clone());
+        found
+    }
+
+    fn read_package(&self, file: &Path) -> Option<PackageInfo> {
         let (dir, text) = self.package_manifest(file)?;
         let json: serde_json::Value = serde_json::from_str(&text).ok()?;
         Some(PackageInfo {
@@ -2119,6 +2134,7 @@ impl AccurateAnalyzer {
         self.declaration_files.write().clear();
         *self.workspace_packages.write() = None;
         self.build_layouts.write().clear();
+        self.packages.write().clear();
     }
 
     /// The type of the expression or declaration name at exactly this
