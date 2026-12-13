@@ -31,8 +31,8 @@ use rquickjs::{
 };
 
 use super::sg_node::{
-    file_of_value, parse_node_key, resolve_module_from, root_for_text, specifier_from, SgNodeRjs,
-    SgRootInner,
+    file_of_value, parse_node_key, resolve_module_from, root_for_text, specifier_from, ImportEdge,
+    SgNodeRjs, SgRootInner,
 };
 use super::utils::{convert_matcher, JsMatcherRjs};
 use super::{DefaultParseLanguage, ParseSemanticProvider};
@@ -1196,24 +1196,51 @@ fn module_edges<'js>(
             })
             .clone()
     };
-    // (file the module is named in, the other end, range, kind, specifier)
+    // (the root the module is named in, the other end, range, kind, specifier)
     let mut found = Vec::new();
     if kind == Builtin::Imports {
-        for import in provider.imports(&file).map_err(failed)? {
+        // A file's imports are fixed for the step: work them out, and parse
+        // the files they name, once per root, however often a model asks.
+        let known = sg.root.imports.lock().unwrap().clone();
+        let imports = match known {
+            Some(imports) => imports,
+            None => {
+                let mut imports = Vec::new();
+                for import in provider.imports(&file).map_err(failed)? {
+                    let Some(target) = root_of(&import.target) else {
+                        continue;
+                    };
+                    imports.push(ImportEdge {
+                        target: (!Arc::ptr_eq(&target, &sg.root)).then_some(target),
+                        range: import.range,
+                        kind: import.kind,
+                        specifier: import.specifier,
+                    });
+                }
+                let imports: Arc<[ImportEdge]> = imports.into();
+                *sg.root.imports.lock().unwrap() = Some(Arc::clone(&imports));
+                imports
+            }
+        };
+        for import in imports.iter() {
+            let target = import.target.as_ref().unwrap_or(&sg.root);
             found.push((
-                file.clone(),
-                import.target,
+                Arc::clone(&sg.root),
+                Arc::clone(target),
                 import.range,
                 import.kind,
-                import.specifier,
+                import.specifier.clone(),
             ));
         }
     } else {
         for importing in provider.importers(&file).map_err(failed)?.files {
+            let Some(importer_root) = root_of(&importing.file_path) else {
+                continue;
+            };
             for importer in importing.importers {
                 found.push((
-                    importing.file_path.clone(),
-                    importing.file_path.clone(),
+                    Arc::clone(&importer_root),
+                    Arc::clone(&importer_root),
                     importer.range,
                     importer.kind,
                     importer.specifier,
@@ -1223,10 +1250,7 @@ fn module_edges<'js>(
     }
     let mut seen = HashSet::new();
     let mut edges = Vec::new();
-    for (site_file, other, range, import_kind, specifier) in found {
-        let (Some(site_root), Some(other_root)) = (root_of(&site_file), root_of(&other)) else {
-            continue;
-        };
+    for (site_root, other_root, range, import_kind, specifier) in found {
         let Some(mut site) = SgNodeRjs::node_at(&site_root, range) else {
             continue;
         };
