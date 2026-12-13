@@ -232,6 +232,10 @@ pub struct AccurateAnalyzer {
     /// The cache generation at which every re-export source of the cached
     /// files was last known to be cached (see `index_reexport_sources`).
     reexports_closed_at: std::sync::atomic::AtomicU64,
+    /// By directory: the workspace package its files belong to. Entry
+    /// points ask for every function, and each answer walks up reading and
+    /// parsing `package.json`s.
+    packages: RwLock<HashMap<PathBuf, Option<Arc<PackageInfo>>>>,
 }
 
 /// What a kept provider's state is kept under (see [`crate::kept`]).
@@ -336,6 +340,7 @@ impl AccurateAnalyzer {
             pool: Default::default(),
             catalog: None,
             reexports_closed_at: std::sync::atomic::AtomicU64::new(u64::MAX),
+            packages: Default::default(),
         }
     }
 
@@ -1594,7 +1599,17 @@ impl AccurateAnalyzer {
     /// The workspace package a file belongs to: the nearest `package.json`
     /// at or below the workspace root, read through the analyzer's
     /// filesystem. None outside any package.
-    fn package_of(&self, file: &Path) -> Option<PackageInfo> {
+    fn package_of(&self, file: &Path) -> Option<Arc<PackageInfo>> {
+        let dir = file.parent()?;
+        if let Some(found) = self.packages.read().get(dir) {
+            return found.clone();
+        }
+        let found = self.read_package(file).map(Arc::new);
+        self.packages.write().insert(dir.to_path_buf(), found.clone());
+        found
+    }
+
+    fn read_package(&self, file: &Path) -> Option<PackageInfo> {
         let (dir, text) = self.package_manifest(file)?;
         let json: serde_json::Value = serde_json::from_str(&text).ok()?;
         Some(PackageInfo {
@@ -2354,6 +2369,7 @@ impl AccurateAnalyzer {
         *self.workspace_packages.write() = None;
         self.build_layouts.write().clear();
         self.pool.write().clear();
+        self.packages.write().clear();
     }
 
     /// The type of the expression or declaration name at exactly this
