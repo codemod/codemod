@@ -1,6 +1,6 @@
 # Framework pass profile B: timeout repos 6-10 and hyperframes
 
-Status: all six repos profiled (Dec 12-13). Counter-overhead check on claudexor below.
+Status: done (Dec 13). Six repos profiled with counters, four re-run without counters.
 Owner: framework profile B thread. Read-only work: no engine or model code was changed, nothing pushed.
 
 ## Words used here
@@ -34,6 +34,19 @@ Files: `/mnt/project-files/perf-research/framework-profile-b/` (`harness/` scrip
 | cypress (a0564a38) | 1,200 s, **capped** | 1,270 s | 1.20 GB | 3,634 (1 unfinished) | Yarn runtime `yarn-3.2.0.cjs` (2.17 MB): 1,140 s, unfinished; Express 4 |
 | django-modern-rest (264b663e) | stopped at 16 min (machine paused by the usage limit; 20-min cap not reached) | | | 13 (3 unfinished) | 4 minified bundles in `dmr/static/`: `scalar.min.js` 3.95 MB, `web-components.min.js` 2.09 MB, `swagger-ui-bundle.js` 1.53 MB unfinished after 960 s each; `redoc.standalone.js` 939 KB 218 s. Express 5 |
 | hyperframes (f5ab8f2a) | 1,202 s, **capped** | 4,688 s | 5.51 GB | 3,184 (2 unfinished) | `frost.js` 1.6 MB unfinished after 600 s; 20 copies of `registry/blocks/*/lib/shaders.iife.js` (1.44 MB) at ~155-160 s each; `packages/engine/src/utils/ffprobe.ts` (68 KB, real code) 201 s. Express 5 |
+
+## Uncounted runs (the real workflow, no counters)
+
+`harness/workflow-base.ts`: pqc-audit 2.0.1 unchanged except a `return` right after 3-pre. One run each, 20-min cap.
+
+| Repo | step 1 | step 2 | 3-pre | run wall / CPU / peak RSS | vs counted 3-pre |
+|---|---|---|---|---|---|
+| claudexor | 3.3 s | 54.7 s | **7.4 s** | 65.6 s / 236 s / 0.85 GB | 83.4 s counted: counters 11x on small files |
+| cypress | 2.4 s | 31.9 s | **>1,166 s, capped** (3,600 of 3,634 files in 9 s, then stuck) | 1,200 s / 1,304 s / 1.16 GB | same stall |
+| hyperframes | 0.4 s | 72.8 s | **1,128.5 s** | 1,202 s / 4,675 s / 5.55 GB | counted run capped with 2 files left: counters under ~10% |
+| django-modern-rest | 0.3 s | 5.2 s | **>1,197 s, capped** | 1,203 s / 3,910 s / 1.26 GB | same stall (4 bundles) |
+
+Why the overhead differs: on big files the time is inside the engine's per-lookup whole-file work (item 1), which the counters don't slow; on small files it is in the JS calls the counters wrap. So the seconds in the tables below are close to real for cypress, hyperframes and django-modern-rest, and only the counts should be trusted for claudexor.
 
 ## Ranked repeats
 
@@ -153,7 +166,7 @@ Real but small: under 5 s per repo. One shared per-file index of these node kind
 
 ## What to fix first
 
-1. Engine: make a definition lookup O(1) in file size (item 1). Helps every model and every step, and is what turns large minified files into stalls.
+1. Engine: make a definition lookup O(1) in file size (item 1): no whole-text copy in `FileTexts::set`, pointer or hash equality in `content_matches` and `snapshot_mismatch`, `descendant_for_byte_range` in `find_node_at_range`, and a sorted reference search. Helps every model and every step, and is what turns large minified files into stalls (cypress, django-modern-rest and hyperframes really stall without counters).
 2. Express 4 and 5 package: `callsByTarget` per program (item 2), memo `valueOf`, memo `imports.get` per program (item 3). Together these remove about 80-93% of lookups.
 3. Express package: one assignment search per scope (item 4).
 4. Shared per-file search for call/new/import nodes across Express, Hono and Koa (item 5): a few seconds.
