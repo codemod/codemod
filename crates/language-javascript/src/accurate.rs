@@ -172,6 +172,9 @@ pub struct AccurateAnalyzer {
     flows: FlowCache,
     /// Every call in the workspace, built on the first callers query.
     callers: CallerIndexSlot,
+    /// Which files mention each property name, for property-flow questions.
+    /// Dropped when new content arrives, since it may mention new names.
+    property_index: language_flow::PropertyIndexSlot,
     /// Every module reference in the workspace, by the file it resolves to:
     /// built on the first `importers()` query and kept, like the callers
     /// table, so files rewritten later in the run still count as importers.
@@ -270,6 +273,7 @@ impl AccurateAnalyzer {
             walker,
             flows: FlowCache::default(),
             callers: CallerIndexSlot::default(),
+            property_index: Default::default(),
             importers_index: Default::default(),
             parse_errors: RwLock::new(HashMap::new()),
             flow_everywhere: AtomicBool::new(false),
@@ -793,8 +797,9 @@ impl AccurateAnalyzer {
         self.cache
             .insert(canonical.clone(), file_symbols, content.to_string());
         self.indexed_files.write().insert(canonical);
-        // New content may move exports.
+        // New content may move exports and mention other properties.
         self.import_targets.write().clear();
+        self.property_index.clear();
         Ok(())
     }
 
@@ -2119,6 +2124,7 @@ impl AccurateAnalyzer {
         self.indexing_in_progress.write().clear();
         self.flows.clear();
         self.callers.clear();
+        self.property_index.clear();
         self.importers_index.clear();
         self.parse_errors.write().clear();
         self.flow_everywhere.store(false, Ordering::Relaxed);
@@ -2709,6 +2715,10 @@ impl FlowHost for AccurateAnalyzer {
     /// Callers answers are a snapshot: the table of every call is built once.
     fn caller_index(&self) -> Option<&CallerIndexSlot> {
         Some(&self.callers)
+    }
+
+    fn property_index(&self) -> Option<&language_flow::PropertyIndexSlot> {
+        Some(&self.property_index)
     }
 
     fn entry_points_of(&self, path: &Path, flow: &FileFlow, function: u32) -> Vec<EntryPoint> {
