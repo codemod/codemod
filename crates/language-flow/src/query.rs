@@ -128,6 +128,11 @@ pub trait FlowHost: Sync {
     fn field_index(&self) -> Option<&crate::FieldIndexSlot> {
         None
     }
+    /// Where the property-flow index is kept between questions. None
+    /// builds it again for every question.
+    fn property_index(&self) -> Option<&crate::PropertyIndexSlot> {
+        None
+    }
     /// The workspace functions `object.property(…)` may call according to
     /// the type of `object`, for a call the values did not resolve. Empty
     /// when no type source is available.

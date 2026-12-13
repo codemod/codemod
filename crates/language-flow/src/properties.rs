@@ -7,8 +7,10 @@
 //! edge. See `PROPERTY_FLOW.md` next to this crate's `Cargo.toml`.
 
 use crate::facts::{FileFlow, MemberAccess, Name};
+use crate::once::BuildOnce;
 use crate::query::{member_key, FlowHost, MemberKey};
 use language_core::{FlowEdgeKind, FlowNodeKind};
+use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -184,17 +186,69 @@ pub(crate) fn read_key(
     ))
 }
 
-/// The files to look for sites in: the queried file alone in file scope,
-/// else the workspace's own files.
-fn files(host: &dyn FlowHost, path: &Path) -> Vec<PathBuf> {
+/// Which files read or write each property name, among the workspace's own
+/// files (installed dependencies are left out).
+#[derive(Default)]
+struct PropertyIndex(FxHashMap<Name, Vec<PathBuf>>);
+
+impl PropertyIndex {
+    fn add(&mut self, path: &Path, flow: &FileFlow) {
+        for access in &flow.member_accesses {
+            let files = self.0.entry(Arc::clone(&access.name)).or_default();
+            if files.last().map(PathBuf::as_path) != Some(path) {
+                files.push(path.to_path_buf());
+            }
+        }
+    }
+
+    fn build(host: &dyn FlowHost) -> Self {
+        let mut files: Vec<PathBuf> = host
+            .workspace_files()
+            .into_iter()
+            .filter(|file| !host.is_installed_file(file))
+            .collect();
+        files.sort_unstable();
+        let mut index = Self::default();
+        for file in files {
+            if let Some(flow) = host.flow(&file) {
+                index.add(&file, &flow);
+            }
+        }
+        index
+    }
+}
+
+/// The workspace's property index, built on the first property-flow
+/// question and kept until new content arrives for some file.
+#[derive(Default)]
+pub struct PropertyIndexSlot(BuildOnce<PropertyIndex>);
+
+impl PropertyIndexSlot {
+    pub fn clear(&self) {
+        self.0.clear();
+    }
+}
+
+/// The files to look for accesses to `name` in: the queried file alone in
+/// file scope, else the workspace's own files that mention the name, and
+/// the queried file.
+fn files(host: &dyn FlowHost, path: &Path, name: &str) -> Vec<PathBuf> {
     if host.single_file() {
         return vec![path.to_path_buf()];
     }
-    let mut files: Vec<PathBuf> = host
-        .workspace_files()
-        .into_iter()
-        .filter(|file| !host.is_installed_file(file))
-        .collect();
+    let shared = host.property_index().map(|slot| {
+        slot.0
+            .get_or_build(|| crate::query::receiver::lexical(|| PropertyIndex::build(host)))
+    });
+    let local;
+    let index = match shared.as_deref() {
+        Some(index) => index,
+        None => {
+            local = PropertyIndex::build(host);
+            &local
+        }
+    };
+    let mut files = index.0.get(name).cloned().unwrap_or_default();
     if !files.iter().any(|file| file == path) {
         files.push(path.to_path_buf());
     }
@@ -204,7 +258,7 @@ fn files(host: &dyn FlowHost, path: &Path) -> Vec<PathBuf> {
 /// Every access to `name` in scope with this key: (site, is a store).
 fn accesses(host: &dyn FlowHost, path: &Path, key: &MemberKey, name: &str) -> Vec<(Site, bool)> {
     let mut found = Vec::new();
-    for file in files(host, path) {
+    for file in files(host, path, name) {
         let Some(flow) = host.flow(&file) else {
             continue;
         };

@@ -14,4 +14,5 @@ pub mod summary;
 
 pub use facts::*;
 pub use fields::FieldIndexSlot;
+pub use properties::PropertyIndexSlot;
 pub use query::{CallerIndex, CallerIndexSlot, FlowHost, KeptCallerTables, QueryKind};
