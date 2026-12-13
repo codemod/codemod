@@ -186,6 +186,16 @@ fn large_text<'js>(
 pub(crate) struct KindIndex(Mutex<std::collections::HashMap<u16, Arc<[KindNode]>>>);
 
 /// A node of the tree its [`SgRootInner`] owns, which outlives the index.
+/// One import of a file: the range that names the module, and the module's
+/// file parsed once (`None` when a file imports itself).
+#[cfg(feature = "native")]
+pub(crate) struct ImportEdge {
+    pub(crate) target: Option<Arc<SgRootInner>>,
+    pub(crate) range: language_core::ByteRange,
+    pub(crate) kind: language_core::ImportKind,
+    pub(crate) specifier: String,
+}
+
 #[cfg(feature = "native")]
 #[derive(Clone, Copy)]
 struct KindNode(u32, tree_sitter::Node<'static>);
@@ -292,6 +302,9 @@ pub(crate) struct SgRootInner {
     /// Built by the first `find` or `findAll` that can use it.
     #[cfg(feature = "native")]
     kinds: KindIndex,
+    /// What `imports.get` found for this file the first time it was asked.
+    #[cfg(feature = "native")]
+    pub(crate) imports: Mutex<Option<Arc<[ImportEdge]>>>,
     /// Optional semantic provider for symbol indexing (native only)
     #[cfg(feature = "native")]
     pub(crate) semantic_provider: Option<Arc<dyn SemanticProvider>>,
@@ -975,6 +988,7 @@ impl<'js> SgRootRjs<'js> {
                     text_id: std::sync::OnceLock::new(),
                     #[cfg(feature = "native")]
                     kinds: KindIndex::default(),
+                    imports: Mutex::new(None),
                 }),
                 _phantom: PhantomData,
             })
@@ -1004,6 +1018,7 @@ impl<'js> SgRootRjs<'js> {
                     matched_snapshot: Mutex::new(None),
                     #[cfg(feature = "native")]
                     kinds: KindIndex::default(),
+                    imports: Mutex::new(None),
                     #[cfg(feature = "native")]
                     semantic_provider: None,
                     #[cfg(feature = "native")]
@@ -1036,6 +1051,7 @@ impl<'js> SgRootRjs<'js> {
                     matched_snapshot: Mutex::new(None),
                     #[cfg(feature = "native")]
                     kinds: KindIndex::default(),
+                    imports: Mutex::new(None),
                     #[cfg(feature = "native")]
                     semantic_provider: None,
                     #[cfg(feature = "native")]
@@ -1066,6 +1082,7 @@ impl<'js> SgRootRjs<'js> {
                 matched_snapshot: Mutex::new(None),
                 #[cfg(feature = "native")]
                 kinds: KindIndex::default(),
+                imports: Mutex::new(None),
                 #[cfg(feature = "native")]
                 semantic_provider: None,
                 #[cfg(feature = "native")]
@@ -1098,6 +1115,7 @@ impl<'js> SgRootRjs<'js> {
                 matched_snapshot: Mutex::new(None),
                 #[cfg(feature = "native")]
                 kinds: KindIndex::default(),
+                imports: Mutex::new(None),
                 semantic_provider,
                 current_file_path,
                 transformed_file: false,
