@@ -9,12 +9,8 @@ use std::path::{Path, PathBuf};
 /// The member declared at `range`. A setter or an overload answers for the
 /// member's first declaration, which is what accesses resolve to.
 fn declaration_at(flow: &FileFlow, range: ByteRange) -> Option<&MemberDecl> {
-    flow.member_declarations.values().find_map(|decls| {
-        let decl = decls.iter().find(|decl| decl.range == range)?;
-        decls
-            .iter()
-            .find(|first| first.is_static == decl.is_static && first.name == decl.name)
-    })
+    let (owner, first) = *flow.member_ranges().declarations.get(&range)?;
+    flow.member_declarations.get(&owner)?.get(first)
 }
 
 /// Whether `range` declares a member, e.g. a TS parameter property, whose
@@ -34,10 +30,7 @@ fn target(host: &dyn FlowHost, path: &Path, range: ByteRange) -> Option<SymbolLo
             decl.name.to_string(),
         ));
     }
-    let access = flow
-        .member_accesses
-        .iter()
-        .find(|access| access.name_range == range || access.range == range)?;
+    let access = &flow.member_accesses[*flow.member_ranges().accesses.get(&range)?];
     flow_query::member_definition(host, path, &flow, access)
 }
 
