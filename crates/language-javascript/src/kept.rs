@@ -104,16 +104,12 @@ pub(crate) fn keep(key: Key, epoch: u64, state: State) {
     drop(previous);
 }
 
-/// The kept state for `key`, if there is one.
+/// The kept state for `key`, if there is one. A state kept for another
+/// key is dropped: this provider can't use it and will keep its own, and
+/// until then it would hold a second copy of the workspace.
 pub(crate) fn take(key: &Key) -> Option<State> {
-    let kept = {
-        let mut kept = KEPT.lock();
-        if !kept.as_ref().is_some_and(|kept| kept.key == *key) {
-            return None;
-        }
-        kept.take()?
-    };
-    if kept.epoch != EPOCH.load(Ordering::SeqCst) {
+    let kept = KEPT.lock().take()?;
+    if kept.key != *key || kept.epoch != EPOCH.load(Ordering::SeqCst) {
         return None;
     }
     TAKEN.fetch_add(1, Ordering::SeqCst);
