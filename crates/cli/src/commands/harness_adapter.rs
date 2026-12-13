@@ -9175,14 +9175,14 @@ codemod-skill-version: 0.1.0
         let names = docs
             .iter()
             .map(|d| d.name.trim_end_matches("-instructions"));
-        assert_bundled_args_are_known("npx codemod ai docs ", names.collect());
+        assert_bundled_args_are_known("codemod ai docs ", names.collect());
     }
 
     #[test]
     fn every_tool_the_skill_calls_is_exposed_by_codemod_ai_call() {
         let tools = codemod_mcp::CodemodMcpServer::default().cli_tools();
         let names = tools.iter().map(|tool| tool.name);
-        assert_bundled_args_are_known("npx codemod ai call ", names.collect());
+        assert_bundled_args_are_known("codemod ai call ", names.collect());
     }
 
     #[test]
