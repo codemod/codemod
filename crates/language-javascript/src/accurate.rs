@@ -217,6 +217,9 @@ pub struct AccurateAnalyzer {
     type_texts: Arc<ts_api::FileTexts>,
     /// The rules given to `entryPoints(lang, { rules })`.
     entry_point_rules: RwLock<Vec<EntryPointRule>>,
+    /// The workspace's entry points, from the first `all_entry_points()`.
+    /// Dropped when new content arrives or the rules change.
+    entry_points: language_flow::once::BuildOnce<Vec<language_core::FunctionEntryPoints>>,
     /// By package directory: the declarations its public entry modules
     /// export (file, name range), with each one's label (`@acme/ui#Button`).
     package_exports: RwLock<HashMap<PathBuf, Arc<PackageExports>>>,
@@ -290,6 +293,7 @@ impl AccurateAnalyzer {
             types_unavailable: std::sync::OnceLock::new(),
             type_texts: Default::default(),
             entry_point_rules: Default::default(),
+            entry_points: Default::default(),
             package_exports: Default::default(),
         }
     }
@@ -800,6 +804,7 @@ impl AccurateAnalyzer {
         // New content may move exports and mention other properties.
         self.import_targets.write().clear();
         self.property_index.clear();
+        self.entry_points.clear();
         Ok(())
     }
 
@@ -2125,6 +2130,7 @@ impl AccurateAnalyzer {
         self.flows.clear();
         self.callers.clear();
         self.property_index.clear();
+        self.entry_points.clear();
         self.importers_index.clear();
         self.parse_errors.write().clear();
         self.flow_everywhere.store(false, Ordering::Relaxed);
@@ -2340,20 +2346,24 @@ impl AccurateAnalyzer {
 
     /// Every function in the workspace that is called from outside its code.
     pub fn all_entry_points(&self) -> Vec<language_core::FunctionEntryPoints> {
-        flow_query::all_entry_points(self)
-            .into_iter()
-            .map(
-                |(file_path, range, entry_points)| language_core::FunctionEntryPoints {
-                    file_path,
-                    range,
-                    entry_points,
-                },
-            )
-            .collect()
+        let found = self.entry_points.get_or_build(|| {
+            flow_query::all_entry_points(self)
+                .into_iter()
+                .map(
+                    |(file_path, range, entry_points)| language_core::FunctionEntryPoints {
+                        file_path,
+                        range,
+                        entry_points,
+                    },
+                )
+                .collect()
+        });
+        found.as_ref().clone()
     }
 
     pub fn set_entry_point_rules(&self, rules: Vec<EntryPointRule>) {
         *self.entry_point_rules.write() = rules;
+        self.entry_points.clear();
     }
 
     /// `path` relative to the workspace root, with `/` separators.
