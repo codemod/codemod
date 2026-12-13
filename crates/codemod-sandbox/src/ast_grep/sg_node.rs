@@ -2569,9 +2569,8 @@ impl<'js> SgNodeRjs<'js> {
             if file.steps.is_empty() {
                 continue;
             }
-            let Some(root) = self.root_for(&mut roots, &file.file_path, || {
-                Some(file.content.to_string())
-            }) else {
+            let Some(root) = self.root_for(&mut roots, &file.file_path, || Some(&*file.content))
+            else {
                 continue;
             };
             for (step_index, step) in file.steps.iter().enumerate() {
@@ -2698,13 +2697,13 @@ impl<'js> SgNodeRjs<'js> {
             let contents: std::collections::HashMap<&std::path::Path, &str> = graph
                 .files
                 .iter()
-                .map(|file| (file.file_path.as_path(), file.content.as_str()))
+                .map(|file| (file.file_path.as_path(), &*file.content))
                 .collect();
             let mut roots = AnswerRoots::new();
             let mut entries = Vec::new();
             for file in &graph.files {
                 let Some(root) =
-                    self.root_for(&mut roots, &file.file_path, || Some(file.content.clone()))
+                    self.root_for(&mut roots, &file.file_path, || Some(&*file.content))
                 else {
                     continue;
                 };
@@ -2923,11 +2922,11 @@ impl<'js> SgNodeRjs<'js> {
     /// `roots`, so every node of the answer in that file shares it.
     /// `content` is read only for a file `roots` does not have yet: an
     /// answer can name the same large file thousands of times.
-    fn root_for(
+    fn root_for<T: AsRef<str>>(
         &self,
         roots: &mut AnswerRoots,
         file_path: &std::path::Path,
-        content: impl FnOnce() -> Option<String>,
+        content: impl FnOnce() -> Option<T>,
     ) -> Option<Arc<SgRootInner>> {
         let own = self.root.filename.as_ref().is_some_and(|name| {
             std::path::Path::new(name) == file_path
@@ -2942,7 +2941,7 @@ impl<'js> SgNodeRjs<'js> {
         let root = (|| {
             let lang = Lang::from_str(&detect_language_from_path(file_path)).ok()?;
             let root = SgRootRjs::try_new_with_semantic(
-                parses::parse(file_path, &content()?, lang),
+                parses::parse(file_path, content()?.as_ref(), lang),
                 Some(file_path.to_string_lossy().to_string()),
                 self.root.semantic_provider.clone(),
                 self.root.current_file_path.clone(),

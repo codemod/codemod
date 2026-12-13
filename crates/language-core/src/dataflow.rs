@@ -391,7 +391,7 @@ pub struct FunctionRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallGraphFile {
     pub file_path: PathBuf,
-    pub content: String,
+    pub content: std::sync::Arc<str>,
     pub entries: Vec<CallGraphEntry>,
 }
 
