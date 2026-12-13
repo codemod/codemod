@@ -159,6 +159,17 @@ pub struct MemberDecl {
     pub is_static: bool,
 }
 
+/// [`FileFlow::member_declarations`] and [`FileFlow::member_accesses`] by
+/// range, so a lookup by range does not scan them all.
+#[derive(Debug, Default)]
+pub struct MemberRanges {
+    /// A declaration's range -> (its class or object node, the position of
+    /// the first declaration there with the same name and staticness).
+    pub declarations: FxHashMap<ByteRange, (u32, usize)>,
+    /// A range or name range -> the first access with it.
+    pub accesses: FxHashMap<ByteRange, usize>,
+}
+
 #[derive(Debug)]
 pub struct MemberAccess {
     pub name: Name,
@@ -328,6 +339,8 @@ pub struct FileFlow {
     /// Class or object literal node -> declared members (not their values).
     pub member_declarations: FxHashMap<u32, Vec<MemberDecl>>,
     pub member_accesses: Vec<MemberAccess>,
+    /// See [`FileFlow::member_ranges`].
+    pub member_ranges: std::sync::OnceLock<MemberRanges>,
     /// A `this` node -> its class and whether it means the constructor.
     pub class_receivers: FxHashMap<u32, (u32, bool)>,
     /// Binding, field or function -> annotated class's constructor binding.
@@ -434,6 +447,27 @@ pub enum ObjectPart {
 }
 
 impl FileFlow {
+    /// Members by range, built on the first lookup. Ties go to the first
+    /// owner in `member_declarations`' order and the first access, as a
+    /// scan in that order would find.
+    pub fn member_ranges(&self) -> &MemberRanges {
+        self.member_ranges.get_or_init(|| {
+            let mut ranges = MemberRanges::default();
+            for (owner, decls) in &self.member_declarations {
+                let mut firsts = FxHashMap::default();
+                for (position, decl) in decls.iter().enumerate() {
+                    let first = *firsts.entry((&decl.name, decl.is_static)).or_insert(position);
+                    ranges.declarations.entry(decl.range).or_insert((*owner, first));
+                }
+            }
+            for (position, access) in self.member_accesses.iter().enumerate() {
+                ranges.accesses.entry(access.name_range).or_insert(position);
+                ranges.accesses.entry(access.range).or_insert(position);
+            }
+            ranges
+        })
+    }
+
     /// Whether `range` is a name that is not a value (see `not_values`).
     pub fn is_not_value(&self, range: ByteRange) -> bool {
         self.not_values.contains(&(range.start, range.end))
