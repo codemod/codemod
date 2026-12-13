@@ -233,6 +233,12 @@ fn key(path: &Path) -> std::borrow::Cow<'_, Path> {
     }
 }
 
+/// The pending file kept for `path`. The path is resolved only when there
+/// are pending files: every listed or looked-up file asks.
+fn find<'a>(files: &'a HashMap<PathBuf, Pending>, path: &Path) -> Option<&'a Pending> {
+    (!files.is_empty()).then(|| files.get(&*key(path))).flatten()
+}
+
 impl PendingFiles {
     /// Files whose text before the step comes from `base` when it has the
     /// file (a dry run's earlier steps changed it, in memory), else from
@@ -266,46 +272,32 @@ impl PendingFiles {
 
     /// Text visible to this thread, without holding a transform lock.
     pub fn read(&self, path: &Path) -> std::io::Result<String> {
-        let pending = self.find(path, |file| {
+        if let Some(file) = find(&self.lock().files, path) {
             let (text, deleted) =
                 if file.holder.is_none() || file.holder == Some(std::thread::current().id()) {
                     (Some(&file.text), file.deleted)
                 } else {
                     (file.before.as_ref(), file.before_deleted)
                 };
-            match text {
+            return match text {
                 Some(text) if !deleted => Ok(text.clone()),
                 _ => Err(std::io::ErrorKind::NotFound.into()),
-            }
-        });
-        if let Some(result) = pending {
-            return result;
+            };
         }
         self.read_base(path)
     }
 
     /// Whether the run has a pending file at this path, overriding disk metadata.
     pub fn presence(&self, path: &Path) -> Option<bool> {
-        let pending = self.find(path, |file| {
+        if let Some(file) = find(&self.lock().files, path) {
             let visible = file.holder.is_none() || file.holder == Some(std::thread::current().id());
-            if visible {
+            return Some(if visible {
                 !file.deleted
             } else {
                 file.before.is_some() && !file.before_deleted
-            }
-        });
-        pending.or_else(|| self.base.as_ref()?.0(path).map(|text| text.is_ok()))
-    }
-
-    /// `look` at the pending file kept for `path`. The path is resolved
-    /// only when the run has pending files, and never with the lock held:
-    /// every listed or looked-up file asks, from every worker.
-    fn find<R>(&self, path: &Path, look: impl FnOnce(&Pending) -> R) -> Option<R> {
-        if self.lock().files.is_empty() {
-            return None;
+            });
         }
-        let key = key(path);
-        self.lock().files.get(&*key).map(look)
+        self.base.as_ref()?.0(path).map(|text| text.is_ok())
     }
 
     /// New files visible to this thread, including earlier dry-run steps.
