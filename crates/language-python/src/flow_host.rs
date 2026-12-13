@@ -16,6 +16,7 @@ use language_core::{
     SemanticResult, SymbolKind, SymbolLocation, UnparsedFile,
 };
 use language_flow::query::{self, CallerIndexSlot, FlowHost, QueryKind};
+use language_flow::once::BuildOnce;
 use language_flow::{CallFact, CalleeFact, FileFlow};
 use parking_lot::RwLock;
 use std::collections::HashMap;
@@ -60,6 +61,9 @@ pub struct PyFlow {
     callers: CallerIndexSlot,
     /// The rules given to `entryPoints(lang, { rules })`.
     entry_point_rules: RwLock<Vec<EntryPointRule>>,
+    /// The workspace's entry points, from the first `all_entry_points()`.
+    /// Dropped when new content arrives or the rules change.
+    entry_points: BuildOnce<Vec<language_core::FunctionEntryPoints>>,
     /// File texts as the step started. None: read each file once, as is.
     snapshot: Option<Arc<FileSnapshot>>,
     /// ty, for types and member calls the values leave unresolved.
@@ -93,6 +97,7 @@ impl PyFlow {
             files: RwLock::default(),
             callers: CallerIndexSlot::default(),
             entry_point_rules: RwLock::default(),
+            entry_points: BuildOnce::default(),
             snapshot: None,
             ty: None,
             resolution_2_1: false,
@@ -128,6 +133,7 @@ impl PyFlow {
     pub fn clear(&self) {
         self.files.write().clear();
         self.callers.clear();
+        self.entry_points.clear();
         self.modules.clear();
         self.builtin.clear();
         *self.pytest_paths.write() = None;
@@ -153,6 +159,7 @@ impl PyFlow {
         };
         self.files.write().insert(path, cached);
         self.callers.clear();
+        self.entry_points.clear();
         self.builtin.invalidate();
     }
 
@@ -252,20 +259,24 @@ impl PyFlow {
 
     /// Every function in the workspace that a rule declares an entry point.
     pub fn all_entry_points(&self) -> Vec<language_core::FunctionEntryPoints> {
-        query::all_entry_points(self)
-            .into_iter()
-            .map(
-                |(file_path, range, entry_points)| language_core::FunctionEntryPoints {
-                    file_path,
-                    range,
-                    entry_points,
-                },
-            )
-            .collect()
+        let found = self.entry_points.get_or_build(|| {
+            query::all_entry_points(self)
+                .into_iter()
+                .map(
+                    |(file_path, range, entry_points)| language_core::FunctionEntryPoints {
+                        file_path,
+                        range,
+                        entry_points,
+                    },
+                )
+                .collect()
+        });
+        found.as_ref().clone()
     }
 
     pub fn set_entry_point_rules(&self, rules: Vec<EntryPointRule>) {
         *self.entry_point_rules.write() = rules;
+        self.entry_points.clear();
     }
 
     pub fn mutations(
