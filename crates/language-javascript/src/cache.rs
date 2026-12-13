@@ -2,7 +2,7 @@
 
 use language_core::{ByteRange, SymbolKind};
 use parking_lot::RwLock;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -96,6 +96,9 @@ pub struct FileSymbols {
     pub(crate) entry_function_bindings: HashMap<ByteRange, u32>,
     /// Source content hash (for invalidation)
     pub content_hash: u64,
+    /// Declaration range -> the name it is exported under, built on the
+    /// first [`Self::export_name_at`]: entry points ask for every function.
+    pub(crate) export_names: std::sync::OnceLock<HashMap<ByteRange, String>>,
 }
 
 impl FileSymbols {
@@ -109,16 +112,26 @@ impl FileSymbols {
     /// (`"default"` for the default export), or None when it is not exported.
     /// Re-exports of other modules are not counted.
     pub fn export_name_at(&self, range: ByteRange) -> Option<String> {
-        let symbol = self.symbols.iter().find(|s| s.range == range)?;
-        let export = self
-            .exports
-            .iter()
-            .find(|e| e.re_export_from.is_none() && e.local_symbol_id == Some(symbol.symbol_id))?;
-        Some(if export.is_default {
-            "default".to_string()
-        } else {
-            export.name.clone()
-        })
+        let names = self.export_names.get_or_init(|| {
+            // The first export of each symbol, under the first symbol at
+            // each range.
+            let mut by_symbol = HashMap::new();
+            for export in self.exports.iter().filter(|e| e.re_export_from.is_none()) {
+                if let Some(id) = export.local_symbol_id {
+                    by_symbol.entry(id).or_insert(export);
+                }
+            }
+            let mut names = HashMap::new();
+            let mut seen = HashSet::new();
+            for symbol in self.symbols.iter().filter(|s| seen.insert(s.range)) {
+                if let Some(export) = by_symbol.get(&symbol.symbol_id) {
+                    let name = if export.is_default { "default" } else { &export.name };
+                    names.insert(symbol.range, name.to_string());
+                }
+            }
+            names
+        });
+        names.get(&range).cloned()
     }
 
     /// Find a symbol by its byte range.
