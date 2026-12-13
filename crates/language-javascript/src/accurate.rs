@@ -818,10 +818,7 @@ impl AccurateAnalyzer {
                 })?;
 
         // Check if this is a reference
-        let reference = file_symbols
-            .references
-            .iter()
-            .find(|r| r.range.start <= range.start && r.range.end >= range.end);
+        let reference = file_symbols.find_reference_at(range);
 
         if let Some(ref_info) = reference {
             if let Some(symbol) = file_symbols.find_symbol_by_id(ref_info.symbol_id) {

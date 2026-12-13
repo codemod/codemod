@@ -83,10 +83,7 @@ impl LightweightAnalyzer {
                 })?;
 
         // First, check if this is a reference to a symbol
-        let reference = file_symbols
-            .references
-            .iter()
-            .find(|r| r.range.start <= range.start && r.range.end >= range.end);
+        let reference = file_symbols.find_reference_at(range);
 
         if let Some(ref_info) = reference {
             // Find the symbol definition

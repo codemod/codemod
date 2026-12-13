@@ -4,7 +4,7 @@ use language_core::{ByteRange, SymbolKind};
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// The export name TypeScript gives `export = x`: what
 /// `import x = require("m")` binds, and what a default import binds when the
@@ -91,6 +91,10 @@ pub struct FileSymbols {
     pub exports: Vec<ExportedSymbol>,
     /// All references in this file
     pub references: Vec<SymbolReference>,
+    /// `references` positions sorted by start, and the longest reference's
+    /// length, so a lookup by range reads a few neighbours instead of every
+    /// reference in the file. Built on the first lookup.
+    pub(crate) references_by_start: OnceLock<(Vec<u32>, u32)>,
     /// Executable function range -> canonical OXC binding, when the
     /// function's syntax name is not the binding used by package exports.
     pub(crate) entry_function_bindings: HashMap<ByteRange, u32>,
@@ -132,7 +136,32 @@ impl FileSymbols {
 
     /// Find a symbol by its ID.
     pub fn find_symbol_by_id(&self, symbol_id: u32) -> Option<&Symbol> {
-        self.symbols.iter().find(|s| s.symbol_id == symbol_id)
+        // Symbols are pushed in ID order, so the ID is usually the position.
+        self.symbols
+            .get(symbol_id as usize)
+            .filter(|s| s.symbol_id == symbol_id)
+            .or_else(|| self.symbols.iter().find(|s| s.symbol_id == symbol_id))
+    }
+
+    /// The first reference, in `references` order, whose range contains `range`.
+    pub fn find_reference_at(&self, range: ByteRange) -> Option<&SymbolReference> {
+        let (by_start, longest) = self.references_by_start.get_or_init(|| {
+            let mut by_start: Vec<u32> = (0..self.references.len() as u32).collect();
+            by_start.sort_by_key(|&i| self.references[i as usize].range.start);
+            let longest = self.references.iter().map(|r| r.range.len()).max();
+            (by_start, longest.unwrap_or(0))
+        });
+        let start_of = |i: &u32| self.references[*i as usize].range.start;
+        // A reference that contains `range` starts no earlier than
+        // `range.end - longest` and no later than `range.start`.
+        let from = by_start.partition_point(|i| start_of(i) < range.end.saturating_sub(*longest));
+        let to = by_start.partition_point(|i| start_of(i) <= range.start);
+        by_start
+            .get(from..to)?
+            .iter()
+            .filter(|&&i| self.references[i as usize].range.end >= range.end)
+            .min()
+            .map(|&i| &self.references[i as usize])
     }
 
     /// Find an import at the given byte range.
@@ -353,6 +382,37 @@ mod tests {
         assert_eq!(retrieved.symbols.len(), 1);
         assert_eq!(retrieved.symbols[0].name, "foo");
         assert_eq!(&*content, "function foo() {}");
+    }
+
+    #[test]
+    fn a_reference_lookup_by_range_matches_a_scan_of_every_reference() {
+        // Out of order, nested and repeated ranges.
+        let ranges = [(30, 34), (0, 3), (10, 25), (12, 15), (12, 15), (40, 41), (5, 9)];
+        let symbols = FileSymbols {
+            references: ranges
+                .iter()
+                .enumerate()
+                .map(|(i, &(start, end))| SymbolReference {
+                    symbol_id: i as u32,
+                    range: ByteRange::new(start, end),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        for start in 0..45 {
+            for end in start..45 {
+                let range = ByteRange::new(start, end);
+                let scan = symbols
+                    .references
+                    .iter()
+                    .find(|r| r.range.start <= range.start && r.range.end >= range.end);
+                assert_eq!(
+                    symbols.find_reference_at(range).map(|r| r.symbol_id),
+                    scan.map(|r| r.symbol_id),
+                    "{range:?}"
+                );
+            }
+        }
     }
 
     #[test]
