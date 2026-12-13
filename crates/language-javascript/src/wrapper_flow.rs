@@ -193,7 +193,7 @@ fn call_sites(result: &CallGraphResult) -> Vec<String> {
                 .files
                 .iter()
                 .find(|f| &f.file_path == path)
-                .map(|f| f.content.as_str())
+                .map(|f| &*f.content)
             else {
                 continue;
             };

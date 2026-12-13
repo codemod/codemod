@@ -3360,7 +3360,7 @@ impl Entries {
                 .into_iter()
                 .filter_map(|(file_path, entries)| {
                     Some(CallGraphFile {
-                        content: content(&file_path)?.to_string(),
+                        content: content(&file_path)?,
                         file_path,
                         entries,
                     })
