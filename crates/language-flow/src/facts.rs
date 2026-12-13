@@ -451,6 +451,16 @@ impl FileFlow {
             .map(|position| self.by_span[position])
     }
 
+    /// The nodes that start inside `range`.
+    pub fn nodes_within(&self, range: ByteRange) -> impl Iterator<Item = u32> + '_ {
+        let start = |id: &u32| self.nodes[*id as usize].range.start;
+        let first = self.by_span.partition_point(|id| start(id) < range.start);
+        self.by_span[first..]
+            .iter()
+            .copied()
+            .take_while(move |id| start(id) < range.end)
+    }
+
     /// The node for a syntax range: the exact one, else the tightest node
     /// around it, else the widest node inside it.
     pub fn locate(&self, range: ByteRange) -> Option<u32> {

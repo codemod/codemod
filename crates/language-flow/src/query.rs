@@ -1815,11 +1815,23 @@ fn method_of(flow: &FileFlow, class_node: u32, name: &str) -> Option<u32> {
 /// declaration, so a read of the same private (or instance) field does not
 /// see the store unless this is asked.
 fn this_member_stores(flow: &FileFlow, class_node: u32, property: &str) -> Vec<u32> {
+    // A store on `this` sits inside a method of the class, so only the nodes
+    // inside its methods can be one: no need to look through the whole file.
+    let mut members: Vec<u32> = flow
+        .functions
+        .iter()
+        .filter(|function| function.class_node == Some(class_node))
+        .flat_map(|function| flow.nodes_within(function.range))
+        .filter(|&index| {
+            let node = &flow.nodes[index as usize];
+            node.kind == FlowNodeKind::Member && node.name.as_deref() == Some(property)
+        })
+        .collect();
+    members.sort_unstable();
+    members.dedup();
     let mut values = Vec::new();
-    for (index, node) in flow.nodes.iter().enumerate() {
-        if node.kind != FlowNodeKind::Member || node.name.as_deref() != Some(property) {
-            continue;
-        }
+    for index in members {
+        let index = index as usize;
         let Some(object) = flow.in_edges[index]
             .iter()
             .find(|(_, edge)| *edge == FlowEdgeKind::Property)
