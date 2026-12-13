@@ -1,0 +1,14 @@
+nproc 4
+ 13:53:39 up 39 min,  0 user,  load average: 1.21, 2.84, 3.07
+cpu  696965 0 25843 185317 18170 0 1649 6978 0 0
+               total        used        free      shared  buff/cache   available
+Mem:           16087         616       14980         130         924       15471
+Model name:                              Intel(R) Xeon(R) Processor @ 2.10GHz
+Thread(s) per core:                      1
+Core(s) per socket:                      4
+Socket(s):                               1
+Hypervisor vendor:                       KVM
+--- after reboot Sun Dec 13 06:01:20 UTC 2026
+4
+ 06:01:20 up 0 min,  0 user,  load average: 0.00, 0.00, 0.00
+cpu  71 0 181 10094 438 0 29 4 0 0
