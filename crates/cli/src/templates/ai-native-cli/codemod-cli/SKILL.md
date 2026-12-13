@@ -14,18 +14,18 @@ codemod-skill-version: 1.3.0
 
 ## Start here
 
-Commands run `codemod` (check `codemod --version`). Without it, `npx codemod` downloads the CLI over the network; offline, ask the user.
+Commands run `codemod` (check `codemod --version`); `npx codemod` downloads it, so offline, ask the user.
 
-1. **What the project already has**: codemods, migration scripts or helper libraries (its README, manifests and scripts). Check quickly that they fit this change, these files and the installed versions; see "Existing packages" below.
+1. **What the project already has**: `ls -a .codemod node_modules/@codemod-models` and other installed codemod packages. Search can skip hidden or gitignored folders, so list them. Read the README of any that fit this change and the installed versions; see "Existing packages" below.
 2. **Registry**, when online: `codemod search <words>`.
-3. **Otherwise a local workflow** (next section). Offline or nothing fits: same path. No package or `codemod init` unless the codemod should be reused or published.
+3. **Otherwise a local workflow** (next section), offline too. No package or `codemod init` unless it should be reused or published.
 
 ## Local workflow
 
 1. In a scratch folder outside the code you change, write `workflow.ts` and a `codemod.yaml` holding `engine: "2.2"`. Without that line the run uses 2.1 compatibility mode and prints a notice saying so.
 2. One `classify` decides each site: `edit`, `skip` (out of scope) or `unresolved` (no definition, or the file failed, for example on a parse error). Inventory, apply and verify all use it. Unresolved is never clean.
 3. Inventory: `codemod workflow run -w <folder> -t . --no-interactive`. Until no site is left, it fails and lists the first 20.
-4. Apply: add `--param apply=1`. Run with `--dry-run` first (it ends with the whole diff, so save the output to a file and read its end), then without. If it stops on uncommitted changes, commit or stash them; pass `--allow-dirty` only to write over them on purpose.
+4. Apply: add `--param apply=1`. Run with `--dry-run` first (it ends with the whole diff, so save the output to a file and read its end), then without. If it stops on uncommitted changes, it names the files: don't commit or stash edits you didn't make, ask; `--allow-dirty` writes over them.
 5. Verify: rerun step 3, then the project's own tests.
 
 ```ts

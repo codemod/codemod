@@ -4,7 +4,7 @@ First classify intent:
 - If the user wants to author and publish SDK/library version-migration packages and provided source version, target version, and a changelog/migration guide, follow the `sdk-migration` skill instead of improvising a one-off plan.
 - Creating, building, scaffolding, writing, improving, testing, or publishing a codemod or codemod workspace is an authoring request. Read `codemod ai docs codemod-creation-workflow` first, then `jssg-gotchas` and `ast-grep-gotchas` before writing transform code.
 - A one-off change or search in this repo, where text can't tell the sites apart or one edit repeats over many files: follow the skill's "Start here": project tooling, then the registry, then a local workflow. No package is needed.
-- Anything else is discovery or execution: run `codemod search <words>`, pick the best package, read its README, dry-run it, and apply it only after verification. If the project already has codemods or helper libraries for this change, use them before writing matchers by hand.
+- Anything else is discovery or execution: run `codemod search <words>`, pick the best package, read its README, dry-run it, and apply it only after verification. If the project already has codemods or helper libraries for this change (list `.codemod/` and installed codemod packages such as `node_modules/@codemod-models/`; search can skip hidden or gitignored folders), use them before writing matchers by hand.
 - Work on the user's Codemod platform account (Grep across their repositories, Insights dashboards, campaigns) uses the Codemod MCP at `https://app.codemod.com/api/v1/mcp`. If its tools are not available, ask the user to connect it.
 
 Non-negotiable:
