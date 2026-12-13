@@ -774,7 +774,7 @@ impl AccurateAnalyzer {
         let canonical = self.canonical_path(file_path);
 
         if self.indexed_files.read().contains(&canonical)
-            && self.cache.content_matches(&canonical, content.as_str())
+            && self.cache.content_matches(&canonical, content)
         {
             return Ok(());
         }

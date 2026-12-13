@@ -210,6 +210,10 @@ struct CacheEntry {
 pub trait Text {
     fn as_str(&self) -> &str;
     fn shared(&self) -> Arc<str>;
+    /// The shared text itself, when this already is one.
+    fn as_shared(&self) -> Option<&Arc<str>> {
+        None
+    }
 }
 
 impl Text for str {
@@ -236,6 +240,9 @@ impl Text for Arc<str> {
     }
     fn shared(&self) -> Arc<str> {
         Arc::clone(self)
+    }
+    fn as_shared(&self) -> Option<&Arc<str>> {
+        Some(self)
     }
 }
 
@@ -289,12 +296,28 @@ impl SymbolCache {
 
     /// Whether the cached text is `candidate`. The cache keeps the caller's
     /// shared text ([`Text::shared`]), so a repeat query hands in the same
-    /// buffer and needs no byte comparison.
-    pub fn content_matches(&self, path: &Path, candidate: &str) -> bool {
-        self.files.read().get(path).is_some_and(|e| {
-            std::ptr::eq(e.content.as_ptr(), candidate.as_ptr()) && e.content.len() == candidate.len()
-                || &*e.content == candidate
-        })
+    /// buffer and needs no byte comparison. Text indexed from another copy
+    /// is compared once, then the cache keeps the caller's copy.
+    pub fn content_matches(&self, path: &Path, candidate: &(impl Text + ?Sized)) -> bool {
+        let candidate_text = candidate.as_str();
+        let compared = match self.files.read().get(path) {
+            None => return false,
+            Some(e) if std::ptr::eq(e.content.as_ptr(), candidate_text.as_ptr())
+                && e.content.len() == candidate_text.len() =>
+            {
+                return true
+            }
+            Some(e) if &*e.content != candidate_text => return false,
+            Some(e) => Arc::clone(&e.content),
+        };
+        if let Some(shared) = candidate.as_shared() {
+            if let Some(e) = self.files.write().get_mut(path) {
+                if Arc::ptr_eq(&e.content, &compared) {
+                    e.content = Arc::clone(shared);
+                }
+            }
+        }
+        true
     }
 
     /// Check if a file is in the cache.
