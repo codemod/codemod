@@ -21,16 +21,16 @@ ty_ide.workspace = true
 ty_project.workspace = true
 ty_python_semantic.workspace = true
 ruff_db = { workspace = true, features = ["os"] }
-ruff_notebook = { git = "https://github.com/astral-sh/ruff.git", tag = "0.14.0" }
+ruff_notebook = { git = "https://github.com/astral-sh/ruff.git", tag = "0.14.3" }
 ruff_text_size.workspace = true
 ruff_python_ast.workspace = true
 ruff_python_parser.workspace = true
 
 # Salsa for incremental computation (same version as ty_*)
-salsa = { git = "https://github.com/salsa-rs/salsa.git", rev = "29ab321b45d00daa4315fa2a06f7207759a8c87e" }
+salsa = { git = "https://github.com/salsa-rs/salsa.git", rev = "cdd0b85516a52c18b8a6d17a2279a96ed6c3e198" }
 
 # Vendored typeshed stubs
-ty_vendored = { git = "https://github.com/astral-sh/ruff.git", tag = "0.14.0" }
+ty_vendored = { git = "https://github.com/astral-sh/ruff.git", tag = "0.14.3" }
 
 # Concurrency
 parking_lot = "0.12"

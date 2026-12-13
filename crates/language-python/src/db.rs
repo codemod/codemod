@@ -158,6 +158,10 @@ impl ty_python_semantic::Db for PythonSemanticDb {
     fn lint_registry(&self) -> &LintRegistry {
         ty_python_semantic::default_lint_registry()
     }
+
+    fn verbose(&self) -> bool {
+        false
+    }
 }
 
 #[salsa::db]

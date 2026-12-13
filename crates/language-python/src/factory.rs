@@ -11,7 +11,8 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use std::cell::Cell;
 use std::collections::HashSet;
 use ty_ide::{goto_definition, NavigationTarget, NavigationTargets, RangedValue};
-use ty_python_semantic::types::{all_members, SpecialFormType, Type};
+use ty_python_semantic::types::ide_support::all_members;
+use ty_python_semantic::types::{SpecialFormType, Type};
 use ty_python_semantic::{HasType, SemanticModel};
 
 thread_local! {
