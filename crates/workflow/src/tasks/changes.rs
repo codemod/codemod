@@ -51,8 +51,9 @@ impl Staged {
 pub(crate) struct PlannedChange {
     /// Relative to the target, with `/` separators.
     pub path: String,
-    /// The file's text when the task read it.
-    pub original: String,
+    /// The file's bytes when the task read it: text, except for a file
+    /// that is deleted, which may be any bytes.
+    pub original: Vec<u8>,
     pub change: Change,
 }
 
@@ -60,7 +61,7 @@ impl PlannedChange {
     pub fn create(path: String, text: String) -> Self {
         Self {
             path,
-            original: String::new(),
+            original: Vec::new(),
             change: Change::Create(text),
         }
     }
@@ -68,7 +69,7 @@ impl PlannedChange {
     pub fn edit(path: String, original: String, text: String) -> Self {
         Self {
             path,
-            original,
+            original: original.into_bytes(),
             change: Change::Edit(text),
         }
     }
@@ -81,7 +82,7 @@ impl PlannedChange {
         };
         Self {
             path,
-            original,
+            original: original.into_bytes(),
             change,
         }
     }
@@ -213,12 +214,12 @@ pub(crate) fn commit(
     // exist yet: unchanged too.
     let unchanged = parallel_map(&planned, |plan| match overlay {
         _ if matches!(plan.change, Change::Create(_)) => !exists(&plan.path),
-        Some(overlay) => match overlay.read(&plan.path, &target.join(&plan.path)) {
+        Some(overlay) => match overlay.read_bytes(&plan.path, &target.join(&plan.path)) {
             Ok(now) => now == plan.original,
             Err(_) => plan.original.is_empty() && !overlay.exists(&plan.path),
         },
         None => match fs::read(target.join(&plan.path)) {
-            Ok(on_disk) => on_disk == plan.original.as_bytes(),
+            Ok(on_disk) => on_disk == plan.original,
             Err(e) => e.kind() == std::io::ErrorKind::NotFound && plan.original.is_empty(),
         },
     });
@@ -263,24 +264,33 @@ pub(crate) fn commit(
     // text changed, for the diffs.
     let mut diffs: Vec<(&str, &str, &str, Option<&str>)> = Vec::new();
     for plan in &planned {
+        // Only a deleted file may be other than text; it has no diff.
+        let original = std::str::from_utf8(&plan.original).ok();
         match &plan.change {
             Change::Delete => {
                 deleted.push(plan.path.clone());
-                diffs.push((&plan.path, &plan.original, "", None));
+                if let Some(original) = original {
+                    diffs.push((&plan.path, original, "", None));
+                }
             }
             Change::Move { to, text } => {
                 renamed.push(json!({ "from": plan.path, "to": to }));
                 // Even a move without an edit: a later step's diff of `to`
                 // shows what `plan.path` held.
                 run.services.summary.note_move(&plan.path, to);
-                if *text != plan.original {
+                if text.as_bytes() != plan.original {
                     written.push(to.clone());
-                    diffs.push((to, &plan.original, text, Some(&plan.path)));
+                    diffs.push((
+                        to,
+                        original.unwrap_or_default(),
+                        text,
+                        Some(&plan.path),
+                    ));
                 }
             }
-            Change::Edit(text) if *text != plan.original => {
+            Change::Edit(text) if text.as_bytes() != plan.original => {
                 written.push(plan.path.clone());
-                diffs.push((&plan.path, &plan.original, text, None));
+                diffs.push((&plan.path, original.unwrap_or_default(), text, None));
             }
             Change::Create(text) => {
                 written.push(plan.path.clone());
@@ -600,7 +610,7 @@ mod partial_write_tests {
 /// How to take one applied operation back.
 enum Undo {
     /// Put this text back (the file was overwritten or removed).
-    Restore(PathBuf, String),
+    Restore(PathBuf, Vec<u8>),
     /// Remove a file the commit created.
     Remove(PathBuf),
     /// Rename back (a rename that only changed letter case).
@@ -630,14 +640,14 @@ fn apply_steps(
     planned: &[PlannedChange],
     undo: &mut Vec<Undo>,
 ) -> Result<(), String> {
-    let originals: HashMap<&str, &str> = planned
+    let originals: HashMap<&str, &[u8]> = planned
         .iter()
-        .map(|p| (p.path.as_str(), p.original.as_str()))
+        .map(|p| (p.path.as_str(), p.original.as_slice()))
         .collect();
     let mut rewritten: HashSet<&str> = HashSet::new();
     for plan in planned {
         let (to, text) = match &plan.change {
-            Change::Edit(text) if *text == plan.original => continue,
+            Change::Edit(text) if text.as_bytes() == plan.original => continue,
             Change::Edit(text) | Change::Create(text) => (plan.path.as_str(), text),
             Change::Move { to, text } => (to.as_str(), text),
             Change::Delete => continue,
@@ -660,7 +670,7 @@ fn apply_steps(
         // What the path held before: this file's own text after a case-only
         // rename, else the text of the planned file that is moving away.
         let before = if case_only {
-            Some(plan.original.as_str())
+            Some(plan.original.as_slice())
         } else {
             originals.get(to).copied().filter(|_| full.exists())
         };
@@ -680,7 +690,7 @@ fn apply_steps(
         // Recorded before writing: `fs::write` empties the file first, so a
         // write that fails part-way still has to be taken back.
         undo.push(match before {
-            Some(original) => Undo::Restore(full.clone(), original.to_string()),
+            Some(original) => Undo::Restore(full.clone(), original.to_vec()),
             None => Undo::Remove(full.clone()),
         });
         fs::write(&full, text).map_err(|e| format!("{}: {e}", full.display()))?;
@@ -763,7 +773,7 @@ pub(crate) fn plan(
         planned.push(match &change.original {
             Some(original) if change.deleted => PlannedChange {
                 path,
-                original: original.clone(),
+                original: original.clone().into_bytes(),
                 change: Change::Delete,
             },
             Some(original) => {
