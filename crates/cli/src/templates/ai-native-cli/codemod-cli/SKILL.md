@@ -1,6 +1,6 @@
 ---
 name: codemod
-description: Make one change across many files with a script, or find every site a text search can't tell apart (one name on unrelated objects, aliased or re-exported imports). Use for library and framework migrations and upgrades, deprecated APIs, renames that follow imports, and codebase-wide security or cleanup sweeps. Runs a codemod the project or registry already has, or a local workflow you write and run in place with no package. Also for authoring and publishing codemod packages and for AST inspection. For a few files or a short grep, your own tools are faster. For SDK version-migration packages from a changelog, use the sibling sdk-migration skill.
+description: Make one change across many files with a script, or find every site a text search can't tell apart (one name on unrelated objects, aliased or re-exported imports). Use for library and framework migrations and upgrades, deprecated APIs, renames that follow imports, and codebase-wide security or cleanup sweeps. Runs a codemod the project or registry already has, or a local workflow you write and run in place with no package. Also for authoring and publishing codemod packages and for AST inspection. For SDK version-migration packages from a changelog, use the sibling sdk-migration skill.
 allowed-tools:
   - Bash(codemod *)
   - Bash(npx codemod *)
