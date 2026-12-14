@@ -4,6 +4,7 @@
 
 mod common;
 
+use codemod_workflow::events::Event;
 use common::{output, Harness};
 use serde_json::Value;
 
@@ -292,4 +293,74 @@ export default async function main() {{
     output(&report).unwrap();
     assert_eq!(h.read("src/a.js"), "b;\n");
     assert_eq!(h.read("lib/index.js"), "export * from \"../src/a.js\";\n");
+}
+
+/// Bytes that are not UTF-8 text, as in an image or a binary snapshot.
+const BINARY: &[u8] = &[0x89, b'P', b'N', b'G', 0xff, 0xfe, 0x00, 0x01];
+
+fn with_binary_file() -> Harness {
+    let h = Harness::new();
+    std::fs::create_dir_all(h.target.path().join("snap")).unwrap();
+    std::fs::write(h.target.path().join("snap/a.bin"), BINARY).unwrap();
+    h
+}
+
+#[test]
+fn a_file_that_is_not_text_is_deleted() {
+    for dry_run in [false, true] {
+        let h = with_binary_file();
+        let source = format!(
+            r#"{IMPORTS}
+export default async function main() {{
+  await step("Delete", () => {{ commitChanges([deleteFile("snap/a.bin")]); }});
+}}
+"#
+        );
+        let report = if dry_run {
+            h.dry_run(&source)
+        } else {
+            h.start(&source, Value::Null)
+        };
+        output(&report).unwrap();
+        assert_eq!(h.exists("snap/a.bin"), dry_run, "dry run: {dry_run}");
+        if dry_run {
+            let reported =
+                h.events.take().into_iter().any(
+                    |event| matches!(event, Event::RunDiff { path, .. } if path == "snap/a.bin"),
+                );
+            assert!(reported, "the dry run reports the deletion");
+        }
+    }
+}
+
+/// Moving a file that is not text is not supported yet; a file that is not
+/// text still exists, so nothing may be created or moved onto it.
+#[test]
+fn a_file_that_is_not_text_is_not_moved_or_overwritten() {
+    let cases = [
+        (r#"moveFile("snap/a.bin", "snap/b.bin")"#, "not UTF-8 text"),
+        (r#"createFile("snap/a.bin", "x")"#, "the file exists"),
+        (r#"moveFile("a.js", "snap/a.bin")"#, "'snap/a.bin' exists"),
+    ];
+    for (change, expected) in cases {
+        let h = with_binary_file();
+        h.write("a.js", "a;\n");
+        let report = h.start(
+            &format!(
+                r#"{IMPORTS}
+export default async function main() {{
+  await step("Change", () => {{ commitChanges([{change}]); }});
+}}
+"#
+            ),
+            Value::Null,
+        );
+        let error = output(&report).unwrap_err();
+        assert!(error.contains(expected), "{change}: {error}");
+        assert_eq!(
+            std::fs::read(h.target.path().join("snap/a.bin")).unwrap(),
+            BINARY
+        );
+        assert!(h.exists("a.js"));
+    }
 }
