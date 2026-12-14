@@ -23,8 +23,9 @@ npm run validate
 The checks only read, so a real run is fine on a tree with uncommitted changes: the CLI checks for
 them only before a run first writes.
 
-CI runs both in `.github/workflows/maintenance.yml` ("Repo health"), with the CLI built from the same
-commit (`CODEMOD_BINARY` points the tests at it).
+CI runs both in `.github/workflows/maintenance.yml` ("Repo health") when the change can affect those
+checks (Cargo lock/manifests, scanned docs/CLI/MCP paths, or `.codemod/` itself), with the CLI built
+from the same commit (`CODEMOD_BINARY` points the tests at it).
 
 ## The report
 

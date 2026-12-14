@@ -305,8 +305,6 @@ docs: update CLI reference with new commands
    - Make requested changes
    - Keep the discussion constructive
 
-4. **Sign the CLA**: You'll be asked to sign our Contributor License Agreement when you create your first PR.
-
 ### PR Checklist
 
 - [ ] Code follows the project's style guidelines
@@ -356,9 +354,18 @@ Documentation is in `docs/`:
 - **Community Slack**: [codemod.com/community](https://codemod.com/community)
 - **GitHub Issues**: For bug reports and feature requests
 
-## License
+## Contribution Terms
 
-By contributing, you agree that your contributions will be licensed under the Apache License 2.0.
+By submitting a contribution to this project, you agree that:
+
+- You own or are authorized to contribute the submitted material.
+- You grant Codemod and its successors and assigns a perpetual, worldwide, non-exclusive, royalty-free, irrevocable, transferable and sublicensable copyright license to use, reproduce, modify, distribute, commercialize and relicense your contribution under any licensing terms.
+- You grant the patent rights specified in Section 3 of the Apache License 2.0.
+- You have obtained any necessary permissions from your employer or other rights holders.
+- You retain copyright ownership of your contribution.
+- Your contribution is provided without warranties.
+
+Contributions to this repository remain available under the project's open-source license.
 
 ## Thank You! 🎉
 
