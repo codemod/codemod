@@ -7,7 +7,7 @@
 // 1 import hop) out when that fits the budget (--param prefilterBudget, 3000
 // files by default), else the candidates alone (--param prefilterHops=0|2
 // forces one). The semantic steps visit only those files with
-// `semanticScope: "selection"` (codemod 2.2.2+), so their whole-workspace
+// `semanticScope: "selection"` (codemod 2.3.0+), so their whole-workspace
 // lookups read only them too. The choice is recorded in the report
 // (coverage.prefilter in findings.json, and under "What this audit does not
 // do" in REPORT.md). See PREFILTER.md.

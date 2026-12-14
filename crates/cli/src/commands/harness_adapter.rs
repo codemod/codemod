@@ -2906,7 +2906,7 @@ fn persist_managed_install_state_with_options(
     if !files_written {
         if let Some(previous) = previous {
             // Match by the file the entry names, not its spelling: a state
-            // written before 2.2.2 records an absolute path where the new one
+            // written before 2.3.0 records an absolute path where the new one
             // is relative. Matching only on equal strings would fingerprint
             // the bytes on disk, a hand edit included, as Codemod's own.
             let root = state_paths_root(scope, runtime_paths);
@@ -3307,7 +3307,7 @@ fn state_path_string(path: &Path, root: Option<&Path>) -> String {
 }
 
 /// A path read from the state file: relative ones are inside `root`.
-/// States written before 2.2.2 have absolute paths, which stay as they are.
+/// States written before 2.3.0 have absolute paths, which stay as they are.
 fn state_path_from_string(path: &str, root: Option<&Path>) -> PathBuf {
     let path = Path::new(path);
     match root {
@@ -3799,7 +3799,7 @@ fn remove_sdk_migration_skill_with_runtime(
         }
         // Only this checkout's (or this user's) skill folder and command file
         // can be deleted. A state path is never a target by itself: a state
-        // written before 2.2.2 holds absolute paths, possibly another
+        // written before 2.3.0 holds absolute paths, possibly another
         // checkout's, and a project state is shared by every clone.
         let root = state_paths_root(scope, runtime_paths);
         let skill_root = normalize_lexically(&skill_root);
@@ -6884,7 +6884,7 @@ mod tests {
         let installed =
             install_mcs_skill_bundle_with_runtime(harness, &request, &runtime_paths).unwrap();
         let snapshots = snapshots_for(&installed);
-        // A state written before 2.2.2: absolute paths.
+        // A state written before 2.3.0: absolute paths.
         let state_path = managed_state_path_for_harness(harness, scope, &runtime_paths).unwrap();
         let legacy = build_managed_install_state(harness, scope, &snapshots, None);
         assert!(Path::new(&legacy.components[0].path).is_absolute());

@@ -2,8 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
-## [2.2.2] - Unreleased
+## [2.3.0] - Unreleased
 
+- *(cli)* No panic when progress output shortens a filename with multibyte characters (#2561).
+- *(semantic)* Python `definition` on a bare `self.x` or `cls.x` answers with the member of the enclosing class (a method, a class attribute, or an attribute assigned on `self`).
+- *(semantic)* Python definition lookups parse each file once per text when they follow an answer past its imports, instead of re-parsing it on every lookup (most of 53 s over 10k lookups on a 734 KB module). Answers are unchanged.
+- *(semantic)* Queries on large JavaScript and TypeScript files (bundles with 100k references) use indexes built on first use instead of scanning every symbol and reference. Answers are unchanged.
+- *(ai)* The `codemod` skill lists `.codemod/` and installed codemod packages before searching (search can skip hidden or ignored folders), no longer tells an agent to commit or stash edits it didn't make, and starts with one short route: what the project has, the registry, then a local workflow. The skill and the MCP server's instructions no longer tell agents a change in a few files is faster by hand.
 - *(semantic)* Faster dataflow on recursive code: summaries resolve each call once per query instead of again for every path through it (`@codemod/pqc-audit` on zod: 55.8 s to 18 s, same findings).
 - *(workflow)* `forEachFile({ semanticScope: "selection" })` keeps the step's whole-workspace lookups (`references()` of an export, callers, importers, entry points) to its selected files and what lookups resolve to, instead of reading every JavaScript, TypeScript and Python file of the target. The default, `"workspace"`, is unchanged. With it, `@codemod/pqc-audit` (prefilter patch) completes on repositories it ran out of memory on (6 GiB cap): heygen-com/hyperframes in 82 s at 1.3 GiB, apache/airflow in 355 s at 4.1 GiB.
 - *(semantic)* Less memory on Rust workspaces: cfg-gated variants are analyzed one at a time when a workflow asks about most files; on Linux a finished step's freed memory goes back to the system and the allocator keeps one arena per CPU (`@codemod/pqc-audit` on a 660-file Rust repo: 6.3 GB peak to 2.7 GB).

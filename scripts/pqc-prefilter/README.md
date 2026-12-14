@@ -2,7 +2,7 @@
 
 A ready patch for `@codemod/pqc-audit` 2.0.1 (not published): `--param prefilter=on`
 keeps the audit's semantic steps to the files that can hold a finding, using
-`forEachFile({ semanticScope: "selection" })` (codemod 2.2.2+, an older engine
+`forEachFile({ semanticScope: "selection" })` (codemod 2.3.0+, an older engine
 rejects the option). Measurements and the reasoning are in `PREFILTER.md` on
 `dev/2.2.2-pqc-prefilter`.
 

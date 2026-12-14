@@ -31,7 +31,7 @@ To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod workflow 
 
 Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://github.com/codemod/codemod/releases).
 
-<Update label="2.2.2" description="Not published yet">
+<Update label="2.3.0" description="Not published yet">
 In this release: [share run reports](/community/cli/reference#share-a-run-report), [search the registry with several words](/community/cli/reference#codemod-search), and run [multi-step Rust analysis](/community/jssg/semantic/overview#rust) without reloading an unchanged workspace at every step.
 
 **New**
@@ -88,6 +88,10 @@ In this release: [share run reports](/community/cli/reference#share-a-run-report
 - **The `codemod ai` session hook no longer rewrites its files on every session.** `.claude/codemod/managed-install-state.json` (and the other agents' copies) records project paths relative to the project and fingerprints only the files Codemod owns, so it stays the same across clones and when you edit `CLAUDE.md`, `.mcp.json` or `settings.json`. The update check's `last-check-epoch-secs` is added to the `.gitignore` next to it, keeping any rules already there. If git already tracks that file, its changes still show: setup says so and gives the `git rm --cached` command.
 - **`codemod ai` no longer stops on a skill it didn't install.** An older or unrelated skill in the agent's skills folder (a `codemod-blog` without `allowed-tools`, say) failed setup with `E_SKILL_INVALID`. Now it gets a warning naming its `SKILL.md`, what is wrong and the fix, and setup goes on. Only the skills `codemod ai` writes are checked strictly, and their error names the file and the fix too.
 - **Less memory on Rust workspaces.** A Rust workspace with cfg-gated variants (`#[cfg(unix)] fn f` next to `#[cfg(windows)] fn f`) is analyzed once per variant; a workflow that asks about most files now analyzes one variant at a time instead of holding all of them, and on Linux the memory a step freed is given back before the next step and the allocator keeps one arena per CPU. `@codemod/pqc-audit` on a 660-file Rust repository peaked at 6.3 GB and now peaks at 2.7 GB, with the same findings.
+- **Python `self.x` and `cls.x`:** `definition` on a bare `self.x` or `cls.x` answers with the member of the enclosing class: a method, a class attribute, or an attribute assigned on `self`.
+- **Faster lookups on large files.** Python definition lookups parse each file once per text when they follow an answer past its imports, and queries on large JavaScript and TypeScript files (bundles with 100k references) no longer scan every symbol and reference. Answers are unchanged.
+- **No crash on long multibyte filenames.** Progress output that shortened a filename with multibyte characters (CJK, emoji) could panic.
+- **The `codemod` skill starts with one short route.** It lists `.codemod/` and installed codemod packages first (search can skip hidden or ignored folders), then the registry, then a local workflow, and no longer tells an agent to commit or stash edits it didn't make. The skill and the MCP server's instructions no longer say a change in a few files is faster by hand.
 </Update>
 
 <Update label="2.2.1" description="December 11, 2026">

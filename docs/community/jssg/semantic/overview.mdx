@@ -58,7 +58,7 @@ import { callGraph, dataflow, mutations, symbols } from "codemod/semantic";
   `codemod workflow upgrade` moves the imports and rewrites the method calls.
 </Note>
 
-## What's improved in 2.2.2
+## What's improved in 2.3.0
 
 - **Python:** `entryPoints` finds FastAPI routes on routers created from workspace subclasses of `APIRouter`, including indirect subclasses. `symbols().definition` and `symbols().references` resolve the attribute in `service.run` or `service.run()`, rather than the receiver. In 2.1 compatibility mode, `node.definition()` is unchanged.
 - **Rust:** `callGraph` sees calls inside macro arguments. `symbols().references` follows chained `use` and `pub use` aliases across files. `entryPoints` lists public re-exports from private modules using the shortest public path. `join` with `anchor: "function"` finds the surrounding function or closure.
