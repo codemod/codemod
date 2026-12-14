@@ -76,6 +76,15 @@ impl Overlay {
         }
     }
 
+    /// [`Self::read`] for a file that may not be text.
+    pub fn read_bytes(&self, path: &str, file: &Path) -> io::Result<Vec<u8>> {
+        match self.get(path) {
+            Some(Some(text)) => Ok(text.into_bytes()),
+            Some(None) => Err(gone(path)),
+            None => std::fs::read(file),
+        }
+    }
+
     /// The text of a file (absolute) as earlier steps left it.
     pub fn read_file(&self, file: &Path) -> io::Result<String> {
         match self.relative(file) {
@@ -260,14 +269,18 @@ impl Overlay {
     }
 
     /// What the run would change: `(path, before, after)` for each file whose
-    /// text differs from the disk's, by path. A file that is not there is
-    /// `None`, so a rename is the old path removed and the new one added.
+    /// text differs from the disk's, by path. A file that is not there, or is
+    /// not text, is `None`, so a rename is the old path removed and the new
+    /// one added, and a deleted file that is not text has no diff.
     pub fn changes(&self) -> Vec<(String, Option<String>, Option<String>)> {
         self.files()
             .iter()
             .filter_map(|(path, after)| {
-                let before = std::fs::read_to_string(under(&self.target, path)).ok();
-                (before != *after).then(|| (path.clone(), before, after.clone()))
+                let file = under(&self.target, path);
+                let before = std::fs::read_to_string(&file).ok();
+                let deleted_not_text = after.is_none() && before.is_none() && file.is_file();
+                (before != *after || deleted_not_text)
+                    .then(|| (path.clone(), before, after.clone()))
             })
             .collect()
     }
