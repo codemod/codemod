@@ -316,6 +316,7 @@ declare module "codemod:workflow" {
      * reading all of it. JavaScript, TypeScript and Python (Python's
      * `references()` still searches the whole target); Rust loads whole
      * crates either way.
+     * @experimental
      */
     semanticScope?: "workspace" | "selection";
     /**

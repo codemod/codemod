@@ -136,13 +136,15 @@ Object fields:
 | `language` | Selects the language's file extensions when `include` is not set, and is the default language for `parse(file)` and `parse(text)` |
 | `containing` | Only files whose text contains this string |
 | `concurrency` | Files each worker keeps in flight (default `1`). Raise it for async callbacks that wait on the network or on `generate()` from `codemod/ai` |
-| `semanticScope` | `"workspace"` (default) or `"selection"`. See [Limit semantic lookups to selected files](#limit-semantic-lookups-to-selected-files) |
+| `semanticScope` | Experimental. `"workspace"` (default) or `"selection"`. See [Limit semantic lookups to selected files](#limit-semantic-lookups-to-selected-files) |
 | `semanticAnalysis` | **Deprecated, ignored** (with a warning in the step's log). Use `symbols(lang, { root })` for `root`, `entryPoints(lang, { rules })` for `entryPoints`, and import `types` to turn on the TypeScript 7 checker |
 | `capabilities` | Deprecated: callbacks no longer get capabilities (see [Callbacks are pure](#callbacks-are-pure)). Still accepted; the step's log says it is ignored |
 
 Files are selected as `astGrep` selects them: `.gitignore` is respected, hidden files and directories (`.github/`) are included, and a `language` means the same extensions for both (`"typescript"` also takes `.js` files, which that parser reads, and `"tsx"` takes `.ts` and `.js` files as well as `.tsx` and `.jsx`). A selector is plain data, so you can reuse and refine it: `{ ...sources, containing: "moment" }`. Declare a reused one `as const` (`const sources = { language: "typescript", include: "src/**" } as const`), so TypeScript keeps `language` as `"typescript"` rather than `string`.
 
 ### Limit semantic lookups to selected files
+
+<Experimental />
 
 By default, `semanticScope: "workspace"` lets [semantic lookups](/community/jssg/semantic/overview) search the whole target. On a large repository, opt into `"selection"` when you already know which files to search, such as when an earlier step found the relevant files or your selector filters by path or text. The step searches only the files left after applying its selector, including `include`, `exclude`, and `containing`.
 

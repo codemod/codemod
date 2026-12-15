@@ -117,7 +117,6 @@ declare module "codemod:workflow" {
         exclude?: Globs;
         containing?: string;
         concurrency?: number;
-        semanticScope?: "workspace" | "selection";
         capabilities?: readonly Capability[];
     }
     export type Capability = "fs" | "fetch" | "child_process";
