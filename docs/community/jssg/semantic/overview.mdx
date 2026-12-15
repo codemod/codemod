@@ -340,7 +340,10 @@ The same methods and lookups work on `.py` files, with `"python"` as the languag
 - f-strings, `%` and `.format()` derive from their parts, so a request value is followed into
   `cursor.execute(f"…")` or SQLAlchemy's `text(f"…")`.
 - A decorator is a call of the decorator with the function: `@app.get("/")` and `@shared_task`
-  show up as `callback` callers. `task.delay(…)` and `task.apply_async(…)` call the task.
+  show up as `callback` callers. The built-in `@classmethod`, `@staticmethod` and `@property`
+  show up as `decorator` callers instead: they install the method, they don't call it (see
+  [Call graph](/community/jssg/semantic/call-graph)). `task.delay(…)` and `task.apply_async(…)`
+  call the task.
   The graph also includes calls written in annotation expressions, such as `Field(...)` in
   `Annotated[int, Field(...)]`. This does not imply Python evaluates the annotation eagerly.
 - `mutations()` knows the list, dict and set methods that change their receiver (`append`,
@@ -516,6 +519,3 @@ Complete API documentation for SgNode and SgRoot methods.
 Understand JSSG's security model and capabilities.
 </Card>
 </CardGroup>
-
-
-[notes] 1 new note: 1 on T-860. Read with task.notes({ task: "T-860" }).

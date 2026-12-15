@@ -635,7 +635,11 @@ declare module "codemod:semantic" {
    * - 'method': `o.m()`, `this.m()`, `ns.f()`
    * - 'constructor': `new C()`
    * - 'callback': the function is passed to a call the analysis cannot see
-   *   into (`items.map(f)`, `setTimeout(f)`) and is assumed to be called
+   *   into (`items.map(f)`, `setTimeout(f)`) and is assumed to be called.
+   *   Python decorators such as `@app.get("/")` too
+   * - 'decorator': Python's `@classmethod`, `@staticmethod` or `@property`
+   *   installs the method; the edge's site is the decorator, not a call
+   * - 'getter': a Python instance property read (`s.size`) runs its getter
    * - 'jsx': `<Component />`
    * - 'type': `x.m()` resolved by the type of `x` (TypeScript checker), when
    *   the values alone did not resolve it. For an interface member: the
