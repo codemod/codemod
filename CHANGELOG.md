@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [2.3.0] - Unreleased
 
+- *(workflow)* `commitChanges()` deletes and moves files that are not UTF-8 text (images, binary snapshots, Latin-1 files), in real runs and dry runs, where it failed with "there is no such file" (#2579). A dry run lists such a file as `Binary file added/deleted/changed (N bytes)` instead of a diff. A commit may delete a file and create it, or move another file onto its path, to replace it (the error said to, but refused). A file that is there but can't be read fails the step, naming it, where its change was dropped without a word.
 - *(cli)* No panic when progress output shortens a filename with multibyte characters (#2561).
 - *(semantic)* Python `definition` on a bare `self.x` or `cls.x` answers with the member of the enclosing class (a method, a class attribute, or an attribute assigned on `self`).
 - *(semantic)* Python definition lookups parse each file once per text when they follow an answer past its imports, instead of re-parsing it on every lookup (most of 53 s over 10k lookups on a 734 KB module). Answers are unchanged.

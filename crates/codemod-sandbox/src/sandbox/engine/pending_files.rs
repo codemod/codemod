@@ -255,11 +255,13 @@ impl PendingFiles {
         self.read_base(&key(path))
     }
 
-    /// Whether a file was at `path` as the step started, text or not.
+    /// Whether a file was at `path` as the step started, text or not. The
+    /// base view answers a file that is not text with `InvalidData`.
     pub fn exists_at_step_start(&self, path: &Path) -> bool {
         let key = key(path);
         match self.base.as_ref().and_then(|base| (base.0)(&key)) {
-            Some(text) => text.is_ok(),
+            Some(Ok(_)) => true,
+            Some(Err(e)) => e.kind() == std::io::ErrorKind::InvalidData,
             None => key.is_file(),
         }
     }

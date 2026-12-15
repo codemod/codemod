@@ -34,9 +34,12 @@ pub(crate) struct Merged {
     pub failed: BTreeMap<usize, String>,
 }
 
-/// Merge `units`. `base` gives a file's bytes as the step started (relative
-/// path), `None` when there is none.
-pub(crate) fn merge(units: &[Unit], base: &dyn Fn(&str) -> Option<Vec<u8>>) -> Merged {
+/// A file's bytes as the step started, by its path from the target: a
+/// `NotFound` error when there is no file.
+pub(crate) type Base<'a> = dyn Fn(&str) -> std::io::Result<Vec<u8>> + 'a;
+
+/// Merge `units`. `base` gives a file's bytes as the step started.
+pub(crate) fn merge(units: &[Unit], base: &Base<'_>) -> Merged {
     let mut merged = Merged::default();
     loop {
         let alive = |unit: usize| !merged.failed.contains_key(&unit);
@@ -59,7 +62,7 @@ pub(crate) fn merge(units: &[Unit], base: &dyn Fn(&str) -> Option<Vec<u8>>) -> M
 pub(crate) fn alone(
     label: &str,
     changes: Vec<Committed>,
-    base: &dyn Fn(&str) -> Option<Vec<u8>>,
+    base: &Base<'_>,
 ) -> Result<Vec<PlannedChange>, String> {
     let units = [Unit {
         label: label.to_string(),
@@ -73,15 +76,18 @@ pub(crate) fn alone(
 }
 
 /// A file's bytes as the step started (in a dry run, as earlier steps left
-/// it), by its path from the target.
-pub(crate) fn step_start<'a>(task: &'a TaskContext<'_>) -> impl Fn(&str) -> Option<Vec<u8>> + 'a {
+/// it), by its path from the target. A file that is there but can't be read
+/// is an error, not a missing file.
+pub(crate) fn step_start<'a>(
+    task: &'a TaskContext<'_>,
+) -> impl Fn(&str) -> std::io::Result<Vec<u8>> + 'a {
     move |path| {
         let file = path
             .split('/')
             .fold(task.run.target.clone(), |file, part| file.join(part));
         match task.run.overlay.as_deref() {
-            Some(overlay) => overlay.read_bytes(path, &file).ok(),
-            None => std::fs::read(&file).ok(),
+            Some(overlay) => overlay.read_bytes(path, &file),
+            None => std::fs::read(&file),
         }
     }
 }
@@ -102,12 +108,15 @@ pub(crate) fn own_file(plan: PlannedChange) -> Vec<Committed> {
     };
     match plan.change {
         Change::Edit(text) => vec![whole(&plan.path, &plan.original, text)],
-        Change::Move { to, text } => {
+        Change::Move { to, bytes } => {
             let mut changes = vec![Committed::Move {
                 from: plan.path.clone(),
                 to,
             }];
-            if text.as_bytes() != plan.original {
+            if bytes != plan.original {
+                // Only text is edited: `write` takes a string.
+                let text = String::from_utf8(bytes)
+                    .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
                 changes.push(whole(&plan.path, &plan.original, text));
             }
             changes
@@ -140,7 +149,7 @@ type Clashes = Vec<(usize, String)>;
 fn attempt(
     units: &[Unit],
     alive: &dyn Fn(usize) -> bool,
-    base: &dyn Fn(&str) -> Option<Vec<u8>>,
+    base: &Base<'_>,
 ) -> Result<Vec<PlannedChange>, Clashes> {
     let mut files: BTreeMap<&str, File<'_>> = BTreeMap::new();
     let mut order: Vec<&str> = Vec::new();
@@ -250,7 +259,33 @@ fn attempt(
                 placed.unit,
             )
         });
-        let bytes = base(path);
+        let bytes = match base(path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            // There but unreadable (permissions, a directory): every change
+            // to it fails, saying why, rather than being dropped.
+            Err(e) => {
+                let mut touching: Vec<usize> = file
+                    .edits
+                    .iter()
+                    .map(|placed| placed.unit)
+                    .chain(file.creates.iter().map(|(unit, _)| *unit))
+                    .chain(file.moves.iter().map(|(unit, _)| *unit))
+                    .chain(file.deletes.iter().copied())
+                    .collect();
+                touching.sort_unstable();
+                touching.dedup();
+                for unit in touching {
+                    broken.push((
+                        unit,
+                        format!(
+                            "{path}: cannot read the file ({e}); none of its changes were written"
+                        ),
+                    ));
+                }
+                continue;
+            }
+        };
         let text = bytes.as_deref().and_then(|b| std::str::from_utf8(b).ok());
         let line = |at: usize| {
             text.map_or(1, |text| {
@@ -348,7 +383,16 @@ fn attempt(
             continue;
         }
         if let Some(&(_, created)) = file.creates.first() {
-            planned.push(PlannedChange::create(path.to_string(), created.to_string()));
+            planned.push(match bytes {
+                // Deleted and created again in one commit: the file is
+                // replaced, and taking that back restores its bytes.
+                Some(original) if !file.deletes.is_empty() => PlannedChange {
+                    path: path.to_string(),
+                    original,
+                    change: Change::Edit(created.to_string()),
+                },
+                _ => PlannedChange::create(path.to_string(), created.to_string()),
+            });
             continue;
         }
         let Some(bytes) = bytes else {
@@ -364,10 +408,24 @@ fn attempt(
             });
             continue;
         }
-        // Only a deleted file may be other than text: commitChanges() refuses
-        // to edit or move one.
-        let Ok(original) = String::from_utf8(bytes) else {
-            continue;
+        // A file that is not text is only deleted or moved as it is:
+        // commitChanges() refuses to edit one.
+        let original = match String::from_utf8(bytes) {
+            Ok(original) => original,
+            Err(e) => {
+                if let Some(&(_, to)) = file.moves.first() {
+                    let bytes = e.into_bytes();
+                    planned.push(PlannedChange {
+                        path: path.to_string(),
+                        original: bytes.clone(),
+                        change: Change::Move {
+                            to: to.to_string(),
+                            bytes,
+                        },
+                    });
+                }
+                continue;
+            }
         };
         let resolved: Vec<Resolved> = kept.iter().map(|placed| placed.edit.clone()).collect();
         let after = apply_resolved(&original, &resolved);
@@ -460,8 +518,12 @@ mod tests {
 
     const BASE: &str = "const a = 1;\nconst b = 2;\n";
 
-    fn base(path: &str) -> Option<Vec<u8>> {
-        (path == "x.ts").then(|| BASE.into())
+    fn base(path: &str) -> std::io::Result<Vec<u8>> {
+        if path == "x.ts" {
+            Ok(BASE.into())
+        } else {
+            Err(std::io::ErrorKind::NotFound.into())
+        }
     }
 
     #[test]
@@ -578,7 +640,7 @@ mod tests {
                 "x.ts".into(),
                 Change::Move {
                     to: "y.ts".into(),
-                    text: "const aa = 1;\nconst b = 2;\n".into()
+                    bytes: "const aa = 1;\nconst b = 2;\n".into()
                 }
             )]
         );

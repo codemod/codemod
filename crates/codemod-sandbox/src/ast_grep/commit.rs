@@ -185,10 +185,10 @@ impl Workspace<'_> {
             .fold(self.target.to_path_buf(), |path, part| path.join(part))
     }
 
-    /// The file's text as the step started; `None` when there is no file,
-    /// or it is not UTF-8 text.
-    fn text(&self, relative: &str) -> Option<String> {
-        (self.base)(&self.full(relative)).ok()
+    /// The file's text as the step started: `NotFound` when there is no
+    /// file, `InvalidData` when it is not UTF-8 text.
+    fn text(&self, relative: &str) -> std::io::Result<String> {
+        (self.base)(&self.full(relative))
     }
 
     /// Whether the file was there as the step started, text or not.
@@ -282,7 +282,6 @@ impl Request {
     ) -> std::result::Result<Vec<Committed>, String> {
         let mut committed = Vec::new();
         // Whole-file changes first: the edits are checked against them.
-        let mut touched: Vec<&str> = Vec::new();
         let once = |touched: &[&str], path: &str, what: &str| -> std::result::Result<(), String> {
             if touched.contains(&path) {
                 return Err(format!(
@@ -291,25 +290,25 @@ impl Request {
             }
             Ok(())
         };
+        let mut deleted: Vec<&str> = Vec::new();
         for path in &self.deletes {
-            once(&touched, path, "deleted")?;
+            once(&deleted, path, "deleted")?;
             if !workspace.exists(path) {
                 return Err(format!("deleteFile('{path}'): there is no such file"));
             }
-            touched.push(path);
+            deleted.push(path);
         }
+        // Paths moved, moved to or created. A path the commit deletes may be
+        // moved to or created again: the file there is replaced.
+        let mut touched: Vec<&str> = Vec::new();
         for (from, to) in &self.moves {
+            once(&deleted, from, "moved")?;
             once(&touched, from, "moved")?;
             once(&touched, to, "a move's destination")?;
             if !workspace.exists(from) {
                 return Err(format!("moveFile('{from}', '{to}'): there is no such file"));
             }
-            if workspace.text(from).is_none() {
-                return Err(format!(
-                    "moveFile('{from}', '{to}'): '{from}' is not UTF-8 text; moving such files is not supported yet"
-                ));
-            }
-            if workspace.exists(to) && !self.deletes.contains(to) {
+            if workspace.exists(to) && !deleted.contains(&to.as_str()) {
                 return Err(format!("moveFile('{from}', '{to}'): '{to}' exists"));
             }
             touched.push(from);
@@ -317,7 +316,7 @@ impl Request {
         }
         for (path, _) in &self.creates {
             once(&touched, path, "created")?;
-            if workspace.exists(path) && !self.deletes.contains(path) {
+            if workspace.exists(path) && !deleted.contains(&path.as_str()) {
                 return Err(format!(
                     "createFile('{path}'): the file exists; edit it, or delete it in the same commit"
                 ));
@@ -328,12 +327,17 @@ impl Request {
             if self.deletes.contains(&path) {
                 return Err(format!("'{path}' is edited and deleted in the same commit"));
             }
-            let Some(base) = workspace.text(&path) else {
-                return Err(if workspace.exists(&path) {
-                    format!("'{path}' is not UTF-8 text, so it cannot be edited")
-                } else {
-                    format!("'{path}' is not a file of the target")
-                });
+            let base = match workspace.text(&path) {
+                Ok(base) => base,
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                    return Err(format!(
+                        "'{path}' is not UTF-8 text, so it cannot be edited"
+                    ))
+                }
+                Err(_) if !workspace.exists(&path) => {
+                    return Err(format!("'{path}' is not a file of the target"))
+                }
+                Err(e) => return Err(format!("'{path}' cannot be read: {e}")),
             };
             let expected = super::sg_node::text_id_of(&base);
             if let Some(edit) = edits

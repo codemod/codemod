@@ -17,10 +17,11 @@ pub(crate) enum Change {
     /// The file stays where it is, with this text.
     Edit(String),
     Create(String),
-    /// The file moves to `to` (relative to the target), with this text.
+    /// The file moves to `to` (relative to the target), with these bytes:
+    /// its new text, or a file that is not text as it was.
     Move {
         to: String,
-        text: String,
+        bytes: Vec<u8>,
     },
     Delete,
 }
@@ -52,7 +53,7 @@ pub(crate) struct PlannedChange {
     /// Relative to the target, with `/` separators.
     pub path: String,
     /// The file's bytes when the task read it: text, except for a file
-    /// that is deleted, which may be any bytes.
+    /// that is deleted, moved as it is, or replaced, which may be any bytes.
     pub original: Vec<u8>,
     pub change: Change,
 }
@@ -77,7 +78,10 @@ impl PlannedChange {
     /// The file with `text`, at `to` when that is another path.
     pub fn moved(path: String, original: String, text: String, to: Option<String>) -> Self {
         let change = match to.filter(|to| *to != path) {
-            Some(to) => Change::Move { to, text },
+            Some(to) => Change::Move {
+                to,
+                bytes: text.into_bytes(),
+            },
             None => Change::Edit(text),
         };
         Self {
@@ -273,19 +277,17 @@ pub(crate) fn commit(
                     diffs.push((&plan.path, original, "", None));
                 }
             }
-            Change::Move { to, text } => {
+            Change::Move { to, bytes } => {
                 renamed.push(json!({ "from": plan.path, "to": to }));
                 // Even a move without an edit: a later step's diff of `to`
                 // shows what `plan.path` held.
                 run.services.summary.note_move(&plan.path, to);
-                if text.as_bytes() != plan.original {
+                // A file that is not text only moves as it is: no diff.
+                if *bytes != plan.original {
                     written.push(to.clone());
-                    diffs.push((
-                        to,
-                        original.unwrap_or_default(),
-                        text,
-                        Some(&plan.path),
-                    ));
+                    if let Ok(text) = std::str::from_utf8(bytes) {
+                        diffs.push((to, original.unwrap_or_default(), text, Some(&plan.path)));
+                    }
                 }
             }
             Change::Edit(text) if text.as_bytes() != plan.original => {
@@ -389,15 +391,19 @@ fn normalized(planned: &[PlannedChange]) -> Result<Vec<PlannedChange>, String> {
             ));
         }
         let change = match &plan.change {
-            Change::Move { to, text } => {
+            Change::Move { to, bytes } => {
                 let to = normalize(to).ok_or_else(|| outside(to))?;
-                if to == path {
-                    Change::Edit(text.clone())
-                } else {
+                if to != path {
                     Change::Move {
                         to,
-                        text: text.clone(),
+                        bytes: bytes.clone(),
                     }
+                } else if let Ok(text) = String::from_utf8(bytes.clone()) {
+                    Change::Edit(text)
+                } else {
+                    // A file that is not text, moved onto itself: nothing
+                    // changes.
+                    continue;
                 }
             }
             other => other.clone(),
@@ -646,10 +652,10 @@ fn apply_steps(
         .collect();
     let mut rewritten: HashSet<&str> = HashSet::new();
     for plan in planned {
-        let (to, text) = match &plan.change {
+        let (to, bytes): (&str, &[u8]) = match &plan.change {
             Change::Edit(text) if text.as_bytes() == plan.original => continue,
-            Change::Edit(text) | Change::Create(text) => (plan.path.as_str(), text),
-            Change::Move { to, text } => (to.as_str(), text),
+            Change::Edit(text) | Change::Create(text) => (plan.path.as_str(), text.as_bytes()),
+            Change::Move { to, bytes } => (to.as_str(), bytes),
             Change::Delete => continue,
         };
         let from = target.join(&plan.path);
@@ -682,7 +688,7 @@ fn apply_steps(
                 .open(&full)
                 .map_err(|e| format!("{}: {e}", full.display()))?;
             undo.push(Undo::Remove(full.clone()));
-            file.write_all(text.as_bytes())
+            file.write_all(bytes)
                 .map_err(|e| format!("{}: {e}", full.display()))?;
             rewritten.insert(to);
             continue;
@@ -693,7 +699,7 @@ fn apply_steps(
             Some(original) => Undo::Restore(full.clone(), original.to_vec()),
             None => Undo::Remove(full.clone()),
         });
-        fs::write(&full, text).map_err(|e| format!("{}: {e}", full.display()))?;
+        fs::write(&full, bytes).map_err(|e| format!("{}: {e}", full.display()))?;
         rewritten.insert(to);
     }
     for plan in planned {

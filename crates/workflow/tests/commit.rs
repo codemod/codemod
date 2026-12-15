@@ -333,12 +333,11 @@ export default async function main() {{
     }
 }
 
-/// Moving a file that is not text is not supported yet; a file that is not
-/// text still exists, so nothing may be created or moved onto it.
+/// A file that is not text still exists, so nothing may be created or moved
+/// onto it unless the same commit deletes it.
 #[test]
-fn a_file_that_is_not_text_is_not_moved_or_overwritten() {
+fn a_file_that_is_not_text_is_not_overwritten() {
     let cases = [
-        (r#"moveFile("snap/a.bin", "snap/b.bin")"#, "not UTF-8 text"),
         (r#"createFile("snap/a.bin", "x")"#, "the file exists"),
         (r#"moveFile("a.js", "snap/a.bin")"#, "'snap/a.bin' exists"),
     ];
