@@ -5,8 +5,10 @@ on:
   pull_request:
     branches: ["main"]
 
+# Path filters only see each push's own diff, so a later main push must not
+# cancel an earlier one: main runs get a group per commit.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 permissions:
