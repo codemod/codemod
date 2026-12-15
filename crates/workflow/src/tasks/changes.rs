@@ -567,6 +567,75 @@ mod containment_tests {
     }
 }
 
+/// Taking back changes to files that are not text.
+#[cfg(test)]
+mod not_text_tests {
+    use super::*;
+
+    /// Bytes that are not UTF-8 text, as in an image.
+    const BINARY: &[u8] = &[0x89, b'P', b'N', b'G', 0xff, 0xfe, 0x00, 0x01, b'\n', 0x80];
+
+    /// A plan that fails at its last step: removing a file that is not
+    /// there. Everything before it is taken back.
+    fn failing_after(target: &Path, plan: PlannedChange) -> Result<(), String> {
+        let gone = PlannedChange {
+            path: "gone.txt".into(),
+            original: b"x".to_vec(),
+            change: Change::Delete,
+        };
+        assert!(!target.join("gone.txt").exists());
+        apply(target, &[plan, gone])
+    }
+
+    #[test]
+    fn undoing_a_delete_of_a_file_that_is_not_text_restores_its_bytes() {
+        let target = tempfile::tempdir().unwrap();
+        fs::write(target.path().join("a.bin"), BINARY).unwrap();
+        let delete = PlannedChange {
+            path: "a.bin".into(),
+            original: BINARY.to_vec(),
+            change: Change::Delete,
+        };
+        assert!(failing_after(target.path(), delete).is_err());
+        assert_eq!(fs::read(target.path().join("a.bin")).unwrap(), BINARY);
+    }
+
+    #[test]
+    fn undoing_a_move_of_a_file_that_is_not_text_puts_it_back() {
+        let target = tempfile::tempdir().unwrap();
+        fs::write(target.path().join("a.bin"), BINARY).unwrap();
+        let moved = PlannedChange {
+            path: "a.bin".into(),
+            original: BINARY.to_vec(),
+            change: Change::Move {
+                to: "img/b.bin".into(),
+                bytes: BINARY.to_vec(),
+            },
+        };
+        assert!(failing_after(target.path(), moved.clone()).is_err());
+        assert_eq!(fs::read(target.path().join("a.bin")).unwrap(), BINARY);
+        assert!(!target.path().join("img/b.bin").exists());
+
+        // And without the failure, it moves with its bytes.
+        apply(target.path(), &[moved]).unwrap();
+        assert!(!target.path().join("a.bin").exists());
+        assert_eq!(fs::read(target.path().join("img/b.bin")).unwrap(), BINARY);
+    }
+
+    #[test]
+    fn undoing_a_replacement_restores_the_old_bytes() {
+        let target = tempfile::tempdir().unwrap();
+        fs::write(target.path().join("a.bin"), BINARY).unwrap();
+        let replaced = PlannedChange {
+            path: "a.bin".into(),
+            original: BINARY.to_vec(),
+            change: Change::Edit("now text\n".into()),
+        };
+        assert!(failing_after(target.path(), replaced).is_err());
+        assert_eq!(fs::read(target.path().join("a.bin")).unwrap(), BINARY);
+    }
+}
+
 #[cfg(all(test, unix))]
 mod partial_write_tests {
     use super::*;

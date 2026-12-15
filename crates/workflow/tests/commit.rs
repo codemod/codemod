@@ -363,3 +363,266 @@ export default async function main() {{
         assert!(h.exists("a.js"));
     }
 }
+
+/// `main()` with `body`, after the imports.
+fn workflow(body: &str) -> String {
+    format!("{IMPORTS}\nexport default async function main() {{\n{body}\n}}\n")
+}
+
+fn bytes(h: &Harness, path: &str) -> Vec<u8> {
+    std::fs::read(h.target.path().join(path)).unwrap()
+}
+
+/// The dry run's changes, `(path, diff)`.
+fn run_diffs(h: &Harness) -> Vec<(String, String)> {
+    h.events
+        .take()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::RunDiff { path, diff, .. } => Some((path, diff)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn diff_of<'a>(diffs: &'a [(String, String)], path: &str) -> &'a str {
+    diffs
+        .iter()
+        .find(|(p, _)| p == path)
+        .map(|(_, diff)| diff.as_str())
+        .unwrap_or_else(|| panic!("no diff for {path} in {diffs:?}"))
+}
+
+/// Moves `snap/a.bin` to `img/b.bin`, then in a later step on to
+/// `img/c.bin`, and deletes `snap/d.bin`.
+const MOVE_TWICE: &str = r#"
+  await step("Move", () => { commitChanges([moveFile("snap/a.bin", "img/b.bin")]); });
+  await step("Move again", () => {
+    commitChanges([moveFile("img/b.bin", "img/c.bin"), deleteFile("snap/d.bin")]);
+  });
+"#;
+
+#[test]
+fn a_file_that_is_not_text_moves_with_its_bytes() {
+    let h = with_binary_file();
+    std::fs::write(h.target.path().join("snap/d.bin"), BINARY).unwrap();
+    output(&h.start(&workflow(MOVE_TWICE), Value::Null)).unwrap();
+    assert_eq!(bytes(&h, "img/c.bin"), BINARY);
+    assert!(!h.exists("snap/a.bin"));
+    assert!(!h.exists("img/b.bin"));
+    assert!(!h.exists("snap/d.bin"));
+}
+
+#[test]
+fn a_dry_run_moves_and_deletes_files_that_are_not_text_and_says_so_in_plain_words() {
+    let h = with_binary_file();
+    std::fs::write(h.target.path().join("snap/d.bin"), BINARY).unwrap();
+    output(&h.dry_run(&workflow(MOVE_TWICE))).unwrap();
+    // Nothing on disk changed.
+    assert_eq!(bytes(&h, "snap/a.bin"), BINARY);
+    assert_eq!(bytes(&h, "snap/d.bin"), BINARY);
+    assert!(!h.exists("img"));
+    let diffs = run_diffs(&h);
+    let size = BINARY.len();
+    assert!(diff_of(&diffs, "snap/a.bin").contains(&format!("Binary file deleted ({size} bytes)")));
+    assert!(diff_of(&diffs, "snap/d.bin").contains(&format!("Binary file deleted ({size} bytes)")));
+    assert!(diff_of(&diffs, "img/c.bin").contains(&format!("Binary file added ({size} bytes)")));
+    // Created and moved away again within the run: no change.
+    assert!(
+        diffs.iter().all(|(path, _)| path != "img/b.bin"),
+        "{diffs:?}"
+    );
+    // No bytes of the file, garbled or not.
+    for (_, diff) in &diffs {
+        assert!(
+            !diff.contains('\u{fffd}') && !diff.contains("PNG"),
+            "{diff}"
+        );
+    }
+}
+
+#[test]
+fn a_moved_text_file_is_edited_at_its_new_path_in_a_later_step() {
+    let source = workflow(
+        r#"
+  await step("Move", () => { commitChanges([moveFile("src/a.js", "lib/a.js")]); });
+  await step("Rename", () => {
+    const root = parse({ path: "lib/a.js", text: files.read("lib/a.js") }).root();
+    commitChanges([root.find("a").replace("b")]);
+  });
+"#,
+    );
+    for dry_run in [false, true] {
+        let h = Harness::new();
+        h.write("src/a.js", "const a = 1;\n");
+        let report = if dry_run {
+            h.dry_run(&source)
+        } else {
+            h.start(&source, Value::Null)
+        };
+        output(&report).unwrap();
+        if dry_run {
+            assert_eq!(h.read("src/a.js"), "const a = 1;\n");
+            assert!(!h.exists("lib/a.js"));
+            let diffs = run_diffs(&h);
+            assert!(
+                diff_of(&diffs, "lib/a.js").contains("+const b = 1;"),
+                "{diffs:?}"
+            );
+        } else {
+            assert!(!h.exists("src/a.js"));
+            assert_eq!(h.read("lib/a.js"), "const b = 1;\n");
+        }
+    }
+}
+
+#[test]
+fn a_large_file_that_is_not_text_moves() {
+    // 32 MiB that are not UTF-8 (0xff never is).
+    let large: Vec<u8> = (0..32 * 1024 * 1024u32)
+        .map(|i| if i % 4096 == 0 { 0xff } else { (i % 251) as u8 })
+        .collect();
+    let source = workflow(
+        r#"await step("Move", () => { commitChanges([moveFile("big.bin", "moved/big.bin")]); });"#,
+    );
+    for dry_run in [true, false] {
+        let h = Harness::new();
+        std::fs::write(h.target.path().join("big.bin"), &large).unwrap();
+        let report = if dry_run {
+            h.dry_run(&source)
+        } else {
+            h.start(&source, Value::Null)
+        };
+        output(&report).unwrap();
+        if dry_run {
+            assert!(bytes(&h, "big.bin") == large);
+            let diffs = run_diffs(&h);
+            let added = diff_of(&diffs, "moved/big.bin");
+            assert!(added.contains(&format!("Binary file added ({} bytes)", large.len())));
+            assert!(added.len() < 1024, "{} bytes of diff", added.len());
+        } else {
+            assert!(!h.exists("big.bin"));
+            assert!(bytes(&h, "moved/big.bin") == large);
+        }
+    }
+}
+
+/// Latin-1 text is not UTF-8: moved and deleted as it is, never edited.
+#[test]
+fn a_latin1_file_moves_and_deletes_as_it_is_and_is_not_edited() {
+    const LATIN1: &[u8] = b"const caf\xe9 = 1;\n";
+    let h = Harness::new();
+    std::fs::write(h.target.path().join("latin.js"), LATIN1).unwrap();
+    std::fs::write(h.target.path().join("other.js"), LATIN1).unwrap();
+    output(&h.start(
+        &workflow(
+            r#"await step("Move", () => {
+    commitChanges([moveFile("latin.js", "moved/latin.js"), deleteFile("other.js")]);
+  });"#,
+        ),
+        Value::Null,
+    ))
+    .unwrap();
+    assert_eq!(bytes(&h, "moved/latin.js"), LATIN1);
+    assert!(!h.exists("other.js"));
+
+    let error = output(&h.start(
+        &workflow(
+            r#"await step("Edit", () => {
+    commitChanges([parse({ path: "moved/latin.js", text: "x;" }).root().find("x").replace("y")]);
+  });"#,
+        ),
+        Value::Null,
+    ))
+    .unwrap_err();
+    assert!(
+        error.contains("not UTF-8 text, so it cannot be edited"),
+        "{error}"
+    );
+    assert_eq!(bytes(&h, "moved/latin.js"), LATIN1);
+}
+
+/// A file that is there but can't be read fails the step, saying so; it is
+/// never skipped as if it were not there.
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_read_fails_the_step_loudly() {
+    use std::os::unix::fs::PermissionsExt;
+    let cases = [
+        (
+            r#"deleteFile("locked.bin")"#,
+            "locked.bin: cannot read the file",
+        ),
+        (
+            r#"moveFile("locked.bin", "moved.bin")"#,
+            "locked.bin: cannot read the file",
+        ),
+        (
+            r#"parse({ path: "locked.js", text: "x;" }).root().find("x").replace("y")"#,
+            "'locked.js' cannot be read",
+        ),
+    ];
+    for (change, expected) in cases {
+        let h = Harness::new();
+        for path in ["locked.bin", "locked.js"] {
+            let file = h.target.path().join(path);
+            std::fs::write(&file, BINARY).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        if std::fs::read(h.target.path().join("locked.bin")).is_ok() {
+            // Root reads anything: nothing to test.
+            return;
+        }
+        let report = h.start(
+            &workflow(&format!(
+                r#"await step("Change", () => {{ commitChanges([{change}]); }});"#
+            )),
+            Value::Null,
+        );
+        let error = output(&report).unwrap_err();
+        assert!(error.contains(expected), "{change}: {error}");
+        assert!(h.exists("locked.bin") && !h.exists("moved.bin"));
+        for path in ["locked.bin", "locked.js"] {
+            let file = h.target.path().join(path);
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_file_deleted_and_created_again_in_one_commit_is_replaced() {
+    let source = workflow(
+        r#"await step("Replace", () => {
+    commitChanges([
+      deleteFile("a.txt"), createFile("a.txt", "new\n"),
+      deleteFile("snap/a.bin"), createFile("snap/a.bin", "text now\n"),
+      deleteFile("b.txt"), moveFile("c.txt", "b.txt"),
+    ]);
+  });"#,
+    );
+    for dry_run in [false, true] {
+        let h = with_binary_file();
+        h.write("a.txt", "old\n");
+        h.write("b.txt", "b\n");
+        h.write("c.txt", "c\n");
+        let report = if dry_run {
+            h.dry_run(&source)
+        } else {
+            h.start(&source, Value::Null)
+        };
+        output(&report).unwrap();
+        if dry_run {
+            assert_eq!(h.read("a.txt"), "old\n");
+            assert_eq!(bytes(&h, "snap/a.bin"), BINARY);
+            let diffs = run_diffs(&h);
+            assert!(diff_of(&diffs, "a.txt").contains("+new"), "{diffs:?}");
+            assert!(diff_of(&diffs, "snap/a.bin").contains("Binary file changed"));
+            assert!(diff_of(&diffs, "b.txt").contains("+c"));
+        } else {
+            assert_eq!(h.read("a.txt"), "new\n");
+            assert_eq!(h.read("snap/a.bin"), "text now\n");
+            assert_eq!(h.read("b.txt"), "c\n");
+            assert!(!h.exists("c.txt"));
+        }
+    }
+}

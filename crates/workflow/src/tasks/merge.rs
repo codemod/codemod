@@ -878,4 +878,100 @@ mod tests {
             start.elapsed()
         );
     }
+
+    /// Bytes that are not UTF-8: a file that is not text.
+    const BINARY: &[u8] = &[0x89, b'P', b'N', b'G', 0xff, 0xfe, 0x00, 0x01];
+
+    fn with_binary(path: &str) -> std::io::Result<Vec<u8>> {
+        if path == "a.bin" {
+            Ok(BINARY.to_vec())
+        } else {
+            base(path)
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_not_text_moves_with_its_bytes() {
+        let units = [unit(
+            "A",
+            vec![Committed::Move {
+                from: "a.bin".into(),
+                to: "b.bin".into(),
+            }],
+        )];
+        let merged = merge(&units, &with_binary);
+        assert!(merged.failed.is_empty(), "{:?}", merged.failed);
+        assert_eq!(merged.planned.len(), 1);
+        assert_eq!(merged.planned[0].original, BINARY);
+        assert_eq!(
+            merged.planned[0].change,
+            Change::Move {
+                to: "b.bin".into(),
+                bytes: BINARY.to_vec()
+            }
+        );
+    }
+
+    #[test]
+    fn a_file_deleted_and_created_in_one_commit_is_replaced() {
+        for (path, original) in [("x.ts", BASE.as_bytes()), ("a.bin", BINARY)] {
+            let units = [unit(
+                "A",
+                vec![
+                    Committed::Delete { path: path.into() },
+                    Committed::Create {
+                        path: path.into(),
+                        text: "new\n".into(),
+                    },
+                ],
+            )];
+            let merged = merge(&units, &with_binary);
+            assert!(merged.failed.is_empty(), "{:?}", merged.failed);
+            assert_eq!(merged.planned.len(), 1, "{path}");
+            // The old bytes are kept, so the commit's undo restores them.
+            assert_eq!(merged.planned[0].original, original, "{path}");
+            assert_eq!(merged.planned[0].change, Change::Edit("new\n".into()));
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_fails_every_change_to_it() {
+        let unreadable = |path: &str| -> std::io::Result<Vec<u8>> {
+            if path == "x.ts" {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            } else {
+                base(path)
+            }
+        };
+        for change in [
+            Committed::Delete {
+                path: "x.ts".into(),
+            },
+            Committed::Move {
+                from: "x.ts".into(),
+                to: "y.ts".into(),
+            },
+            edit("x.ts", 6, 7, "aa"),
+        ] {
+            let units = [
+                unit("A", vec![change]),
+                unit(
+                    "B",
+                    vec![Committed::Create {
+                        path: "other.ts".into(),
+                        text: "x".into(),
+                    }],
+                ),
+            ];
+            let merged = merge(&units, &unreadable);
+            let error = &merged.failed[&0];
+            assert!(error.contains("x.ts: cannot read the file"), "{error}");
+            // The other callback's changes still land.
+            assert_eq!(merged.failed.len(), 1);
+            assert_eq!(
+                texts(&merged),
+                [("other.ts".into(), Change::Create("x".into()))]
+            );
+        }
+    }
 }
