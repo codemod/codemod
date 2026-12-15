@@ -2385,16 +2385,29 @@ fn config_backup_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// What this process last wrote to each config file, so a second change in
+/// one run (the MCP entry, then the update hook) keeps the backup of what the
+/// user had instead of replacing it with our first write.
+fn config_files_written() -> &'static std::sync::Mutex<HashMap<PathBuf, Vec<u8>>> {
+    static WRITTEN: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, Vec<u8>>>> =
+        std::sync::OnceLock::new();
+    WRITTEN.get_or_init(Default::default)
+}
+
 /// Writes a harness config file that the user (or the harness) also edits,
 /// such as `~/.claude.json`, `.cursor/mcp.json` or `~/.codex/config.toml`.
 /// Unchanged content isn't written. Otherwise the current file is first copied
-/// next to it (see [`CONFIG_BACKUP_SUFFIX`]), then replaced atomically, so a
-/// crash mid-write can't leave half a file. A symlinked config (dotfiles) is
-/// written through to its target.
+/// next to it (see [`CONFIG_BACKUP_SUFFIX`]), unless it is what this process
+/// wrote there, then replaced atomically, so a crash mid-write can't leave
+/// half a file. A symlinked config (dotfiles) is written through to its target.
 fn write_user_config_file(path: &Path, bytes: &[u8]) -> AdapterResult<bool> {
     let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut written = config_files_written()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     match fs::read(&path) {
         Ok(existing) if existing == bytes => return Ok(false),
+        Ok(existing) if written.get(&path) == Some(&existing) => {}
         Ok(existing) => {
             let backup_path = config_backup_path(&path);
             fs::write(&backup_path, existing).map_err(|error| {
@@ -2417,6 +2430,9 @@ fn write_user_config_file(path: &Path, bytes: &[u8]) -> AdapterResult<bool> {
         }
     }
     write_atomic(&path, bytes)?;
+    // Canonical now that the file exists, as the next call looks it up.
+    let path = fs::canonicalize(&path).unwrap_or(path);
+    written.insert(path, bytes.to_vec());
     Ok(true)
 }
 
@@ -6738,6 +6754,33 @@ mod tests {
         assert_eq!(
             fs::read_to_string(config_backup_path(&settings_path)).unwrap(),
             settings
+        );
+    }
+
+    #[test]
+    fn a_second_change_in_one_run_keeps_the_backup_of_the_users_file() {
+        // `codemod ai` for Codex and Goose writes one config twice (the MCP
+        // entry, then the update hook): the backup stays what the user had.
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let path = runtime_paths.cwd.join("config.toml");
+        fs::write(&path, "model = \"o3\"\n").unwrap();
+        assert!(write_user_config_file(&path, b"model = \"o3\"\n[mcp]\n").unwrap());
+        assert!(write_user_config_file(&path, b"notify = []\nmodel = \"o3\"\n[mcp]\n").unwrap());
+        assert_eq!(
+            fs::read_to_string(config_backup_path(&path)).unwrap(),
+            "model = \"o3\"\n"
+        );
+        // A file only codemod wrote has nothing to back up.
+        let new_path = runtime_paths.cwd.join("new.toml");
+        assert!(write_user_config_file(&new_path, b"[mcp]\n").unwrap());
+        assert!(write_user_config_file(&new_path, b"notify = []\n[mcp]\n").unwrap());
+        assert!(!config_backup_path(&new_path).exists());
+        // Once the user changes the file again, that is what a change backs up.
+        fs::write(&path, "model = \"gpt-5\"\n").unwrap();
+        assert!(write_user_config_file(&path, b"model = \"gpt-5\"\n[mcp]\n").unwrap());
+        assert_eq!(
+            fs::read_to_string(config_backup_path(&path)).unwrap(),
+            "model = \"gpt-5\"\n"
         );
     }
 
