@@ -251,8 +251,15 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     // Create diff config for dry-run mode
     let diff_config = DiffConfig::with_color_control(args.no_color);
 
-    // Always collect diffs so we can offer report interactively
-    let diff_collector: Option<Arc<Mutex<Vec<FileDiff>>>> = Some(Arc::new(Mutex::new(Vec::new())));
+    // Collect diffs only when a report can be shown or shared: a real run
+    // otherwise keeps every written file's text until it ends for nothing.
+    let keep_diffs = wants_report_diffs(
+        args.report,
+        args.share.share,
+        crate::utils::interactive::is_interactive(args.no_interactive),
+    );
+    let diff_collector: Option<Arc<Mutex<Vec<FileDiff>>>> =
+        keep_diffs.then(|| Arc::new(Mutex::new(Vec::new())));
     let execution_errors = Mutex::new(Vec::<String>::new());
     let recovered = AtomicUsize::new(0);
     let target_directory_for_report = target_directory.clone();
@@ -277,7 +284,9 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         BTreeMap::<PathBuf, (Option<String>, String)>::new(),
     ));
     let note_written = |path: &Path, before: Option<String>, after: &str| {
-        note_write(&written, path, before, after);
+        if keep_diffs {
+            note_write(&written, path, before, after);
+        }
     };
     // 2.1's `root.write()` writes past `pending`: what it wrote (or, in a
     // dry run, would have) is reported with the rest.
@@ -291,7 +300,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
                     .lock()
                     .unwrap()
                     .push((path.to_path_buf(), before, after.to_string()));
-            } else {
+            } else if keep_diffs {
                 note_write(&written, path, before, after);
             }
         }));
@@ -306,7 +315,11 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             if let Some(ref provider) = semantic_provider {
                 let _ = provider.snapshot_content(path);
             }
-            let before = std::fs::read_to_string(path).ok();
+            let before = if keep_diffs {
+                std::fs::read_to_string(path).ok()
+            } else {
+                None
+            };
             std::fs::write(path, text)?;
             note_written(path, before, text);
             Ok(())
@@ -841,6 +854,12 @@ fn merge_edits(base: &str, ours: &str, theirs: &str) -> String {
     merged.concat()
 }
 
+/// Whether a run keeps its diffs: only `--report`, `--share` or a terminal
+/// that may be asked to open the report use them.
+fn wants_report_diffs(report: bool, share: bool, interactive: bool) -> bool {
+    report || share || interactive
+}
+
 /// Records a write of `path` for the report: its text before the first
 /// write and after the last.
 fn note_write(
@@ -919,7 +938,17 @@ fn target_file_create(path: &Path, content: &str) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{merge_edits, missing_capability_flag};
+    use super::{merge_edits, missing_capability_flag, wants_report_diffs};
+
+    #[test]
+    fn an_unattended_run_without_report_or_share_keeps_no_diffs() {
+        // A --no-interactive run (CI, the performance guard) never shows a
+        // report: keeping every written file's text cost ~2 KB per file.
+        assert!(!wants_report_diffs(false, false, false));
+        assert!(wants_report_diffs(true, false, false));
+        assert!(wants_report_diffs(false, true, false));
+        assert!(wants_report_diffs(false, false, true));
+    }
 
     #[test]
     fn prints_what_codemod_metrics_counted_as_1x_did() {
