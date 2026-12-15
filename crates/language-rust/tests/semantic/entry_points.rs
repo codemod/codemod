@@ -1,10 +1,10 @@
 //! entryPoints(rust): functions that something outside the workspace's
 //! own code calls, so having no callers does not make them dead.
 
-mod support;
-use support::Project;
+use crate::support::Project;
 
-const LIB: &str = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+const LIB: &str =
+    "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\nautobins = false\n";
 
 #[test]
 fn main_of_a_binary_is_an_entry_point() {

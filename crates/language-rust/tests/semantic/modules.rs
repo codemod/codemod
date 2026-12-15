@@ -1,8 +1,7 @@
 //! symbols(rust) module functions: a module path to its file, a file back
 //! to the path that reaches it, and who brings a module in.
 
-mod support;
-use support::Project;
+use crate::support::Project;
 
 fn shop() -> Project {
     Project::new(&[
@@ -21,7 +20,7 @@ fn a_crate_path_resolves_to_the_module_file() {
     let shop = shop();
     use language_core::SemanticProvider;
     let found = shop
-        .provider
+        .provider()
         .resolve_module(&shop.path("src/report.rs"), "crate::billing::invoice")
         .unwrap();
     assert_eq!(found, Some(shop.path("src/billing/invoice.rs")));
@@ -32,7 +31,7 @@ fn a_super_path_resolves_from_the_file_s_module() {
     let shop = shop();
     use language_core::SemanticProvider;
     let found = shop
-        .provider
+        .provider()
         .resolve_module(&shop.path("src/billing/invoice.rs"), "super")
         .unwrap();
     assert_eq!(found, Some(shop.path("src/billing/mod.rs")));
@@ -43,7 +42,7 @@ fn a_file_is_reached_by_its_crate_path() {
     let shop = shop();
     use language_core::SemanticProvider;
     let found = shop
-        .provider
+        .provider()
         .specifier_for(
             &shop.path("src/report.rs"),
             &shop.path("src/billing/invoice.rs"),
@@ -58,7 +57,7 @@ fn importers_are_the_mod_declaration_and_the_use_items() {
     let shop = shop();
     use language_core::SemanticProvider;
     let found = shop
-        .provider
+        .provider()
         .importers(&shop.path("src/billing/invoice.rs"))
         .unwrap();
     let mut importers: Vec<String> = found
