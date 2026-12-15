@@ -4,7 +4,7 @@
 
 use crate::cache::{self, Inputs};
 use crate::facts::{self, Built};
-use crate::workspace::{nested_workspaces, rust_files, RaWorkspace};
+use crate::workspace::{nested_workspaces, rust_files, NestedWorkspace, RaWorkspace};
 use language_core::{
     ByteRange, CallEdgeKind, CallGraphDirection, CallGraphOptions, CallGraphResult, EntryPoint,
     EntryPointRule, FlowOptions, FlowResult, FunctionEntry, FunctionEntryPoints, FunctionRef,
@@ -23,7 +23,7 @@ pub struct RsFlow {
     /// The workspace root. None in file scope: each file stands alone.
     root: Option<PathBuf>,
     pub(crate) resolution_2_1: bool,
-    nested_workspaces: OnceLock<Vec<PathBuf>>,
+    nested_workspaces: OnceLock<Vec<NestedWorkspace>>,
     /// rust-analyzer databases keyed by Cargo workspace root (or by file
     /// in file scope). The analysis target can contain independent workspaces.
     workspaces: RwLock<HashMap<PathBuf, Arc<Result<RaWorkspace, String>>>>,
@@ -75,7 +75,7 @@ impl RsFlow {
         self.fields.clear();
     }
 
-    fn nested_workspaces(&self, root: &Path) -> &[PathBuf] {
+    fn nested_workspaces(&self, root: &Path) -> &[NestedWorkspace] {
         if self.resolution_2_1 {
             return &[];
         }
@@ -92,9 +92,9 @@ impl RsFlow {
             Some(root) => self
                 .nested_workspaces(root)
                 .iter()
-                .filter(|nested| path.starts_with(nested))
-                .max_by_key(|nested| nested.components().count())
-                .unwrap_or(root)
+                .filter(|nested| nested.owns(path))
+                .max_by_key(|nested| nested.dir.components().count())
+                .map_or(root, |nested| &nested.dir)
                 .clone(),
             None => path.to_path_buf(),
         };
@@ -321,7 +321,11 @@ impl FlowHost for RsFlow {
         match &self.root {
             Some(root) => {
                 let mut files = Vec::new();
-                for project in std::iter::once(root).chain(self.nested_workspaces(root)) {
+                let nested = self
+                    .nested_workspaces(root)
+                    .iter()
+                    .map(|nested| &nested.dir);
+                for project in std::iter::once(root).chain(nested) {
                     if let Some(Ok(ws)) = self.workspace(project).ok().as_deref() {
                         // A walk of every file follows (the callers table): ask
                         // the conditional views about all of them first, one

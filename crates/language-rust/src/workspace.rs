@@ -275,10 +275,27 @@ pub(crate) fn rust_files(root: &Path) -> Vec<PathBuf> {
     scan(root).0
 }
 
+/// An explicit Cargo workspace root inside the analysis target, with the
+/// directories its `[workspace] exclude` keeps out of it.
+pub(crate) struct NestedWorkspace {
+    pub(crate) dir: PathBuf,
+    excluded: Vec<PathBuf>,
+}
+
+impl NestedWorkspace {
+    /// Whether `path` belongs to this workspace rather than an enclosing
+    /// one. As in Cargo, a package the workspace excludes is not its member:
+    /// it belongs to the next workspace up that has it (`members` of the
+    /// target's own workspace, say).
+    pub(crate) fn owns(&self, path: &Path) -> bool {
+        path.starts_with(&self.dir) && !self.excluded.iter().any(|dir| path.starts_with(dir))
+    }
+}
+
 /// Explicit Cargo workspace roots inside the analysis target. A package
 /// manifest on its own is not a workspace boundary: it can be a member of
 /// the enclosing workspace.
-pub(crate) fn nested_workspaces(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn nested_workspaces(root: &Path) -> Vec<NestedWorkspace> {
     scan(root)
         .1
         .into_iter()
@@ -289,10 +306,23 @@ pub(crate) fn nested_workspaces(root: &Path) -> Vec<PathBuf> {
                 return None;
             }
             let manifest = cargo_toml::Manifest::from_slice(&std::fs::read(&path).ok()?).ok()?;
-            manifest
-                .workspace
-                .is_some()
-                .then(|| directory.to_path_buf())
+            let workspace = manifest.workspace?;
+            // `exclude` entries are paths relative to the workspace root
+            // (no globs, unlike `members`).
+            let excluded = workspace
+                .exclude
+                .iter()
+                .flat_map(|entry| {
+                    let joined = directory.join(entry);
+                    // As given and canonical: the paths asked about may be either.
+                    let canonical = joined.canonicalize().ok().filter(|c| *c != joined);
+                    std::iter::once(joined).chain(canonical)
+                })
+                .collect();
+            Some(NestedWorkspace {
+                dir: directory.to_path_buf(),
+                excluded,
+            })
         })
         .collect()
 }

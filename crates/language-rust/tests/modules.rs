@@ -127,6 +127,45 @@ fn a_nested_cargo_workspace_has_definitions_and_callers() {
         .is_none());
 }
 
+/// A package a nested workspace `exclude`s belongs to the workspace above
+/// that lists it (hickory-dns: `conformance/Cargo.toml` excludes
+/// `test-server`, a member of the root workspace). Analyzed in the nested
+/// workspace's database, its files had no definitions or callers.
+#[test]
+fn a_package_a_nested_workspace_excludes_is_analyzed_in_the_workspace_that_has_it() {
+    let project = Project::new(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"conformance/server\"]\nresolver = \"2\"\n",
+        ),
+        (
+            "conformance/Cargo.toml",
+            "[workspace]\nmembers = [\"suite\"]\nexclude = [\"server\"]\nresolver = \"2\"\n",
+        ),
+        (
+            "conformance/suite/Cargo.toml",
+            "[package]\nname = \"suite\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("conformance/suite/src/lib.rs", "pub fn case() {}\n"),
+        (
+            "conformance/server/Cargo.toml",
+            "[package]\nname = \"server\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        (
+            "conformance/server/src/main.rs",
+            "fn handler() {}\nfn main() { handler(); }\n",
+        ),
+    ]);
+    let file = "conformance/server/src/main.rs";
+    assert_eq!(
+        project.definition(file, "handler#2").as_deref(),
+        Some("conformance/server/src/main.rs:handler")
+    );
+    assert!(support::has(&project.callers(file, "handler"), "fn main()"));
+    // The nested workspace's own members still load in it.
+    assert!(support::has(&project.entry_points(), "suite::case"));
+}
+
 fn shop() -> Project {
     Project::new(&[
         ("src/lib.rs", "pub mod billing;\nmod report;\n"),
