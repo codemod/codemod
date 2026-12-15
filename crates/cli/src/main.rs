@@ -46,7 +46,7 @@ pub(crate) fn experimental_notice(api: &str) -> String {
 }
 
 /// The notice for a package that runs in 2.1 compatibility mode. `pinned`:
-/// it says `engine: "2.1"`, so 2.3 keeps running it this way.
+/// it says `engine: "2.1"`, so later releases keep running it this way.
 pub(crate) fn compat_notice(package: &str, pinned: bool) -> String {
     let notice = format!(
         "Running {package} in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API."
@@ -55,7 +55,7 @@ pub(crate) fn compat_notice(package: &str, pinned: bool) -> String {
         return notice;
     }
     format!(
-        "{notice}\nFrom 2.3, packages without an engine marker run on the latest engine. Add engine: \"2.1\" to codemod.yaml to keep this behavior, or run codemod workflow upgrade."
+        "{notice}\nIn a later release, packages without an engine marker will run on the latest engine. Add engine: \"2.1\" to codemod.yaml to keep this behavior, or run codemod workflow upgrade."
     )
 }
 
