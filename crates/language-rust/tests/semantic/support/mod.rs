@@ -3,8 +3,8 @@
 //! Most fixtures are a single `shop` crate under `src/`. Loading rust-analyzer
 //! with the standard library for every test dominates CI (tens of seconds each),
 //! so those fixtures reuse one process-wide workspace and only rewrite file
-//! texts. Layouts that need a custom manifest, a subdirectory root, or paths
-//! outside `src/` still get a fresh load.
+//! texts. Layouts that need a custom manifest, a subdirectory root, a binary
+//! target, or a path outside `SRC_SLOTS` still get a fresh load.
 #![allow(dead_code)]
 
 use language_core::{
@@ -16,10 +16,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use tempfile::TempDir;
 
-// `autobins = false` so a leftover `src/main.rs` slot is not a binary target
-// when a fixture only ships a library.
+// The shared shop sets `autobins = false` so its idle `src/main.rs` slot is
+// not a binary target; fixtures with a binary get an owned project instead.
 const MANIFEST: &str =
     "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\nautobins = false\n";
+const DEFAULT_MANIFEST: &str =
+    "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
 
 /// Every `src/` path simple fixtures use. Present at first load so later tests
 /// can `mod` them without rebuilding the crate graph from scratch.
@@ -133,35 +135,24 @@ fn bootstrap_text(slot: &str) -> &'static str {
 
 fn idle_text(slot: &str) -> &'static str {
     match slot {
-        // Keep the binary target so cargo metadata stays stable across tests.
         "src/main.rs" => "fn main() {}\n",
-        "src/lib.rs" => "//\n",
         _ => "//\n",
     }
 }
 
 fn is_reusable(files: &[(&str, &str)]) -> bool {
-    let has_main = files.iter().any(|(path, _)| *path == "src/main.rs");
-    let has_lib = files.iter().any(|(path, _)| *path == "src/lib.rs");
-    // A binary-only crate needs Cargo to auto-discover `src/main.rs`; that
-    // conflicts with the shared library-oriented manifest.
-    if has_main && !has_lib {
-        return false;
-    }
-    files.iter().all(|(path, text)| {
-        if *path == "Cargo.toml" {
-            text.trim() == MANIFEST.trim() || compatible_library_manifest(text)
-        } else {
-            path.starts_with("src/")
-        }
+    // The shared crate graph was loaded once without a binary target, and
+    // `apply` only rewrites files that existed at that load.
+    files.iter().all(|(path, text)| match *path {
+        "Cargo.toml" => compatible_library_manifest(text),
+        "src/main.rs" => false,
+        _ => SRC_SLOTS.contains(path),
     })
 }
 
 fn compatible_library_manifest(text: &str) -> bool {
-    // Older fixtures omit `autobins = false` but are otherwise the default shop.
     let trimmed = text.trim();
-    trimmed == "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\""
-        || trimmed == MANIFEST.trim()
+    trimmed == DEFAULT_MANIFEST.trim() || trimmed == MANIFEST.trim()
 }
 
 enum Kind {
@@ -212,16 +203,7 @@ impl Project {
             std::fs::write(path, text).unwrap();
         }
         if !root.join("Cargo.toml").exists() {
-            // Binary-only crates need Cargo's default autobins; the shared
-            // library manifest turns that off so leftover main.rs slots are inert.
-            let has_main = files.iter().any(|(path, _)| *path == "src/main.rs");
-            let has_lib = files.iter().any(|(path, _)| *path == "src/lib.rs");
-            let manifest = if has_main && !has_lib {
-                "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
-            } else {
-                MANIFEST
-            };
-            std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
+            std::fs::write(root.join("Cargo.toml"), DEFAULT_MANIFEST).unwrap();
         }
         let provider = RaSemanticProvider::workspace_scope(root.clone());
         Project {

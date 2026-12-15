@@ -13,6 +13,15 @@ fn main_of_a_binary_is_an_entry_point() {
 }
 
 #[test]
+fn main_of_a_binary_beside_a_library_is_an_entry_point() {
+    let shop = Project::new(&[
+        ("src/lib.rs", "pub fn vat() {}\n"),
+        ("src/main.rs", "fn main() { shop::vat() }\n"),
+    ]);
+    assert_eq!(shop.entry_points(), ["export shop::vat", "main shop main"]);
+}
+
+#[test]
 fn a_pub_fn_of_a_library_is_an_export() {
     let shop = Project::new(&[
         ("Cargo.toml", LIB),

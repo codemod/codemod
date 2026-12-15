@@ -16,6 +16,21 @@ fn shop() -> Project {
 }
 
 #[test]
+fn a_module_file_outside_the_shared_slots_is_written() {
+    let shop = Project::new(&[
+        (
+            "src/lib.rs",
+            "mod ledger;\npub fn run() { ledger::post() }\n",
+        ),
+        ("src/ledger.rs", "pub fn post() {}\n"),
+    ]);
+    assert_eq!(
+        shop.definition("src/lib.rs", "post"),
+        Some("src/ledger.rs:post".to_string())
+    );
+}
+
+#[test]
 fn a_crate_path_resolves_to_the_module_file() {
     let shop = shop();
     use language_core::SemanticProvider;
