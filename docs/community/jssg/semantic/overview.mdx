@@ -335,7 +335,8 @@ The same methods and lookups work on `.py` files, with `"python"` as the languag
   For `def make(cls: type[T]) -> T`, a call like `make(OrderRepository).find()` resolves
   `find` on the class supplied at that call site.
   When direct symbol lookup fails on a method call, `definition` uses the call graph if it
-  identifies exactly one target.
+  identifies exactly one target. `references` of a method include the uses `definition` resolves to it this
+  way (`self.m()`, `cls.m()`, `super().m()`), except in 2.1 compatibility mode.
 - f-strings, `%` and `.format()` derive from their parts, so a request value is followed into
   `cursor.execute(f"…")` or SQLAlchemy's `text(f"…")`.
 - A decorator is a call of the decorator with the function: `@app.get("/")` and `@shared_task`
@@ -515,3 +516,6 @@ Complete API documentation for SgNode and SgRoot methods.
 Understand JSSG's security model and capabilities.
 </Card>
 </CardGroup>
+
+
+[notes] 1 new note: 1 on T-860. Read with task.notes({ task: "T-860" }).

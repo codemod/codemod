@@ -211,3 +211,120 @@ fn a_text_the_run_tells_the_provider_about_after_a_query_is_what_the_next_query_
         ["main.py:1", "main.py:3", "main.py:4", "utils.py:1"]
     );
 }
+
+const SERVICE: &str = "\
+class Service:
+    def run(self, v):
+        return self.compute(v)
+
+    def compute(self, v):
+        return v + 1
+
+    @classmethod
+    def build(cls):
+        return cls.compute(None, 1)
+
+
+class Child(Service):
+    def compute(self, v):
+        return super().compute(v) * 2
+
+
+def entry(s: Service):
+    return s.compute(1)
+";
+
+/// `self.m()`, `cls.m()` and `super().m()` uses whose definition is a
+/// method are among the method's references, asked from the declaration or
+/// from any use; 2.1 compatibility mode keeps 2.1's answer.
+#[test]
+fn self_cls_and_super_uses_are_references_of_the_method_they_resolve_to() {
+    let path = "pkg/svc.py";
+    let user = "main.py";
+    const MAIN: &str = "from pkg.svc import Service\n\nService().compute(2)\n";
+    let (_dir, root) = workspace(&[("pkg/__init__.py", ""), (path, SERVICE), (user, MAIN)]);
+    let svc = root.join(path);
+    let at = |text: &str, context: &str, offset: usize| {
+        let start = (text.find(context).unwrap() + offset) as u32;
+        assert_eq!(&text[start as usize..start as usize + 7], "compute");
+        ByteRange::new(start, start + 7)
+    };
+    let decl = at(SERVICE, "def compute", 4);
+    let on_self = at(SERVICE, "self.compute", 5);
+    let on_cls = at(SERVICE, "cls.compute", 4);
+    let on_super = at(SERVICE, "super().compute", 8);
+    let on_param = at(SERVICE, "s.compute(1)", 2);
+    let child = ByteRange::new(
+        SERVICE.rfind("def compute").unwrap() as u32 + 4,
+        SERVICE.rfind("def compute").unwrap() as u32 + 11,
+    );
+    let provider = RuffSemanticProvider::workspace_scope(root.clone());
+    let refs = |file: &Path, range| {
+        let mut found: Vec<_> = provider
+            .find_references(file, range)
+            .unwrap()
+            .files
+            .into_iter()
+            .flat_map(|file| file.locations)
+            .map(|loc| (loc.file_path, loc.range.start))
+            .collect();
+        found.sort();
+        found
+    };
+    // ty's own: the declaration, `s.compute` and `Service().compute` in
+    // another file; added: the `self.`, `cls.` and `super()` uses.
+    let mut expected = vec![
+        (root.join(user), MAIN.find("compute").unwrap() as u32),
+        (svc.clone(), decl.start),
+        (svc.clone(), on_self.start),
+        (svc.clone(), on_cls.start),
+        (svc.clone(), on_super.start),
+        (svc.clone(), on_param.start),
+    ];
+    expected.sort();
+    assert_eq!(refs(&svc, decl), expected);
+    for use_at in [on_self, on_cls, on_super, on_param] {
+        assert_eq!(refs(&svc, use_at), expected, "from {use_at:?}");
+        // The same uses definition resolves to the method.
+        let def = provider
+            .get_definition(&svc, use_at, DefinitionOptions::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (def.location.file_path, def.location.range),
+            (svc.clone(), decl)
+        );
+    }
+    // The override's references don't take the base method's uses.
+    let of_child = refs(&svc, child);
+    for use_at in [on_self, on_cls, on_super, on_param] {
+        assert!(
+            !of_child.contains(&(svc.clone(), use_at.start)),
+            "{of_child:?}"
+        );
+    }
+
+    // 2.1 compatibility mode: neither the query nor the provider adds them.
+    let in_2_1 = with_2_1_symbols(|| refs(&svc, decl));
+    assert!(
+        !in_2_1.contains(&(svc.clone(), on_self.start)),
+        "{in_2_1:?}"
+    );
+    assert!(
+        !in_2_1.contains(&(svc.clone(), on_super.start)),
+        "{in_2_1:?}"
+    );
+    let provider_2_1 =
+        RuffSemanticProvider::workspace_scope(root.clone()).with_2_1_resolution(true);
+    let found_2_1: Vec<_> = provider_2_1
+        .find_references(&svc, decl)
+        .unwrap()
+        .files
+        .into_iter()
+        .flat_map(|file| file.locations)
+        .map(|loc| loc.range.start)
+        .collect();
+    for use_at in [on_self, on_cls, on_super] {
+        assert!(!found_2_1.contains(&use_at.start), "{found_2_1:?}");
+    }
+}

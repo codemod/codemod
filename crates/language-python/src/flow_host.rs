@@ -86,6 +86,14 @@ impl std::fmt::Debug for PyFlow {
     }
 }
 
+/// What a references query starts from (see [`PyFlow::method_or_member_at`]).
+pub(crate) enum MethodOrMember {
+    /// A method's name: its file and the name's range.
+    Method(PathBuf, ByteRange),
+    /// A member access, which lands where its definition does.
+    Member,
+}
+
 fn self_member_declaration(
     flow: &FileFlow,
     access: &MemberAccess,
@@ -253,13 +261,45 @@ impl PyFlow {
             .member_accesses
             .iter()
             .find(|access| access.name_range == range || access.range == range)?;
+        let (target, range, kind) = self.member_landing(&path, &flow, content, access)?;
+        let definition_kind = if target == path {
+            DefinitionKind::Local
+        } else if options.resolve_external {
+            DefinitionKind::External
+        } else {
+            return None;
+        };
+        let target_content = if target == path {
+            content.to_string()
+        } else {
+            self.content(&target)?.to_string()
+        };
+        let name = target_content.get(range.start as usize..range.end as usize)?;
+        let location = SymbolLocation::new(target, range, kind, name.to_string());
+        Some(DefinitionResult::new(
+            location,
+            target_content,
+            definition_kind,
+        ))
+    }
+
+    /// Where [`Self::member_definition`] puts a member access of the file at
+    /// `path` (canonical, with facts `flow` built from `content`): the
+    /// declaring file, the declaration's name range and its kind.
+    fn member_landing(
+        &self,
+        path: &Path,
+        flow: &Arc<FileFlow>,
+        content: &str,
+        access: &MemberAccess,
+    ) -> Option<(PathBuf, ByteRange, SymbolKind)> {
         let call = flow.calls.iter().find(|call| {
             access.range.is_within(&call.range)
                 && matches!(&call.callee, CalleeFact::Member { object, property }
                     if *object == access.receiver && *property == access.name)
         });
         let Some(call) = call else {
-            let (range, kind) = self_member_declaration(&flow, access)?;
+            let (range, kind) = self_member_declaration(flow, access)?;
             let member = content.get(access.range.start as usize..access.range.end as usize)?;
             // Modeled calls like `.delay()` can carry only the receiver
             // as their callee. Don't change their definition lookup.
@@ -270,23 +310,10 @@ impl PyFlow {
             }) {
                 return None;
             }
-            let name = content.get(range.start as usize..range.end as usize)?;
-            let location = SymbolLocation::new(path, range, kind, name.to_string());
-            return Some(DefinitionResult::new(
-                location,
-                content.to_string(),
-                DefinitionKind::Local,
-            ));
+            return Some((path.to_path_buf(), range, kind));
         };
-        let targets = query::call_targets(self, &path, &flow, call);
+        let targets = query::call_targets(self, path, flow, call);
         let [(target, function, _)] = targets.as_slice() else {
-            return None;
-        };
-        let kind = if *target == path {
-            DefinitionKind::Local
-        } else if options.resolve_external {
-            DefinitionKind::External
-        } else {
             return None;
         };
         let target_flow = self.flow(target)?;
@@ -297,17 +324,122 @@ impl PyFlow {
         {
             return None;
         }
-        let location = SymbolLocation::new(
-            target.clone(),
-            method.name_range?,
-            SymbolKind::Method,
-            access.name.to_string(),
-        );
-        Some(DefinitionResult::new(
-            location,
-            self.content(target)?.to_string(),
-            kind,
-        ))
+        Some((target.clone(), method.name_range?, SymbolKind::Method))
+    }
+
+    /// The method of a class whose name is at `range` of the file at
+    /// `path`, or whose name a member access at `range` names: where the
+    /// references of [`Self::member_uses`] start. None for anything else.
+    pub(crate) fn method_or_member_at(
+        &self,
+        path: &Path,
+        content: &str,
+        range: ByteRange,
+    ) -> Option<MethodOrMember> {
+        self.update(path, content);
+        let path = self.canonical(path);
+        let flow = self.flow(&path)?;
+        if flow
+            .functions
+            .iter()
+            .any(|f| f.class_node.is_some() && f.name_range == Some(range))
+        {
+            return Some(MethodOrMember::Method(path, range));
+        }
+        flow.member_accesses
+            .iter()
+            .any(|access| access.name_range == range || access.range == range)
+            .then_some(MethodOrMember::Member)
+    }
+
+    /// The member accesses in the workspace (every Python file under the
+    /// root, whatever the selection, like ty's references) that
+    /// [`Self::member_definition`] puts on the method named at
+    /// `name_range` of `target`: `self.m()`, `cls.m()`, `super().m()`
+    /// and the like, which ty's references leave out. Each as (file, range
+    /// of the member's name). Empty when `target` declares no method there.
+    pub(crate) fn member_uses(
+        &self,
+        target: &Path,
+        name_range: ByteRange,
+    ) -> Vec<(PathBuf, ByteRange)> {
+        let target = self.canonical(target);
+        let Some(target_flow) = self.flow(&target) else {
+            return Vec::new();
+        };
+        let Some(name) = target_flow
+            .functions
+            .iter()
+            .find(|f| f.class_node.is_some() && f.name_range == Some(name_range))
+            .and_then(|f| f.name.clone())
+        else {
+            return Vec::new();
+        };
+        let files = match &self.root {
+            Some(root) => self.python_files_under(root),
+            None => self.files.read().keys().cloned().collect(),
+        };
+        let mut found = Vec::new();
+        for file in files {
+            // Only files that spell the name build facts.
+            if !self.text(&file).is_some_and(|text| text.contains(&*name)) {
+                continue;
+            }
+            let (Some(flow), Some(content)) = (self.flow(&file), self.content(&file)) else {
+                continue;
+            };
+            for access in flow.member_accesses.iter().filter(|a| a.name == name) {
+                if self
+                    .member_landing(&file, &flow, &content, access)
+                    .is_some_and(|(at, range, _)| range == name_range && at == target)
+                {
+                    found.push((file.clone(), access.name_range));
+                }
+            }
+        }
+        found
+    }
+
+    /// A file's text, without building its facts.
+    fn text(&self, path: &Path) -> Option<Arc<str>> {
+        if let Some(Cached::Parsed { content, .. }) = self.files.read().get(path) {
+            return Some(Arc::clone(content));
+        }
+        match &self.snapshot {
+            Some(snapshot) => snapshot
+                .get_or_read(path, || std::fs::read_to_string(path))
+                .ok(),
+            None => std::fs::read_to_string(path).ok().map(Into::into),
+        }
+    }
+
+    /// Every `.py` file under `root`, outside the skipped directories:
+    /// canonical, sorted.
+    fn python_files_under(&self, root: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if kind.is_dir() {
+                    if !SKIPPED_DIRS.contains(&name.as_ref()) && !name.starts_with('.') {
+                        stack.push(path);
+                    }
+                } else if kind.is_file() && name.ends_with(".py") {
+                    found.push(self.canonical(&path));
+                }
+            }
+        }
+        found.sort();
+        found
     }
 
     /// Why the function at `range` is called from outside the workspace's
@@ -853,30 +985,7 @@ impl FlowHost for PyFlow {
         let Some(root) = &self.root else {
             return self.files.read().keys().cloned().collect();
         };
-        let mut found = Vec::new();
-        let mut stack = vec![root.clone()];
-        while let Some(dir) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let Ok(kind) = entry.file_type() else {
-                    continue;
-                };
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                if kind.is_dir() {
-                    if !SKIPPED_DIRS.contains(&name.as_ref()) && !name.starts_with('.') {
-                        stack.push(path);
-                    }
-                } else if kind.is_file() && name.ends_with(".py") {
-                    found.push(self.canonical(&path));
-                }
-            }
-        }
-        found.sort();
-        found
+        self.python_files_under(root)
     }
 
     fn import_parse_error(&self, from: &Path, specifier: &str) -> Option<UnparsedFile> {

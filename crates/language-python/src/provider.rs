@@ -1,11 +1,11 @@
 //! Main Ruff semantic provider implementation for Python.
 
 use crate::analyzer::{FileScopeAnalyzer, WorkspaceScopeAnalyzer};
-use crate::flow_host::PyFlow;
+use crate::flow_host::{MethodOrMember, PyFlow};
 use language_core::{
     filesystem, ByteRange, CallGraphOptions, CallGraphResult, DefinitionOptions, DefinitionResult,
-    FileSnapshot, FlowOptions, FlowResult, MutationOptions, MutationsResult, ProviderMode,
-    ReferencesResult, SemanticProvider, SemanticResult,
+    FileReferences, FileSnapshot, FlowOptions, FlowResult, MutationOptions, MutationsResult,
+    ProviderMode, ReferencesResult, SemanticProvider, SemanticResult, SymbolKind, SymbolLocation,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -327,14 +327,7 @@ impl SemanticProvider for RuffSemanticProvider {
     ) -> SemanticResult<ReferencesResult> {
         let content = self.read_file(file_path)?;
 
-        match &self.analyzer {
-            AnalyzerKind::FileScope(analyzer) => analyzer
-                .find_references(file_path, &content, range)
-                .map_err(Into::into),
-            AnalyzerKind::WorkspaceScope(analyzer) => analyzer
-                .find_references(file_path, &content, range)
-                .map_err(Into::into),
-        }
+        self.find_references_with_content(file_path, &content, range)
     }
 
     /// The type ty infers (with types on), else the declared one, from
@@ -499,11 +492,93 @@ impl RuffSemanticProvider {
             AnalyzerKind::FileScope(analyzer) => analyzer
                 .find_references(file_path, content, range)
                 .map_err(Into::into),
-            AnalyzerKind::WorkspaceScope(analyzer) => analyzer
-                .find_references(file_path, content, range)
-                .map_err(Into::into),
+            AnalyzerKind::WorkspaceScope(analyzer) => {
+                let mut found = analyzer.find_references(file_path, content, range)?;
+                if !self.flow.resolution_2_1 && !crate::factory::symbols_2_1() {
+                    self.add_member_uses(file_path, content, range, &mut found);
+                }
+                Ok(found)
+            }
         }
     }
+
+    /// Add the uses of a method that `definition` resolves but ty's
+    /// references leave out (`self.m()`, `cls.m()`, `super().m()`), so
+    /// every use whose definition is the method is one of its references.
+    /// The query is the method's name or one of its uses; a use counts when
+    /// [`Self::get_definition_with_content`] lands on that name.
+    fn add_member_uses(
+        &self,
+        file_path: &Path,
+        content: &str,
+        range: ByteRange,
+        found: &mut ReferencesResult,
+    ) {
+        let options = DefinitionOptions::default();
+        let lands = |path: &Path, content: &str, range: ByteRange| {
+            self.get_definition_with_content(path, content, range, options)
+                .ok()
+                .flatten()
+                .map(|found| (canonical(&found.location.file_path), found.location.range))
+        };
+        let (target, name_range) = match self.flow.method_or_member_at(file_path, content, range) {
+            Some(MethodOrMember::Method(path, range)) => (path, range),
+            Some(MethodOrMember::Member) => match lands(file_path, content, range) {
+                Some(found) => found,
+                None => return,
+            },
+            None => return,
+        };
+        let uses = self.flow.member_uses(&target, name_range);
+        if uses.is_empty() {
+            return;
+        }
+        let mut known: std::collections::HashSet<(PathBuf, u32)> = found
+            .files
+            .iter()
+            .flat_map(|file| {
+                file.locations
+                    .iter()
+                    .map(|at| (canonical(&file.file_path), at.range.start))
+            })
+            .collect();
+        for (path, at) in std::iter::once((target.clone(), name_range)).chain(uses) {
+            if known.contains(&(path.clone(), at.start)) {
+                continue;
+            }
+            let Ok(text) = self.read_file(&path) else {
+                continue;
+            };
+            // The declaration itself, and each use whose definition is it.
+            if (path != target || at != name_range)
+                && lands(&path, &text, at) != Some((target.clone(), name_range))
+            {
+                continue;
+            }
+            known.insert((path.clone(), at.start));
+            let name = text
+                .get(at.start as usize..at.end as usize)
+                .unwrap_or("")
+                .to_string();
+            let location = SymbolLocation::new(path.clone(), at, SymbolKind::Unknown, name);
+            match found
+                .files
+                .iter_mut()
+                .find(|file| canonical(&file.file_path) == path)
+            {
+                Some(file) => file.locations.push(location),
+                None => {
+                    found
+                        .files
+                        .push(FileReferences::new(path, Arc::clone(&text), vec![location]))
+                }
+            }
+        }
+    }
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
 #[cfg(test)]
