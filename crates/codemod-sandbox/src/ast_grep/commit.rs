@@ -65,7 +65,7 @@ pub fn install(ctx: &Ctx<'_>) -> Result<()> {
     ctx.globals().set("__codemodCommit", commit)
 }
 
-fn commit_rjs<'js>(ctx: Ctx<'js>, changes: Value<'js>, options: Opt<Value<'js>>) -> Result<()> {
+fn commit_rjs<'js>(ctx: Ctx<'js>, changes: Value<'js>, options: Opt<Value<'js>>) -> Result<usize> {
     let throw =
         |message: String| Exception::throw_message(&ctx, &format!("commitChanges(): {message}"));
     let (target, file_changes) = match (
@@ -126,11 +126,14 @@ fn commit_rjs<'js>(ctx: Ctx<'js>, changes: Value<'js>, options: Opt<Value<'js>>)
     };
     let request = read_request(&ctx, items, &workspace).map_err(&throw)?;
     let committed = request.check(&workspace, overlaps, check).map_err(&throw)?;
+    let kept = committed.len();
     sink.0
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .extend(committed);
-    Ok(())
+    // How many entries this call added, so a forEachFile batch can tell
+    // whose they are (workflow's js/callback_prelude.ts).
+    Ok(kept)
 }
 
 /// The target and its files as the step started.

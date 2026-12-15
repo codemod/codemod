@@ -204,8 +204,10 @@ fn a_commit_that_cannot_be_kept_throws_and_keeps_nothing() {
     }
 }
 
+/// With `concurrency`, a callback's commits before its first `await` are its
+/// own: another callback of its batch failing doesn't drop them.
 #[test]
-fn with_concurrency_a_failed_callback_keeps_its_batchs_commits_out() {
+fn with_concurrency_a_failed_callback_keeps_only_its_own_commits_out() {
     let (h, failures) = each_file(
         &[
             ("src/a.js", "a;\n"),
@@ -215,16 +217,105 @@ fn with_concurrency_a_failed_callback_keeps_its_batchs_commits_out() {
         ", concurrency: 2",
         r#"if (file.path.endsWith("b.js")) throw new Error("boom"); const own = root.find("$X;").getMatch("X"); commitChanges([own.replace(own.text() + own.text())]);"#,
     );
-    assert_eq!(h.read("src/a.js"), "a;\n");
+    assert_eq!(h.read("src/a.js"), "aa;\n");
     assert_eq!(h.read("src/c.js"), "cc;\n");
     assert!(
         failures.contains("src/b.js: ") && failures.contains("boom"),
         "{failures}"
     );
+    assert!(!failures.contains("src/a.js"), "{failures}");
+}
+
+/// A commit made after an `await`, while the batch's other callbacks may
+/// be running, can't be told to be one callback's: the batch's commits are
+/// kept together or not at all.
+#[test]
+fn with_concurrency_commits_after_an_await_stay_with_the_batch() {
+    let (h, failures) = each_file(
+        &[
+            ("src/a.js", "a;\n"),
+            ("src/b.js", "b;\n"),
+            ("src/c.js", "c;\n"),
+        ],
+        ", concurrency: 2",
+        r#"return (async () => { await null; if (file.path.endsWith("b.js")) throw new Error("boom"); const own = root.find("$X;").getMatch("X"); commitChanges([own.replace(own.text() + own.text())]); })();"#,
+    );
+    assert_eq!(h.read("src/a.js"), "a;\n");
+    assert_eq!(h.read("src/c.js"), "cc;\n");
     assert!(
         failures.contains("src/a.js: a callback in the batch failed"),
         "{failures}"
     );
+}
+
+/// Callbacks a and c commit `target` -> `same` in a shared file, b
+/// `target` -> `different`, and d edits only its own file. Whatever the
+/// concurrency, a, b and c fail, each naming the others, `shared.js` is
+/// left alone and d's edit is written.
+#[test]
+fn a_clash_fails_the_callbacks_in_it_whatever_the_concurrency() {
+    for concurrency in [1, 2, 4] {
+        let (h, failures) = each_file(
+            &[
+                ("shared.js", "const target = 1;\n"),
+                ("src/a.js", "a;\n"),
+                ("src/b.js", "b;\n"),
+                ("src/c.js", "c;\n"),
+                ("src/d.js", "d;\n"),
+            ],
+            &format!(", concurrency: {concurrency}"),
+            r#"if (file.path === "src/d.js") { commitChanges([root.find("d").replace("d_changed")]); return; }
+    commitChanges([other("shared.js").find("target").replace(file.path === "src/b.js" ? "different" : "same")]);"#,
+        );
+        let mut failures: Vec<String> = serde_json::from_str(&failures)
+            .unwrap_or_else(|_| panic!("concurrency {concurrency}: {failures}"));
+        failures.sort();
+        let paths: Vec<&str> = failures
+            .iter()
+            .map(|failure| failure.split(": ").next().unwrap())
+            .collect();
+        assert_eq!(
+            paths,
+            ["src/a.js", "src/b.js", "src/c.js"],
+            "concurrency {concurrency}: {failures:#?}"
+        );
+        for failure in &failures {
+            assert!(
+                !failure.contains("batch") && !failure.contains("this callback itself"),
+                "concurrency {concurrency}: {failure}"
+            );
+        }
+        // Each names a callback it clashes with: b, and a and c, b.
+        assert!(
+            failures[0].contains("src/b.js"),
+            "concurrency {concurrency}: {failures:#?}"
+        );
+        assert!(
+            failures[1].contains("src/a.js") || failures[1].contains("src/c.js"),
+            "concurrency {concurrency}: {failures:#?}"
+        );
+        assert!(
+            failures[2].contains("src/b.js"),
+            "concurrency {concurrency}: {failures:#?}"
+        );
+        assert_eq!(
+            h.read("shared.js"),
+            "const target = 1;\n",
+            "concurrency {concurrency}"
+        );
+        assert_eq!(
+            h.read("src/d.js"),
+            "d_changed;\n",
+            "concurrency {concurrency}"
+        );
+        for path in ["src/a.js", "src/b.js", "src/c.js"] {
+            assert_eq!(
+                h.read(path),
+                format!("{};\n", &path[4..5]),
+                "concurrency {concurrency}"
+            );
+        }
+    }
 }
 
 #[test]

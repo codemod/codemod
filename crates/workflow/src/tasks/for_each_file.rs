@@ -99,6 +99,18 @@ pub(crate) struct FileOutcome {
     pub batch: Option<usize>,
 }
 
+/// One file's outcome in a batch (`__runBatch` in js/callback_prelude.ts).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchOutcome {
+    #[serde(flatten)]
+    outcome: FileOutcome,
+    /// The entries of the batch's commits this callback made before its
+    /// first `await`, when no other callback can have.
+    #[serde(default)]
+    commit_ranges: Vec<(usize, usize)>,
+}
+
 #[derive(Deserialize)]
 struct Request {
     #[serde(default)]
@@ -395,6 +407,37 @@ fn attach_commits(
             }
         }
     }
+}
+
+/// A batch's commits split by the callback that made each, from the ranges
+/// of them each callback made before its first `await`; or all of them
+/// back when one isn't any callback's (made after an `await`, while the
+/// others may have been running too).
+fn split_commits(
+    ranges: &[Vec<(usize, usize)>],
+    committed: Vec<Committed>,
+) -> Result<Vec<Vec<Committed>>, Vec<Committed>> {
+    let mut owners: Vec<Option<usize>> = vec![None; committed.len()];
+    for (callback, ranges) in ranges.iter().enumerate() {
+        for &(start, end) in ranges {
+            if start > end || end > committed.len() {
+                return Err(committed);
+            }
+            for owner in &mut owners[start..end] {
+                if owner.replace(callback).is_some() {
+                    return Err(committed);
+                }
+            }
+        }
+    }
+    if owners.iter().any(Option::is_none) {
+        return Err(committed);
+    }
+    let mut each: Vec<Vec<Committed>> = ranges.iter().map(|_| Vec::new()).collect();
+    for (owner, change) in owners.into_iter().zip(committed) {
+        each[owner.expect("checked above")].push(change);
+    }
+    Ok(each)
 }
 
 /// Whether the order of `committed` (one `commitChanges()` call's changes
@@ -1165,7 +1208,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                 let mut one_at_a_time = false;
                 let outcomes = loop {
                     let transaction = other_files.pending.begin();
-                    let mut in_file_order: Option<Vec<Committed>> = None;
+                    let mut in_file_order: Option<Vec<Vec<Committed>>> = None;
                     if concurrency == 1 {
                         // The one file the adapter may take for this callback.
                         let selected = &files[indices[0]];
@@ -1180,7 +1223,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                                 let promise: Promise = run_batch
                                     .call((vec![files[index].path.as_str()], vec![text.as_str()]))?;
                                 let json = isolate::unless_stopped(&ctx, cancel, promise.into_future::<String>()).await?;
-                                kept.extend(sandbox.take_committed());
+                                kept.push(sandbox.take_committed());
                                 // `[outcome]`: one file's.
                                 each.push(json.trim().trim_start_matches('[').trim_end_matches(']').to_string());
                             }
@@ -1195,14 +1238,27 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                         // worker then takes no more files.
                         isolate::unless_stopped(&ctx, cancel, promise.into_future::<String>()).await
                     };
-                    let outcomes: Result<Vec<FileOutcome>, String> = settled
+                    let outcomes: Result<Vec<BatchOutcome>, String> = settled
                         .await
                         .catch(&ctx)
                         .map_err(|e| e.to_string())
                         .and_then(|json| serde_json::from_str(&json).map_err(|e| e.to_string()));
+                    let ranges: Option<Vec<Vec<(usize, usize)>>> = outcomes.as_ref().ok().map(|outcomes| {
+                        outcomes.iter().map(|outcome| outcome.commit_ranges.clone()).collect()
+                    });
+                    let outcomes: Result<Vec<FileOutcome>, String> =
+                        outcomes.map(|outcomes| outcomes.into_iter().map(|outcome| outcome.outcome).collect());
                     let effects = sandbox.take_side_effects();
-                    let committed = match in_file_order.take() {
-                        Some(mut kept) => {
+                    // Each callback's own commits, when they can be told
+                    // apart: then each merges, and fails, on its own.
+                    let mut per_callback: Option<Vec<Vec<Committed>>> = None;
+                    let mut committed = match in_file_order.take() {
+                        Some(each) if effects.committed.is_empty() => {
+                            per_callback = Some(each);
+                            Vec::new()
+                        }
+                        Some(each) => {
+                            let mut kept: Vec<Committed> = each.into_iter().flatten().collect();
                             kept.extend(effects.committed);
                             kept
                         }
@@ -1243,7 +1299,21 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             .collect(),
                         Err(error) => indices.iter().map(|_| Err(error.clone())).collect(),
                     };
+                    if per_callback.is_none() && outcomes.len() > 1 {
+                        if let Some(ranges) = ranges.filter(|ranges| ranges.len() == outcomes.len()) {
+                            match split_commits(&ranges, committed) {
+                                Ok(each) => {
+                                    per_callback = Some(each);
+                                    committed = Vec::new();
+                                }
+                                Err(all) => committed = all,
+                            }
+                        }
+                    }
+                    // Commits told apart merge in file order, a callback at
+                    // a time, whatever order they were made in.
                     if !one_at_a_time
+                        && per_callback.is_none()
                         && outcomes.len() > 1
                         && outcomes.iter().all(Result::is_ok)
                         && effects.other_files.is_empty()
@@ -1309,7 +1379,17 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             transaction.finish(error.is_none());
                         }
                     }
-                    attach_commits(&mut outcomes, committed, indices[0]);
+                    match per_callback {
+                        // A callback that failed keeps none of its own.
+                        Some(each) => {
+                            for (outcome, own) in outcomes.iter_mut().zip(each) {
+                                if let Ok(outcome) = outcome {
+                                    outcome.committed = own;
+                                }
+                            }
+                        }
+                        None => attach_commits(&mut outcomes, committed, indices[0]),
+                    }
                     break outcomes;
                 };
                 for ((index, outcome), text) in indices.iter().zip(outcomes).zip(texts) {

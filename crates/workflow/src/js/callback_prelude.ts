@@ -34,12 +34,46 @@ type __FileOutcome =
       recoveredSyntax: boolean;
     };
 
+// Whose commitChanges() calls are whose in a batch. Callbacks of a batch
+// run together, but each runs on its own until its first `await`: a call
+// made then is that callback's. One made later, while others may be
+// running too, is nobody's, and the batch's commits stay shared.
+let __owner: number | undefined;
+let __ranges: [number, number][][] | undefined;
+// Entries committed since the batch started: the host takes them all
+// before each batch.
+let __entries = 0;
+
+/** Count what each `commitChanges()` call keeps (the host's hook says). */
+function __trackCommits(): void {
+  type Commit = ((...args: unknown[]) => unknown) & { __tracked?: boolean };
+  const globals = globalThis as unknown as { __codemodCommit?: Commit };
+  const commit = globals.__codemodCommit;
+  if (typeof commit !== "function" || commit.__tracked) return;
+  const commitChanges: Commit = (...args: unknown[]) => {
+    const kept = commit(...args);
+    const count = typeof kept === "number" ? kept : 0;
+    if (count > 0 && __owner !== undefined)
+      __ranges?.[__owner]?.push([__entries, __entries + count]);
+    __entries += count;
+  };
+  commitChanges.__tracked = true;
+  globals.__codemodCommit = commitChanges;
+}
+
 /** Run the callback for one file; never throws. */
-async function __one(path: string, text: string): Promise<__FileOutcome> {
+async function __one(path: string, text: string, owner?: number): Promise<__FileOutcome> {
   const handle = __fileHandle(path, text, __lang);
   let output: unknown;
   try {
-    output = __plain(await __cb(handle.file));
+    let result: unknown;
+    __owner = owner;
+    try {
+      result = __cb(handle.file);
+    } finally {
+      __owner = undefined;
+    }
+    output = __plain(await result);
     if (output !== undefined) __checkJson(output, "return value");
   } catch (error) {
     return { ok: false, error: __describe(error) };
@@ -55,10 +89,23 @@ async function __one(path: string, text: string): Promise<__FileOutcome> {
   };
 }
 
-/** Run the callback for a batch of files, concurrently: `texts[i]` is the text of `paths[i]`. */
+/**
+ * Run the callback for a batch of files, concurrently: `texts[i]` is the
+ * text of `paths[i]`. Each outcome has `commitRanges`, the entries of the
+ * batch's commits its callback made on its own.
+ */
 export function __runBatch(paths: string[], texts: string[]): Promise<string> {
-  return Promise.all(paths.map((path, i) => __one(path, texts[i] as string))).then((outcomes) =>
-    JSON.stringify(outcomes),
+  __trackCommits();
+  const ranges: [number, number][][] = paths.map(() => []);
+  __ranges = ranges;
+  __entries = 0;
+  return Promise.all(paths.map((path, i) => __one(path, texts[i] as string, i))).then(
+    (outcomes) => {
+      if (__ranges === ranges) __ranges = undefined;
+      return JSON.stringify(
+        outcomes.map((outcome, i) => ({ ...outcome, commitRanges: ranges[i] })),
+      );
+    },
   );
 }
 
