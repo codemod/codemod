@@ -322,9 +322,19 @@ impl TargetFiles {
                 .ignore(true)
                 .filter_entry(|entry| entry.file_name() != ".git");
         }
+        // The walked files by inode: git's index can name one of them
+        // differently (on macOS git stores names precomposed, NFC, while the
+        // disk keeps NFD, and the index can hold two paths that differ only
+        // by case for one file), and that path is the same file.
+        #[cfg(target_os = "macos")]
+        let mut walked = std::collections::HashSet::new();
         for entry in walk.build() {
             let entry = entry.map_err(|e| e.to_string())?;
             if entry.file_type().is_some_and(|kind| kind.is_file()) {
+                #[cfg(target_os = "macos")]
+                if let Some(ino) = entry.ino() {
+                    walked.insert(ino);
+                }
                 let full = entry.path();
                 if let Ok(relative) = full.strip_prefix(&self.root) {
                     if glob.is_match(relative) && self.pending.presence(full) != Some(false) {
@@ -338,8 +348,15 @@ impl TargetFiles {
         // tracked `.vscode/settings.json`), as for git. Not through a folder
         // replaced by a link since: `files.read` refuses that path.
         for full in tracked_files(&self.root) {
-            let is_file = std::fs::symlink_metadata(&full).is_ok_and(|meta| meta.is_file())
-                && !self.through_link(&full);
+            let metadata = std::fs::symlink_metadata(&full);
+            #[cfg(target_os = "macos")]
+            if metadata.as_ref().is_ok_and(|meta| {
+                use std::os::unix::fs::MetadataExt;
+                walked.contains(&meta.ino())
+            }) {
+                continue;
+            }
+            let is_file = metadata.is_ok_and(|meta| meta.is_file()) && !self.through_link(&full);
             if let Ok(relative) = full.strip_prefix(&self.root) {
                 if is_file && glob.is_match(relative) && self.pending.presence(&full) != Some(false)
                 {
@@ -891,6 +908,41 @@ mod tests {
         }
         let disk = TargetFiles::new(target.path().to_path_buf(), PendingFiles::default());
         assert_eq!(lists(&disk), before);
+    }
+
+    // macOS: git's index names a file NFC while the disk keeps its NFD name,
+    // and can hold two paths that differ only by case for one file. Each
+    // file is listed once, under its name on disk, as `forEachFile` visits it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_tracked_file_the_index_names_differently_is_listed_once() {
+        let target = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(target.path().join("src")).unwrap();
+        let nfd = "src/cafe\u{301}.ts";
+        std::fs::write(target.path().join(nfd), "x").unwrap();
+        std::fs::write(target.path().join("src/Foo.ts"), "x").unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(target.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {args:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        git(&["init", "-q"]);
+        git(&["config", "core.precomposeunicode", "true"]);
+        git(&["add", "-A"]);
+        let blob = git(&["hash-object", "-w", "src/Foo.ts"]);
+        let cacheinfo = format!("100644,{},src/foo.ts", blob.trim());
+        git(&["update-index", "--add", "--cacheinfo", &cacheinfo]);
+        assert!(
+            git(&["-c", "core.quotepath=false", "ls-files"]).contains("src/caf\u{e9}.ts"),
+            "git stores NFC"
+        );
+        let files = TargetFiles::new(target.path().to_path_buf(), PendingFiles::default());
+        assert_eq!(files.list("src/*.ts").unwrap(), ["src/Foo.ts", nfd]);
     }
 
     #[cfg(unix)]
