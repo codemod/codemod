@@ -2,8 +2,7 @@
 //! rust-analyzer resolves each call, so paths, methods and trait dispatch
 //! all land on the function that runs.
 
-mod support;
-use support::{has, Project};
+use crate::support::{has, Project};
 
 #[test]
 fn explicit_rustc_supplies_sysroot_without_cargo_or_proxies() {
@@ -26,7 +25,7 @@ fn explicit_rustc_supplies_sysroot_without_cargo_or_proxies() {
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "explicit_rustc_supplies_sysroot_without_cargo_or_proxies",
+                "call_graph::explicit_rustc_supplies_sysroot_without_cargo_or_proxies",
             ])
             .env(CHILD, "1")
             .env("PATH", empty.path())
@@ -558,7 +557,7 @@ fn an_external_trait_call_keeps_its_declaration_without_a_callee_edge() {
         ),
     ] {
         let graph = shop
-            .provider
+            .provider()
             .get_call_graph(
                 &shop.path("src/lib.rs"),
                 shop.range("src/lib.rs", name),

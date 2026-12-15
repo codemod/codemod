@@ -1,8 +1,7 @@
 //! symbols(rust) and types(rust): where a name is declared, every place
 //! it is used, and what type rust-analyzer infers for a value.
 
-mod support;
-use support::{has, Project};
+use crate::support::{has, Project};
 
 #[test]
 fn a_name_imported_with_use_is_declared_in_its_module() {
