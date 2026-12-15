@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [2.3.0] - Unreleased
 
+- *(compat)* In 2.1 compatibility mode, `root.write()` on a root that `references()` or `definition()` gave works in `workflow run` (a workflow.yaml js-ast-grep step, or a workflow.ts without an engine marker), as it did in `jssg run`; it threw "root.write() is for files found through symbols(lang).definition or .references". `remove-statsig-feature-flag@1.1.0` failed 7 of its 16 multi-file cases there.
+- *(semantic)* Rust `callers` on a workspace with `cfg` variants analyzes each variant once, and neighboring variants share unchanged analysis: as fast as 2.2.1 with less memory (`@codemod/pqc-audit` on str4d/rage: 31 s).
 - *(workflow)* The 2.1 compatibility-mode notice no longer says that 2.3 runs packages without an engine marker on the latest engine: 2.3 still runs them in compatibility mode, and the notice says a later release will change that.
 - *(workflow)* `commitChanges()` deletes and moves files that are not UTF-8 text (images, binary snapshots, Latin-1 files), in real runs and dry runs, where it failed with "there is no such file" (#2579). A dry run lists such a file as `Binary file added/deleted/changed (N bytes)` instead of a diff. A commit may delete a file and create it, or move another file onto its path, to replace it (the error said to, but refused). A file that is there but can't be read fails the step, naming it, where its change was dropped without a word.
 - *(cli)* No panic when progress output shortens a filename with multibyte characters (#2561).
