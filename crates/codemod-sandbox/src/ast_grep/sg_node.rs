@@ -1979,7 +1979,10 @@ impl<'js> SgNodeRjs<'js> {
                                 grep,
                                 Some(file_refs.file_path.to_string_lossy().to_string()),
                                 self.root.semantic_provider.clone(),
-                                self.root.current_file_path.clone(),
+                                self.root
+                                    .current_file_path
+                                    .clone()
+                                    .or_else(|| self.root.filename.clone()),
                                 self.root.target_directory.as_deref(),
                             ) {
                                 file_obj.set("root", new_root.clone())?;
@@ -2818,7 +2821,10 @@ impl<'js> SgNodeRjs<'js> {
                 parses::parse(file_path, &content()?, lang),
                 Some(file_path.to_string_lossy().to_string()),
                 self.root.semantic_provider.clone(),
-                self.root.current_file_path.clone(),
+                self.root
+                    .current_file_path
+                    .clone()
+                    .or_else(|| self.root.filename.clone()),
                 self.root.target_directory.as_deref(),
             )
             .ok()?;
@@ -3204,7 +3210,10 @@ fn definition_value<'js>(
             grep,
             Some(loc.file_path.to_string_lossy().to_string()),
             own_root.semantic_provider.clone(),
-            own_root.current_file_path.clone(),
+            own_root
+                .current_file_path
+                .clone()
+                .or_else(|| own_root.filename.clone()),
             own_root.target_directory.as_deref(),
         ) {
             Ok(new_root) => new_root.inner,

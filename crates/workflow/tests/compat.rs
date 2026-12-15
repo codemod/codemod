@@ -1024,6 +1024,48 @@ export default function transform(root: any) {
     assert_eq!(result["outputs"], json!([["caller.ts"]]), "{result}");
 }
 
+/// 2.1 compatibility mode in `workflow run`, as in `jssg run`: a root a
+/// lookup gave (`references()`) can be written, and the next lookup sees
+/// the write, so two writes to one file both land.
+/// (`remove-statsig-feature-flag@1.1.0` failed with "root.write() is for
+/// files found through ... definition or .references".)
+#[test]
+fn a_yaml_transform_writes_files_its_references_found() {
+    let h = Harness::new();
+    h.write(
+        "src/flags.ts",
+        "export function wrapA() { return true; }\nexport function wrapB() { return true; }\n",
+    );
+    h.write(
+        "src/caller.ts",
+        "import { wrapA, wrapB } from \"./flags\";\nexport const a = wrapA() && wrapB() && wrapA();\n",
+    );
+    let report = js_step(
+        &h,
+        r#"
+export default function transform(root: any) {
+  const own = root.filename();
+  for (const fn of root.root().findAll({ rule: { kind: "function_declaration" } })) {
+    for (const file of fn.field("name").references()) {
+      if (file.root.filename() === own) continue;
+      const calls = file.nodes
+        .map((node: any) => node.parent())
+        .filter((call: any) => call?.kind() === "call_expression");
+      file.root.write(file.root.root().commitEdits(calls.map((call: any) => call.replace("true"))));
+    }
+  }
+  return null;
+}
+"#,
+        "          include: [\"src/flags.ts\"]\n          semantic_analysis: workspace",
+    );
+    assert!(output(&report).is_ok(), "{:?}", report.ending);
+    assert_eq!(
+        h.read("src/caller.ts"),
+        "import { wrapA, wrapB } from \"./flags\";\nexport const a = true && true && true;\n"
+    );
+}
+
 /// A 2.2 package published without `engine:` runs in 2.1 compatibility
 /// mode, but its code uses codemod/semantic, so modules resolve as in 2.2:
 /// a wrapper imported as `./verify.js` still has its callers in other
