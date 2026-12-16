@@ -241,6 +241,26 @@ fn attempt(
                 clash(deleter, unit, path, "the file is deleted and changed");
             }
         }
+        // A callback that replaces the file (deletes it and creates it, or
+        // moves another file onto it, in one commit) clashes with one that
+        // only deletes it: either way, one of the two is lost.
+        let arriving: Vec<usize> = file
+            .creates
+            .iter()
+            .map(|&(unit, _)| unit)
+            .chain(
+                destinations
+                    .get(path)
+                    .into_iter()
+                    .flatten()
+                    .map(|&(unit, _)| unit),
+            )
+            .collect();
+        for &deleter in file.deletes.iter().filter(|d| !arriving.contains(d)) {
+            for &unit in &arriving {
+                clash(deleter, unit, path, "the file is deleted and replaced");
+            }
+        }
         for (n, &(a, to)) in file.moves.iter().enumerate() {
             for &(b, other) in &file.moves[n + 1..] {
                 if other != to {
@@ -779,6 +799,71 @@ mod tests {
         assert_eq!(merged.failed.len(), 3, "{:?}", merged.failed);
         assert!(merged.planned.is_empty());
         assert!(merged.failed[&2].contains("with c0") && merged.failed[&2].contains("with c1"));
+    }
+
+    #[test]
+    fn a_delete_and_another_callbacks_replace_of_the_file_fail_both() {
+        let delete = || Committed::Delete {
+            path: "x.ts".into(),
+        };
+        let replace = || {
+            vec![
+                delete(),
+                Committed::Create {
+                    path: "x.ts".into(),
+                    text: "new".into(),
+                },
+            ]
+        };
+        let units = [unit("c0", vec![delete()]), unit("c1", replace())];
+        let merged = merge(&units, &base);
+        assert_eq!(merged.failed.len(), 2, "{:?}", texts(&merged));
+        assert!(merged.planned.is_empty(), "{:?}", texts(&merged));
+        assert!(merged.failed[&0].contains("deleted and replaced, with c1"));
+        assert!(merged.failed[&1].contains("deleted and replaced, with c0"));
+        // Two callbacks replacing it with the same text still count once.
+        let units = [unit("c1", replace()), unit("c2", replace())];
+        let merged = merge(&units, &base);
+        assert!(merged.failed.is_empty(), "{:?}", merged.failed);
+        assert_eq!(
+            texts(&merged),
+            [("x.ts".into(), Change::Edit("new".into()))]
+        );
+    }
+
+    #[test]
+    fn a_delete_and_another_callbacks_move_onto_the_file_fail_both() {
+        let both = |path: &str| {
+            if path == "y.ts" {
+                Ok(b"y".to_vec())
+            } else {
+                base(path)
+            }
+        };
+        let units = [
+            unit(
+                "c0",
+                vec![
+                    Committed::Delete {
+                        path: "x.ts".into(),
+                    },
+                    Committed::Move {
+                        from: "y.ts".into(),
+                        to: "x.ts".into(),
+                    },
+                ],
+            ),
+            unit(
+                "c1",
+                vec![Committed::Delete {
+                    path: "x.ts".into(),
+                }],
+            ),
+        ];
+        let merged = merge(&units, &both);
+        assert_eq!(merged.failed.len(), 2, "{:?}", texts(&merged));
+        assert!(merged.planned.is_empty(), "{:?}", texts(&merged));
+        assert!(merged.failed[&1].contains("x.ts: the file is deleted and replaced, with c0"));
     }
 
     #[test]

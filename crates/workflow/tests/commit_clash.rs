@@ -10,7 +10,8 @@ use common::{output, Harness};
 use serde_json::{json, Value};
 
 /// Each callback (`src/c{i}.js`) commits the actions `params.plan` gives
-/// its file, unchecked, with or without `concurrency`.
+/// its file, unchecked, without `concurrency` (`commit_fileops_clash.rs`
+/// and `commit.rs` cover clashes with it).
 const WORKFLOW: &str = r#"
 import { step, forEachFile, commitChanges } from "codemod/workflow";
 import { parse } from "codemod/ast-grep";

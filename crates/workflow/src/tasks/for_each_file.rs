@@ -440,6 +440,25 @@ fn split_commits(
     Ok(each)
 }
 
+/// Whether `committed` deletes a file and puts one at its path (creates it,
+/// or moves another file onto it). From one callback that replaces the
+/// file; from two, one of them is lost, which the merge can tell only when
+/// each callback's commits are its own.
+fn replaces_a_file(committed: &[Committed]) -> bool {
+    let deleted: std::collections::HashSet<&str> = committed
+        .iter()
+        .filter_map(|change| match change {
+            Committed::Delete { path } => Some(path.as_str()),
+            _ => None,
+        })
+        .collect();
+    committed.iter().any(|change| match change {
+        Committed::Create { path, .. } => deleted.contains(path.as_str()),
+        Committed::Move { to, .. } => deleted.contains(to.as_str()),
+        _ => false,
+    })
+}
+
 /// Whether the order of `committed` (one `commitChanges()` call's changes
 /// to one file per entry) could change what the merge writes: two entries
 /// edit one file at the same place, both inserting or both replacing. The
@@ -1317,7 +1336,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                         && outcomes.len() > 1
                         && outcomes.iter().all(Result::is_ok)
                         && effects.other_files.is_empty()
-                        && order_matters(&committed)
+                        && (order_matters(&committed) || replaces_a_file(&committed))
                     {
                         drop(compat);
                         transaction.finish(false);
