@@ -281,8 +281,9 @@ export default async function main({ params }) {
 }
 "#;
 
-/// What [`DIRECT`] left: `src/a.js`, `src/b.js`, `src/d.js` and `src/x.js`
-/// (`None` when gone), the failures by path, and the step's changes.
+/// What [`DIRECT`] left: `src/a.js`, `src/b.js`, `src/d.js`, `src/x.js` and
+/// `lib/shared.js` (`None` when gone), the failures by path, and the step's
+/// changes.
 type Direct = (
     Vec<Option<String>>,
     std::collections::BTreeMap<String, String>,
@@ -313,9 +314,15 @@ fn run_direct(
         .iter()
         .map(|f| (f[0].as_str().unwrap().to_string(), f[1].to_string()))
         .collect();
-    let after = ["src/a.js", "src/b.js", "src/d.js", "src/x.js"]
-        .map(|path| h.exists(path).then(|| h.read(path)))
-        .to_vec();
+    let after = [
+        "src/a.js",
+        "src/b.js",
+        "src/d.js",
+        "src/x.js",
+        "lib/shared.js",
+    ]
+    .map(|path| h.exists(path).then(|| h.read(path)))
+    .to_vec();
     (after, failures, value["changes"].clone())
 }
 
@@ -326,9 +333,14 @@ fn text(text: &str) -> Option<String> {
 /// One callback deletes its file with `file.delete()`, another renames its
 /// file onto that path with `file.rename()`. Before the fix the step
 /// succeeded with the deleted file's text replaced by the renamed one's.
+///
+/// The last mode puts all three callbacks in one batch, with `src/d.js`
+/// committing after an `await`: the batch's commits are shared, so the two
+/// would merge as one unit, which may replace a file. The batch runs again
+/// one callback at a time, so they clash, and d's commit is its own.
 #[test]
 fn a_direct_delete_and_another_callbacks_rename_onto_the_file_fail_both() {
-    for mode in MODES {
+    for mode in MODES.into_iter().chain([(Some(4), 3)]) {
         for dry_run in [false, true] {
             for b in [&["src/a.js"][..], &["write", "src/a.js"]] {
                 let at = format!("{mode:?}, dry run {dry_run}, {b:?}");
@@ -352,12 +364,27 @@ fn a_direct_delete_and_another_callbacks_rename_onto_the_file_fail_both() {
                 );
                 // Both files as they were; the unrelated callback's write lands.
                 let d = if dry_run { "d;\n" } else { "d2;\n" };
-                assert_eq!(after, [text("a;\n"), text("b;\n"), text(d), None], "{at}");
+                assert_eq!(
+                    after[..4],
+                    [text("a;\n"), text("b;\n"), text(d), None],
+                    "{at}"
+                );
                 let written = changes["written"].as_array().unwrap();
                 assert!(written.contains(&json!("src/d.js")), "{at}: {changes}");
-                // With its commit after an `await`: the batch ran again
-                // one callback at a time, so that commit is kept too.
-                assert_eq!(written.len(), 1 + usize::from(mode.1 > 0), "{at}");
+                // d's commit after an `await` is kept too.
+                let committed = mode.1 > 0;
+                assert_eq!(
+                    written.contains(&json!("lib/shared.js")),
+                    committed,
+                    "{at}: {changes}"
+                );
+                assert_eq!(written.len(), 1 + usize::from(committed), "{at}");
+                let shared = if committed && !dry_run {
+                    "y;\n"
+                } else {
+                    "x;\n"
+                };
+                assert_eq!(after[4], text(shared), "{at}");
                 assert_eq!(changes["renamed"], json!([]), "{at}: {changes}");
                 assert_eq!(changes["deleted"], json!([]), "{at}: {changes}");
             }
@@ -388,7 +415,7 @@ fn direct_renames_onto_a_path_another_callback_vacates_still_land() {
         let (after, failures, _) = run_direct(mode, false, &["src/x.js"], &["src/a.js"]);
         assert!(failures.is_empty(), "{mode:?}: {failures:?}");
         assert_eq!(
-            after,
+            after[..4],
             [text("b;\n"), None, text("d2;\n"), text("a;\n")],
             "{mode:?}"
         );
