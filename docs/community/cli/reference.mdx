@@ -695,7 +695,7 @@ Transform files and their tests are not changed: `codemod jssg test` keeps worki
 
 Show a run and each of its recorded steps.
 
-A run is `running`, `awaiting-approval`, `paused` (stopped with Ctrl-C or `stop`), `succeeded`, `failed`, `canceled` or `rejected`. `workflow resume` continues the first ones and a failed run; `canceled` and `rejected` are over (`--force` continues them anyway). A run shown as `interrupted` was still running when its process was killed: resume or cancel it.
+A run is `running`, `awaiting-approval`, `paused` (stopped with Ctrl-C or `stop`), `succeeded`, `failed`, `canceled` or `rejected`. `workflow resume` continues the first ones and a failed run; `canceled` and `rejected` are over (`--force` continues them anyway). A run shown as `interrupted` was still running when its process was killed: resume or cancel it. A run shown as `partial` succeeded with some files failed, and its process exited with code 2: it is finished, and `workflow resume` refuses it as it does a `succeeded` run.
 
 A step is `started`, `skipped`, `succeeded`, `partial`, `failed`, `canceled`, `awaiting-approval`, `rejected` or `waiting`. A `started` step needs a rerun or skip decision before resume; `canceled` and `awaiting-approval` steps run again when the run is resumed.
 

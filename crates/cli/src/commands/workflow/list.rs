@@ -79,7 +79,17 @@ pub async fn handler(args: &Command) -> Result<()> {
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default()
                 }),
-                status: status_label(store.as_ref(), &run),
+                status: {
+                    // For a run from before records kept a partial run's
+                    // exit code: the files that failed in its steps.
+                    let failed_files = store
+                        .load_steps(&run.id)
+                        .unwrap_or_default()
+                        .iter()
+                        .map(butterflow_state::run_store::StepRecord::failed_files)
+                        .sum();
+                    status_label(store.as_ref(), &run, failed_files)
+                },
                 id: run.id,
                 started_at: run.started_at.format("%Y-%m-%d %H:%M:%S").to_string(),
             },

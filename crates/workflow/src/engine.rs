@@ -316,6 +316,8 @@ impl RunReport {
             "stoppedAt": stopped_at,
             "exitCode": match &self.ending {
                 Ending::FailedWithOutput { exit_code, .. } => Some(*exit_code),
+                // Finished with files failed: as the CLI exits.
+                Ending::Succeeded(_) => self.run.exit_code,
                 _ => None,
             },
             "steps": steps,
@@ -429,6 +431,17 @@ impl Execution {
         let context = &self.context;
         let mut record = self.record.clone();
         record.conclude(ending.outcome());
+        // A run that finished with files failed says so, as its process
+        // does with its exit code: `workflow status` and `list` read it here.
+        if matches!(ending, Ending::Succeeded(_)) {
+            let failed = context
+                .store
+                .load_steps(&record.id)?
+                .iter()
+                .map(StepRecord::failed_files)
+                .sum();
+            record.note_failed_files(failed);
+        }
         match ending {
             Ending::AwaitingApproval(_) => record.question = context.halt.question(),
             // Paused while a question was open: the run still waits for it,

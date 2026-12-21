@@ -454,7 +454,7 @@ impl ExecOutcome {
 
 /// The exit code of a run that finished, but with some files failed. A run
 /// that failed outright exits with 1.
-pub const EXIT_FAILED_FILES: i32 = 2;
+pub const EXIT_FAILED_FILES: i32 = butterflow_state::run_store::EXIT_FAILED_FILES;
 
 /// The exit code of a run that stopped to wait for input (an approval):
 /// it is saved, and `workflow resume` continues it. Not 0, so a CI job does
@@ -583,10 +583,16 @@ pub fn unreadable_label(run: &codemod_workflow::UnreadableRun) -> String {
 
 /// A run's status for display. A run whose record says running while
 /// nothing executes it was interrupted: its process was killed.
-pub fn status_label(store: &dyn RunStore, run: &RunRecord) -> String {
+///
+/// A run that finished with files failed (`failed_files` of them, in its
+/// steps) is `partial`, as its steps are, not `succeeded`: its process
+/// exited with [`EXIT_FAILED_FILES`].
+pub fn status_label(store: &dyn RunStore, run: &RunRecord, failed_files: usize) -> String {
     let interrupted = run.status == RunStatus::Running && !store.is_held(&run.id).unwrap_or(true);
     if interrupted {
         "interrupted".to_string()
+    } else if run.is_partial(failed_files) {
+        "partial".to_string()
     } else {
         run.status.as_str().to_string()
     }

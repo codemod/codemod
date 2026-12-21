@@ -364,6 +364,7 @@ test(
       assert.deepEqual(report.output.failures, DELETED_AND_REPLACED, `dry run ${dryRun}`);
       assert.deepEqual(report.output.outputs, ["src/d.js"]);
       assert.equal(report.steps[0].status, "partial");
+      assert.equal(report.exitCode, 2);
       const read = (path) => readFileSync(join(dir, "target", path), "utf8");
       assert.equal(read("src/a.js"), "a;\n");
       assert.equal(read("src/b.js"), "b;\n");
@@ -400,6 +401,8 @@ for (const host of Object.keys(HOSTS)) {
         );
         assert.equal(result.step("Move").status, "partial");
         assert.equal(result.step("Move").error, "2 of 3 files failed");
+        // Finished with files failed: the exit code the CLI ends with.
+        assert.equal(result.exitCode, 2);
         assert.deepEqual(result.files, { ...target, "src/d.js": "d2;\n" }, `${concurrency}`);
       }
     },
@@ -449,6 +452,7 @@ export default async function main() {
         "src/x.js": "a;\n",
       });
       assert.equal(chain.step("Move").status, "succeeded");
+      assert.equal(chain.exitCode, null);
 
       const collide = await runWorkflow(
         workflowFor(`if (file.path !== "src/d.js") file.rename("src/y.js");`),

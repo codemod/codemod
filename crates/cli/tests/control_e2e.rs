@@ -1114,6 +1114,54 @@ export default async function main() {
     // A step that is not about files has none.
     assert_eq!(steps[2]["files"], Value::Null, "{status}");
     assert_eq!(steps[2]["attempts"], 1, "{status}");
+
+    // The run exited 2 with a file failed: stored and shown as that, not
+    // as plain succeeded.
+    let partial = |when: &str| {
+        let list = fixture.codemod(&["workflow", "list", "--format", "json"]);
+        let list: Value = serde_json::from_slice(&list.stdout).unwrap();
+        assert_eq!(list[0]["status"], "partial", "{when}: {list}");
+        assert_eq!(list[0]["exitCode"], 2, "{when}: {list}");
+        let status = fixture.status(&id);
+        assert_eq!(status["status"], "partial", "{when}: {status}");
+        assert_eq!(status["exitCode"], 2, "{when}: {status}");
+        assert_eq!(status["failedFiles"], 1, "{when}: {status}");
+        let shown = fixture.codemod(&["workflow", "status", "--id", &id]);
+        let shown = text(&shown);
+        assert!(
+            shown.contains("Status:    partial (1 file failed)"),
+            "{when}: {shown}"
+        );
+        assert!(shown.contains("Exit code: 2"), "{when}: {shown}");
+        let listed = text(&fixture.codemod(&["workflow", "list"]));
+        assert!(
+            listed.contains("partial") && !listed.contains("succeeded"),
+            "{when}: {listed}"
+        );
+    };
+    partial("as stored now");
+    let record = fixture.store.path().join(&id).join("run.json");
+    let mut stored: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    assert_eq!(stored["status"], "succeeded", "{stored}");
+    assert_eq!(stored["exitCode"], 2, "{stored}");
+    // A finished partial run is finished: resume refuses, forced or not.
+    for force in [false, true] {
+        let mut args = vec!["workflow", "resume", "--id", &id, "--no-interactive"];
+        if force {
+            args.push("--force");
+        }
+        let resumed = fixture.codemod(&args);
+        assert_eq!(resumed.status.code(), Some(1), "{}", text(&resumed));
+        assert!(
+            text(&resumed).contains("already finished"),
+            "{}",
+            text(&resumed)
+        );
+    }
+    // As 2.2.1 and earlier 2.3.0 builds stored it: no exit code.
+    stored["exitCode"] = Value::Null;
+    fs::write(&record, serde_json::to_vec_pretty(&stored).unwrap()).unwrap();
+    partial("as stored before");
 }
 
 #[test]

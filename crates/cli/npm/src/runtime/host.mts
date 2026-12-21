@@ -204,7 +204,11 @@ export interface HostRunReport {
   readonly awaiting: string | null;
   /** The `until` step the run stopped after. */
   readonly stoppedAt: string | null;
-  /** The exit code the workflow gave `fail()`; `null` otherwise. */
+  /**
+   * The exit code the CLI ends such a run with, when it is not 0 or 1: the
+   * one the workflow gave `fail()`, or 2 for a run that `"succeeded"` with
+   * files failed in its steps (they are `"partial"`). `null` otherwise.
+   */
   readonly exitCode: number | null;
   readonly steps: readonly HostStepReport[];
   readonly stats: {

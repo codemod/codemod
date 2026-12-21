@@ -288,6 +288,11 @@ declare module "codemod/protocol" {
         awaiting: string | null;
         /** Its question id: `workflow resume --approve <id>`. */
         question: string | null;
+        /**
+         * How many files failed in the run's steps. Above 0 with status
+         * `"succeeded"`, the run finished with failed files: the CLI exits
+         * with code 2, and `workflow status` shows the run as `partial`.
+         */
         failed_files: number;
         partial_steps: PartialStep[];
         output: JsonValue;

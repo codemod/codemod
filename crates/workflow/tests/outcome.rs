@@ -465,3 +465,57 @@ fn resuming_with_allow_dirty_skips_the_check() {
     assert_eq!(answer.asked.lock().unwrap().len(), 1);
     assert!(!resumed.run.settings.check_uncommitted);
 }
+
+/// A run that finished with files failed is stored as its process exits:
+/// succeeded (every version reads that), with exit code 2. One whose files
+/// all went through, or that stopped early in a test, has none.
+#[test]
+fn a_run_that_finished_with_failed_files_is_stored_with_exit_code_2() {
+    const PICKY: &str = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main({ params }) {
+  await step("Picky", forEachFile("src/*.ts", (file) => {
+    if (params.picky && file.path.endsWith("b.ts")) throw new Error("no");
+    file.write("done\n");
+  }));
+  return "over";
+}
+"#;
+    for picky in [true, false] {
+        let harness = Harness::new();
+        harness.write("src/a.ts", "a\n");
+        harness.write("src/b.ts", "b\n");
+        let report = harness.start(PICKY, json!({ "picky": picky }));
+        assert!(matches!(report.ending, Ending::Succeeded(_)), "{picky}");
+        assert_eq!(report.failed_files(), usize::from(picky));
+        let expected = picky.then_some(2);
+        assert_eq!(report.run.status, RunStatus::Succeeded);
+        assert_eq!(report.run.exit_code, expected, "{picky}");
+        assert_eq!(report.to_json()["exitCode"], json!(expected), "{picky}");
+        assert_eq!(report.to_json()["status"], "succeeded");
+        let stored = harness
+            .engine
+            .store()
+            .get_run(&report.run.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.status, RunStatus::Succeeded);
+        assert_eq!(stored.exit_code, expected, "{picky}");
+        assert_eq!(stored.is_partial(0), picky);
+        let Event::RunFinished {
+            status,
+            failed_files,
+            ..
+        } = finished(&harness)
+        else {
+            unreachable!()
+        };
+        assert_eq!(status, RunStatus::Succeeded);
+        assert_eq!(failed_files, usize::from(picky));
+        // Finished either way: there is nothing to resume.
+        assert!(matches!(
+            harness.engine.resume(&report.run.id),
+            Err(codemod_workflow::EngineError::AlreadyFinished(_))
+        ));
+    }
+}

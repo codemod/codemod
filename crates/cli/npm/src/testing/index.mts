@@ -212,7 +212,11 @@ export interface WorkflowRun {
   readonly ok: boolean;
   /** What the workflow returned, or gave `fail()`. */
   readonly output: JsonValue | null;
-  /** The exit code the workflow gave `fail()` (2 by default); `null` when it did not call it. */
+  /**
+   * The exit code the workflow gave `fail()` (2 by default), or 2 for a run
+   * that succeeded with files failed in its steps, as the CLI exits; `null`
+   * otherwise.
+   */
   readonly exitCode: number | null;
   /** Why the run failed. */
   readonly error: string | null;
