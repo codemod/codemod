@@ -292,7 +292,9 @@ impl PendingFiles {
         self.read_base(path)
     }
 
-    /// Whether the run has a pending file at this path, overriding disk metadata.
+    /// Whether the run has a pending file at this path, overriding disk
+    /// metadata. A file that is not text is there: the base view answers it
+    /// with `InvalidData`, as in [`Self::exists_at_step_start`].
     pub fn presence(&self, path: &Path) -> Option<bool> {
         if let Some(file) = self.lock().files.get(&*key(path)) {
             let visible = file.holder.is_none() || file.holder == Some(std::thread::current().id());
@@ -302,7 +304,10 @@ impl PendingFiles {
                 file.before.is_some() && !file.before_deleted
             });
         }
-        self.base.as_ref()?.0(path).map(|text| text.is_ok())
+        self.base.as_ref()?.0(path).map(|text| match text {
+            Ok(_) => true,
+            Err(e) => e.kind() == std::io::ErrorKind::InvalidData,
+        })
     }
 
     /// New files visible to this thread, including earlier dry-run steps.
@@ -783,6 +788,26 @@ mod tests {
         let (_, _taken) = files.take(&path).unwrap();
         let error = files.take(&path).unwrap_err().to_string();
         assert!(error.contains("being transformed already"), "{error}");
+    }
+
+    /// A dry run's earlier steps left a file that is not text at a path:
+    /// the base view can't give its text, but the file is there.
+    #[test]
+    fn a_base_file_that_is_not_text_is_present() {
+        let files = PendingFiles::with_base(|path| {
+            let kind = match path.file_name()?.to_str()? {
+                "moved.bin" => std::io::ErrorKind::InvalidData,
+                "gone.bin" => std::io::ErrorKind::NotFound,
+                "text.ts" => return Some(Ok("x".to_string())),
+                _ => return None,
+            };
+            Some(Err(kind.into()))
+        });
+        assert_eq!(files.presence(Path::new("/t/moved.bin")), Some(true));
+        assert!(files.exists_at_step_start(Path::new("/t/moved.bin")));
+        assert_eq!(files.presence(Path::new("/t/gone.bin")), Some(false));
+        assert_eq!(files.presence(Path::new("/t/text.ts")), Some(true));
+        assert_eq!(files.presence(Path::new("/t/on-disk.ts")), None);
     }
 
     /// A deleted file is gone for the step (and only listed as deleted), can

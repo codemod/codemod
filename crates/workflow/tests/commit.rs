@@ -567,6 +567,87 @@ fn a_moved_text_file_is_edited_at_its_new_path_in_a_later_step() {
     }
 }
 
+/// A dry run's later steps see a file that is not text where earlier steps
+/// left it, as a real run's do: `files.exists()` said it was missing at the
+/// path it was moved to (while `files.list()` listed it), so a workflow
+/// that branched on it previewed another branch than the real run took.
+#[test]
+fn a_dry_run_sees_files_that_are_not_text_as_a_real_run_does() {
+    let source = workflow(
+        r#"
+  const look = (label) => step(label, () => {
+    const paths = ["snap/a.bin", "img/b.bin", "img/c.bin", "snap/d.bin", "snap/e.bin"];
+    const seen = { listed: files.list("**/*.bin") };
+    for (const path of paths) {
+      let read;
+      try { read = files.read(path); } catch { read = "throws"; }
+      seen[path] = { exists: files.exists(path), read };
+    }
+    return seen;
+  });
+  const views = [];
+  await step("Move", () => { commitChanges([moveFile("snap/a.bin", "img/b.bin")]); });
+  views.push(await look("After the move"));
+  await step("Branch", () => {
+    commitChanges([createFile(files.exists("img/b.bin") ? "present.txt" : "missing.txt", "x\n")]);
+  });
+  // On along a chain, a delete, and onto a file that is on disk.
+  await step("Move again", () => {
+    commitChanges([
+      moveFile("img/b.bin", "img/c.bin"),
+      deleteFile("snap/d.bin"),
+      deleteFile("snap/e.bin"),
+      moveFile("snap/f.bin", "snap/e.bin"),
+    ]);
+  });
+  views.push(await look("After the chain"));
+  await step("Replace with text", () => {
+    commitChanges([deleteFile("img/c.bin"), createFile("img/c.bin", "text now\n")]);
+  });
+  views.push(await look("After the replacement"));
+  views.push(await step("Markers", () => files.list("*.txt")));
+  return views;
+"#,
+    );
+    let other: &[u8] = &[0xff, 0x00, 0xfe];
+    let run = |dry_run: bool| {
+        let h = with_binary_file();
+        for name in ["d", "e"] {
+            std::fs::write(h.target.path().join(format!("snap/{name}.bin")), BINARY).unwrap();
+        }
+        std::fs::write(h.target.path().join("snap/f.bin"), other).unwrap();
+        let report = if dry_run {
+            h.dry_run(&source)
+        } else {
+            h.start(&source, Value::Null)
+        };
+        (output(&report).unwrap(), h)
+    };
+    let (real, h) = run(false);
+    assert_eq!(bytes(&h, "snap/e.bin"), other);
+    let (dry, h) = run(true);
+    assert_eq!(bytes(&h, "snap/a.bin"), BINARY, "the dry run wrote");
+    assert_eq!(dry, real, "the dry run and the real run differ");
+
+    let there = serde_json::json!({ "exists": true, "read": "throws" });
+    let gone = serde_json::json!({ "exists": false, "read": "throws" });
+    assert_eq!(dry[0]["img/b.bin"], there, "{dry:#}");
+    assert_eq!(dry[0]["snap/a.bin"], gone, "{dry:#}");
+    assert_eq!(dry[1]["img/b.bin"], gone, "{dry:#}");
+    assert_eq!(dry[1]["img/c.bin"], there, "{dry:#}");
+    assert_eq!(dry[1]["snap/d.bin"], gone, "{dry:#}");
+    assert_eq!(dry[1]["snap/e.bin"], there, "{dry:#}");
+    assert_eq!(
+        dry[1]["listed"],
+        serde_json::json!(["img/c.bin", "snap/e.bin"])
+    );
+    assert_eq!(
+        dry[2]["img/c.bin"],
+        serde_json::json!({ "exists": true, "read": "text now\n" })
+    );
+    assert_eq!(dry[3], serde_json::json!(["present.txt"]));
+}
+
 #[test]
 fn a_large_file_that_is_not_text_moves() {
     // 32 MiB that are not UTF-8 (0xff never is).
