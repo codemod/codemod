@@ -1,8 +1,7 @@
 //! symbols(rust) and types(rust): where a name is declared, every place
 //! it is used, and what type rust-analyzer infers for a value.
 
-mod support;
-use support::{has, Project};
+use crate::support::{has, Project};
 
 #[test]
 fn references_point_to_the_template_token_not_each_macro_invocation() {
@@ -26,7 +25,7 @@ fn generated() { invoke!(); invoke!(); }
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        ranges(&project.provider),
+        ranges(project.provider()),
         [
             project.range(file, "helper#2"),
             project.range(file, "helper#3"),

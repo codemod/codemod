@@ -1,9 +1,8 @@
 //! dataflow(rust): where a value comes from (sources) and where it goes
 //! (uses), through `let`s, patterns, fields, calls and macros.
 
-mod support;
+use crate::support::{has, Project};
 use language_core::FlowDirection;
-use support::{has, Project};
 
 #[test]
 fn a_let_comes_from_its_initializer() {
@@ -221,7 +220,7 @@ fn trait_dispatch_carries_the_receiver_and_explicit_argument_into_the_impl() {
     // The one-hop lookup used by dataflow("rust").calls maps both positions.
     for (value, parameter, index) in [("key#3", "&self", 0), ("42", "msg", 1)] {
         let flow = shop
-            .provider
+            .provider()
             .get_data_flow(
                 &shop.path("src/lib.rs"),
                 shop.range("src/lib.rs", value),
@@ -255,7 +254,7 @@ fn a_call_to_a_mut_self_method_mutates_the_receiver() {
         "pub fn f() -> Vec<u32> { let mut seen = Vec::new(); seen.push(1); seen }\n",
     )]);
     let found = shop
-        .provider
+        .provider()
         .get_mutations(
             &shop.path("src/lib.rs"),
             shop.range("src/lib.rs", "seen"),

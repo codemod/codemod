@@ -61,6 +61,18 @@ impl RaSemanticProvider {
         self.flow.clear();
     }
 
+    /// Drop pinned step texts so the next query re-reads from disk / updates.
+    /// Keeps the loaded rust-analyzer workspace (unlike [`Self::clear_cache`]).
+    pub fn clear_snapshot(&self) {
+        self.snapshot.clear();
+    }
+
+    /// Push `text` into the loaded workspace without discarding it. Used by
+    /// tests that reuse one `RaWorkspace` across fixtures.
+    pub fn set_file_text(&self, path: &Path, text: &str) {
+        self.flow.update(path, text);
+    }
+
     /// The text queries about `file_path` read: pinned on first read, so a
     /// step's answers never see what the step writes.
     fn read_file(&self, file_path: &Path) -> SemanticResult<Arc<str>> {

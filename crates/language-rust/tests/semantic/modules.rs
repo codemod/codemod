@@ -1,8 +1,7 @@
 //! symbols(rust) module functions: a module path to its file, a file back
 //! to the path that reaches it, and who brings a module in.
 
-mod support;
-use support::Project;
+use crate::support::Project;
 
 #[test]
 fn an_excluded_nested_workspace_can_use_a_parent_workspace_path_dependency_offline() {
@@ -28,7 +27,7 @@ fn an_excluded_nested_workspace_can_use_a_parent_workspace_path_dependency_offli
         project.definition("fuzz/src/main.rs", "work").as_deref(),
         Some("core/src/lib.rs:work")
     );
-    assert!(support::has(
+    assert!(crate::support::has(
         &project.callers("core/src/lib.rs", "work"),
         "fuzz/src/main.rs:fn main()"
     ));
@@ -110,9 +109,15 @@ fn a_nested_cargo_workspace_has_definitions_and_callers() {
         project.definition(file, "handler#2").as_deref(),
         Some("examples/hello/src/main.rs:handler")
     );
-    assert!(support::has(&project.callers(file, "handler"), "fn main()"));
-    assert!(support::has(&project.entry_points(), "outer::outer"));
-    assert!(support::has(&project.entry_points(), "main hello main"));
+    assert!(crate::support::has(
+        &project.callers(file, "handler"),
+        "fn main()"
+    ));
+    assert!(crate::support::has(&project.entry_points(), "outer::outer"));
+    assert!(crate::support::has(
+        &project.entry_points(),
+        "main hello main"
+    ));
 
     use language_core::SemanticProvider;
     let legacy = language_rust::RaSemanticProvider::workspace_scope(project.path(""))
@@ -161,9 +166,12 @@ fn a_package_a_nested_workspace_excludes_is_analyzed_in_the_workspace_that_has_i
         project.definition(file, "handler#2").as_deref(),
         Some("conformance/server/src/main.rs:handler")
     );
-    assert!(support::has(&project.callers(file, "handler"), "fn main()"));
+    assert!(crate::support::has(
+        &project.callers(file, "handler"),
+        "fn main()"
+    ));
     // The nested workspace's own members still load in it.
-    assert!(support::has(&project.entry_points(), "suite::case"));
+    assert!(crate::support::has(&project.entry_points(), "suite::case"));
 }
 
 fn shop() -> Project {
@@ -179,11 +187,26 @@ fn shop() -> Project {
 }
 
 #[test]
+fn a_module_file_outside_the_shared_slots_is_written() {
+    let shop = Project::new(&[
+        (
+            "src/lib.rs",
+            "mod ledger;\npub fn run() { ledger::post() }\n",
+        ),
+        ("src/ledger.rs", "pub fn post() {}\n"),
+    ]);
+    assert_eq!(
+        shop.definition("src/lib.rs", "post"),
+        Some("src/ledger.rs:post".to_string())
+    );
+}
+
+#[test]
 fn a_crate_path_resolves_to_the_module_file() {
     let shop = shop();
     use language_core::SemanticProvider;
     let found = shop
-        .provider
+        .provider()
         .resolve_module(&shop.path("src/report.rs"), "crate::billing::invoice")
         .unwrap();
     assert_eq!(found, Some(shop.path("src/billing/invoice.rs")));
@@ -194,7 +217,7 @@ fn a_super_path_resolves_from_the_file_s_module() {
     let shop = shop();
     use language_core::SemanticProvider;
     let found = shop
-        .provider
+        .provider()
         .resolve_module(&shop.path("src/billing/invoice.rs"), "super")
         .unwrap();
     assert_eq!(found, Some(shop.path("src/billing/mod.rs")));
@@ -205,7 +228,7 @@ fn a_file_is_reached_by_its_crate_path() {
     let shop = shop();
     use language_core::SemanticProvider;
     let found = shop
-        .provider
+        .provider()
         .specifier_for(
             &shop.path("src/report.rs"),
             &shop.path("src/billing/invoice.rs"),
@@ -220,7 +243,7 @@ fn importers_are_the_mod_declaration_and_the_use_items() {
     let shop = shop();
     use language_core::SemanticProvider;
     let found = shop
-        .provider
+        .provider()
         .importers(&shop.path("src/billing/invoice.rs"))
         .unwrap();
     let mut importers: Vec<String> = found

@@ -3,6 +3,7 @@
 //! The kept workspace and the load count are per process, so the tests
 //! take turns.
 
+#[path = "semantic/support/mod.rs"]
 mod support;
 use language_core::SemanticProvider;
 use language_rust::{clear_workspace_cache, workspace_loads};
@@ -20,7 +21,7 @@ fn turn() -> MutexGuard<'static, ()> {
 #[test]
 fn a_later_step_reuses_the_workspace_and_sees_earlier_edits() {
     let _turn = turn();
-    let mut shop = Project::new(&[
+    let mut shop = Project::fresh(&[
         (
             "src/lib.rs",
             "mod tax;\nuse tax::vat;\npub fn total(net: u32) -> u32 { net + vat(net) }\n",
@@ -58,7 +59,7 @@ fn a_later_step_reuses_the_workspace_and_sees_earlier_edits() {
     // A dry-run step pins texts that aren't on disk; the next step sees the
     // disk again, not those.
     let lib = shop.path("src/lib.rs");
-    shop.provider
+    shop.provider()
         .notify_file_processed(
             &lib,
             "mod tax;\npub fn total(net: u32) -> u32 { tax::levy(net) + tax::levy(1) + tax::levy(2) }\n",
@@ -107,7 +108,7 @@ fn a_later_step_reuses_the_workspace_and_sees_earlier_edits() {
 #[test]
 fn a_workspace_loaded_before_a_clear_is_not_kept() {
     let _turn = turn();
-    let mut shop = Project::new(&[("src/lib.rs", "pub fn vat(net: u32) -> u32 { net / 5 }\n")]);
+    let mut shop = Project::fresh(&[("src/lib.rs", "pub fn vat(net: u32) -> u32 { net / 5 }\n")]);
     shop.references("src/lib.rs", "vat");
     // A host ends its run while this step's provider is still alive.
     clear_workspace_cache();

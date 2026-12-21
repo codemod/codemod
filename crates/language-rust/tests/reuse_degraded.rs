@@ -3,6 +3,7 @@
 //! it: then it loads again. Its own binary: it points `CARGO_HOME` at an
 //! empty folder for the whole process.
 
+#[path = "semantic/support/mod.rs"]
 mod support;
 use language_rust::{clear_workspace_cache, workspace_loads};
 use support::Project;
@@ -15,7 +16,7 @@ fn a_degraded_load_is_reused_offline_and_loaded_again_after_a_download() {
 
     // `itoa` isn't downloaded: `cargo metadata --offline` fails, and the
     // crate graph comes from the manifest alone.
-    let mut shop = Project::new(&[
+    let mut shop = Project::fresh(&[
         (
             "Cargo.toml",
             "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nitoa = \"1\"\n",
@@ -44,7 +45,7 @@ fn a_degraded_load_is_reused_offline_and_loaded_again_after_a_download() {
     assert_eq!(workspace_loads(), loads + 2);
 
     // A full load (no dependencies to miss) doesn't watch the registry.
-    let mut plain = Project::new(&[(
+    let mut plain = Project::fresh(&[(
         "src/lib.rs",
         "pub fn vat(net: u32) -> u32 { net / 5 }\npub fn total(net: u32) -> u32 { vat(net) }\n",
     )]);

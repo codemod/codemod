@@ -2,11 +2,11 @@
 //! rust-analyzer resolves each call, so paths, methods and trait dispatch
 //! all land on the function that runs.
 
-mod support;
+use crate::support::{has, Project};
 
 #[test]
 fn dynamic_dispatch_includes_an_impl_declared_in_another_function() {
-    let shop = support::Project::new(&[(
+    let shop = Project::new(&[(
         "src/lib.rs",
         "pub trait Render { fn render(&self); }\n\
          pub fn execute(renderer: &dyn Render) { renderer.render(); }\n\
@@ -18,11 +18,10 @@ fn dynamic_dispatch_includes_an_impl_declared_in_another_function() {
     )]);
     let callees = shop.callees("src/lib.rs", "execute");
     assert!(
-        support::has(&callees, "src/lib.rs:fn render(&self) (type)"),
+        has(&callees, "src/lib.rs:fn render(&self) (type)"),
         "{callees:?}"
     );
 }
-use support::{has, Project};
 
 #[test]
 fn explicit_rustc_supplies_sysroot_without_cargo_or_proxies() {
@@ -45,7 +44,7 @@ fn explicit_rustc_supplies_sysroot_without_cargo_or_proxies() {
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "explicit_rustc_supplies_sysroot_without_cargo_or_proxies",
+                "call_graph::explicit_rustc_supplies_sysroot_without_cargo_or_proxies",
             ])
             .env(CHILD, "1")
             .env("PATH", empty.path())
@@ -577,7 +576,7 @@ fn an_external_trait_call_keeps_its_declaration_without_a_callee_edge() {
         ),
     ] {
         let graph = shop
-            .provider
+            .provider()
             .get_call_graph(
                 &shop.path("src/lib.rs"),
                 shop.range("src/lib.rs", name),

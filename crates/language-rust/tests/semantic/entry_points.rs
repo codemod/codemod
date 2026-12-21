@@ -1,15 +1,24 @@
 //! entryPoints(rust): functions that something outside the workspace's
 //! own code calls, so having no callers does not make them dead.
 
-mod support;
-use support::Project;
+use crate::support::Project;
 
-const LIB: &str = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+const LIB: &str =
+    "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\nautobins = false\n";
 
 #[test]
 fn main_of_a_binary_is_an_entry_point() {
     let shop = Project::new(&[("src/main.rs", "fn main() {}\n")]);
     assert_eq!(shop.entry_points(), ["main shop main"]);
+}
+
+#[test]
+fn main_of_a_binary_beside_a_library_is_an_entry_point() {
+    let shop = Project::new(&[
+        ("src/lib.rs", "pub fn vat() {}\n"),
+        ("src/main.rs", "fn main() { shop::vat() }\n"),
+    ]);
+    assert_eq!(shop.entry_points(), ["export shop::vat", "main shop main"]);
 }
 
 #[test]
