@@ -246,3 +246,154 @@ export default async function main() {
         );
     }
 }
+
+/// The callbacks' own files, through `file.delete()`, `file.rename()` and
+/// `file.write()`: `src/a.js` and `src/b.js` do what `params` says,
+/// `src/d.js` is rewritten, and with `params.wait` commits an edit to
+/// `lib/shared.js` after an `await`, so the batch's commits are shared.
+const DIRECT: &str = r#"
+import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { files, deleteFile, createFile } from "codemod/files";
+
+export default async function main({ params }) {
+  const result = await step(forEachFile({ include: "src/*.js" SELECTOR }, async (file) => {
+    if (file.path === "src/d.js") {
+      file.write("d2;\n");
+      if (params.wait) {
+        for (let i = 0; i < params.wait; i++) await null;
+        const root = parse({ path: "lib/shared.js", text: files.read("lib/shared.js") }).root();
+        commitChanges([root.find("x").replace("y")]);
+      }
+      return;
+    }
+    for (const action of params[file.path] ?? []) {
+      if (action === "delete") file.delete();
+      else if (action === "write") file.write("written;\n");
+      else if (action === "commitReplace") commitChanges([deleteFile("src/a.js"), createFile("src/a.js", "new;\n")]);
+      else file.rename(action);
+    }
+  }));
+  return {
+    failures: result.failures.map((f) => [f.path, f.error ?? f.message]),
+    changes: result.changes,
+  };
+}
+"#;
+
+/// What [`DIRECT`] left: `src/a.js`, `src/b.js`, `src/d.js` and `src/x.js`
+/// (`None` when gone), the failures by path, and the step's changes.
+type Direct = (
+    Vec<Option<String>>,
+    std::collections::BTreeMap<String, String>,
+    Value,
+);
+
+fn run_direct(
+    (concurrency, wait): (Option<usize>, usize),
+    dry_run: bool,
+    a: &[&str],
+    b: &[&str],
+) -> Direct {
+    let h = Harness::new();
+    h.write("src/a.js", "a;\n");
+    h.write("src/b.js", "b;\n");
+    h.write("src/d.js", "d;\n");
+    h.write("lib/shared.js", "x;\n");
+    let selector = concurrency.map_or(String::new(), |n| format!(", concurrency: {n}"));
+    let report = h.start_loaded(
+        h.workflow(&DIRECT.replace("SELECTOR", &selector)),
+        json!({ "src/a.js": a, "src/b.js": b, "wait": wait }),
+        dry_run,
+    );
+    let value = output(&report).unwrap_or_else(|error| panic!("the workflow failed: {error}"));
+    let failures = value["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f[0].as_str().unwrap().to_string(), f[1].to_string()))
+        .collect();
+    let after = ["src/a.js", "src/b.js", "src/d.js", "src/x.js"]
+        .map(|path| h.exists(path).then(|| h.read(path)))
+        .to_vec();
+    (after, failures, value["changes"].clone())
+}
+
+fn text(text: &str) -> Option<String> {
+    Some(text.to_string())
+}
+
+/// One callback deletes its file with `file.delete()`, another renames its
+/// file onto that path with `file.rename()`. Before the fix the step
+/// succeeded with the deleted file's text replaced by the renamed one's.
+#[test]
+fn a_direct_delete_and_another_callbacks_rename_onto_the_file_fail_both() {
+    for mode in MODES {
+        for dry_run in [false, true] {
+            for b in [&["src/a.js"][..], &["write", "src/a.js"]] {
+                let at = format!("{mode:?}, dry run {dry_run}, {b:?}");
+                let (after, failures, changes) = run_direct(mode, dry_run, &["delete"], b);
+                assert_eq!(
+                    failures.keys().collect::<Vec<_>>(),
+                    ["src/a.js", "src/b.js"],
+                    "{at}: {failures:?}"
+                );
+                assert!(
+                    failures["src/a.js"].contains(
+                        "src/a.js: the file is deleted and replaced, with the callback for src/b.js"
+                    ),
+                    "{at}: {failures:?}"
+                );
+                assert!(
+                    failures["src/b.js"].contains(
+                        "src/a.js: the file is deleted and replaced, with the callback for src/a.js"
+                    ),
+                    "{at}: {failures:?}"
+                );
+                // Both files as they were; the unrelated callback's write lands.
+                let d = if dry_run { "d;\n" } else { "d2;\n" };
+                assert_eq!(after, [text("a;\n"), text("b;\n"), text(d), None], "{at}");
+                let written = changes["written"].as_array().unwrap();
+                assert!(written.contains(&json!("src/d.js")), "{at}: {changes}");
+                // With its commit after an `await`: the batch ran again
+                // one callback at a time, so that commit is kept too.
+                assert_eq!(written.len(), 1 + usize::from(mode.1 > 0), "{at}");
+                assert_eq!(changes["renamed"], json!([]), "{at}: {changes}");
+                assert_eq!(changes["deleted"], json!([]), "{at}: {changes}");
+            }
+        }
+    }
+}
+
+/// `file.delete()` against another callback's `commitChanges()` replacement
+/// of that file: the same clash as between two commits.
+#[test]
+fn a_direct_delete_and_another_callbacks_committed_replace_fail_both() {
+    for mode in MODES {
+        let (after, failures, _) = run_direct(mode, false, &["delete"], &["commitReplace"]);
+        assert_eq!(failures.len(), 2, "{mode:?}: {failures:?}");
+        assert!(
+            failures["src/a.js"].contains("the file is deleted and replaced"),
+            "{mode:?}: {failures:?}"
+        );
+        assert_eq!(after[0], text("a;\n"), "{mode:?}");
+    }
+}
+
+/// Renames that lose no file still land: onto a path another callback
+/// renames its own file away from, and a swap.
+#[test]
+fn direct_renames_onto_a_path_another_callback_vacates_still_land() {
+    for mode in MODES {
+        let (after, failures, _) = run_direct(mode, false, &["src/x.js"], &["src/a.js"]);
+        assert!(failures.is_empty(), "{mode:?}: {failures:?}");
+        assert_eq!(
+            after,
+            [text("b;\n"), None, text("d2;\n"), text("a;\n")],
+            "{mode:?}"
+        );
+        let (after, failures, _) = run_direct(mode, false, &["src/b.js"], &["src/a.js"]);
+        assert!(failures.is_empty(), "{mode:?}: {failures:?}");
+        assert_eq!(after[..2], [text("b;\n"), text("a;\n")], "{mode:?}");
+    }
+}

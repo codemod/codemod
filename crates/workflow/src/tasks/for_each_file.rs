@@ -260,6 +260,23 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
             std::iter::once(change.path().to_string()).chain(to)
         })
         .collect();
+    // `file.delete()` in one callback and `file.rename()` onto that path in
+    // another go through the merge too, where they clash as a `deleteFile()`
+    // and a replacement do: alone, the commit below took the delete as
+    // making room for the rename, and the deleted file's text was replaced
+    // by the renamed one's, with no failure.
+    let direct_deletes: std::collections::HashSet<&str> = own
+        .iter()
+        .filter(|(_, plan)| matches!(plan.change, Change::Delete))
+        .map(|(_, plan)| plan.path.as_str())
+        .collect();
+    let replaced: std::collections::HashSet<String> = own
+        .iter()
+        .filter_map(|(_, plan)| match &plan.change {
+            Change::Move { to, .. } if direct_deletes.contains(to.as_str()) => Some(to.clone()),
+            _ => None,
+        })
+        .collect();
     let mut alone = Vec::new();
     for (unit, plan) in own {
         let moved_to = match &plan.change {
@@ -268,6 +285,8 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         };
         if committed_paths.contains(&plan.path)
             || moved_to.is_some_and(|to| committed_paths.contains(to))
+            || (matches!(plan.change, Change::Delete) && replaced.contains(&plan.path))
+            || moved_to.is_some_and(|to| replaced.contains(to))
         {
             units[unit].changes.extend(merge::own_file(plan));
         } else {
@@ -457,6 +476,33 @@ fn replaces_a_file(committed: &[Committed]) -> bool {
         Committed::Move { to, .. } => deleted.contains(to.as_str()),
         _ => false,
     })
+}
+
+/// [`replaces_a_file`] for the callbacks' own files: whether one of a
+/// batch's callbacks deletes its file (`file.delete()`) and another renames
+/// its file onto that path (`file.rename()`).
+fn renames_onto_a_deleted_file(paths: &[&str], outcomes: &[Result<FileOutcome, String>]) -> bool {
+    let mut deleted = std::collections::HashSet::new();
+    let mut renamed_to = Vec::new();
+    for (path, outcome) in paths.iter().zip(outcomes) {
+        let Ok(outcome) = outcome else { continue };
+        // As `fold` reads them: a delete wins, else the last rename counts.
+        if outcome
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Delete))
+        {
+            deleted.insert(path.to_string());
+        } else if let Some(Effect::Rename { to }) = outcome
+            .effects
+            .iter()
+            .rev()
+            .find(|effect| matches!(effect, Effect::Rename { .. }))
+        {
+            renamed_to.extend(changes::normalize(to));
+        }
+    }
+    renamed_to.iter().any(|to| deleted.contains(to))
 }
 
 /// Whether the order of `committed` (one `commitChanges()` call's changes
@@ -1336,7 +1382,15 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                         && outcomes.len() > 1
                         && outcomes.iter().all(Result::is_ok)
                         && effects.other_files.is_empty()
-                        && (order_matters(&committed) || replaces_a_file(&committed))
+                        && (order_matters(&committed)
+                            || replaces_a_file(&committed)
+                            || renames_onto_a_deleted_file(
+                                &indices
+                                    .iter()
+                                    .map(|&index| files[index].path.as_str())
+                                    .collect::<Vec<_>>(),
+                                &outcomes,
+                            ))
                     {
                         drop(compat);
                         transaction.finish(false);
