@@ -314,10 +314,209 @@ export default async function main() {
 }
 `;
 
+/** One callback deletes its file, another renames its file onto that path. */
+const deleteAndRenameOnto = (concurrency) => `
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const moved = await step("Move", forEachFile({ include: "src/*.js", concurrency: ${concurrency} }, (file) => {
+    if (file.path === "src/a.js") file.delete();
+    if (file.path === "src/b.js") file.rename("src/a.js");
+    if (file.path === "src/d.js") file.write("d2;\\n");
+    return file.path;
+  }));
+  return { outputs: moved.outputs, failures: moved.failures, changes: moved.changes };
+}
+`;
+
+const DELETED_AND_REPLACED = [
+  {
+    path: "src/a.js",
+    error:
+      "src/a.js: the file is deleted and replaced, with the callback for src/b.js; neither callback's changes were written",
+  },
+  {
+    path: "src/b.js",
+    error:
+      "src/a.js: the file is deleted and replaced, with the callback for src/a.js; neither callback's changes were written",
+  },
+];
+
+// `runWorkflow` from `codemod/host` itself, on a directory, real and dry:
+// the clash is the engine's, so a dry run reports it too and writes nothing.
+test(
+  "codemod/host: file.delete() and file.rename() onto the file fail both, in a dry run too",
+  HOSTS.node,
+  async () => {
+    const { runWorkflow } = await import("../runtime/host.mjs");
+    for (const dryRun of [false, true]) {
+      const dir = scratch({
+        "workflow.ts": deleteAndRenameOnto(1),
+        "target/src/a.js": "a;\n",
+        "target/src/b.js": "b;\n",
+        "target/src/d.js": "d;\n",
+      });
+      const report = await runWorkflow(join(dir, "workflow.ts"), {
+        target: join(dir, "target"),
+        store: "memory",
+        dryRun,
+      });
+      assert.equal(report.status, "succeeded", `dry run ${dryRun}: ${report.error}`);
+      assert.deepEqual(report.output.failures, DELETED_AND_REPLACED, `dry run ${dryRun}`);
+      assert.deepEqual(report.output.outputs, ["src/d.js"]);
+      assert.equal(report.steps[0].status, "partial");
+      const read = (path) => readFileSync(join(dir, "target", path), "utf8");
+      assert.equal(read("src/a.js"), "a;\n");
+      assert.equal(read("src/b.js"), "b;\n");
+      assert.equal(read("src/d.js"), dryRun ? "d;\n" : "d2;\n");
+    }
+  },
+);
+
 // The same tests on both hosts: Node (in this process) and the engine's
 // QuickJS runtime (through the CLI).
 for (const host of Object.keys(HOSTS)) {
   const runWorkflow = (workflow, options) => run(workflow, { ...options, host });
+
+  // Every host commits a step's file changes through the same checks.
+  test(
+    `${host}: file.delete() and another callback's file.rename() onto the file fail both`,
+    HOSTS[host],
+    async () => {
+      for (const concurrency of [1, 4]) {
+        const path = join(
+          scratch({ "workflow.ts": deleteAndRenameOnto(concurrency) }),
+          "workflow.ts",
+        );
+        const target = { "src/a.js": "a;\n", "src/b.js": "b;\n", "src/d.js": "d;\n" };
+        const result = await runWorkflow(path, { target });
+        assert.equal(result.status, "succeeded", `${concurrency}: ${result.error}`);
+        assert.deepEqual(result.output.failures, DELETED_AND_REPLACED, `${concurrency}`);
+        // The callbacks that failed have no output; the other one's change lands.
+        assert.deepEqual(result.output.outputs, ["src/d.js"], `${concurrency}`);
+        assert.deepEqual(
+          result.output.changes,
+          { written: ["src/d.js"], renamed: [], deleted: [] },
+          `${concurrency}`,
+        );
+        assert.equal(result.step("Move").status, "partial");
+        assert.equal(result.step("Move").error, "2 of 3 files failed");
+        assert.deepEqual(result.files, { ...target, "src/d.js": "d2;\n" }, `${concurrency}`);
+      }
+    },
+  );
+
+  test(
+    `${host}: renames that lose no file land, and two files renamed to one path fail the step`,
+    HOSTS[host],
+    async () => {
+      const workflowFor = (body) =>
+        join(
+          scratch({
+            "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const moved = await step("Move", forEachFile("src/*.js", (file) => { ${body} }));
+  return { failures: moved.failures, changes: moved.changes };
+}
+`,
+          }),
+          "workflow.ts",
+        );
+      const target = { "src/a.js": "a;\n", "src/b.js": "b;\n", "src/d.js": "d;\n" };
+      // A chain: a moves away, b moves onto its path.
+      const chain = await runWorkflow(
+        workflowFor(`
+    if (file.path === "src/a.js") file.rename("src/x.js");
+    if (file.path === "src/b.js") { file.write("b2;\\n"); file.rename("src/a.js"); }
+    if (file.path === "src/d.js") file.write("d2;\\n");`),
+        { target },
+      );
+      assert.equal(chain.status, "succeeded", chain.error);
+      assert.deepEqual(chain.output, {
+        failures: [],
+        changes: {
+          written: ["src/a.js", "src/d.js"],
+          renamed: [
+            { from: "src/a.js", to: "src/x.js" },
+            { from: "src/b.js", to: "src/a.js" },
+          ],
+          deleted: [],
+        },
+      });
+      assert.deepEqual(chain.files, {
+        "src/a.js": "b2;\n",
+        "src/d.js": "d2;\n",
+        "src/x.js": "a;\n",
+      });
+      assert.equal(chain.step("Move").status, "succeeded");
+
+      const collide = await runWorkflow(
+        workflowFor(`if (file.path !== "src/d.js") file.rename("src/y.js");`),
+        { target },
+      );
+      assert.equal(collide.status, "failed");
+      assert.match(
+        collide.error ?? "",
+        /'src\/a\.js' and 'src\/b\.js' are both renamed to 'src\/y\.js'/,
+      );
+      assert.deepEqual(collide.files, target);
+    },
+  );
+
+  // commitChanges() runs in the CLI's host only; a clash between two
+  // callbacks' commits fails both there.
+  test(`${host}: a commitChanges() clash fails both callbacks`, HOSTS[host], async () => {
+    const path = join(
+      scratch({
+        "workflow.ts": `
+import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { files } from "codemod/files";
+export default async function main() {
+  const edited = await step("Edit", forEachFile("src/*.js", (file) => {
+    if (file.path === "src/d.js") return file.write("d2;\\n");
+    const shared = parse({ path: "lib/shared.js", text: files.read("lib/shared.js") }).root();
+    commitChanges([shared.find("x").replace(file.path === "src/a.js" ? "fromA" : "fromB")]);
+  }));
+  return { failures: edited.failures, changes: edited.changes };
+}
+`,
+      }),
+      "workflow.ts",
+    );
+    const target = {
+      "lib/shared.js": "x;\n",
+      "src/a.js": "a;\n",
+      "src/b.js": "b;\n",
+      "src/d.js": "d;\n",
+    };
+    const result = await runWorkflow(path, { target });
+    if (host === "node") {
+      // Every callback that commits throws; none of it is written.
+      assert.equal(result.status, "succeeded", result.error);
+      assert.deepEqual(
+        result.output.failures.map((failure) => failure.path),
+        ["src/a.js", "src/b.js"],
+      );
+      for (const failure of result.output.failures) {
+        assert.match(failure.error, /commitChanges\(\) runs in the CLI's QuickJS host only/);
+      }
+    } else {
+      assert.equal(result.status, "succeeded", result.error);
+      assert.deepEqual(
+        result.output.failures.map((failure) => [
+          failure.path,
+          failure.error.replace(/^.*?, with /, "with "),
+        ]),
+        [
+          ["src/a.js", "with the callback for src/b.js; neither callback's changes were written"],
+          ["src/b.js", "with the callback for src/a.js; neither callback's changes were written"],
+        ],
+      );
+    }
+    assert.deepEqual(result.output.changes, { written: ["src/d.js"], renamed: [], deleted: [] });
+    assert.deepEqual(result.files, { ...target, "src/d.js": "d2;\n" });
+  });
 
   test(
     `${host}: ask asks the decision model about a file and the files it imports`,

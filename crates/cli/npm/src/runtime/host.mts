@@ -745,6 +745,13 @@ async function forEachFileIn(
   const allFailures = [...failures, ...committed.failures].sort((a, b) =>
     comparePaths(a.path, b.path),
   );
+  // A callback whose changes the commit refused (they clash with another
+  // callback's, or rename outside the target) failed: its output is not
+  // part of the step's result, as in the CLI.
+  const refused = new Set(committed.failures.map((failure) => failure.path));
+  files.forEach(([path], index) => {
+    if (refused.has(path)) outputs[index] = undefined;
+  });
   const syntaxErrors = syntaxErrorsLine(step.syntaxErrors);
   if (syntaxErrors) run.log(task.position, syntaxErrors);
   // As the CLI does: each file that failed, then its error.

@@ -329,3 +329,170 @@ fn a_run_is_resumed_by_the_host_that_started_it() {
         "{error}"
     );
 }
+
+fn open_for(h: &Harness, dry_run: bool) -> codemod_workflow::HostedRun {
+    h.bundle_file("workflow.ts", "export default async function main() {}\n");
+    h.engine
+        .open(OpenRequest {
+            workflow: h.bundle.path().join("workflow.ts"),
+            target: h.target.path().to_path_buf(),
+            params: json!({}),
+            name: None,
+            dry_run,
+            test: None,
+            callbacks: Default::default(),
+        })
+        .unwrap()
+}
+
+/// A hosted step's file changes take the CLI's way: `file.delete()` in one
+/// callback and `file.rename()` onto that path in another fail both, each
+/// naming the other, and the other callbacks' changes are written. The
+/// commit used to take the delete as making room for the rename, and the
+/// deleted file's text was replaced by the renamed one's with no failure.
+/// (The CLI's: `a_direct_delete_and_another_callbacks_rename_onto_the_file_fail_both`
+/// in commit_fileops_clash.rs.)
+#[test]
+fn a_hosted_delete_and_another_callbacks_rename_onto_the_file_fail_both() {
+    for dry_run in [false, true] {
+        for write_first in [false, true] {
+            let at = format!("dry run {dry_run}, write first {write_first}");
+            let h = Harness::new();
+            h.write("src/a.js", "a;\n");
+            h.write("src/b.js", "b;\n");
+            h.write("src/d.js", "d;\n");
+            let run = open_for(&h, dry_run);
+            let mut renames = vec![json!({ "op": "rename", "to": "src/a.js" })];
+            if write_first {
+                renames.insert(0, json!({ "op": "write", "text": "written;\n" }));
+            }
+            let committed = run
+                .commit_files(
+                    0,
+                    "Move".into(),
+                    json!([
+                        { "path": "src/a.js", "original": "a;\n", "effects": [{ "op": "delete" }] },
+                        { "path": "src/b.js", "original": "b;\n", "effects": renames },
+                        { "path": "src/d.js", "original": "d;\n", "effects": [{ "op": "write", "text": "d2;\n" }] },
+                    ]),
+                    vec![],
+                )
+                .unwrap();
+            let failures: std::collections::BTreeMap<String, String> = committed["failures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| {
+                    (
+                        f["path"].as_str().unwrap().to_string(),
+                        f["error"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                failures.keys().collect::<Vec<_>>(),
+                ["src/a.js", "src/b.js"],
+                "{at}: {committed}"
+            );
+            assert!(
+                failures["src/a.js"].contains(
+                    "src/a.js: the file is deleted and replaced, with the callback for src/b.js"
+                ),
+                "{at}: {failures:?}"
+            );
+            assert!(
+                failures["src/b.js"].contains(
+                    "src/a.js: the file is deleted and replaced, with the callback for src/a.js"
+                ),
+                "{at}: {failures:?}"
+            );
+            assert_eq!(
+                committed["changes"],
+                json!({ "written": ["src/d.js"], "renamed": [], "deleted": [] }),
+                "{at}"
+            );
+            assert_eq!(h.read("src/a.js"), "a;\n", "{at}");
+            assert_eq!(h.read("src/b.js"), "b;\n", "{at}");
+            assert_eq!(
+                h.read("src/d.js"),
+                if dry_run { "d;\n" } else { "d2;\n" },
+                "{at}"
+            );
+        }
+    }
+}
+
+/// What a hosted step's commit did before it took the CLI's way, it still
+/// does when no callbacks clash: the same changes in the same order, a
+/// rename onto a path another callback renames its file away from, a swap,
+/// an invalid rename failing only its file, and two files renamed to one
+/// path failing the whole commit with nothing written.
+#[test]
+fn a_hosted_commit_without_a_clash_is_as_it_was() {
+    let h = Harness::new();
+    for name in ["a", "b", "c", "d", "e", "f"] {
+        h.write(&format!("src/{name}.js"), &format!("{name};\n"));
+    }
+    let run = open_for(&h, false);
+    let committed = run
+        .commit_files(
+            0,
+            "Shuffle".into(),
+            json!([
+                // A chain: a moves away, b moves onto its path.
+                { "path": "src/a.js", "original": "a;\n", "effects": [{ "op": "rename", "to": "src/x.js" }] },
+                { "path": "src/b.js", "original": "b;\n", "effects": [
+                    { "op": "write", "text": "b2;\n" },
+                    { "op": "rename", "to": "src/a.js" },
+                ] },
+                { "path": "src/c.js", "original": "c;\n", "effects": [{ "op": "delete" }] },
+                { "path": "src/d.js", "original": "d;\n", "effects": [{ "op": "write", "text": "d2;\n" }] },
+                { "path": "src/e.js", "original": "e;\n", "effects": [{ "op": "rename", "to": "../escape.js" }] },
+                { "path": "src/f.js", "original": "f;\n", "effects": [{ "op": "write", "text": "f;\n" }] },
+            ]),
+            vec![("new/made.js".to_string(), "made;\n".to_string())],
+        )
+        .unwrap();
+    // Byte for byte what the commit gave for this plan before (df53ce4c5).
+    assert_eq!(
+        committed.to_string(),
+        r#"{"changes":{"written":["new/made.js","src/a.js","src/d.js"],"renamed":[{"from":"src/a.js","to":"src/x.js"},{"from":"src/b.js","to":"src/a.js"}],"deleted":["src/c.js"]},"failures":[{"path":"src/e.js","error":"cannot rename to '../escape.js': the path must be relative and stay inside the target"}]}"#
+    );
+    assert_eq!(h.read("src/x.js"), "a;\n");
+    assert_eq!(h.read("src/a.js"), "b2;\n");
+    assert!(!h.exists("src/b.js") && !h.exists("src/c.js"));
+    assert_eq!(h.read("src/d.js"), "d2;\n");
+    assert_eq!(h.read("src/e.js"), "e;\n");
+    assert_eq!(h.read("new/made.js"), "made;\n");
+
+    // A swap.
+    let committed = run
+        .commit_files(
+            1,
+            "Swap".into(),
+            json!([
+                { "path": "src/a.js", "original": "b2;\n", "effects": [{ "op": "rename", "to": "src/x.js" }] },
+                { "path": "src/x.js", "original": "a;\n", "effects": [{ "op": "rename", "to": "src/a.js" }] },
+            ]),
+            vec![],
+        )
+        .unwrap();
+    assert_eq!(committed["failures"], json!([]));
+    assert_eq!(h.read("src/a.js"), "a;\n");
+    assert_eq!(h.read("src/x.js"), "b2;\n");
+
+    // Two files renamed to one path: the commit fails, as in the CLI.
+    let error = run
+        .commit_files(
+            2,
+            "Collide".into(),
+            json!([
+                { "path": "src/a.js", "original": "a;\n", "effects": [{ "op": "rename", "to": "src/y.js" }] },
+                { "path": "src/d.js", "original": "d2;\n", "effects": [{ "op": "rename", "to": "src/y.js" }] },
+            ]),
+            vec![],
+        )
+        .unwrap_err();
+    assert!(error.contains("are both renamed to 'src/y.js'"), "{error}");
+    assert!(h.exists("src/a.js") && h.exists("src/d.js") && !h.exists("src/y.js"));
+}

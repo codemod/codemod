@@ -249,51 +249,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     } else {
         None
     };
-    let committed_paths: std::collections::HashSet<String> = units
-        .iter()
-        .flat_map(|unit| &unit.changes)
-        .flat_map(|change| {
-            let to = match change {
-                Committed::Move { to, .. } => Some(to.clone()),
-                _ => None,
-            };
-            std::iter::once(change.path().to_string()).chain(to)
-        })
-        .collect();
-    // `file.delete()` in one callback and `file.rename()` onto that path in
-    // another go through the merge too, where they clash as a `deleteFile()`
-    // and a replacement do: alone, the commit below took the delete as
-    // making room for the rename, and the deleted file's text was replaced
-    // by the renamed one's, with no failure.
-    let direct_deletes: std::collections::HashSet<&str> = own
-        .iter()
-        .filter(|(_, plan)| matches!(plan.change, Change::Delete))
-        .map(|(_, plan)| plan.path.as_str())
-        .collect();
-    let replaced: std::collections::HashSet<String> = own
-        .iter()
-        .filter_map(|(_, plan)| match &plan.change {
-            Change::Move { to, .. } if direct_deletes.contains(to.as_str()) => Some(to.clone()),
-            _ => None,
-        })
-        .collect();
-    let mut alone = Vec::new();
-    for (unit, plan) in own {
-        let moved_to = match &plan.change {
-            Change::Move { to, .. } => Some(to.as_str()),
-            _ => None,
-        };
-        if committed_paths.contains(&plan.path)
-            || moved_to.is_some_and(|to| committed_paths.contains(to))
-            || (matches!(plan.change, Change::Delete) && replaced.contains(&plan.path))
-            || moved_to.is_some_and(|to| replaced.contains(to))
-        {
-            units[unit].changes.extend(merge::own_file(plan));
-        } else {
-            alone.push((unit, plan));
-        }
-    }
-    let merged = merge::merge(&units, &merge::step_start(task));
+    let merged = merge_own_files(task, &mut units, own);
     let mut failed_entries = std::collections::HashSet::new();
     for (&unit, error) in &merged.failed {
         if Some(unit) == reducer {
@@ -305,12 +261,6 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         }
     }
     planned.extend(merged.planned);
-    planned.extend(
-        alone
-            .into_iter()
-            .filter(|(unit, _)| !merged.failed.contains_key(unit))
-            .map(|(_, plan)| plan),
-    );
     let outputs: Vec<Value> = entries
         .into_iter()
         .enumerate()
@@ -396,6 +346,74 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         result["v1"] = v1;
     }
     Ok(TaskOutcome::new(result).with_failures(failed, total))
+}
+
+/// The end of a `forEachFile` step, for every host: what the callbacks
+/// committed (`units`, by callback or batch) merged with each callback's
+/// change to its own file (`own`, by unit). Gives one change per file and
+/// the units that failed, with why; a failed unit's own-file change is left
+/// out with its commits.
+///
+/// Only the own-file changes that can meet another unit's go through the
+/// merge: the rest would come out as they went in, after holding a second
+/// copy of every rewritten file.
+pub(crate) fn merge_own_files(
+    task: &TaskContext<'_>,
+    units: &mut [merge::Unit],
+    own: Vec<(usize, PlannedChange)>,
+) -> merge::Merged {
+    let committed_paths: std::collections::HashSet<String> = units
+        .iter()
+        .flat_map(|unit| &unit.changes)
+        .flat_map(|change| {
+            let to = match change {
+                Committed::Move { to, .. } => Some(to.clone()),
+                _ => None,
+            };
+            std::iter::once(change.path().to_string()).chain(to)
+        })
+        .collect();
+    // `file.delete()` in one callback and `file.rename()` onto that path in
+    // another go through the merge too, where they clash as a `deleteFile()`
+    // and a replacement do: alone, the commit below took the delete as
+    // making room for the rename, and the deleted file's text was replaced
+    // by the renamed one's, with no failure.
+    let direct_deletes: std::collections::HashSet<&str> = own
+        .iter()
+        .filter(|(_, plan)| matches!(plan.change, Change::Delete))
+        .map(|(_, plan)| plan.path.as_str())
+        .collect();
+    let replaced: std::collections::HashSet<String> = own
+        .iter()
+        .filter_map(|(_, plan)| match &plan.change {
+            Change::Move { to, .. } if direct_deletes.contains(to.as_str()) => Some(to.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut alone = Vec::new();
+    for (unit, plan) in own {
+        let moved_to = match &plan.change {
+            Change::Move { to, .. } => Some(to.as_str()),
+            _ => None,
+        };
+        if committed_paths.contains(&plan.path)
+            || moved_to.is_some_and(|to| committed_paths.contains(to))
+            || (matches!(plan.change, Change::Delete) && replaced.contains(&plan.path))
+            || moved_to.is_some_and(|to| replaced.contains(to))
+        {
+            units[unit].changes.extend(merge::own_file(plan));
+        } else {
+            alone.push((unit, plan));
+        }
+    }
+    let mut merged = merge::merge(units, &merge::step_start(task));
+    let alone: Vec<PlannedChange> = alone
+        .into_iter()
+        .filter(|(unit, _)| !merged.failed.contains_key(unit))
+        .map(|(_, plan)| plan)
+        .collect();
+    merged.planned.extend(alone);
+    merged
 }
 
 /// Give a batch's callbacks what they committed: one callback gets its
@@ -936,8 +954,12 @@ pub(crate) struct FileEffects {
     pub effects: Vec<Effect>,
 }
 
-/// Fold each file's effects into planned changes and commit them. Files
-/// whose effects are invalid become failures instead.
+/// Fold each file's effects into planned changes and commit them, for a
+/// host that runs the callbacks itself (Node.js). The changes take the
+/// CLI's way ([`merge_own_files`]), each file's callback a unit of its
+/// own, so callbacks whose changes can't both land fail as they do there.
+/// Files whose effects are invalid, or whose callback clashed with
+/// another, become failures instead.
 pub(crate) fn commit_effects(
     task: &TaskContext<'_>,
     files: Vec<FileEffects>,
@@ -948,14 +970,29 @@ pub(crate) fn commit_effects(
         .map(|(path, text)| PlannedChange::create(path, text))
         .collect();
     let mut failures = Vec::new();
+    let mut units: Vec<merge::Unit> = Vec::new();
+    let mut paths: Vec<String> = Vec::new();
+    let mut own: Vec<(usize, PlannedChange)> = Vec::new();
     for file in files {
         let path = file.path.clone();
         match fold(file.path, file.original, file.effects) {
-            Ok(Some(plan)) => planned.push(plan),
+            Ok(Some(plan)) => {
+                own.push((units.len(), plan));
+                units.push(merge::Unit {
+                    label: format!("the callback for {path}"),
+                    changes: Vec::new(),
+                });
+                paths.push(path);
+            }
             Ok(None) => {}
             Err(error) => failures.push(json!({ "path": path, "error": error })),
         }
     }
+    let merged = merge_own_files(task, &mut units, own);
+    for (unit, error) in &merged.failed {
+        failures.push(json!({ "path": paths[*unit], "error": error }));
+    }
+    planned.extend(merged.planned);
     let changes = changes::commit(task, &planned, task.run.dry_run)?;
     Ok((changes, failures))
 }
