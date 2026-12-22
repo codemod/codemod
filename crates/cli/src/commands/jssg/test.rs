@@ -173,30 +173,8 @@ fn default_test_directory(root: &Path) -> PathBuf {
 /// workflow imports `step` or `forEachFile` from `codemod/workflow`, which
 /// never loaded as a transform.
 fn is_workflow_file(path: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return false;
-    };
-    text.split("import").skip(1).any(|import| {
-        let Some((clause, rest)) = import.split_once("from") else {
-            return false;
-        };
-        let module = rest.trim_start();
-        let from_workflow = [
-            "\"codemod/workflow\"",
-            "'codemod/workflow'",
-            "\"codemod:workflow\"",
-            "'codemod:workflow'",
-        ]
-        .iter()
-        .any(|name| module.starts_with(name));
-        let clause = clause.trim_start();
-        from_workflow
-            && !clause.starts_with("type ")
-            && clause.starts_with('{')
-            && clause
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .any(|name| name == "step" || name == "forEachFile")
-    })
+    std::fs::read_to_string(path)
+        .is_ok_and(|text| codemod_workflow::build::imports_workflow_steps(path, &text))
 }
 
 /// The language when neither `--language` nor a test config names one: the
@@ -1114,6 +1092,84 @@ mod tests {
         assert!(!is_workflow_file(&callback));
         assert!(!is_workflow_file(&script));
     }
+
+    #[test]
+    fn only_static_named_value_imports_are_workflow_hints() {
+        let dir = tempdir().unwrap();
+        for (name, source, expected) in [
+            (
+                "line.ts",
+                r#"// import { step } from "codemod/workflow";"#,
+                false,
+            ),
+            (
+                "block.ts",
+                r#"/* import { forEachFile } from "codemod/workflow"; */"#,
+                false,
+            ),
+            (
+                "string.ts",
+                r#"const text = 'import { step } from "codemod/workflow";';"#,
+                false,
+            ),
+            (
+                "template.ts",
+                r#"const text = `import { step } from "codemod/workflow";`;"#,
+                false,
+            ),
+            (
+                "type.ts",
+                r#"import type { step } from "codemod/workflow";"#,
+                false,
+            ),
+            (
+                "inline.ts",
+                r#"import { type step, commitChanges as forEachFile } from "codemod/workflow";"#,
+                false,
+            ),
+            (
+                "export.ts",
+                r#"export { step } from "codemod/workflow";"#,
+                false,
+            ),
+            (
+                "dynamic.mjs",
+                r#"const { step } = await import("codemod/workflow");"#,
+                false,
+            ),
+            (
+                "require.cjs",
+                r#"const { step } = require("codemod/workflow");"#,
+                false,
+            ),
+            ("side-effect.js", r#"import "codemod/workflow";"#, false),
+            (
+                "namespace.js",
+                r#"import * as flow from "codemod/workflow";"#,
+                false,
+            ),
+            (
+                "other.js",
+                r#"import { forEachFile } from "./helpers.js";"#,
+                false,
+            ),
+            (
+                "named.ts",
+                r#"import { type FileCallback, step as from } from "codemod/workflow";"#,
+                true,
+            ),
+            (
+                "mixed.tsx",
+                r#"import /* workflow */ defaultImport, { forEachFile as files } from 'codemod:workflow'; const jsx = <div />;"#,
+                true,
+            ),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, source).unwrap();
+            assert_eq!(is_workflow_file(&path), expected, "{source}");
+        }
+    }
+
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use tempfile::tempdir;

@@ -944,7 +944,7 @@ npx codemod jssg test <codemod_file> [test_directory] [options]
 ```
 
 <ResponseField name="codemod_file" type="string" required>
-  Path to the JS ast-grep (jssg) codemod file, which is a JS/TS file.
+  Path to the JS/TS ast-grep (JSSG) transform. If the file imports `step` or `forEachFile` as a named value from `codemod/workflow`, test it with [workflow tests](/community/workflows/testing) instead. Comments, strings, and type-only imports don't count.
 </ResponseField>
 
 <ResponseField name="--language" type="string">

@@ -47,6 +47,33 @@ pub fn is_flow_module(specifier: &str) -> bool {
     codemod_module(specifier) == Some("workflow")
 }
 
+/// Whether the file imports `step` or `forEachFile` as a named value from
+/// `codemod/workflow`. Used as a workflow hint for tools that take an
+/// individual transform; re-exports and indirect imports are not evidence.
+pub fn imports_workflow_steps(path: &Path, text: &str) -> bool {
+    use oxc::ast::ast::ModuleDeclaration;
+
+    let allocator = Allocator::default();
+    let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
+    let parsed = Parser::new(&allocator, text, source_type).parse();
+    parsed.program.body.iter().any(|statement| {
+        let Some(ModuleDeclaration::ImportDeclaration(import)) = statement.as_module_declaration()
+        else {
+            return false;
+        };
+        !import.import_kind.is_type()
+            && is_flow_module(&import.source.value)
+            && import.specifiers.iter().flatten().any(|specifier| {
+                matches!(
+                    specifier,
+                    ImportDeclarationSpecifier::ImportSpecifier(s)
+                        if !s.import_kind.is_type()
+                            && matches!(s.imported.name().as_str(), "step" | "forEachFile")
+                )
+            })
+    })
+}
+
 /// Specifier of the dependency module: `dependencyGraph`, `registry` and
 /// `semver`.
 pub const DEPS_MODULE: &str = "codemod/deps";

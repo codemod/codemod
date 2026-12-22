@@ -66,6 +66,27 @@ fn json(path: &Path) -> serde_json::Value {
 }
 
 #[test]
+fn a_transform_can_generate_workflow_source() {
+    let dir = package();
+    write(
+        dir.path(),
+        "transform.ts",
+        r#"export default function transform() {
+  return `import { step } from "codemod/workflow";
+`;
+}
+"#,
+    );
+    write(
+        dir.path(),
+        "tests/basic/expected.ts",
+        "import { step } from \"codemod/workflow\";\n",
+    );
+    let output = jssg_test(dir.path(), &["transform.ts"]);
+    assert!(output.status.success(), "{}", text(&output));
+}
+
+#[test]
 fn a_callback_passes_its_fixtures_and_its_return_value_is_snapshotted() {
     let dir = package();
     write(dir.path(), "tests/untouched/input.ts", "const c = 3;\n");
