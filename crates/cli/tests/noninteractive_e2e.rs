@@ -373,3 +373,70 @@ export default async function main() {
     );
     server.abort();
 }
+
+/// A publish dry run must not overwrite or delete a same-named archive it did
+/// not create: its bundle stays in a private temporary directory. Loopback and
+/// a temporary HOME only; no login or registry request is involved.
+#[tokio::test]
+async fn publish_dry_run_preserves_an_archive_it_did_not_create() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "package/codemod.yaml",
+        "schema_version: \"1.0\"\nname: clobber-fixture\nversion: 1.0.0\ndescription: Fixture\nauthor: Test\nworkflow: workflow.ts\n",
+    );
+    write(
+        root,
+        "package/workflow.ts",
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import rewrite from "./src/rewrite.ts";
+export default async function main() {
+  await step("Rewrite", forEachFile("*.ts", rewrite));
+}
+"#,
+    );
+    write(
+        root,
+        "package/src/rewrite.ts",
+        "import { marker } from \"./helper.ts\";\nexport default function rewrite(file: { write(text: string): void }) { file.write(marker); }\n",
+    );
+    write(
+        root,
+        "package/src/helper.ts",
+        "export const marker = \"bundled\";\n",
+    );
+    let home = root.join("home");
+    let tmp = root.join("tmp");
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(&tmp).unwrap();
+    let sentinel = tmp.join("clobber-fixture-1.0.0.tar.gz");
+    let contents = b"preexisting archive\n";
+    fs::write(&sentinel, contents).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_codemod"))
+        .args(["publish", "package", "--dry-run", "--format", "json"])
+        .current_dir(root)
+        .env("CI", "1")
+        .env("NO_COLOR", "1")
+        .env("DO_NOT_TRACK", "1")
+        .env("CODEMOD_REGISTRY_URL", "http://127.0.0.1:9")
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env("TMPDIR", &tmp)
+        .env("TMP", &tmp)
+        .env("TEMP", &tmp)
+        .env("NO_PROXY", "127.0.0.1")
+        .env_remove("CODEMOD_AUTH_TOKEN")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read(&sentinel).unwrap(), contents.to_vec());
+}

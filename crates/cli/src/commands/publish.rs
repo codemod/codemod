@@ -58,6 +58,10 @@ struct PackageBundle {
     files: Vec<BundleFile>,
     /// Size of the compressed archive, in bytes.
     size: u64,
+    /// Owns the private directory that holds `path`. The archive is written
+    /// and removed only inside that directory, and dropping this removes it,
+    /// on every publish path (dry run, success, and failure alike).
+    _temp_dir: TempDir,
 }
 
 /// One file in a [`PackageBundle`]. `size` is what the archive holds: for a
@@ -111,9 +115,6 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     let registry_url = config.default_registry.clone();
 
     if args.dry_run {
-        if let Err(e) = fs::remove_file(&bundle_path) {
-            warn!("Failed to clean up temporary bundle: {e}");
-        }
         print_dry_run(args, &manifest, &registry_url, &bundle);
         return Ok(());
     }
@@ -186,11 +187,6 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             style("Published:").dim(),
             style(&response.package.published_at).cyan()
         );
-    }
-
-    // Clean up temporary bundle
-    if let Err(e) = fs::remove_file(&bundle_path) {
-        warn!("Failed to clean up temporary bundle: {e}");
     }
 
     Ok(())
@@ -627,15 +623,13 @@ async fn create_package_bundle(
 
     info!("Created bundle: {bundle_name} ({bundle_size} bytes)");
 
-    // Move to a persistent location in the system temp directory
-    let system_temp = std::env::temp_dir();
-    let output_path = system_temp.join(&bundle_name);
-
-    fs::copy(&temp_bundle_path, &output_path)?;
+    // Keep the archive in the private directory we created. A name shared with
+    // a file in the system temp directory must not be overwritten or removed.
     Ok(PackageBundle {
-        path: output_path,
+        path: temp_bundle_path,
         files,
         size: bundle_size,
+        _temp_dir: temp_dir,
     })
 }
 
@@ -1661,6 +1655,62 @@ nodes:
 
         let error = validate_package_structure(temp_dir.path(), &manifest).unwrap_err();
         assert!(error.to_string().contains("missing compatibility marker"));
+    }
+
+    /// A publish only writes and removes the archive it created. A file that
+    /// happens to have the same name in the system temp directory is left
+    /// alone by bundling and by the cleanup every publish path shares.
+    #[tokio::test]
+    async fn publish_never_touches_an_archive_it_did_not_create() {
+        let package = tempdir().unwrap();
+        let root = package.path();
+        fs::write(root.join("codemod.yaml"), "name: no-clobber\n").unwrap();
+        fs::write(
+            root.join("workflow.ts"),
+            "export default async function main() {}\n",
+        )
+        .unwrap();
+
+        // A unique name keeps the sentinel clear of every other bundle in the
+        // shared system temp directory.
+        let name = format!("no-clobber-{}", uuid::Uuid::new_v4());
+        let manifest = manifest_with("workflow.ts", &name);
+        let foreign = std::env::temp_dir().join(format!("{name}-{}.tar.gz", manifest.version));
+        let sentinel = "preexisting archive\n";
+        fs::write(&foreign, sentinel).unwrap();
+
+        let bundle = create_package_bundle(root, &manifest, &[]).await.unwrap();
+        assert_ne!(bundle.path, foreign);
+        assert!(bundle.path.is_file());
+        let archive = flate2::read::GzDecoder::new(fs::File::open(&bundle.path).unwrap());
+        let names: Vec<String> = tar::Archive::new(archive)
+            .entries()
+            .unwrap()
+            .map(|entry| {
+                entry
+                    .unwrap()
+                    .path()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, ["codemod.yaml", "workflow.ts"]);
+        assert_eq!(
+            fs::read_to_string(&foreign).unwrap(),
+            sentinel,
+            "bundling overwrote a foreign archive"
+        );
+
+        let own_path = bundle.path.clone();
+        drop(bundle); // What the dry-run, success and failure paths all do.
+        assert!(!own_path.exists(), "publish left its own archive behind");
+        assert_eq!(
+            fs::read_to_string(&foreign).unwrap(),
+            sentinel,
+            "cleanup deleted a foreign archive"
+        );
+        fs::remove_file(&foreign).unwrap();
     }
 
     /// react-to-solid-codemod's gitignored `src/lint/node_modules` (49 MB)

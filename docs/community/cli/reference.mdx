@@ -1230,7 +1230,9 @@ What `.gitignore` files in the package ignore is not published, nested ones incl
 <ResponseField name="--dry-run" type="boolean">
   Check the package without publishing it. Validates and bundles it as a publish would, with the
   same errors and exit code, then lists the files the upload would contain and their sizes.
-  Uploads nothing and needs no login.
+  Uploads nothing, leaves no archive behind, and needs no login. The temporary bundle lives in a
+  private temporary directory, so a file already in the system temp directory is never overwritten
+  or removed.
 </ResponseField>
 
 <ResponseField name="--format json" type="string">

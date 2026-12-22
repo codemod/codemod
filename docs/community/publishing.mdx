@@ -38,7 +38,7 @@ npx codemod publish
 
 ### Check before publishing
 
-`--dry-run` does everything a publish does on your machine: it validates the package and builds the bundle, so an import that doesn't resolve (a workspace dependency, say) fails here the same way. Then it lists the files the upload would contain and their sizes. It uploads nothing and needs no login.
+`--dry-run` does everything a publish does on your machine: it validates the package and builds the bundle, so an import that doesn't resolve (a workspace dependency, say) fails here the same way. Then it lists the files the upload would contain and their sizes. It uploads nothing, leaves no archive behind, and needs no login.
 
 ```bash
 npx codemod publish --dry-run
