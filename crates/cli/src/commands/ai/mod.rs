@@ -550,18 +550,28 @@ async fn handle_install_like_action(
     } else {
         WrittenFiles::Only(&auto_safe_apply.written_files)
     };
-    let managed_state = match persist_managed_install_state(
-        resolved_adapter.harness,
-        install_inputs.scope,
-        &managed_components,
-        written,
-    ) {
-        Ok(state_write) => Some(state_write),
-        Err(error) => {
-            warnings.push(format!(
-                "Installed skills, but failed to persist managed install state: {error}"
-            ));
-            None
+    let incomplete = auto_safe_apply
+        .result
+        .as_ref()
+        .is_some_and(|result| result.incomplete_rollback.is_some());
+    let managed_state = if incomplete {
+        // Setup would fingerprint everything currently on disk, which would
+        // claim the partial update as an owned install.
+        None
+    } else {
+        match persist_managed_install_state(
+            resolved_adapter.harness,
+            install_inputs.scope,
+            &managed_components,
+            written,
+        ) {
+            Ok(state_write) => Some(state_write),
+            Err(error) => {
+                warnings.push(format!(
+                    "Installed skills, but failed to persist managed install state: {error}"
+                ));
+                None
+            }
         }
     };
     if let Some(policy_runtime_message) = update_policy_runtime_message(
@@ -572,7 +582,9 @@ async fn handle_install_like_action(
         messages.push(policy_runtime_message);
     }
 
-    let show_next_steps = if command.update {
+    let show_next_steps = if incomplete {
+        false
+    } else if command.update {
         auto_safe_apply
             .result
             .as_ref()
@@ -610,6 +622,9 @@ async fn handle_install_like_action(
         &output,
     )
     .await;
+    if incomplete {
+        bail!("Skill update failed and rollback is incomplete; see recovery details above.");
+    }
     Ok(())
 }
 

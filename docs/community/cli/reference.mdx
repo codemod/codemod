@@ -138,6 +138,8 @@ If managed install state is missing, `ai update` automatically falls back to an 
 
 If an interrupted update leaves a file that Codemod can't verify, move it aside and run `npx codemod ai update` again. In update manifests, abbreviated versions such as `99.0` compare as `99.0.0`.
 
+If an update fails and can't restore every file, it exits with an error and lists the files it couldn't restore or verify. Use the reported backup directory to restore the listed originals and their permissions. Remove only new files you confirm Codemod created, then retry. In JSON output, look for `update_policy.auto_safe_apply.incomplete_rollback`; `rolled_back` is true only after Codemod verifies a complete rollback.
+
 `ai` performs internal skill validation checks during install flow.
 
 **`ai list`**

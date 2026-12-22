@@ -1,9 +1,9 @@
 use super::policy::maybe_attach_registry_auth;
 use super::types::{
     AutoSafeApplyExecution, AutoSafeApplyResult, AutoSafeComponentResult, AutoSafeComponentStatus,
-    ComponentBackup, ComponentReconcileDecision, ManagedUpdateManifestComponent,
-    ReconcileDecisionStatus, StagedComponentUpdate, StagedFileWrite, UpdatePolicyContext,
-    UpdatePolicyMode, MANAGED_UPDATE_MANIFEST_REQUEST_TIMEOUT_SECS,
+    ComponentReconcileDecision, IncompleteRollback, ManagedUpdateManifestComponent,
+    ReconcileDecisionStatus, StagedComponentUpdate, StagedFileWrite, UnrestoredFile,
+    UpdatePolicyContext, UpdatePolicyMode, MANAGED_UPDATE_MANIFEST_REQUEST_TIMEOUT_SECS,
 };
 use crate::commands::harness_adapter::{
     content_fingerprint, normalize_lexically, ManagedComponentKind, ManagedComponentSnapshot,
@@ -126,6 +126,7 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
             failed: 0,
             rolled_back: false,
             rollback_reason: None,
+            incomplete_rollback: None,
             components: Vec::new(),
         });
         return execution;
@@ -145,6 +146,7 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
                     failed: 0,
                     rolled_back: false,
                     rollback_reason: Some("lock_acquire_failed".to_string()),
+                    incomplete_rollback: None,
                     components: skipped_update_available_components(
                         component_decisions,
                         "lock_acquire_failed",
@@ -177,6 +179,7 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
                 failed: 0,
                 rolled_back: false,
                 rollback_reason: Some("http_client_init_failed".to_string()),
+                incomplete_rollback: None,
                 components: skipped_update_available_components(
                     component_decisions,
                     "http_client_init_failed",
@@ -319,6 +322,7 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
         attempted,
         apply_result.rolled_back,
         apply_result.rollback_reason,
+        apply_result.incomplete_rollback,
         merged_components,
     );
     if summarized.rolled_back {
@@ -330,6 +334,31 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
                 .map(|reason| format!(" ({reason})"))
                 .unwrap_or_default()
         ));
+    }
+    if let Some(incomplete) = &summarized.incomplete_rollback {
+        execution.warnings.push(format!(
+            "Auto-safe rollback incomplete. Backup kept at {}.",
+            incomplete.backup_dir.display()
+        ));
+        for file in &incomplete.files {
+            let backup = file
+                .backup_file
+                .as_ref()
+                .map_or_else(String::new, |backup| {
+                    let mode = file
+                        .original_mode
+                        .as_deref()
+                        .map_or_else(String::new, |mode| format!("; mode {mode}"));
+                    format!(" (original: {}{mode})", backup.display())
+                });
+            execution.warnings.push(format!(
+                "  {} or unverified: {}{backup}: {}",
+                file.change,
+                file.path.display(),
+                file.reason
+            ));
+        }
+        execution.warnings.push(incomplete.recovery.to_string());
     }
     if summarized.failed > 0 {
         execution.warnings.push(format!(
@@ -354,6 +383,20 @@ const FILE_IN_SYMLINKED_DIRECTORY: &str = "file_in_symlinked_directory";
 const FILE_READ_ONLY: &str = "file_read_only";
 const FILE_IN_READ_ONLY_DIRECTORY: &str = "file_in_read_only_directory";
 
+fn has_linked_skill_directory(parent: &Path, skill_path: &Path) -> bool {
+    parent
+        .ancestors()
+        .take_while(|directory| directory.starts_with(skill_path))
+        .any(|directory| fs::symlink_metadata(directory).is_ok_and(|m| m.is_symlink()))
+}
+
+fn write_directory_read_only(parent: &Path) -> bool {
+    parent
+        .ancestors()
+        .find_map(|directory| fs::metadata(directory).ok())
+        .is_some_and(|directory| directory.is_dir() && directory.permissions().readonly())
+}
+
 /// The first target this update must not replace, and why. Check links
 /// without following them, before fingerprinting (which follows links and
 /// can't distinguish a dangling link from an absent file).
@@ -375,20 +418,12 @@ fn protected_update_target<'a>(
             // A skill uses its directory as display_path; a single-file
             // component uses the path to the file. Don't inspect ancestors
             // above that boundary: the user may have linked the skills root.
-            if parent
-                .ancestors()
-                .take_while(|directory| directory.starts_with(&update.display_path))
-                .any(|directory| fs::symlink_metadata(directory).is_ok_and(|m| m.is_symlink()))
-            {
+            if has_linked_skill_directory(parent, &update.display_path) {
                 return Some((path, FILE_IN_SYMLINKED_DIRECTORY));
             }
             // Atomic replacement needs a writable parent, including when
             // missing subdirectories must first be created for archive files.
-            if parent
-                .ancestors()
-                .find_map(|directory| fs::metadata(directory).ok())
-                .is_some_and(|directory| directory.is_dir() && directory.permissions().readonly())
-            {
+            if write_directory_read_only(parent) {
                 return Some((path, FILE_IN_READ_ONLY_DIRECTORY));
             }
         }
@@ -617,122 +652,271 @@ fn parse_u64_env_or_default(env_var: &str, default_value: u64) -> u64 {
 pub(in crate::commands::ai) fn apply_staged_component_updates(
     staged: Vec<StagedComponentUpdate>,
 ) -> AutoSafeApplyResult {
-    let attempted = staged.len();
-    let mut backups = Vec::<ComponentBackup>::new();
-    let mut results = Vec::<AutoSafeComponentResult>::new();
-    let mut rollback_reason = None;
+    apply_staged_component_updates_with(staged, write_component_bytes)
+}
 
-    for update in staged {
-        let mut component_failed = false;
+pub(in crate::commands::ai) fn apply_staged_component_updates_with(
+    staged: Vec<StagedComponentUpdate>,
+    mut write_file: impl FnMut(&Path, &[u8]) -> std::io::Result<()>,
+) -> AutoSafeApplyResult {
+    let attempted = staged.len();
+    let mut results = Vec::new();
+    let mut backups = Vec::new();
+    let mut touched = HashSet::new();
+    let mut failure = None;
+    let mut recovery = None;
+
+    'updates: for update in &staged {
         for write in &update.writes {
-            let backup = match fs::read(&write.path) {
-                Ok(existing) => ComponentBackup {
-                    id: update.id.clone(),
-                    path: write.path.clone(),
-                    original_bytes: Some(existing),
-                },
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => ComponentBackup {
-                    id: update.id.clone(),
-                    path: write.path.clone(),
-                    original_bytes: None,
-                },
+            let backup = (|| {
+                if !touched.insert(normalize_lexically(&write.path)) {
+                    return Err(std::io::Error::other("multiple updates target this file"));
+                }
+                if recovery.is_none() {
+                    recovery = Some(
+                        tempfile::Builder::new()
+                            .prefix("codemod-ai-rollback-")
+                            .tempdir()?,
+                    );
+                }
+                let dir = recovery.as_ref().expect("recovery directory was created");
+                ComponentBackup::capture(update, write, dir.path(), backups.len())
+            })();
+            let backup = match backup {
+                Ok(backup) => backup,
                 Err(error) => {
-                    let reason = format!("failed_to_read_existing_file({error})");
-                    results.push(AutoSafeComponentResult {
-                        id: update.id.clone(),
-                        path: update.display_path.clone(),
-                        status: AutoSafeComponentStatus::Failed,
-                        reason: reason.clone(),
-                    });
-                    rollback_reason = Some(reason.clone());
-                    rollback_component_writes(&mut results, &backups, &reason);
-                    component_failed = true;
-                    break;
+                    failure = Some((update, write, format!("failed_to_back_up_file({error})")));
+                    break 'updates;
                 }
             };
-
-            match write_component_bytes(&write.path, &write.bytes) {
-                Ok(()) => backups.push(backup),
+            match write_file(&write.path, &write.bytes) {
+                Ok(()) => backups.push(ComponentBackup {
+                    written: true,
+                    ..backup
+                }),
                 Err(error) => {
-                    let failure_reason = format!("failed_to_write_component({error})");
-                    results.push(AutoSafeComponentResult {
-                        id: update.id.clone(),
-                        path: update.display_path.clone(),
-                        status: AutoSafeComponentStatus::Failed,
-                        reason: failure_reason.clone(),
-                    });
-                    rollback_reason = Some(failure_reason.clone());
-                    rollback_component_writes(&mut results, &backups, &failure_reason);
-                    component_failed = true;
-                    break;
+                    backups.push(backup);
+                    failure = Some((update, write, format!("failed_to_write_component({error})")));
+                    break 'updates;
                 }
             }
         }
 
-        if component_failed {
-            break;
-        }
-
         results.push(AutoSafeComponentResult {
-            id: update.id,
-            path: update.display_path,
+            id: update.id.clone(),
+            path: update.display_path.clone(),
             status: AutoSafeComponentStatus::Applied,
             reason: "applied_remote_component_update".to_string(),
         });
     }
 
+    let Some((update, write, reason)) = failure else {
+        return summarize_auto_safe_apply_result(attempted, false, None, None, results);
+    };
+    let reason = format!("{}: {reason}", format_output_path(&write.path));
+    results.push(AutoSafeComponentResult {
+        id: update.id.clone(),
+        path: write.path.clone(),
+        status: AutoSafeComponentStatus::Failed,
+        reason: reason.clone(),
+    });
+    let had_writes = backups.iter().any(|backup| backup.written);
+    let unrestored = rollback_component_writes(&mut results, &backups, &reason);
+    let incomplete = (!unrestored.is_empty()).then(|| IncompleteRollback {
+        backup_dir: recovery.expect("every backed-up file has a recovery directory").keep(),
+        files: unrestored,
+        recovery: "Recovery: Restore the listed originals with their modes, remove only new files you confirm Codemod created, then rerun `npx codemod ai update`.",
+    });
     summarize_auto_safe_apply_result(
         attempted,
-        rollback_reason.is_some(),
-        rollback_reason,
+        had_writes && incomplete.is_none(),
+        Some(reason),
+        incomplete,
         results,
     )
 }
 
-pub(in crate::commands::ai) fn rollback_component_writes(
-    results: &mut [AutoSafeComponentResult],
-    backups: &[ComponentBackup],
-    failure_reason: &str,
-) {
-    let mut failed_rollbacks = HashSet::<String>::new();
-    for backup in backups.iter().rev() {
-        let restore_result = match backup.original_bytes.as_ref() {
-            Some(bytes) => write_component_bytes(&backup.path, bytes),
-            None => match fs::remove_file(&backup.path) {
-                Ok(()) => Ok(()),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(error),
-            },
-        };
+struct OriginalFile {
+    saved_at: PathBuf,
+    permissions: fs::Permissions,
+}
 
-        if let Err(error) = restore_result {
-            failed_rollbacks.insert(backup.id.clone());
-            if let Some(existing_result) = results.iter_mut().find(|entry| {
-                entry.id == backup.id && entry.status == AutoSafeComponentStatus::Applied
-            }) {
-                existing_result.status = AutoSafeComponentStatus::Failed;
-                existing_result.reason =
-                    format!("rollback_failed_after_failure({failure_reason}): {error}");
+struct ComponentBackup<'a> {
+    component: &'a StagedComponentUpdate,
+    write: &'a StagedFileWrite,
+    original: Option<OriginalFile>,
+    written: bool,
+}
+
+impl<'a> ComponentBackup<'a> {
+    fn capture(
+        component: &'a StagedComponentUpdate,
+        write: &'a StagedFileWrite,
+        backup_dir: &Path,
+        index: usize,
+    ) -> std::io::Result<Self> {
+        let mut backup = Self {
+            component,
+            write,
+            original: None,
+            written: false,
+        };
+        if let Some(metadata) = backup.regular_file_metadata()? {
+            let saved_at = backup_dir.join(format!("{index}.original"));
+            let mut file = fs::File::create(&saved_at)?;
+            file.write_all(&fs::read(&write.path)?)?;
+            file.sync_all()?;
+            backup.original = Some(OriginalFile {
+                saved_at,
+                permissions: metadata.permissions(),
+            });
+        }
+        // Save the path mapping before touching the managed file. Even a
+        // failure to write to a full disk during rollback leaves recovery
+        // information for the writes that had already started.
+        let mut manifest = fs::File::create(backup_dir.join(format!("{index}.json")))?;
+        serde_json::to_writer_pretty(&mut manifest, &backup.recovery_file(String::new()))?;
+        manifest.sync_all()?;
+        Ok(backup)
+    }
+
+    fn regular_file_metadata(&self) -> std::io::Result<Option<fs::Metadata>> {
+        if self
+            .write
+            .path
+            .parent()
+            .is_some_and(|parent| has_linked_skill_directory(parent, &self.component.display_path))
+        {
+            return Err(std::io::Error::other("a skill folder is a symlink"));
+        }
+        match fs::symlink_metadata(&self.write.path) {
+            Ok(metadata) if metadata.is_file() => Ok(Some(metadata)),
+            Ok(_) => Err(std::io::Error::other("target is not a regular file")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn verify(&self) -> std::io::Result<()> {
+        let current = self.regular_file_metadata()?;
+        match (&self.original, current) {
+            (None, None) => Ok(()),
+            (Some(original), Some(metadata))
+                if metadata.permissions() == original.permissions
+                    && fs::read(&self.write.path)? == fs::read(&original.saved_at)? =>
+            {
+                Ok(())
+            }
+            _ => Err(std::io::Error::other(
+                "target does not match its state before the update",
+            )),
+        }
+    }
+
+    fn restore(&self) -> std::io::Result<()> {
+        if self.verify().is_ok() {
+            return Ok(());
+        }
+        let path = &self.write.path;
+        if !self.written
+            || !self
+                .regular_file_metadata()?
+                .is_some_and(|metadata| !metadata.permissions().readonly())
+            || fs::read(path)? != self.write.bytes
+        {
+            // Don't overwrite edits, replace a new link, or remove a file
+            // that wasn't written by a successful atomic install.
+            return Err(std::io::Error::other(
+                "target changed or became protected during the update",
+            ));
+        }
+        match &self.original {
+            Some(original) => write_component_bytes_with_permissions(
+                path,
+                &fs::read(&original.saved_at)?,
+                Some(&original.permissions),
+            ),
+            None => {
+                require_writable_directory(path)?;
+                fs::remove_file(path)
             }
         }
     }
 
-    for existing_result in results
-        .iter_mut()
-        .filter(|entry| entry.status == AutoSafeComponentStatus::Applied)
-    {
-        if failed_rollbacks.contains(&existing_result.id) {
-            continue;
+    fn recovery_file(&self, reason: String) -> UnrestoredFile {
+        UnrestoredFile {
+            path: self.write.path.clone(),
+            change: if self.original.is_some() {
+                "changed"
+            } else {
+                "created"
+            },
+            backup_file: self
+                .original
+                .as_ref()
+                .map(|original| original.saved_at.clone()),
+            original_mode: self.original.as_ref().map(|original| {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    format!("{:04o}", original.permissions.mode() & 0o7777)
+                }
+                #[cfg(not(unix))]
+                {
+                    if original.permissions.readonly() {
+                        "read-only"
+                    } else {
+                        "writable"
+                    }
+                    .to_string()
+                }
+            }),
+            reason,
         }
-        existing_result.status = AutoSafeComponentStatus::RolledBack;
-        existing_result.reason = format!("rolled_back_after_failure({failure_reason})");
     }
+}
+
+fn rollback_component_writes(
+    results: &mut [AutoSafeComponentResult],
+    backups: &[ComponentBackup<'_>],
+    failure_reason: &str,
+) -> Vec<UnrestoredFile> {
+    let mut errors = HashMap::new();
+    for (index, backup) in backups.iter().enumerate().rev() {
+        if let Err(error) = backup.restore() {
+            errors.insert(index, error);
+        }
+    }
+    // A successful syscall isn't proof of a restored file: verify all paths
+    // after the last restore, checking original bytes and permissions or absence.
+    let mut failed_rollbacks = HashSet::new();
+    let unrestored = backups
+        .iter()
+        .enumerate()
+        .filter_map(|(index, backup)| {
+            let verify_error = backup.verify().err()?;
+            failed_rollbacks.insert(backup.component.id.as_str());
+            Some(backup.recovery_file(errors.remove(&index).unwrap_or(verify_error).to_string()))
+        })
+        .collect();
+
+    for entry in results {
+        if failed_rollbacks.contains(entry.id.as_str()) {
+            entry.status = AutoSafeComponentStatus::Failed;
+            entry.reason = format!("rollback_incomplete_after_failure({failure_reason})");
+        } else if entry.status == AutoSafeComponentStatus::Applied {
+            entry.status = AutoSafeComponentStatus::RolledBack;
+            entry.reason = format!("rolled_back_after_failure({failure_reason})");
+        }
+    }
+    unrestored
 }
 
 pub(in crate::commands::ai) fn summarize_auto_safe_apply_result(
     attempted: usize,
     rolled_back: bool,
     rollback_reason: Option<String>,
+    incomplete_rollback: Option<IncompleteRollback>,
     components: Vec<AutoSafeComponentResult>,
 ) -> AutoSafeApplyResult {
     let mut applied = 0;
@@ -753,6 +937,7 @@ pub(in crate::commands::ai) fn summarize_auto_safe_apply_result(
         failed,
         rolled_back,
         rollback_reason,
+        incomplete_rollback,
         components,
     }
 }
@@ -968,6 +1153,30 @@ pub(in crate::commands::ai) fn write_component_bytes(
     path: &Path,
     bytes: &[u8],
 ) -> std::io::Result<()> {
+    write_component_bytes_with_permissions(path, bytes, None)
+}
+
+fn write_directory(path: &Path) -> &Path {
+    path.parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+fn require_writable_directory(path: &Path) -> std::io::Result<()> {
+    if write_directory_read_only(write_directory(path)) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("read-only folder for {}", path.display()),
+        ));
+    }
+    Ok(())
+}
+
+fn write_component_bytes_with_permissions(
+    path: &Path,
+    bytes: &[u8],
+    original_permissions: Option<&fs::Permissions>,
+) -> std::io::Result<()> {
     // Recheck the leaf before the atomic write, in case it changed since the
     // preflight or this is a rollback. Rename can otherwise bypass file
     // permissions or replace a link the user has just put there.
@@ -985,23 +1194,24 @@ pub(in crate::commands::ai) fn write_component_bytes(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    let parent = path
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let parent = write_directory(path);
+    require_writable_directory(path)?;
     fs::create_dir_all(parent)?;
     let mut builder = tempfile::Builder::new();
     builder.prefix(".codemod-");
+    let permissions = original_permissions
+        .cloned()
+        .or_else(|| metadata.as_ref().map(fs::Metadata::permissions));
     #[cfg(unix)]
-    {
+    if permissions.is_none() {
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(fs::Permissions::from_mode(0o666));
     }
     let mut temp = builder.tempfile_in(parent)?;
-    if let Some(metadata) = &metadata {
-        temp.as_file().set_permissions(metadata.permissions())?;
-    }
     temp.write_all(bytes)?;
+    if let Some(permissions) = permissions {
+        temp.as_file().set_permissions(permissions)?;
+    }
     temp.as_file().sync_all()?;
     if metadata.is_some() {
         temp.persist(path)?;

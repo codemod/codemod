@@ -1,6 +1,6 @@
 use super::reconcile::update_policy_behavior;
 use super::types::{
-    AutoSafeApplyResult, ComponentReconcileDecision, UpdatePolicyContext,
+    AutoSafeApplyResult, ComponentReconcileDecision, IncompleteRollback, UpdatePolicyContext,
     MANAGED_UPDATE_POLICY_TRIGGER,
 };
 use crate::commands::ai::PreviousFiles;
@@ -74,6 +74,8 @@ pub(in crate::commands::ai) struct AutoSafeApplyOutput {
     pub(in crate::commands::ai) failed: usize,
     pub(in crate::commands::ai) rolled_back: bool,
     pub(in crate::commands::ai) rollback_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::commands::ai) incomplete_rollback: Option<IncompleteRollback>,
     pub(in crate::commands::ai) components: Vec<AutoSafeComponentOutput>,
 }
 
@@ -165,7 +167,9 @@ pub(in crate::commands::ai) fn build_install_output(
     } = input;
 
     InstallSkillsOutput {
-        ok: true,
+        ok: !auto_safe_apply
+            .as_ref()
+            .is_some_and(|result| result.incomplete_rollback.is_some()),
         harness: harness.as_str().to_string(),
         scope: scope.as_str().to_string(),
         installed: installed
@@ -280,6 +284,9 @@ pub(in crate::commands::ai) fn render_install_output_logs(output: &InstallSkills
 }
 
 fn install_summary_line(output: &InstallSkillsOutput) -> String {
+    if !output.ok {
+        return "Skill update failed; some changes could not be rolled back.".to_string();
+    }
     let agent = <Harness as clap::ValueEnum>::from_str(&output.harness, true)
         .map_or("your coding agent", |harness| harness.display_name());
     let place = if output.scope == "user" {
@@ -553,6 +560,7 @@ pub(in crate::commands::ai) fn auto_safe_apply_output_from_result(
         failed: result.failed,
         rolled_back: result.rolled_back,
         rollback_reason: result.rollback_reason,
+        incomplete_rollback: result.incomplete_rollback,
         components: result
             .components
             .into_iter()
