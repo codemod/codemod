@@ -421,53 +421,68 @@ impl TargetFiles {
             dir.push(name);
             dirs.push(dir.clone());
         }
-        let mut ignore_files = Vec::new();
-        let mut excludes = Vec::new();
+        // One matcher per ignore source and directory, in the walk's
+        // precedence order: `.ignore`, `.gitignore`, `.git/info/exclude`.
+        // Built once, so matching the levels below reads no more files.
+        let mut sources: [Vec<Option<ignore::gitignore::Gitignore>>; 3] =
+            [Vec::new(), Vec::new(), Vec::new()];
         for dir in &dirs {
-            let mut builder = ignore::gitignore::GitignoreBuilder::new(dir);
-            for name in [".gitignore", ".ignore"] {
+            for (index, name) in [".ignore", ".gitignore"].into_iter().enumerate() {
+                let mut builder = ignore::gitignore::GitignoreBuilder::new(dir);
                 let file = dir.join(name);
                 if file.is_file() {
                     builder.add(file);
                 }
-            }
-            if let Ok(matcher) = builder.build() {
-                ignore_files.push(matcher);
+                sources[index].push(builder.build().ok());
             }
             let mut builder = ignore::gitignore::GitignoreBuilder::new(dir);
             let exclude = dir.join(".git/info/exclude");
             if exclude.is_file() {
                 builder.add(exclude);
             }
-            if let Ok(matcher) = builder.build() {
-                excludes.push(matcher);
-            }
+            sources[2].push(builder.build().ok());
         }
-        // The walk's precedence: `.gitignore`/`.ignore` files, then the
-        // worktree's exclude file, then git's global ignore file; within a
-        // source, the deepest rule decides.
-        for source in [&ignore_files, &excludes] {
-            for matcher in source.iter().rev() {
-                let found = matcher.matched_path_or_any_parents(full, false);
-                if found.is_ignore() {
-                    return true;
-                }
-                if found.is_whitelist() {
-                    return false;
-                }
-            }
-        }
-        // The global file has no directory to be relative to: the walk
-        // matches it against the file and each folder it descends into,
-        // never against folders above the target, with `matched`.
+        // As the walk descends, match each folder below the target and then
+        // the file itself: a rule from a folder that was pruned is never
+        // read, and a whitelist only wins at its own level. Within each
+        // source the deepest applicable rule decides; the sources are
+        // consulted in order, then git's global ignore file. Parent rules
+        // see paths relative to the target root, as the walk's absolute
+        // parent matchers do, so they cannot prune the target itself.
         let (global, _) = ignore::gitignore::Gitignore::global();
-        let levels: Vec<&Path> = full
+        let mut levels: Vec<&Path> = full
             .ancestors()
             .take_while(|level| *level != self.root.as_path())
             .collect();
-        for (index, level) in levels.iter().rev().enumerate() {
-            let found = global.matched(level, index + 1 < levels.len());
-            if found.is_ignore() {
+        levels.reverse();
+        for (index, level) in levels.iter().enumerate() {
+            let level = *level;
+            let is_dir = index + 1 < levels.len();
+            let parent = level.parent();
+            let parent_path = self.root.join(level.file_name().unwrap_or_default());
+            let mut whitelisted = false;
+            'sources: for source in &sources {
+                for (i, matcher) in source.iter().enumerate().rev() {
+                    let Some(matcher) = matcher else { continue };
+                    if !parent.is_some_and(|p| p.starts_with(&dirs[i])) {
+                        continue;
+                    }
+                    let path = if dirs[i].starts_with(&self.root) {
+                        level
+                    } else {
+                        &parent_path
+                    };
+                    let found = matcher.matched(path, is_dir);
+                    if found.is_ignore() {
+                        return true;
+                    }
+                    if found.is_whitelist() {
+                        whitelisted = true;
+                        break 'sources;
+                    }
+                }
+            }
+            if !whitelisted && global.matched(level, is_dir).is_ignore() {
                 return true;
             }
         }
@@ -1152,6 +1167,126 @@ mod tests {
     #[ignore = "run by a_created_file_honors_global_git_ignores"]
     fn global_ignore_child() {
         pending_and_disk_lists_match();
+    }
+
+    /// The isolated-HOME child for the three pruned-directory parity cases.
+    #[cfg(unix)]
+    fn isolated_home_case(home: &Path, target: &Path, case: &str) {
+        let test = "sandbox::engine::target_files::tests::parity_cases_child";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--ignored", test])
+            .env("HOME", home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("CODEMOD_TEST_TARGET", target)
+            .env("CODEMOD_TEST_CASE", case)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{case}:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// A pending list must equal the disk walk's list once the files exist.
+    #[cfg(unix)]
+    fn parity_child(paths: &[&str]) {
+        let target = PathBuf::from(std::env::var_os("CODEMOD_TEST_TARGET").unwrap());
+        let pending = PendingFiles::default();
+        let files = TargetFiles::new(target.clone(), pending.clone());
+        let transaction = pending.begin();
+        for path in paths {
+            files.create(path, String::new()).unwrap();
+        }
+        let before = files.list("**/*").unwrap();
+        transaction.finish(true);
+        for (path, _) in files.created() {
+            let file = target.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        let disk = TargetFiles::new(target, PendingFiles::default());
+        let after = disk.list("**/*").unwrap();
+        assert_eq!(before, after, "pending and disk lists differ");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "run by the pruned-directory parity tests"]
+    fn parity_cases_child() {
+        match std::env::var("CODEMOD_TEST_CASE").unwrap().as_str() {
+            "global-pruned-dir" | "exclude-pruned-dir" => {
+                parity_child(&["ignored-dir/keep.ts", "normal.txt"])
+            }
+            "outer-ignore" => parity_child(&["src/keep.ts", "normal.txt"]),
+            "above-target" => parity_child(&["keep.ts", "a/b.ts"]),
+            case => panic!("unknown case {case}"),
+        }
+    }
+
+    /// A global rule for a folder prunes it; a whitelist inside it is never
+    /// read by the walk, so it can't re-include a pending file there.
+    #[cfg(unix)]
+    #[test]
+    fn a_whitelist_in_a_globally_pruned_dir_does_not_reinclude() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join(".config/git");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("ignore"), "ignored-dir/\n").unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(repo.path().join("ignored-dir")).unwrap();
+        std::fs::write(repo.path().join(".gitignore"), "!ignored-dir/keep.ts\n").unwrap();
+        std::fs::write(repo.path().join("ignored-dir/.gitignore"), "!keep.ts\n").unwrap();
+        isolated_home_case(home.path(), repo.path(), "global-pruned-dir");
+    }
+
+    /// The same with a worktree-root exclude above a subdirectory target.
+    #[cfg(unix)]
+    #[test]
+    fn a_whitelist_in_an_exclude_pruned_dir_does_not_reinclude() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::fs::write(repo.path().join(".git/info/exclude"), "ignored-dir/\n").unwrap();
+        let target = repo.path().join("sub");
+        std::fs::create_dir_all(target.join("ignored-dir")).unwrap();
+        std::fs::write(target.join(".gitignore"), "!ignored-dir/keep.ts\n").unwrap();
+        std::fs::write(target.join("ignored-dir/.gitignore"), "!keep.ts\n").unwrap();
+        isolated_home_case(home.path(), &target, "exclude-pruned-dir");
+    }
+
+    /// `.ignore` has priority over `.gitignore` across depths, as in the
+    /// walk's `matched_ignore`: an outer ignore beats a deeper whitelist.
+    #[cfg(unix)]
+    #[test]
+    fn an_outer_ignore_beats_a_deeper_gitignore_whitelist() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::write(repo.path().join(".ignore"), "*.ts\n").unwrap();
+        std::fs::create_dir_all(repo.path().join("src")).unwrap();
+        std::fs::write(repo.path().join("src/.gitignore"), "!keep.ts\n").unwrap();
+        isolated_home_case(home.path(), repo.path(), "outer-ignore");
+    }
+
+    /// A parent rule naming the target folder must not prune the target
+    /// itself: the walk never matches the root entry.
+    #[cfg(unix)]
+    #[test]
+    fn a_parent_rule_naming_the_target_does_not_prune_it() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::write(repo.path().join(".gitignore"), "sub/\n").unwrap();
+        let target = repo.path().join("sub");
+        std::fs::create_dir_all(&target).unwrap();
+        isolated_home_case(home.path(), &target, "above-target");
     }
 
     /// The walk's precedence between ignore files, repo excludes and global
