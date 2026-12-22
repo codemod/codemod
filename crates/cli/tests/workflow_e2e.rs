@@ -1957,6 +1957,45 @@ export default async function main() {
 }
 
 #[test]
+fn a_run_that_writes_stops_when_git_status_fails() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import { forEachFile, step } from "codemod/workflow";
+import replace from "./scripts/replace.ts";
+export default async function main() {
+  await step("Replace var", forEachFile("src/a.ts", replace));
+}
+"#,
+    );
+    clean_repo(&fixture);
+    fixture.target_file("src/a.ts", "var a = 42;\n");
+    // It is still a worktree, but status cannot read the damaged index.
+    fixture.target_file(".git/index", "invalid index");
+    let status = Command::new("git")
+        .args(["status", "--porcelain", "-z", "--untracked-files=all"])
+        .current_dir(fixture.target.path())
+        .output()
+        .unwrap();
+    assert!(!status.status.success(), "{}", text(&status));
+
+    let output = run_strict(&fixture, &["--approve"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("Could not determine Git status")
+            && text(&output).contains("--allow-dirty"),
+        "{}",
+        text(&output)
+    );
+    assert_eq!(fixture.read("src/a.ts"), "var a = 42;\n");
+
+    let output = run_strict(&fixture, &["--allow-dirty"]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(fixture.read("src/a.ts"), "let a = 42;\n");
+}
+
+#[test]
 fn a_shell_step_counts_as_a_write() {
     let fixture = Fixture::new();
     fixture.package_file(

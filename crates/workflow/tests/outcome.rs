@@ -332,6 +332,32 @@ fn unattended_runs_never_write_over_uncommitted_changes() {
 }
 
 #[test]
+fn unknown_git_status_keeps_the_check_pending() {
+    let harness = Harness::new();
+    dirty(&harness);
+    let index = harness.target.path().join(".git/index");
+    let original = std::fs::read(&index).unwrap();
+    std::fs::write(&index, b"invalid index").unwrap();
+
+    let reads = checked_start(&harness, READS);
+    assert!(matches!(reads.ending, Ending::Succeeded(_)));
+    let report = checked_start(&harness, WRITES);
+    let Ending::Failed(error) = &report.ending else {
+        panic!("{:?}", report.ending);
+    };
+    assert!(error.contains("Could not determine Git status"), "{error}");
+    assert!(report.run.settings.check_uncommitted);
+    assert_eq!(harness.read("a.ts"), "var a = 1;\n");
+
+    std::fs::write(&index, original).unwrap();
+    git(harness.target.path(), &["add", "."]);
+    git(harness.target.path(), &["commit", "-qm", "repair"]);
+    let resumed = harness.resume(&report, None);
+    assert!(matches!(resumed.ending, Ending::Succeeded(_)));
+    assert_eq!(harness.read("a.ts"), "let a = 1;\n");
+}
+
+#[test]
 fn a_clean_tree_is_written_without_asking() {
     let answer = Arc::new(Answer {
         yes: false,

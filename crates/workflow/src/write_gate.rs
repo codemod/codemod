@@ -41,6 +41,7 @@ enum TreeState {
     Clean,
     Dirty,
     NotARepository,
+    Unknown,
 }
 
 #[derive(Debug)]
@@ -93,6 +94,12 @@ impl WriteGate {
                 state: TreeState::Clean,
                 ..
             }) => Ok(()),
+            Some(Tree {
+                state: TreeState::Unknown,
+                ..
+            }) => Err(format!(
+                "Could not determine Git status for '{path}', and this step would change it; nothing was written. Fix the Git error or use --allow-dirty to proceed anyway."
+            )),
             Some(tree) => {
                 let not_a_repository = tree.state == TreeState::NotARepository;
                 // Only the step's own files: changes elsewhere are left as
@@ -195,23 +202,25 @@ fn tree_state(target: &Path) -> Option<Tree> {
         state,
         dirty: BTreeSet::new(),
     };
-    let Ok(out) = git(&["status", "--porcelain", "-z", "--untracked-files=all"]) else {
-        return Some(dirty(TreeState::Dirty));
+    let Some(out) = git(&["status", "--porcelain", "-z", "--untracked-files=all"])
+        .ok()
+        .filter(|out| out.status.success())
+    else {
+        return Some(dirty(TreeState::Unknown));
     };
-    if !out.status.success() {
-        return Some(dirty(TreeState::Dirty));
-    }
     if out.stdout.is_empty() {
         return Some(dirty(TreeState::Clean));
     }
     // Paths are from the repository's root; the step's are from the target.
-    let prefix = git(&["rev-parse", "--show-prefix"])
+    let Some(prefix) = git(&["rev-parse", "--show-prefix"])
         .ok()
-        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
-        .unwrap_or_default();
+        .filter(|out| out.status.success())
+    else {
+        return Some(dirty(TreeState::Unknown));
+    };
     Some(Tree {
         state: TreeState::Dirty,
-        dirty: changed_paths(&out.stdout, &prefix),
+        dirty: changed_paths(&out.stdout, String::from_utf8_lossy(&prefix.stdout).trim()),
     })
 }
 
