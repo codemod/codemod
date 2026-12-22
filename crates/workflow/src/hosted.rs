@@ -431,7 +431,10 @@ impl HostedRun {
             // included, as it does when the engine runs the step. Decided
             // here, before the first lookup, since a checker cannot join
             // an analysis that has answered.
-            Some(module) => crate::tasks::isolate::imported_analyses(module).contains(&"types"),
+            // A callback that asks `types` first still gets it, as before.
+            Some(module) => {
+                request.types || crate::tasks::isolate::imported_analyses(module).contains(&"types")
+            }
             None => {
                 request.types
                     || std::fs::read_to_string(&self.context.workflow_path).is_ok_and(|module| {

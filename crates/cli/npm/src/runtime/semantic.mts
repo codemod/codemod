@@ -71,7 +71,8 @@ export interface StepSemantic {
  * says whether it calls `types`, `scope` a `forEachFile` step's `semanticScope`.
  * A callback imported from its file is known by `callbackId`: the checker is
  * on when its file, or a file that one imports, imports `types`, as with the
- * CLI, whichever analysis the callback asks for first.
+ * CLI, whichever analysis the callback asks for first. `typed` says the same
+ * of an inline callback (the build marked it).
  */
 export function stepSemantic(
   run: NativeRun,
@@ -80,6 +81,7 @@ export function stepSemantic(
   callback: string,
   scope?: string,
   callbackId?: string,
+  typed = false,
 ): StepSemantic {
   let open: Session | undefined;
   return {
@@ -92,7 +94,7 @@ export function stepSemantic(
           language: step.language,
           callbackId,
           callback,
-          types,
+          types: types || typed,
           scope,
         }),
       );

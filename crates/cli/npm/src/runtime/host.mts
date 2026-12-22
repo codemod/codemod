@@ -48,7 +48,7 @@ import { fileURLToPath } from "node:url";
 import type { JsonValue } from "../testing/index.mts";
 import { addon } from "./addon.mts";
 import type { Addon, DecisionModelOptions, FileEffects, NativeRun } from "./addon.mts";
-import { context, stepScope } from "./context.mts";
+import { context, stepScope, typedCallbacks } from "./context.mts";
 import type { BodyClock, RunScope, StepScope } from "./context.mts";
 import { bodyClockFor, installGuards } from "./guards.mts";
 import { ORCHESTRATOR_VERSION } from "./orchestrator-version.mts";
@@ -595,7 +595,15 @@ async function runInPlace(
   if (!outer) throw new Error("a step started outside its run");
   if (task.task.kind === "function") {
     const step = stepScope(task.position, task.label);
-    step.semantic = stepSemantic(run, step, undefined, String(fn));
+    step.semantic = stepSemantic(
+      run,
+      step,
+      undefined,
+      String(fn),
+      undefined,
+      undefined,
+      typedCallbacks.has(fn),
+    );
     const files = run.targetFiles();
     let value: unknown;
     try {
@@ -650,6 +658,7 @@ async function forEachFile(
     String(fn),
     selector.semanticScope,
     typeof task.task.callback === "string" ? task.task.callback : undefined,
+    typedCallbacks.has(fn),
   );
   try {
     return await forEachFileIn(run, outer, task, fn, limit, step, files);

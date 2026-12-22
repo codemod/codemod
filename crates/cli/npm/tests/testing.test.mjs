@@ -2279,6 +2279,139 @@ test(
   },
 );
 
+/**
+ * Callbacks written inline that ask `symbols` first and reach `types` only
+ * through a file they import, under another name: a `forEachFile` callback
+ * and (with `fn`) a function step. "Plain" imports nothing that uses `types`.
+ */
+const INLINE_SEMANTIC = {
+  "workflow.ts": `
+import { step, forEachFile, approval } from "codemod/workflow";
+import { parse, parseFile } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+import { typeOf } from "./helper.ts";
+export default async function main({ params }: { params: { only?: string; fn?: boolean; pause?: boolean } }) {
+  const each = { include: "a.ts", language: "typescript" };
+  const out: Record<string, unknown> = {};
+  if (params.only !== "typed") {
+    out.plain = (await step("Plain", forEachFile(each, (file: any) => {
+      const use = parse(file).root().find({ rule: { pattern: "console.log($X)" } })!.getMatch("X")!;
+      return symbols("typescript").definition.get(use)?.[0]?.nameNode.text();
+    }))).outputs[0];
+  }
+  if (params.only !== "plain") {
+    out.typed = (await step("Typed", forEachFile(each, (file: any) => {
+      const use = parse(file).root().find({ rule: { pattern: "console.log($X)" } })!.getMatch("X")!;
+      const { definition } = symbols("typescript");
+      const name = definition.get(use)?.[0]?.nameNode.text();
+      return [name, typeOf(use), definition.get(use)?.[0]?.nameNode.text()];
+    }))).outputs[0];
+  }
+  // The CLI answers only for roots from parse(file): this one is for Node.js.
+  if (params.fn) {
+    out.fn = await step("Fn", async () => {
+      const use = parseFile("typescript", "a.ts").root().find({ rule: { pattern: "console.log($X)" } })!.getMatch("X")!;
+      const name = symbols("typescript").definition.get(use)?.[0]?.nameNode.text();
+      return [name, typeOf(use)];
+    });
+  }
+  if (params.pause) await step("Go", approval("go on?"));
+  return out;
+}
+`,
+  "helper.ts": `
+import { types as checked } from "codemod/semantic";
+export const typeOf = (node: any) => checked("typescript").typeOf.get(node) ?? null;
+`,
+};
+
+test(
+  "an inline callback gets the checker when a file it imports uses types, and is the same step",
+  { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
+  async (t) => {
+    const target = { "a.ts": 'const a: string = "hi";\nconsole.log(a);\n' };
+    const onBoth = async (checker, params) => {
+      const path = join(scratch(INLINE_SEMANTIC), "workflow.ts");
+      const before = process.env.CODEMOD_TS_API;
+      process.env.CODEMOD_TS_API = checker;
+      try {
+        return {
+          quickjs: await run(path, { target, params, host: "quickjs" }),
+          node: await run(path, { target, params, host: "node" }),
+        };
+      } finally {
+        if (before === undefined) delete process.env.CODEMOD_TS_API;
+        else process.env.CODEMOD_TS_API = before;
+      }
+    };
+    const missing = join(tmpdir(), "codemod-testing-no-such-tsc");
+
+    await t.test("with no checker to find, the steps that need one say so", async () => {
+      const typed = await onBoth(missing, { only: "typed" });
+      for (const [host, result] of Object.entries(typed)) {
+        assert.equal(result.status, "failed", host);
+        assert.match(result.error ?? "", /no TypeScript 7 checker/, host);
+      }
+      // A step whose files never import `types` does not look for one.
+      const plain = await onBoth(missing, { only: "plain" });
+      assert.equal(plain.quickjs.status, "succeeded", `quickjs: ${plain.quickjs.error}`);
+      assert.equal(plain.node.status, "succeeded", `node: ${plain.node.error}`);
+      assert.deepEqual(plain.quickjs.output, { plain: "a" });
+      assert.deepEqual(plain.node.output, plain.quickjs.output);
+    });
+
+    const real = process.env.CODEMOD_TS_API;
+    await t.test(
+      "with a checker, the type is the same on both hosts",
+      { skip: real && real !== "off" ? false : "needs CODEMOD_TS_API" },
+      async () => {
+        const { quickjs, node } = await onBoth(real, {});
+        assert.equal(quickjs.status, "succeeded", `quickjs: ${quickjs.error}`);
+        assert.equal(node.status, "succeeded", `node: ${node.error}`);
+        assert.deepEqual(quickjs.output, { plain: "a", typed: ["a", "string", "a"] });
+        assert.deepEqual(node.output, quickjs.output);
+        const path = join(scratch(INLINE_SEMANTIC), "workflow.ts");
+        const step = await run(path, { target, params: { only: "typed", fn: true }, host: "node" });
+        assert.equal(step.status, "succeeded", step.error);
+        assert.deepEqual(step.output.fn, ["a", "string"]);
+      },
+    );
+
+    await t.test("a marked callback's step is replayed on resume, not run again", async () => {
+      const { runWorkflow: runOnHost } = await import("../runtime/host.mjs");
+      const path = join(scratch(INLINE_SEMANTIC), "workflow.ts");
+      const dir = scratch({ "a.ts": target["a.ts"] });
+      const store = process.env.CODEMOD_RUN_STORE_DIR;
+      const checker = process.env.CODEMOD_TS_API;
+      process.env.CODEMOD_RUN_STORE_DIR = mkdtempSync(join(tmpdir(), "codemod-testing-store-"));
+      try {
+        // Types off, so the steps answer; then no checker to find, where
+        // running them again would fail.
+        process.env.CODEMOD_TS_API = "off";
+        const options = { target: dir, params: { pause: true, fn: true }, store: "local" };
+        const first = await runOnHost(path, { ...options, approve: false });
+        assert.equal(first.status, "awaiting-approval", first.error ?? undefined);
+        process.env.CODEMOD_TS_API = missing;
+        const second = await runOnHost(path, { ...options, resume: first.runId });
+        assert.equal(second.status, "succeeded", second.error ?? undefined);
+        assert.deepEqual(second.output, { plain: "a", typed: ["a", null, "a"], fn: ["a", null] });
+        // The id the host gives a function is of its text, as written.
+        const { callbackId } = await import("../runtime/workflow.mjs");
+        const { __typedCallback } = await import("../runtime/workflow.mjs");
+        const fn = (file) => file.path;
+        const id = callbackId(fn);
+        assert.equal(__typedCallback(fn), fn);
+        assert.equal(callbackId(fn), id);
+      } finally {
+        if (store === undefined) delete process.env.CODEMOD_RUN_STORE_DIR;
+        else process.env.CODEMOD_RUN_STORE_DIR = store;
+        if (checker === undefined) delete process.env.CODEMOD_TS_API;
+        else process.env.CODEMOD_TS_API = checker;
+      }
+    });
+  },
+);
+
 test(
   "a workflow whose callback module uses codemod/semantic passes its test by default",
   { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
