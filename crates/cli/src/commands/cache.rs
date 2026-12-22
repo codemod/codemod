@@ -1,4 +1,5 @@
 use anyhow::{anyhow, Result};
+use butterflow_core::registry::{is_public_registry, RegistryConfig};
 use butterflow_core::utils::get_cache_dir;
 use clap::{Args, Subcommand};
 use log::info;
@@ -167,7 +168,8 @@ async fn clear_cache(package: Option<&str>, all: bool) -> Result<()> {
         println!("✓ All cached packages cleared");
     } else if let Some(package_name) = package {
         let package_spec = parse_package_name(package_name)?;
-        let package_dir = resolve_cached_package_dir(&cache_dir, &package_spec);
+        let registry = RegistryConfig::default().default_registry;
+        let package_dir = resolve_cached_package_dir(&cache_dir, &package_spec, &registry);
 
         if package_dir.parent().is_some_and(Path::is_symlink) {
             return Err(anyhow!("Refusing to clear a linked cache scope"));
@@ -401,12 +403,10 @@ fn parse_package_name(package: &str) -> Result<PackageSpec> {
     })
 }
 
-/// The cache folder `cache clear` removes. A bare name resolves as `codemod
-/// run` does: `pqc-audit` is `@codemod/pqc-audit` when that is cached, and
-/// the unscoped package only when it is not. A scoped name, or `@/name` for
-/// the unscoped package, is used as written.
-fn resolve_cached_package_dir(cache_dir: &Path, spec: &PackageSpec) -> PathBuf {
-    if spec.scope.is_none() && !spec.explicit_unscoped {
+/// Prefer the cached official package for a bare name only when using the
+/// public registry. Custom registries, scopes and `@/name` resolve as written.
+fn resolve_cached_package_dir(cache_dir: &Path, spec: &PackageSpec, registry: &str) -> PathBuf {
+    if spec.scope.is_none() && !spec.explicit_unscoped && is_public_registry(registry) {
         let official = PackageSpec {
             scope: Some(butterflow_core::registry::OFFICIAL_SCOPE.to_string()),
             name: spec.name.clone(),
@@ -459,7 +459,11 @@ mod tests {
     }
 
     fn resolve(cache_dir: &Path, name: &str) -> PathBuf {
-        resolve_cached_package_dir(cache_dir, &parse_package_name(name).unwrap())
+        resolve_cached_package_dir(
+            cache_dir,
+            &parse_package_name(name).unwrap(),
+            butterflow_core::registry::PUBLIC_REGISTRY_URL,
+        )
     }
 
     #[test]
@@ -483,5 +487,22 @@ mod tests {
         let other = cached(cache.path(), &["@other", "example"]);
 
         assert_eq!(resolve(cache.path(), "@other/example"), other);
+    }
+
+    #[test]
+    fn a_custom_registry_clears_bare_names_as_unscoped() {
+        let cache = tempfile::tempdir().unwrap();
+        let official = cached(cache.path(), &["@codemod", "example"]);
+        let unscoped = cached(cache.path(), &["global", "example"]);
+        let lookup = |name| {
+            resolve_cached_package_dir(
+                cache.path(),
+                &parse_package_name(name).unwrap(),
+                "http://127.0.0.1:9",
+            )
+        };
+        assert_eq!(lookup("example"), unscoped);
+        assert_eq!(lookup("@/example"), unscoped);
+        assert_eq!(lookup("@codemod/example"), official);
     }
 }

@@ -189,8 +189,8 @@ impl std::fmt::Debug for RegistryConfig {
 
 impl Default for RegistryConfig {
     fn default() -> Self {
-        let registry_url =
-            std::env::var("CODEMOD_REGISTRY_URL").unwrap_or("https://app.codemod.com".to_string());
+        let registry_url = std::env::var("CODEMOD_REGISTRY_URL")
+            .unwrap_or_else(|_| PUBLIC_REGISTRY_URL.to_string());
 
         Self {
             default_registry: registry_url,
@@ -659,6 +659,29 @@ impl RegistryClient {
         force_download: bool,
         progress_bar: Option<ProgressBarCallback>,
     ) -> Result<ResolvedPackage> {
+        let registry = registry_url.unwrap_or(&self.config.default_registry);
+        self.resolve_package_with_official_probe(
+            source,
+            Some(registry),
+            force_download,
+            progress_bar,
+            is_public_registry(registry),
+        )
+        .await
+    }
+
+    /// [`resolve_package`] with the official-scope probe decision explicit.
+    /// Production derives it from [`is_public_registry`]; tests set it to
+    /// exercise public-registry behavior against a loopback registry without
+    /// ever contacting the real registry.
+    async fn resolve_package_with_official_probe(
+        &self,
+        source: &str,
+        registry_url: Option<&str>,
+        force_download: bool,
+        progress_bar: Option<ProgressBarCallback>,
+        probe_official_scope: bool,
+    ) -> Result<ResolvedPackage> {
         if is_local_source(source) {
             return self.resolve_local_package(source);
         }
@@ -676,7 +699,13 @@ impl RegistryClient {
         // Get package information. A bare name may resolve to the official
         // scope, so the spec used from here on is the one that was found.
         let (package_spec, package_info, shadows_unscoped) = self
-            .lookup_package_info(registry, requested_spec, explicit_unscoped, !force_download)
+            .lookup_package_info(
+                registry,
+                requested_spec,
+                explicit_unscoped,
+                !force_download,
+                probe_official_scope,
+            )
             .await?;
 
         if package_info.is_legacy {
@@ -818,20 +847,27 @@ impl RegistryClient {
         })
     }
 
-    /// Looks `spec` up in the registry. A bare name (`pqc-audit`) is tried
-    /// in the official scope first (`@codemod/pqc-audit`), so nobody else can
-    /// take an official short name; only when that package does not exist is
-    /// the unscoped name looked up. A scoped name, or one written `@/name`
-    /// (`explicit_unscoped`), is looked up as written. The flag returned is
-    /// whether the official package was chosen over an existing unscoped one.
+    /// Looks `spec` up in the registry. On the public registry
+    /// (`probe_official_scope`) a bare name (`pqc-audit`) is tried in the
+    /// official scope first (`@codemod/pqc-audit`), so nobody else can take
+    /// an official short name; only a definite 404 there allows the unscoped
+    /// lookup. Every other failure from that probe is returned as-is: a
+    /// restricted, throttled or unreachable public registry must never make
+    /// a bare name silently run a different package. A custom registry has
+    /// its own scopes and no official one: `probe_official_scope` is false,
+    /// and bare names are looked up as written. A scoped name, or one written
+    /// `@/name` (`explicit_unscoped`), is looked up as written on either
+    /// registry. The flag returned is whether the official package was
+    /// chosen over an existing unscoped one.
     async fn lookup_package_info(
         &self,
         registry_url: &str,
         spec: PackageSpec,
         explicit_unscoped: bool,
         use_cache: bool,
+        probe_official_scope: bool,
     ) -> Result<(PackageSpec, Arc<PackageInfo>, bool)> {
-        if spec.scope.is_none() && !explicit_unscoped {
+        if probe_official_scope && spec.scope.is_none() && !explicit_unscoped {
             let official = PackageSpec {
                 scope: Some(OFFICIAL_SCOPE.to_string()),
                 ..spec.clone()
@@ -1255,9 +1291,31 @@ impl Default for RegistryClient {
     }
 }
 
-/// The scope of Codemod's official packages. A bare package name
-/// (`pqc-audit`) resolves here first: see [`RegistryClient::resolve_package`].
+/// The public registry, the only one that owns [`OFFICIAL_SCOPE`].
+pub const PUBLIC_REGISTRY_URL: &str = "https://app.codemod.com";
+
+/// The scope of Codemod's official packages. On the public registry a bare
+/// package name (`pqc-audit`) resolves here first: see
+/// [`RegistryClient::resolve_package`].
 pub const OFFICIAL_SCOPE: &str = "@codemod";
+
+/// Whether `registry_url` is the public registry, whose official scope owns
+/// short names. Only there is a bare name probed in `@codemod` first; a
+/// custom (for example enterprise) registry has its own scopes, so its bare
+/// names are looked up as written. Compare the parsed URL so a trailing
+/// slash, a different case or an explicit default port still counts as
+/// public, while a lookalike host or a URL with a path/query never does.
+pub fn is_public_registry(registry_url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(registry_url) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && url.host_str() == Some("app.codemod.com")
+        && url.port_or_known_default() == Some(443)
+        && matches!(url.path(), "" | "/")
+        && url.query().is_none()
+        && url.fragment().is_none()
+}
 
 /// The name to show a person: `pqc-audit` for `@codemod/pqc-audit`, since a
 /// bare name resolves to the official scope first; any other package keeps
@@ -2820,7 +2878,25 @@ mod tests {
         .await
     }
 
+    /// The URL of a loopback registry makes it a custom registry: no
+    /// official-scope probe, as in normal use.
     async fn resolve_source(registry_url: &str, source: &str) -> Result<ResolvedPackage> {
+        resolve_source_with_official_probe(registry_url, source, false).await
+    }
+
+    /// A loopback registry standing in for the public registry: the official
+    /// scope probe is forced, so these tests never contact app.codemod.com.
+    /// URL classification itself is covered by
+    /// `only_the_public_registry_url_owns_the_official_scope`.
+    async fn resolve_public_source(registry_url: &str, source: &str) -> Result<ResolvedPackage> {
+        resolve_source_with_official_probe(registry_url, source, true).await
+    }
+
+    async fn resolve_source_with_official_probe(
+        registry_url: &str,
+        source: &str,
+        probe_official_scope: bool,
+    ) -> Result<ResolvedPackage> {
         let cache = tempfile::tempdir().unwrap();
         RegistryClient::new(
             RegistryConfig {
@@ -2829,7 +2905,13 @@ mod tests {
             },
             None,
         )
-        .resolve_package(source, Some(registry_url), false, None)
+        .resolve_package_with_official_probe(
+            source,
+            Some(registry_url),
+            false,
+            None,
+            probe_official_scope,
+        )
         .await
     }
 
@@ -2846,11 +2928,355 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn custom_registry_bare_name_does_not_probe_the_official_scope() {
+        // A loopback URL is a custom registry: its scopes are its own, so a
+        // bare name is looked up as written even if an @codemod package of
+        // that name exists there.
+        let (url, heads, server) = registry_with(&[Some("@codemod"), None]).await;
+
+        let resolved = resolve_source(&url, "example").await.unwrap();
+
+        assert_eq!(format_package_spec(&resolved.spec), "example");
+        assert_eq!(info_requests(&heads), vec![UNSCOPED_INFO_PATH.to_string()]);
+        server.abort();
+    }
+
+    /// Routes for `example` under every scope the matrix uses, so a test can
+    /// see exactly which paths a resolution asked for.
+    fn all_scopes_routes(_: &str) -> Vec<Route> {
+        [
+            (Some("@codemod"), INFO_PATH, DOWNLOAD_PATH),
+            (None, UNSCOPED_INFO_PATH, UNSCOPED_DOWNLOAD_PATH),
+            (Some("@other"), OTHER_INFO_PATH, OTHER_DOWNLOAD_PATH),
+        ]
+        .into_iter()
+        .flat_map(|(scope, info, download)| {
+            [
+                Route {
+                    path: info,
+                    headers: vec![("Content-Type", "application/json")],
+                    body: package_info_response("example", scope).into_bytes(),
+                },
+                archive_route(download, package_archive()),
+            ]
+        })
+        .collect()
+    }
+
+    // Registry lookup matrix, public vs custom. Both are exercised on
+    // loopback servers; the public rows force the official-scope probe, since
+    // a loopback URL alone classifies as a custom registry.
+    //
+    // | official @codemod probe answer | public result | unscoped tried? |
+    // | --- | --- | --- |
+    // | 200 | official package (+ one short shadow check) | note only |
+    // | 404 | unscoped package | yes (the only allowed fallback) |
+    // | 401 | FetchPackageInfoFailed, 1 attempt | no |
+    // | 403 | AccessDenied | no |
+    // | 429 | FetchPackageInfoFailed, 4 attempts | no |
+    // | 5xx | FetchPackageInfoFailed, 4 attempts | no |
+    // | timeout | RequestFailed, 4 attempts | no |
+    // | offline / dropped connection | RequestFailed, 4 attempts | no |
+    //
+    // Scoped (@codemod/x, @other/x) and @/x forms are looked up as written on
+    // both registries: no probe decision, and a failure on their own path is
+    // final. On a custom registry none of the rows above reach the official
+    // path at all; a stalled unscoped path also never falls back to it.
+
+    #[test]
+    fn only_the_public_registry_url_owns_the_official_scope() {
+        for public in [
+            "https://app.codemod.com",
+            "https://app.codemod.com/",
+            "https://APP.CODEMOD.COM",
+            "https://app.codemod.com:443",
+            "https://token@app.codemod.com",
+        ] {
+            assert!(is_public_registry(public), "{public}");
+        }
+        for custom in [
+            "http://app.codemod.com",
+            "https://app.codemod.com:8443",
+            "https://app.codemod.com/enterprise",
+            "https://app.codemod.com?tenant=acme",
+            "https://app.codemod.com.evil.com",
+            "https://registry.example.com",
+            "http://127.0.0.1:1234",
+            "",
+            "not a url",
+        ] {
+            assert!(!is_public_registry(custom), "{custom}");
+        }
+    }
+
+    #[tokio::test]
+    async fn public_registry_official_probe_is_fail_closed() {
+        #[derive(Clone, Copy)]
+        enum Expected {
+            Unscoped,
+            Status(u16, u32),
+            AccessDenied,
+            RequestFailed(u32),
+        }
+        let cases: Vec<(&str, Vec<Fault>, Expected)> = vec![
+            ("401", vec![Fault::Status(401)], Expected::Status(401, 1)),
+            ("403", vec![Fault::Status(403)], Expected::AccessDenied),
+            ("404", vec![Fault::Status(404)], Expected::Unscoped),
+            (
+                "429",
+                vec![Fault::RateLimited(0); 4],
+                Expected::Status(429, 4),
+            ),
+            ("5xx", vec![Fault::Status(503); 4], Expected::Status(503, 4)),
+            ("offline", vec![Fault::Drop; 4], Expected::RequestFailed(4)),
+        ];
+
+        for (case, faults, expected) in cases {
+            let attempts = faults.len() as u32;
+            let (url, heads, server) =
+                spawn_flaky(all_scopes_routes, vec![(INFO_PATH, faults)]).await;
+
+            let result = resolve_public_source(&url, "example").await;
+            match expected {
+                Expected::Unscoped => {
+                    let resolved = result.unwrap_or_else(|error| panic!("{case}: {error:?}"));
+                    assert_eq!(format_package_spec(&resolved.spec), "example", "{case}");
+                }
+                expected => {
+                    let error = result.unwrap_err();
+                    match expected {
+                        Expected::Status(status, attempts) => assert!(
+                            matches!(
+                                &error,
+                                RegistryError::FetchPackageInfoFailed {
+                                    status: seen,
+                                    attempts: count,
+                                    ..
+                                } if *seen == status && *count == attempts
+                            ),
+                            "{case}: {error:?}"
+                        ),
+                        Expected::AccessDenied => assert!(
+                            matches!(&error, RegistryError::AccessDenied { .. }),
+                            "{case}: {error:?}"
+                        ),
+                        Expected::RequestFailed(attempts) => assert!(
+                            matches!(
+                                &error,
+                                RegistryError::RequestFailed {
+                                    attempts: count,
+                                    ..
+                                } if *count == attempts
+                            ),
+                            "{case}: {error:?}"
+                        ),
+                        Expected::Unscoped => unreachable!(),
+                    }
+                    assert!(
+                        !info_requests(&heads).contains(&UNSCOPED_INFO_PATH.to_string()),
+                        "{case}: a failed official probe fell through to the unscoped package"
+                    );
+                }
+            }
+            assert_eq!(
+                info_requests(&heads)
+                    .iter()
+                    .filter(|path| *path == INFO_PATH)
+                    .count() as u32,
+                attempts,
+                "{case}: official probe attempts"
+            );
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn public_registry_official_probe_timeout_never_falls_back() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let accepted = Arc::new(Mutex::new(0usize));
+        let count = Arc::clone(&accepted);
+        let server = tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                *count.lock().unwrap() += 1;
+                // Hold the connection open and never answer.
+                open.push(stream);
+            }
+        });
+        let cache = tempfile::tempdir().unwrap();
+        let client = RegistryClient::with_timeouts(
+            RegistryConfig {
+                default_registry: url.clone(),
+                cache_dir: cache.path().to_path_buf(),
+            },
+            None,
+            Timeouts {
+                connect: Duration::from_millis(200),
+                read: Duration::from_millis(200),
+            },
+        );
+
+        let error = tokio::time::timeout(
+            Duration::from_secs(20),
+            client.resolve_package_with_official_probe("example", Some(&url), false, None, true),
+        )
+        .await
+        .expect("the request gives up instead of hanging")
+        .unwrap_err();
+
+        assert!(
+            matches!(&error, RegistryError::RequestFailed { attempts: 4, .. }),
+            "{error:?}"
+        );
+        // Four official attempts, and no fifth connection for an unscoped
+        // lookup: the timeout stays fail-closed.
+        assert_eq!(*accepted.lock().unwrap(), 4);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn custom_registry_bare_name_ignores_every_official_probe_failure() {
+        for (case, fault) in [
+            ("401", Fault::Status(401)),
+            ("403", Fault::Status(403)),
+            ("404", Fault::Status(404)),
+            ("429", Fault::RateLimited(0)),
+            ("5xx", Fault::Status(503)),
+            ("offline", Fault::Drop),
+        ] {
+            let (url, heads, server) =
+                spawn_flaky(all_scopes_routes, vec![(INFO_PATH, vec![fault; 4])]).await;
+
+            let resolved = resolve_source(&url, "example")
+                .await
+                .unwrap_or_else(|error| panic!("{case}: {error:?}"));
+
+            assert_eq!(format_package_spec(&resolved.spec), "example", "{case}");
+            assert_eq!(
+                info_requests(&heads),
+                vec![UNSCOPED_INFO_PATH.to_string()],
+                "{case}"
+            );
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn custom_registry_unscoped_timeout_never_falls_back_to_the_official_scope() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let accepted = Arc::new(Mutex::new(0usize));
+        let count = Arc::clone(&accepted);
+        let server = tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                *count.lock().unwrap() += 1;
+                open.push(stream);
+            }
+        });
+        let cache = tempfile::tempdir().unwrap();
+        let client = RegistryClient::with_timeouts(
+            RegistryConfig {
+                default_registry: url.clone(),
+                cache_dir: cache.path().to_path_buf(),
+            },
+            None,
+            Timeouts {
+                connect: Duration::from_millis(200),
+                read: Duration::from_millis(200),
+            },
+        );
+
+        let error = tokio::time::timeout(
+            Duration::from_secs(20),
+            client.resolve_package_with_official_probe("example", Some(&url), false, None, false),
+        )
+        .await
+        .expect("the request gives up instead of hanging")
+        .unwrap_err();
+
+        assert!(
+            matches!(&error, RegistryError::RequestFailed { attempts: 4, .. }),
+            "{error:?}"
+        );
+        // Only the unscoped path was retried: no official probe as a fallback.
+        assert_eq!(*accepted.lock().unwrap(), 4);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn scoped_and_at_slash_forms_resolve_as_written_on_both_registries() {
+        for public in [false, true] {
+            let (url, heads, server) = spawn_routes(all_scopes_routes).await;
+            for (source, path, spec) in [
+                ("@codemod/example", INFO_PATH, "@codemod/example"),
+                ("@other/example", OTHER_INFO_PATH, "@other/example"),
+                ("@/example", UNSCOPED_INFO_PATH, "example"),
+            ] {
+                let before = info_requests(&heads).len();
+                let resolved = resolve_source_with_official_probe(&url, source, public)
+                    .await
+                    .unwrap();
+
+                assert_eq!(
+                    format_package_spec(&resolved.spec),
+                    spec,
+                    "{public} {source}"
+                );
+                assert!(!resolved.shadows_unscoped, "{public} {source}");
+                assert_eq!(
+                    &info_requests(&heads)[before..],
+                    &[path.to_string()],
+                    "{public} {source}"
+                );
+            }
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn scoped_and_at_slash_errors_never_fall_through_on_either_registry() {
+        for public in [false, true] {
+            for (source, path) in [
+                ("@codemod/example", INFO_PATH),
+                ("@other/example", OTHER_INFO_PATH),
+                ("@/example", UNSCOPED_INFO_PATH),
+            ] {
+                let (url, heads, server) =
+                    spawn_flaky(all_scopes_routes, vec![(path, vec![Fault::Status(401)])]).await;
+
+                let error = resolve_source_with_official_probe(&url, source, public)
+                    .await
+                    .unwrap_err();
+
+                assert!(
+                    matches!(
+                        &error,
+                        RegistryError::FetchPackageInfoFailed {
+                            status: 401,
+                            attempts: 1,
+                            ..
+                        }
+                    ),
+                    "{public} {source}: {error:?}"
+                );
+                assert_eq!(
+                    info_requests(&heads),
+                    vec![path.to_string()],
+                    "{public} {source}"
+                );
+                server.abort();
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn bare_name_resolves_to_the_official_scope_first() {
         // An unscoped `example` exists too: the official one still wins.
         let (url, heads, server) = registry_with(&[Some("@codemod"), None]).await;
 
-        let resolved = resolve_source(&url, "example@1.0.0").await.unwrap();
+        let resolved = resolve_public_source(&url, "example@1.0.0").await.unwrap();
 
         assert_eq!(resolved.spec.scope.as_deref(), Some("@codemod"));
         assert_eq!(
@@ -2900,7 +3326,7 @@ mod tests {
         .await;
 
         let started = std::time::Instant::now();
-        let resolved = resolve_source(&url, "example").await.unwrap();
+        let resolved = resolve_public_source(&url, "example").await.unwrap();
 
         assert!(
             started.elapsed() < Duration::from_secs(5),
@@ -2923,7 +3349,7 @@ mod tests {
     async fn bare_name_with_only_the_official_package_shadows_nothing() {
         let (url, heads, server) = registry_with(&[Some("@codemod")]).await;
 
-        let resolved = resolve_source(&url, "example").await.unwrap();
+        let resolved = resolve_public_source(&url, "example").await.unwrap();
 
         assert_eq!(format_package_spec(&resolved.spec), "@codemod/example");
         assert!(!resolved.shadows_unscoped);
@@ -2976,7 +3402,9 @@ mod tests {
     async fn a_version_missing_from_a_shadowing_official_package_names_the_unscoped_spelling() {
         let (url, _, server) = registry_with(&[Some("@codemod"), None]).await;
 
-        let error = resolve_source(&url, "example@9.9.9").await.unwrap_err();
+        let error = resolve_public_source(&url, "example@9.9.9")
+            .await
+            .unwrap_err();
 
         assert!(
             matches!(&error, RegistryError::VersionNotFound { package, .. }
@@ -2990,7 +3418,7 @@ mod tests {
     async fn bare_name_falls_back_to_the_unscoped_package() {
         let (url, heads, server) = registry_with(&[None]).await;
 
-        let resolved = resolve_source(&url, "example").await.unwrap();
+        let resolved = resolve_public_source(&url, "example").await.unwrap();
 
         assert_eq!(resolved.spec.scope, None);
         assert!(!resolved.shadows_unscoped);
@@ -3010,7 +3438,7 @@ mod tests {
     async fn bare_name_found_nowhere_is_not_found() {
         let (url, _, server) = registry_with(&[]).await;
 
-        let error = resolve_source(&url, "example").await.unwrap_err();
+        let error = resolve_public_source(&url, "example").await.unwrap_err();
 
         assert!(
             matches!(&error, RegistryError::PackageNotFound { package } if package == "example"),

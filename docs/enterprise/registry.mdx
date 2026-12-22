@@ -80,6 +80,10 @@ Run packages directly from the registry without downloading them first:
 npx codemod @nodejs/create-require-from-path
 ```
 
+<Note>
+  When you use a custom registry (`CODEMOD_REGISTRY_URL` or `--registry`), a name without a scope is looked up as written: `pqc-audit` means the unscoped `pqc-audit`, not `@codemod/pqc-audit`. Write the full name to select a scoped package. The official `@codemod` short-name lookup applies to the public registry only; see [CLI Reference](/community/cli/reference#codemod-workflow).
+</Note>
+
 <Info>
   When you run a package from the registry, Codemod CLI automatically downloads and caches it locally. Subsequent runs use the cached version for faster execution.
 </Info>

@@ -34,6 +34,8 @@ Fixes for common Codemod failures, grouped by area. Each section links back to t
 
 When fetching package details or downloading a package, the CLI retries connection errors, timeouts, and HTTP 5xx responses. It retries up to three times after the initial request. An HTTP 4xx response does not trigger a retry.
 
+A bare name on the public registry checks `@codemod/<name>` first. Only a "not found" answer there falls back to the unscoped package; authentication errors, rate limits, server errors, timeouts, and connection failures stop the run so that a broken registry can't run a different package by accident. Custom registries don't check `@codemod` at all, and scoped or `@/` names are looked up exactly as written everywhere.
+
 On final failure, look for a message such as `Failed to fetch package info from <url> (HTTP 503, 4 attempts)` or `Registry request GET <url> failed (4 attempts): connection failed: …`. The error gives the URL, the attempt count, and the HTTP status or connection error. Signed download URLs are shown without their query string.
 
 If the CLI can't resolve or download a legacy 1.x package before handing it off to the 1.x runner, it exits non-zero. No codemod runs. A message such as `Failed to resolve legacy package from … (HTTP 503, 4 attempts)` with `no available server` means the legacy download service is unavailable. Try again later.
