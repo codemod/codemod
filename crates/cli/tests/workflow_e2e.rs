@@ -2980,6 +2980,56 @@ fn upgrading_a_named_typescript_file_leaves_yaml_and_nested_packages_alone() {
 }
 
 #[test]
+fn upgrading_a_named_workflow_updates_only_its_own_package() {
+    let source = r#"import { kind } from "codemod/main";
+export default function workflow() { return typeof kind; }
+"#;
+    let manifest = format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\n");
+    for (selected, changed) in [
+        ("workflow.ts", "."),
+        ("workflow.yaml", "."),
+        ("x/workflow.ts", "x"),
+        ("x/y/workflow.ts", "x/y"),
+        ("pkg/workflow.ts", "pkg"),
+    ] {
+        let fixture = Fixture::new();
+        let dirs = [".", "x", "x/y", "pkg", "pkg-extra"];
+        for dir in dirs {
+            fixture.package_file(&format!("{dir}/codemod.yaml"), &manifest);
+            fixture.package_file(&format!("{dir}/helper.ts"), source);
+            fixture.package_file(
+                &format!("{dir}/workflow.ts"),
+                "export default function workflow() {}\n",
+            );
+        }
+        if selected.ends_with(".yaml") {
+            let root_manifest = format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.yaml\n");
+            fixture.package_file("codemod.yaml", &root_manifest);
+            fixture.package_file("workflow.yaml", YAML);
+            fs::remove_file(fixture.package.path().join("workflow.ts")).unwrap();
+        }
+        let path = fixture.package.path().join(selected);
+        let output = fixture.codemod(&["workflow", "upgrade", path.to_str().unwrap()]);
+        assert!(output.status.success(), "{selected}: {}", text(&output));
+        for dir in dirs {
+            let helper = fixture.package.path().join(dir).join("helper.ts");
+            let actual = fs::read_to_string(helper).unwrap();
+            if dir == changed {
+                assert!(actual.contains("codemod/ast-grep"), "{selected}: {actual}");
+            } else {
+                assert_eq!(actual, source, "{selected}: reached unrelated {dir}");
+                assert_eq!(
+                    fs::read_to_string(fixture.package.path().join(dir).join("codemod.yaml"))
+                        .unwrap(),
+                    manifest,
+                    "{selected}: changed unrelated {dir}'s manifest"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn upgrade_does_not_rewrite_a_shadowing_definition_method() {
     let fixture = Fixture::new();
     fixture.package_file(

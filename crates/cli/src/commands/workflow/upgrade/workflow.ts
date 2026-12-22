@@ -245,7 +245,9 @@ function packageOf(packages: PackageInfo[], path: string): PackageInfo | undefin
   let best: PackageInfo | undefined;
   for (const info of packages) {
     const inside = info.dir === "." || path === info.dir || path.startsWith(`${info.dir}/`);
-    if (inside && (!best || info.dir.length > best.dir.length)) best = info;
+    const deeper =
+      !best || (info.dir !== "." && (best.dir === "." || info.dir.startsWith(`${best.dir}/`)));
+    if (inside && deeper) best = info;
   }
   return best;
 }
