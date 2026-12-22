@@ -4531,11 +4531,15 @@ fn opencode_config_defines_codemod_mcp(config_path: &Path) -> bool {
         .ok()
         .and_then(|content| parse_jsonc_value(&content).ok().flatten())
         .is_some_and(|config| {
-            config
-                .get("mcp")
-                .and_then(|mcp| mcp.get(MCP_SERVER_NAME))
-                .is_some()
+            config.get("mcp").is_some_and(|mcp| {
+                mcp.get(MCP_SERVER_NAME).is_some() || opencode_v2_codemod_entry(mcp).is_some()
+            })
         })
+}
+
+/// `mcp.servers.codemod`, where OpenCode V2 keeps servers.
+fn opencode_v2_codemod_entry(mcp: &Value) -> Option<&Value> {
+    mcp.get("servers")?.get(MCP_SERVER_NAME)
 }
 
 /// OpenCode config files are JSONC: comments and trailing commas are allowed.
@@ -4671,16 +4675,25 @@ fn render_opencode_config_update(
         )));
     }
 
-    // A V2 `mcp.servers.codemod` entry wins over a V1 one, so leave it alone.
-    let v2_entry = mcp_value
-        .and_then(|mcp| mcp.get("servers"))
-        .and_then(|servers| servers.get(MCP_SERVER_NAME));
-    if let Some(v2_entry) = v2_entry {
-        return Ok(if entry_points_at_hosted_mcp(v2_entry) {
-            OpencodeConfigUpdate::Unchanged
-        } else {
-            OpencodeConfigUpdate::KeptExisting
-        });
+    // A V2 `mcp.servers.codemod` entry wins over a V1 one, so it is the one to
+    // check and replace; a V1 entry next to it stays as it is.
+    if let Some(v2_entry) = mcp_value.and_then(opencode_v2_codemod_entry) {
+        if entry_points_at_hosted_mcp(v2_entry) {
+            return Ok(OpencodeConfigUpdate::Unchanged);
+        }
+        if !replace_existing {
+            return Ok(OpencodeConfigUpdate::KeptExisting);
+        }
+        // V2 has no `enabled` field: servers connect unless `disabled`.
+        root_object
+            .object_value_or_set("mcp")
+            .object_value_or_set("servers")
+            .object_value_or_set(MCP_SERVER_NAME)
+            .replace_with(json_value_to_cst_input(&json!({
+                "type": "remote",
+                "url": CODEMOD_REMOTE_MCP_URL
+            })));
+        return Ok(OpencodeConfigUpdate::Write(root.to_string()));
     }
 
     let existing_entry = mcp_value.and_then(|mcp| mcp.get(MCP_SERVER_NAME));
@@ -6497,6 +6510,92 @@ mod tests {
         assert_eq!(
             read_json(&opencode_path)["mcp"]["codemod"],
             json!({ "type": "remote", "url": CODEMOD_REMOTE_MCP_URL, "enabled": true })
+        );
+    }
+
+    /// OpenCode V2 keeps servers in `mcp.servers`; that entry wins over
+    /// `mcp.codemod`, so it is the one `--force` replaces, in V2's shape.
+    #[test]
+    fn a_v2_opencode_entry_is_kept_unless_forced() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let config_path = runtime_paths.cwd.join("opencode.jsonc");
+        let config = |entry: &str| {
+            format!(
+                r#"{{
+  // project settings
+  "mcp": {{
+    "timeout": {{ "startup": 45000 }}, // slow network
+    // the V1 entry
+    "codemod": {{ "type": "local", "command": ["codemod", "mcp"], "enabled": false }},
+    "servers": {{
+      /* team server */
+      "other": {{ "type": "remote", "url": "https://example.com/mcp", }},
+      // codemod server
+      "codemod": {entry}, // after codemod
+    }},
+  }},
+}}
+"#
+            )
+        };
+        let custom = config(r#"{ "type": "local", "command": ["codemod", "mcp"] }"#);
+        fs::write(&config_path, &custom).unwrap();
+
+        assert_eq!(
+            install_mcp(Harness::Opencode, InstallScope::Project, &runtime_paths),
+            None
+        );
+        assert_eq!(fs::read_to_string(&config_path).unwrap(), custom);
+        assert!(!config_backup_path(&config_path).exists());
+
+        assert_eq!(
+            install_mcp_forced(Harness::Opencode, InstallScope::Project, &runtime_paths),
+            Some(config_path.clone())
+        );
+        let forced = fs::read_to_string(&config_path).unwrap();
+        assert_eq!(
+            forced,
+            config(&format!(
+                "{{\n        \"type\": \"remote\",\n        \"url\": \"{CODEMOD_REMOTE_MCP_URL}\"\n      }}"
+            ))
+        );
+        assert_eq!(
+            fs::read_to_string(config_backup_path(&config_path)).unwrap(),
+            custom
+        );
+
+        // Forcing again changes nothing.
+        install_mcp_forced(Harness::Opencode, InstallScope::Project, &runtime_paths).unwrap();
+        assert_eq!(fs::read_to_string(&config_path).unwrap(), forced);
+    }
+
+    #[test]
+    fn a_v2_opencode_entry_in_the_other_config_file_is_kept_unless_forced() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let json_path = runtime_paths.cwd.join("opencode.json");
+        let jsonc_path = runtime_paths.cwd.join("opencode.jsonc");
+        let json_content = "{ \"model\": \"anthropic/claude\" }\n";
+        let jsonc_content = "{\n  // custom codemod server\n  \"mcp\": { \"servers\": { \"codemod\": { \"type\": \"local\", \"command\": [\"custom\"] } } },\n}\n";
+        fs::write(&json_path, json_content).unwrap();
+        fs::write(&jsonc_path, jsonc_content).unwrap();
+
+        assert_eq!(
+            install_mcp(Harness::Opencode, InstallScope::Project, &runtime_paths),
+            None
+        );
+        assert_eq!(fs::read_to_string(&json_path).unwrap(), json_content);
+        assert_eq!(fs::read_to_string(&jsonc_path).unwrap(), jsonc_content);
+
+        assert_eq!(
+            install_mcp_forced(Harness::Opencode, InstallScope::Project, &runtime_paths),
+            Some(jsonc_path.clone())
+        );
+        assert_eq!(fs::read_to_string(&json_path).unwrap(), json_content);
+        let forced = fs::read_to_string(&jsonc_path).unwrap();
+        assert!(forced.contains("// custom codemod server"), "{forced}");
+        assert_eq!(
+            parse_jsonc_value(&forced).unwrap().unwrap()["mcp"],
+            json!({ "servers": { "codemod": { "type": "remote", "url": CODEMOD_REMOTE_MCP_URL } } })
         );
     }
 
