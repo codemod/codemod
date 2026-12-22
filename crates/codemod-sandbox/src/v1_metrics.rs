@@ -31,6 +31,9 @@ pub const DEPRECATED_API: &str = "codemod/metrics";
 /// A metric's labels: keys sorted, values as `String(value)`.
 type Cardinality = Vec<(String, String)>;
 
+/// Each metric's counts by their labels.
+type Counts = BTreeMap<String, BTreeMap<Cardinality, u64>>;
+
 /// One count of a metric, as 1.x's `getEntries()` and `metrics.json` give it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MetricEntry {
@@ -45,7 +48,9 @@ pub type MetricsData = BTreeMap<String, Vec<MetricEntry>>;
 /// The counts `useMetricAtom` atoms record. Clones share them.
 #[derive(Clone, Default)]
 pub struct MetricsContext {
-    data: Arc<Mutex<BTreeMap<String, BTreeMap<Cardinality, u64>>>>,
+    data: Arc<Mutex<Counts>>,
+    /// The counts an [`Self::attempt`] adds to when it is kept.
+    base: Option<Arc<Mutex<Counts>>>,
     /// A transform loaded the module with this context.
     loaded: Arc<AtomicBool>,
 }
@@ -76,10 +81,31 @@ impl MetricsContext {
         Self::default()
     }
 
+    /// A context for one attempt at a file's transform, which may be dropped
+    /// and run again: it sees these counts and its own, and adds its own to
+    /// these with [`Self::keep`] only.
+    pub fn attempt(&self) -> Self {
+        Self {
+            data: Arc::default(),
+            base: Some(Arc::clone(&self.data)),
+            loaded: Arc::clone(&self.loaded),
+        }
+    }
+
+    /// Add what this attempt counted to the context it was made from.
+    pub fn keep(self) {
+        let Some(base) = &self.base else { return };
+        let counted = std::mem::take(&mut *lock(&self.data));
+        let mut base = lock(base);
+        for (name, counts) in counted {
+            add(base.entry(name).or_default(), counts);
+        }
+    }
+
     /// Add `amount` to the metric's count for these labels.
     pub fn increment(&self, metric: &str, mut cardinality: Cardinality, amount: u64) {
         cardinality.sort();
-        let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        let mut data = lock(&self.data);
         *data
             .entry(metric.to_string())
             .or_default()
@@ -89,13 +115,19 @@ impl MetricsContext {
 
     /// One metric's entries.
     pub fn get(&self, metric: &str) -> Vec<MetricEntry> {
-        let data = self.data.lock().unwrap_or_else(|e| e.into_inner());
-        data.get(metric).map(entries).unwrap_or_default()
+        let mut counts = match &self.base {
+            Some(base) => lock(base).get(metric).cloned().unwrap_or_default(),
+            None => BTreeMap::new(),
+        };
+        if let Some(own) = lock(&self.data).get(metric) {
+            add(&mut counts, own.clone());
+        }
+        entries(&counts)
     }
 
-    /// Every metric's entries.
+    /// Every metric's entries; an attempt's own only.
     pub fn get_all(&self) -> MetricsData {
-        let data = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        let data = lock(&self.data);
         data.iter()
             .map(|(name, counts)| (name.clone(), entries(counts)))
             .collect()
@@ -108,8 +140,18 @@ impl MetricsContext {
     }
 
     pub fn is_empty(&self) -> bool {
-        let data = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        let data = lock(&self.data);
         data.values().all(BTreeMap::is_empty)
+    }
+}
+
+fn lock(counts: &Mutex<Counts>) -> std::sync::MutexGuard<'_, Counts> {
+    counts.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn add(to: &mut BTreeMap<Cardinality, u64>, counts: BTreeMap<Cardinality, u64>) {
+    for (labels, count) in counts {
+        *to.entry(labels).or_default() += count;
     }
 }
 
@@ -246,6 +288,34 @@ impl ModuleDef for MetricsV1Module {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_attempt_counts_only_when_kept() {
+        let counts = |metrics: &MetricsContext| -> Vec<u64> {
+            metrics.get("m").iter().map(|entry| entry.count).collect()
+        };
+        let metrics = MetricsContext::new();
+        metrics.increment("m", vec![], 1);
+
+        let dropped = metrics.attempt();
+        dropped.increment("m", vec![], 2);
+        dropped.increment("dropped", vec![], 1);
+        // `getEntries()` sees the run's counts and its own.
+        assert_eq!(counts(&dropped), [3]);
+        drop(dropped);
+        assert_eq!(counts(&metrics), [1]);
+
+        let kept = metrics.attempt();
+        kept.increment("m", vec![], 2);
+        // Another file's, kept meanwhile.
+        metrics.increment("m", vec![], 4);
+        kept.clone().keep();
+        assert_eq!(counts(&metrics), [7]);
+        assert_eq!(metrics.get_all().len(), 1);
+        // Once only.
+        kept.keep();
+        assert_eq!(counts(&metrics), [7]);
+    }
 
     #[test]
     fn labels_are_counted_in_any_order() {

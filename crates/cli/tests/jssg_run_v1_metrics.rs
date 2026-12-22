@@ -57,3 +57,69 @@ fn jssg_run_shows_what_a_1x_package_counted() {
         "the counts are shown: {output}"
     );
 }
+
+/// Two files that change each other: each waits for the file the other
+/// holds, so one gives way and runs again. What its dropped attempt counted
+/// is dropped with it.
+#[test]
+fn jssg_run_counts_a_retried_file_once() {
+    let package = tempfile::tempdir().unwrap();
+    let root = package.path();
+    write(
+        &root.join("codemod.ts"),
+        r#"
+import { writeFileSync } from "fs";
+import { jssgTransform } from "codemod:ast-grep";
+import { useMetricAtom } from "codemod:metrics";
+
+const files = useMetricAtom("files");
+
+export default async function transform(root: any, options: any) {
+  const name = root.filename().split(/[\\/]/).pop();
+  // One file for each attempt.
+  writeFileSync(`${options.params.attempts}/${name}-${Date.now()}`, name);
+  files.increment({ name });
+  // Long enough for the other file's transform to start.
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  const other = name === "a.ts" ? "b.ts" : "a.ts";
+  await jssgTransform(
+    (r: any) => r.root().text() + `// touched by ${name}\n`,
+    `${options.targetDir}/${other}`,
+    "typescript",
+  );
+  return null;
+}
+"#,
+    );
+    let target = tempfile::tempdir().unwrap();
+    write(&target.path().join("a.ts"), "const a = 1;\n");
+    write(&target.path().join("b.ts"), "const b = 1;\n");
+    let attempts = tempfile::tempdir().unwrap();
+
+    let run = Command::new(env!("CARGO_BIN_EXE_codemod"))
+        .current_dir(root)
+        .args(["--disable-analytics", "jssg", "run", "codemod.ts"])
+        .args(["--language", "typescript", "--max-threads", "2", "--target"])
+        .arg(target.path())
+        .args(["--allow-dirty", "--no-interactive", "--allow-fs"])
+        .arg("--param")
+        .arg(format!("attempts={}", attempts.path().display()))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let output = format!("{stdout}{}", String::from_utf8_lossy(&run.stderr));
+    assert!(run.status.success(), "{output}");
+    let attempts = fs::read_dir(attempts.path()).unwrap().count();
+    assert!(attempts > 2, "no transform was retried: {output}");
+    for (name, other) in [("a", "b"), ("b", "a")] {
+        assert_eq!(
+            fs::read_to_string(target.path().join(format!("{name}.ts"))).unwrap(),
+            format!("const {name} = 1;\n// touched by {other}.ts\n"),
+            "{output}"
+        );
+        assert!(
+            stdout.contains(&format!("name={name}.ts: 1\n")),
+            "{attempts} attempts: {output}"
+        );
+    }
+}

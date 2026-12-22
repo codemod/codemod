@@ -387,8 +387,14 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
                 target_directory: &target_directory,
                 pending_files: Some(pending.clone()),
             };
-            let result =
-                runtime.block_on(execute_codemod_with_quickjs_compat(options, compat.clone()));
+            // What this attempt counts is added to the run's once it is not
+            // to be done again.
+            let attempt_metrics = v1_metrics.attempt();
+            let compat = compat.clone().map(|compat| codemod_sandbox::ApiCompat {
+                metrics: Some(attempt_metrics.clone()),
+                ..compat
+            });
+            let result = runtime.block_on(execute_codemod_with_quickjs_compat(options, compat));
 
             // It gave way to another file's transform that was waiting for a
             // file it held, so what it did is incomplete: drop it and run it
@@ -407,6 +413,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
                 ));
                 return;
             }
+            attempt_metrics.keep();
 
             let outcome = match result {
                 Ok(CodemodOutput {
