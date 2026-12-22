@@ -2179,6 +2179,46 @@ export default async function main() {
   },
 );
 
+test(
+  "semantic lookups take nodes parsed from text, on both hosts",
+  { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
+  async () => {
+    const dir = scratch({
+      "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { lookup } from "codemod/semantic";
+export default async function main() {
+  const result = await step("Find", forEachFile({ include: "a.ts" }, () => {
+    const root = parse("typescript", "f(); g();").root();
+    const f = root.find("f()");
+    const g = root.find("g()");
+    const py = parse("python", "f()\\ng()\\n").root();
+    const pf = py.find("f()");
+    const pg = py.find("g()");
+    return [
+      lookup([[f, g]]).get(f).map((e: any) => e.node.text()),
+      lookup([[pf, pg]]).get(pf).map((e: any) => e.node.text()),
+    ];
+  }));
+  return result.outputs;
+}
+`,
+    });
+    const outputs = {};
+    for (const host of ["quickjs", "node"]) {
+      const result = await run(join(dir, "workflow.ts"), {
+        target: { "a.ts": "export function main() {}\n" },
+        host,
+      });
+      assert.equal(result.status, "succeeded", `${host}: ${result.error}`);
+      outputs[host] = result.output;
+    }
+    assert.deepEqual(outputs.node, outputs.quickjs);
+    assert.deepEqual(outputs.node, [[["g()"], ["g()"]]]);
+  },
+);
+
 /**
  * Callbacks imported from their files, each asking `symbols` before anything
  * else. `typed.ts` reaches `types` only through a helper that imports it

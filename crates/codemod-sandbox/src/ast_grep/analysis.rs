@@ -23,8 +23,10 @@
 //! edges), its key goes too.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::str::FromStr;
 use std::sync::Arc;
 
+use ast_grep_core::AstGrep;
 use rquickjs::{
     atom::PredefinedAtom, class::Trace, prelude::Opt, Array, Class, Ctx, Error, Exception,
     Function, IntoJs, JsLifetime, Object, Promise, Result, Value,
@@ -32,7 +34,7 @@ use rquickjs::{
 
 use super::sg_node::{
     file_of_value, parse_node_key, resolve_module_from, root_for_text, specifier_from, SgNodeRjs,
-    SgRootInner,
+    SgRootInner, SgRootRjs,
 };
 use super::utils::{convert_matcher, JsMatcherRjs};
 use super::{DefaultParseLanguage, ParseSemanticProvider};
@@ -817,6 +819,30 @@ fn not_a_key(ctx: &Ctx<'_>, key: &str, what: &str) -> rquickjs::Error {
     )
 }
 
+/// A root for text a host parsed itself: a key naming no file (`parse(text)`)
+/// has no file in the target to read, so the host's text is the file, with
+/// the language it parsed as and the step's semantic provider.
+pub(crate) fn hosted_root_for_text(
+    ctx: &Ctx<'_>,
+    language: Option<&str>,
+    text: &str,
+) -> Option<Arc<SgRootInner>> {
+    let language = language
+        .map(str::to_string)
+        .or_else(|| ctx.userdata::<DefaultParseLanguage>().map(|l| l.0.clone()))
+        .unwrap_or_else(|| "typescript".to_string());
+    let lang = crate::sandbox::engine::codemod_lang::CodemodLang::from_str(&language).ok()?;
+    let root = SgRootRjs::try_new_with_semantic(
+        AstGrep::new(text, lang),
+        None,
+        step_provider(ctx),
+        None,
+        target_directory(ctx).as_deref(),
+    )
+    .ok()?;
+    Some(root.inner)
+}
+
 /// A file's text as the step started: in a dry run, as earlier steps left
 /// it in memory.
 fn step_text(ctx: &Ctx<'_>, path: &std::path::Path) -> Option<String> {
@@ -836,6 +862,12 @@ pub(crate) struct Nodes {
 }
 
 impl Nodes {
+    /// Let keys naming no file resolve in a root the host parsed from text.
+    /// The usual checks on the host's source still apply.
+    pub(crate) fn cache_hosted_root(&mut self, root: Arc<SgRootInner>) {
+        self.roots.insert(String::new(), Some(root));
+    }
+
     pub(crate) fn resolve<'js>(
         &mut self,
         ctx: &Ctx<'js>,

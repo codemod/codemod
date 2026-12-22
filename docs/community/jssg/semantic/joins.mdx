@@ -38,7 +38,8 @@ can cross languages, for example
 ### Edges you know: `lookup()`
 
 When you know edges the analysis can't see, build a lookup from `[from, to, meta?]` pairs. Both ends
-must be nodes; the error names the edge that is not. It lists its edges like a Map.
+must be nodes; the error names the edge that is not. It lists its edges like a Map. In the step that
+builds the lookup, you can use nodes from `parse(lang, text)` even if the text isn't backed by a file.
 
 ```ts
 const renders = lookup(pages.map((page) => [page, layoutOf(page), { via: "layout" }]));

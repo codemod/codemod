@@ -35,6 +35,7 @@ interface RootLike {
   root(): NodeLike;
   filename(): string;
   source(): string;
+  _language(): string;
   _semanticSourceId(): number;
 }
 
@@ -145,9 +146,9 @@ class Session {
   }
 
   #request(request: Record<string, Wire>, args?: unknown[]): unknown {
-    const sources = new Map<number, string>();
+    const sources = new Map<number, { text: string; language: string }>();
     if (args) request.args = args.map((arg) => this.#encode(arg, 0, sources));
-    if (sources.size) request.sources = Array.from(sources, ([id, text]) => ({ id, text }));
+    if (sources.size) request.sources = Array.from(sources, ([id, source]) => ({ id, ...source }));
     if (this.#released.length) request.release = this.#released.splice(0);
     const answer = JSON.parse(this.#native.call(JSON.stringify(request))) as {
       ok?: Wire;
@@ -178,7 +179,11 @@ class Session {
     return root;
   }
 
-  #encode(value: unknown, depth: number, sources: Map<number, string>): Wire {
+  #encode(
+    value: unknown,
+    depth: number,
+    sources: Map<number, { text: string; language: string }>,
+  ): Wire {
     if (depth > 64) throw new RangeError("codemod/semantic: an argument nests too deep");
     if (value === undefined) return { $undefined: true };
     if ((typeof value === "object" || typeof value === "function") && value !== null) {
@@ -196,7 +201,8 @@ class Session {
     if (isNode(value)) {
       const id = value._semanticSourceId();
       if (!this.#sentSources.has(id) && !sources.has(id)) {
-        sources.set(id, value.getRoot().source());
+        const root = value.getRoot();
+        sources.set(id, { text: root.source(), language: root._language() });
       }
       return {
         $node: fromTarget(value.key()),
@@ -205,7 +211,8 @@ class Session {
     }
     if (isRoot(value)) {
       const id = value._semanticSourceId();
-      if (!this.#sentSources.has(id) && !sources.has(id)) sources.set(id, value.source());
+      if (!this.#sentSources.has(id) && !sources.has(id))
+        sources.set(id, { text: value.source(), language: value._language() });
       return {
         $rootOf: fromTarget(value.root().key()),
         source: id,

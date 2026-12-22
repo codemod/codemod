@@ -6,7 +6,8 @@
 //! Requests and answers are JSON. Values cross as they are, except:
 //!
 //! - a node is `{ "$node": key, "source": id }` going in, with its full text
-//!   in the request's `sources` the first time this bridge sees that parse.
+//!   and language in the request's `sources` the first time this bridge sees
+//!   that parse (a parse of a string has no file to read).
 //!   Coming out it is
 //!   `{ "$node": key, "root": n }`, where `n` indexes the answer's `roots`:
 //!   `{ file, relative, language, textId, text? }`, the file's text sent the
@@ -28,12 +29,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use rquickjs::function::{Rest, This};
-use rquickjs::{Array, Class, Ctx, Function, IntoJs, Object, Promise, Result, Type, Value};
+use rquickjs::{
+    Array, Class, Ctx, Exception, Function, IntoJs, Object, Promise, Result, Type, Value,
+};
 use serde::Deserialize;
 use serde_json::{json, Map, Value as Json};
 
-use super::analysis::{Lookup, Nodes};
-use super::sg_node::{document_source, SgNodeRjs, SgRootInner, SgRootRjs};
+use super::analysis::{hosted_root_for_text, Lookup, Nodes};
+use super::sg_node::{document_source, parse_node_key, SgNodeRjs, SgRootInner, SgRootRjs};
 
 /// The global the handles are kept in.
 const HANDLES: &str = "__codemodSemanticHandles";
@@ -58,18 +61,31 @@ struct Request {
 struct InputText {
     id: u32,
     text: String,
+    #[serde(default)]
+    language: Option<String>,
 }
 
 enum InputSource {
-    Text(String),
+    Text {
+        text: String,
+        language: Option<String>,
+    },
     Root(Arc<SgRootInner>),
 }
 
 impl InputSource {
+    /// The text and language of a parse not yet checked against a snapshot.
+    fn hosted(&self) -> Option<(&str, Option<&str>)> {
+        match self {
+            Self::Text { text, language } => Some((text, language.as_deref())),
+            Self::Root(_) => None,
+        }
+    }
+
     fn root(&mut self, snapshot: Arc<SgRootInner>) -> Arc<SgRootInner> {
         match self {
             Self::Root(root) => Arc::clone(root),
-            Self::Text(text) => {
+            Self::Text { text, .. } => {
                 let text = std::mem::take(text);
                 let root = if text == document_source(&snapshot.grep) {
                     snapshot
@@ -148,8 +164,9 @@ impl SemanticBridge {
     }
 
     async fn answer<'js>(&mut self, ctx: &Ctx<'js>, request: Request) -> Result<Json> {
-        for InputText { id, text } in request.sources {
-            self.sources.insert(id, InputSource::Text(text));
+        for InputText { id, text, language } in request.sources {
+            self.sources
+                .insert(id, InputSource::Text { text, language });
         }
         let handles = global_object(ctx, HANDLES)?;
         for id in &request.release {
@@ -364,6 +381,20 @@ impl SemanticBridge {
                                     "codemod/semantic: no source for the input node",
                                 )
                             })?;
+                    // A key with no file names a parse of a string: its
+                    // snapshot is the host's text, not a file in the target.
+                    if parse_node_key(key).is_some_and(|(file, ..)| file.is_empty()) {
+                        if let Some((text, language)) = source.hosted() {
+                            let root =
+                                hosted_root_for_text(ctx, language, text).ok_or_else(|| {
+                                    Exception::throw_type(
+                                        ctx,
+                                        "codemod/semantic: unsupported language for the input node",
+                                    )
+                                })?;
+                            self.nodes.cache_hosted_root(root);
+                        }
+                    }
                     let node =
                         self.nodes
                             .resolve_with(ctx, key, "codemod/semantic", |snapshot| {
