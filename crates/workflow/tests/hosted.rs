@@ -345,15 +345,10 @@ fn open_for(h: &Harness, dry_run: bool) -> codemod_workflow::HostedRun {
         .unwrap()
 }
 
-/// A hosted step's file changes take the CLI's way: `file.delete()` in one
-/// callback and `file.rename()` onto that path in another fail both, each
-/// naming the other, and the other callbacks' changes are written. The
-/// commit used to take the delete as making room for the rename, and the
-/// deleted file's text was replaced by the renamed one's with no failure.
-/// (The CLI's: `a_direct_delete_and_another_callbacks_rename_onto_the_file_fail_both`
-/// in commit_fileops_clash.rs.)
+/// The hosted commit, like the CLI's, lets a delete vacate the path for a
+/// rename from another callback, including a move that also edits the text.
 #[test]
-fn a_hosted_delete_and_another_callbacks_rename_onto_the_file_fail_both() {
+fn a_hosted_delete_and_another_callbacks_rename_onto_the_file_both_land() {
     for dry_run in [false, true] {
         for write_first in [false, true] {
             let at = format!("dry run {dry_run}, write first {write_first}");
@@ -378,41 +373,30 @@ fn a_hosted_delete_and_another_callbacks_rename_onto_the_file_fail_both() {
                     vec![],
                 )
                 .unwrap();
-            let failures: std::collections::BTreeMap<String, String> = committed["failures"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|f| {
-                    (
-                        f["path"].as_str().unwrap().to_string(),
-                        f["error"].as_str().unwrap().to_string(),
-                    )
-                })
-                .collect();
-            assert_eq!(
-                failures.keys().collect::<Vec<_>>(),
-                ["src/a.js", "src/b.js"],
-                "{at}: {committed}"
-            );
-            assert!(
-                failures["src/a.js"].contains(
-                    "src/a.js: the file is deleted and replaced, with the callback for src/b.js"
-                ),
-                "{at}: {failures:?}"
-            );
-            assert!(
-                failures["src/b.js"].contains(
-                    "src/a.js: the file is deleted and replaced, with the callback for src/a.js"
-                ),
-                "{at}: {failures:?}"
-            );
+            assert_eq!(committed["failures"], json!([]), "{at}");
+            let written = if write_first {
+                vec!["src/a.js", "src/d.js"]
+            } else {
+                vec!["src/d.js"]
+            };
             assert_eq!(
                 committed["changes"],
-                json!({ "written": ["src/d.js"], "renamed": [], "deleted": [] }),
+                json!({
+                    "written": written,
+                    "renamed": [{ "from": "src/b.js", "to": "src/a.js" }],
+                    "deleted": ["src/a.js"],
+                }),
                 "{at}"
             );
-            assert_eq!(h.read("src/a.js"), "a;\n", "{at}");
-            assert_eq!(h.read("src/b.js"), "b;\n", "{at}");
+            let a = if dry_run {
+                "a;\n"
+            } else if write_first {
+                "written;\n"
+            } else {
+                "b;\n"
+            };
+            assert_eq!(h.read("src/a.js"), a, "{at}");
+            assert_eq!(h.exists("src/b.js"), dry_run, "{at}");
             assert_eq!(
                 h.read("src/d.js"),
                 if dry_run { "d;\n" } else { "d2;\n" },
@@ -497,9 +481,9 @@ fn a_hosted_commit_without_a_clash_is_as_it_was() {
     assert!(h.exists("src/a.js") && h.exists("src/d.js") && !h.exists("src/y.js"));
 }
 
-/// What a callback created goes with its changes: refused (it clashed, or
-/// renamed outside the target), it creates nothing. What other callbacks
-/// and the reducer created is kept.
+/// What a callback created goes with its changes: a rename outside the
+/// target creates nothing. What the other callbacks and reducer create
+/// is kept, including callbacks participating in a delete and rename.
 #[test]
 fn a_hosted_callback_whose_changes_are_refused_creates_nothing() {
     for dry_run in [false, true] {
@@ -529,20 +513,20 @@ fn a_hosted_callback_whose_changes_are_refused_creates_nothing() {
                 vec![("made/reducer.js".to_string(), "made;\n".to_string())],
             )
             .unwrap();
-        assert_eq!(committed["failures"].as_array().unwrap().len(), 3);
+        assert_eq!(committed["failures"].as_array().unwrap().len(), 1);
         assert_eq!(
             committed["changes"],
             json!({
-                "written": ["made/d.js", "made/e.js", "made/reducer.js", "src/d.js"],
-                "renamed": [],
-                "deleted": [],
+                "written": ["made/a.js", "made/b.js", "made/d.js", "made/e.js", "made/reducer.js", "src/d.js"],
+                "renamed": [{ "from": "src/b.js", "to": "src/a.js" }],
+                "deleted": ["src/a.js"],
             }),
             "dry run {dry_run}"
         );
         for name in ["a", "b", "c", "d", "e", "reducer"] {
             assert_eq!(
                 h.exists(&format!("made/{name}.js")),
-                !dry_run && ["d", "e", "reducer"].contains(&name),
+                !dry_run && name != "c",
                 "dry run {dry_run}: {name}"
             );
         }

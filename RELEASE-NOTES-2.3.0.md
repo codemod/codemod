@@ -26,14 +26,14 @@ Full list: the 2.3.0 entry in the [CLI 2.0 changelog](https://docs.codemod.com/c
 - `codemod ai` setup: adds the hosted MCP server, merges configs and backs up what it replaces, and stops rewriting its files every session. `sdk-migration` is now opt-in.
 - The `codemod` skill and the MCP server's instructions tell agents when a codemod is the right tool, including for small changes.
 - No more crash when a filename with multibyte characters is cut short in progress output.
-- `file.delete()` in one `forEachFile` callback and `file.rename()` onto that file in another now clash: both callbacks fail, each naming the other, neither change is written, and the run exits `2`. Before, the file was replaced silently (in 2.2.1 too). This applies in 2.1 compatibility mode as well. To replace a file on purpose, use one callback with `commitChanges([deleteFile(a), moveFile(b, a)])`.
+- As in 2.2.1, deleting a file in one `forEachFile` callback makes room for another callback to rename its file onto that path, at any `concurrency`. A rename cannot overwrite a file that stays.
 - The Node.js host (`runWorkflow`, `codemod/testing`) commits a step's file changes through the same checks as the CLI, so the clash above fails there too.
 - A run that finishes with failed files is recorded as such: its record keeps exit code `2`, and `workflow status` and `workflow list` show it as `partial`. Before, the process exited `2` while the saved run said `succeeded`.
 - After a file that is not text is moved, a dry run's later steps see it at its new path (`files.exists()`, `files.list()`), so a dry run takes the same branch as the real run.
 
 ## Changes that may affect you
 
-- `commitChanges()` checks every pair of callbacks for overlapping edits, and for a delete of a file that another callback replaces. Every callback in a clash fails and names the others, with `concurrency` too; other callbacks' changes are still written. With `concurrency`, commits a callback makes after an `await` are checked together with the rest of its batch.
+- `commitChanges()` checks every pair of callbacks for overlapping edits, and for a standalone delete of a file that another callback explicitly replaces by deleting and recreating it (or moving onto it). Every callback in a clash fails and names the others, with `concurrency` too; other callbacks' changes are still written. With `concurrency`, commits a callback makes after an `await` are normally checked together with the rest of its batch.
 - `files.list(glob)` skips ignored files. Pass `{ includeIgnored: true }` to list them.
 - **`workflow status` and `workflow list` say `partial` for a run that finished with failed files**, with `exitCode: 2` in their JSON. They used to say `succeeded` with `exitCode: null`. A script that checks for `succeeded` after an exit `2` will see the new word. Runs saved by older versions show the same way. The stored status itself is unchanged, so 2.2 still reads these runs. `workflow resume` on such a run says it is already finished, as before.
 - **Node.js host:** a callback whose file changes are refused no longer has its output in the step result, as in the CLI.

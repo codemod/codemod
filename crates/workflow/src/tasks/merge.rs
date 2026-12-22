@@ -25,7 +25,9 @@ use super::TaskContext;
 pub(crate) struct Unit {
     /// Who it is, for the other side's message: "the callback for src/a.ts".
     pub label: String,
+    /// `commitChanges()` calls, separate from `write`, `rename` and `delete`.
     pub changes: Vec<Committed>,
+    pub own_changes: Vec<Committed>,
 }
 
 /// One change per file, and the units that failed, with why.
@@ -98,6 +100,7 @@ pub(crate) fn alone(
     let units = [Unit {
         label: label.to_string(),
         changes,
+        own_changes: Vec::new(),
     }];
     let merged = merge(&units, base);
     match merged.failed.into_values().next() {
@@ -192,8 +195,8 @@ fn attempt(
 ) -> Result<Vec<PlannedChange>, Clashes> {
     let mut files: BTreeMap<&str, File<'_>> = BTreeMap::new();
     let mut order: Vec<&str> = Vec::new();
-    for (unit, Unit { changes, .. }) in units.iter().enumerate().filter(|(u, _)| alive(*u)) {
-        for change in changes {
+    for (unit, value) in units.iter().enumerate().filter(|(u, _)| alive(*u)) {
+        for change in value.changes.iter().chain(&value.own_changes) {
             let path = change.path();
             if !files.contains_key(path) {
                 order.push(path);
@@ -294,24 +297,27 @@ fn attempt(
                 clash(deleter, unit, path, "the file is deleted and changed");
             }
         }
-        // A callback that replaces the file (deletes it and creates it, or
-        // moves another file onto it, in one commit) clashes with one that
-        // only deletes it: either way, one of the two is lost.
-        let arriving: Vec<usize> = file
-            .creates
-            .iter()
-            .map(|&(unit, _)| unit)
-            .chain(
-                destinations
-                    .get(path)
-                    .into_iter()
-                    .flatten()
-                    .map(|&(unit, _)| unit),
-            )
-            .collect();
-        for &deleter in file.deletes.iter().filter(|d| !arriving.contains(d)) {
-            for &unit in &arriving {
-                clash(deleter, unit, path, "the file is deleted and replaced");
+        // A standalone delete vacates the path for `file.rename()`, even
+        // when both effects ended up in the same batch. Only an explicit
+        // `commitChanges()` replacement clashes with a separate delete.
+        if file.deletes.len() > 1 {
+            let replacements: Vec<usize> = file
+                .deletes
+                .iter()
+                .copied()
+                .filter(|&unit| {
+                    units[unit].changes.iter().any(|change| match change {
+                        Committed::Create { path: to, .. } | Committed::Move { to, .. } => {
+                            to == path
+                        }
+                        _ => false,
+                    })
+                })
+                .collect();
+            for &deleter in file.deletes.iter().filter(|d| !replacements.contains(d)) {
+                for &unit in &replacements {
+                    clash(deleter, unit, path, "the file is deleted and replaced");
+                }
             }
         }
         for (n, &(a, to)) in file.moves.iter().enumerate() {
@@ -472,8 +478,8 @@ fn attempt(
         }
         if let Some(&(_, created)) = file.creates.first() {
             planned.push(match bytes {
-                // Deleted and created again in one commit: the file is
-                // replaced, and taking that back restores its bytes.
+                // Deleted and created again: the file is replaced, and
+                // taking that back restores its bytes.
                 Some(original) if !file.deletes.is_empty() => PlannedChange {
                     path: path.to_string(),
                     original,
@@ -594,6 +600,7 @@ mod tests {
         Unit {
             label: label.into(),
             changes,
+            own_changes: Vec::new(),
         }
     }
 

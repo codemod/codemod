@@ -330,47 +330,184 @@ fn text(text: &str) -> Option<String> {
     Some(text.to_string())
 }
 
-/// One callback deletes its file with `file.delete()`, another renames its
-/// file onto that path with `file.rename()`. Before the fix the step
-/// succeeded with the deleted file's text replaced by the renamed one's.
-///
-/// The last mode puts all three callbacks in one batch, with `src/d.js`
-/// committing after an `await`: the batch's commits are shared, so the two
-/// would merge as one unit, which may replace a file. The batch runs again
-/// one callback at a time, so they clash, and d's commit is its own.
+const REPLACE: &str = r#"
+import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { deleteFile } from "codemod/files";
+export default async function main({ params }) {
+  const result = await step(forEachFile({ include: "*.txt", concurrency: JOBS }, async (file) => {
+    console.log("entered " + file.path);
+    await Promise.resolve();
+    if (file.path === params.to) {
+      if (params.direct) file.delete();
+      else commitChanges([deleteFile(file.path)]);
+      if (params.fail === "reject-delete") file.rename("../escape.txt");
+      if (params.fail === "delete") throw new Error("delete failed");
+    } else if (file.path === params.from) {
+      file.rename(params.to);
+      if (params.fail === "rename") throw new Error("rename failed");
+    } else if (params.chain) {
+      file.rename(params.from);
+    }
+  }));
+  return result.changes;
+}
+"#;
+
+/// An incoming rename fills the slot another callback vacates. The
+/// destination and the source can be visited in either order, and the
+/// delete can come from either API, after an await.
 #[test]
-fn a_direct_delete_and_another_callbacks_rename_onto_the_file_fail_both() {
+fn a_delete_leaves_room_for_another_callbacks_rename() {
+    use codemod_workflow::events::Event;
+
+    for jobs in [1, 2, 8] {
+        for (to, from) in [("a.txt", "b.txt"), ("b.txt", "a.txt")] {
+            for (direct, chain) in [(false, false), (true, false), (false, true), (true, true)] {
+                let at = format!("{jobs} jobs, {from} -> {to}, direct={direct}, chain={chain}");
+                let mut diffs = Vec::new();
+                for dry_run in [false, true] {
+                    let h = Harness::new();
+                    h.write(to, "old\n");
+                    h.write(from, "incoming\n");
+                    if chain {
+                        h.write("c.txt", "last\n");
+                    }
+                    let report = h.start_loaded(
+                        h.workflow(&REPLACE.replace("JOBS", &jobs.to_string())),
+                        json!({ "to": to, "from": from, "direct": direct, "chain": chain }),
+                        dry_run,
+                    );
+                    let changes = output(&report).unwrap_or_else(|err| panic!("{at}: {err}"));
+                    assert_eq!(changes["deleted"], json!([to]), "{at}: {changes}");
+                    let mut renamed = vec![json!({ "from": from, "to": to })];
+                    if chain {
+                        renamed.push(json!({ "from": "c.txt", "to": from }));
+                    }
+                    assert_eq!(changes["renamed"], json!(renamed), "{at}: {changes}");
+                    let events = h.events.take();
+                    let mut visited: Vec<_> = events
+                        .iter()
+                        .filter_map(|event| match event {
+                            Event::StepLog { line, .. } => line.strip_prefix("entered "),
+                            _ => None,
+                        })
+                        .collect();
+                    visited.sort_unstable();
+                    let expected = if chain {
+                        &["a.txt", "b.txt", "c.txt"][..]
+                    } else {
+                        &["a.txt", "b.txt"][..]
+                    };
+                    assert_eq!(visited, expected, "{at}: callback replay");
+                    if dry_run {
+                        assert_eq!(h.read(to), "old\n", "{at}");
+                        assert_eq!(h.read(from), "incoming\n", "{at}");
+                        let preview: Vec<_> = events
+                            .into_iter()
+                            .filter_map(|event| match event {
+                                Event::RunDiff { path, diff, .. } => Some((path, diff)),
+                                _ => None,
+                            })
+                            .collect();
+                        for (path, before, after) in diffs.drain(..) {
+                            let (_, diff) = preview.iter().find(|(p, _)| p == path).unwrap();
+                            assert!(diff.contains(before), "{at}: {preview:?}");
+                            assert!(diff.contains(after), "{at}: {preview:?}");
+                        }
+                    } else {
+                        assert_eq!(h.read(to), "incoming\n", "{at}");
+                        diffs.push((to, "-old", "+incoming"));
+                        if chain {
+                            assert_eq!(h.read(from), "last\n", "{at}");
+                            assert!(!h.exists("c.txt"), "{at}");
+                            diffs.push((from, "-incoming", "+last"));
+                            diffs.push(("c.txt", "-last", ""));
+                        } else {
+                            assert!(!h.exists(from), "{at}");
+                            diffs.push((from, "-incoming", ""));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rename_cannot_overwrite_a_file_if_the_delete_callback_fails() {
+    for jobs in [1, 2, 8] {
+        for (to, from) in [("a.txt", "b.txt"), ("b.txt", "a.txt")] {
+            for dry_run in [false, true] {
+                for fail in ["delete", "reject-delete"] {
+                    let h = Harness::new();
+                    h.write(to, "old\n");
+                    h.write(from, "incoming\n");
+                    let report = h.start_loaded(
+                        h.workflow(&REPLACE.replace("JOBS", &jobs.to_string())),
+                        json!({ "to": to, "from": from, "fail": fail }),
+                        dry_run,
+                    );
+                    assert!(output(&report).is_err(), "{jobs}/{to}/{dry_run}/{fail}");
+                    assert_eq!(h.read(to), "old\n");
+                    assert_eq!(h.read(from), "incoming\n");
+                    assert!(h.summary.diffs().is_empty());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_failed_rename_callback_keeps_an_independent_own_file_delete() {
+    for jobs in [1, 2, 8] {
+        for (to, from) in [("a.txt", "b.txt"), ("b.txt", "a.txt")] {
+            for dry_run in [false, true] {
+                let h = Harness::new();
+                h.write(to, "old\n");
+                h.write(from, "incoming\n");
+                let report = h.start_loaded(
+                    h.workflow(&REPLACE.replace("JOBS", &jobs.to_string())),
+                    json!({ "to": to, "from": from, "direct": true, "fail": "rename" }),
+                    dry_run,
+                );
+                let changes =
+                    output(&report).unwrap_or_else(|err| panic!("{jobs}/{to}/{dry_run}: {err}"));
+                assert_eq!(changes["deleted"], json!([to]));
+                assert_eq!(changes["renamed"], json!([]));
+                assert_eq!(h.exists(to), dry_run);
+                assert_eq!(h.read(from), "incoming\n");
+            }
+        }
+    }
+}
+
+/// The two own-file operations also compose when the renamed file has an
+/// edit, or an unrelated callback in their batch commits after an await.
+#[test]
+fn a_direct_delete_and_another_callbacks_rename_onto_the_file_both_land() {
     for mode in MODES.into_iter().chain([(Some(4), 3)]) {
         for dry_run in [false, true] {
             for b in [&["src/a.js"][..], &["write", "src/a.js"]] {
                 let at = format!("{mode:?}, dry run {dry_run}, {b:?}");
                 let (after, failures, changes) = run_direct(mode, dry_run, &["delete"], b);
-                assert_eq!(
-                    failures.keys().collect::<Vec<_>>(),
-                    ["src/a.js", "src/b.js"],
-                    "{at}: {failures:?}"
-                );
-                assert!(
-                    failures["src/a.js"].contains(
-                        "src/a.js: the file is deleted and replaced, with the callback for src/b.js"
-                    ),
-                    "{at}: {failures:?}"
-                );
-                assert!(
-                    failures["src/b.js"].contains(
-                        "src/a.js: the file is deleted and replaced, with the callback for src/a.js"
-                    ),
-                    "{at}: {failures:?}"
-                );
-                // Both files as they were; the unrelated callback's write lands.
+                assert!(failures.is_empty(), "{at}: {failures:?}");
+                let edited = b.contains(&"write");
                 let d = if dry_run { "d;\n" } else { "d2;\n" };
+                let a = if dry_run {
+                    "a;\n"
+                } else if edited {
+                    "written;\n"
+                } else {
+                    "b;\n"
+                };
                 assert_eq!(
                     after[..4],
-                    [text("a;\n"), text("b;\n"), text(d), None],
+                    [text(a), dry_run.then(|| "b;\n".into()), text(d), None],
                     "{at}"
                 );
                 let written = changes["written"].as_array().unwrap();
                 assert!(written.contains(&json!("src/d.js")), "{at}: {changes}");
+                assert_eq!(written.contains(&json!("src/a.js")), edited, "{at}");
                 // d's commit after an `await` is kept too.
                 let committed = mode.1 > 0;
                 assert_eq!(
@@ -378,15 +515,23 @@ fn a_direct_delete_and_another_callbacks_rename_onto_the_file_fail_both() {
                     committed,
                     "{at}: {changes}"
                 );
-                assert_eq!(written.len(), 1 + usize::from(committed), "{at}");
+                assert_eq!(
+                    written.len(),
+                    1 + usize::from(committed) + usize::from(edited),
+                    "{at}"
+                );
                 let shared = if committed && !dry_run {
                     "y;\n"
                 } else {
                     "x;\n"
                 };
                 assert_eq!(after[4], text(shared), "{at}");
-                assert_eq!(changes["renamed"], json!([]), "{at}: {changes}");
-                assert_eq!(changes["deleted"], json!([]), "{at}: {changes}");
+                assert_eq!(
+                    changes["renamed"],
+                    json!([{ "from": "src/b.js", "to": "src/a.js" }]),
+                    "{at}"
+                );
+                assert_eq!(changes["deleted"], json!(["src/a.js"]), "{at}");
             }
         }
     }
@@ -426,8 +571,8 @@ fn direct_renames_onto_a_path_another_callback_vacates_still_land() {
 }
 
 /// Each callback creates `made/<name>` with `files.create()`; then, by
-/// `params.how`, `src/a.js` and `src/b.js` clash (a delete and a rename onto
-/// the file, or two commits), or `src/a.js` renames outside the target.
+/// `params.how`, `src/a.js` and `src/b.js` clash on a creation, or
+/// `src/a.js` renames outside the target.
 const CREATES: &str = r#"
 import { step, forEachFile, commitChanges } from "codemod/workflow";
 import { files, createFile } from "codemod/files";
@@ -437,10 +582,7 @@ export default async function main({ params }) {
     if (params.wait) await null;
     const name = file.path.slice("src/".length);
     files.create("made/" + name, "made;\n");
-    if (params.how === "rename") {
-      if (name === "a.js") file.delete();
-      if (name === "b.js") file.rename("src/a.js");
-    } else if (params.how === "commit") {
+    if (params.how === "commit") {
       if (name === "a.js") commitChanges([createFile("lib/x.js", "a;\n")]);
       if (name === "b.js") commitChanges([createFile("lib/x.js", "b;\n")]);
     } else if (name === "a.js") file.rename("../escape.js");
@@ -484,7 +626,7 @@ fn a_refused_callback_creates_no_files() {
     let paths = |from: &str, names: &[&str]| -> Vec<String> {
         names.iter().map(|name| format!("{from}{name}")).collect()
     };
-    for (how, refused) in [("rename", 2), ("commit", 2), ("escape", 1)] {
+    for (how, refused) in [("commit", 2), ("escape", 1)] {
         assert_eq!(
             run_creates("", false, how),
             json!({
@@ -503,7 +645,7 @@ fn a_refused_callback_creates_no_files() {
 /// fail, and the other batch's are kept.
 #[test]
 fn a_refused_callback_creates_no_files_with_concurrency() {
-    for (how, refused) in [("rename", 2), ("commit", 2), ("escape", 1)] {
+    for (how, refused) in [("commit", 2), ("escape", 1)] {
         for wait in [false, true] {
             let value = run_creates(", concurrency: 3", wait, how);
             let failures = value["failures"].as_array().unwrap();

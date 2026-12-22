@@ -329,23 +329,15 @@ export default async function main() {
 }
 `;
 
-const DELETED_AND_REPLACED = [
-  {
-    path: "src/a.js",
-    error:
-      "src/a.js: the file is deleted and replaced, with the callback for src/b.js; neither callback's changes were written",
-  },
-  {
-    path: "src/b.js",
-    error:
-      "src/a.js: the file is deleted and replaced, with the callback for src/a.js; neither callback's changes were written",
-  },
-];
+const DELETE_AND_RENAME_CHANGES = {
+  written: ["src/d.js"],
+  renamed: [{ from: "src/b.js", to: "src/a.js" }],
+  deleted: ["src/a.js"],
+};
 
-// `runWorkflow` from `codemod/host` itself, on a directory, real and dry:
-// the clash is the engine's, so a dry run reports it too and writes nothing.
+// `runWorkflow` from `codemod/host` itself, on a directory, real and dry.
 test(
-  "codemod/host: file.delete() and file.rename() onto the file fail both, in a dry run too",
+  "codemod/host: file.delete() vacates the path for file.rename(), in a dry run too",
   HOSTS.node,
   async () => {
     const { runWorkflow } = await import("../runtime/host.mjs");
@@ -362,13 +354,15 @@ test(
         dryRun,
       });
       assert.equal(report.status, "succeeded", `dry run ${dryRun}: ${report.error}`);
-      assert.deepEqual(report.output.failures, DELETED_AND_REPLACED, `dry run ${dryRun}`);
-      assert.deepEqual(report.output.outputs, ["src/d.js"]);
-      assert.equal(report.steps[0].status, "partial");
-      assert.equal(report.exitCode, 2);
+      assert.deepEqual(report.output.failures, [], `dry run ${dryRun}`);
+      assert.deepEqual(report.output.outputs, ["src/a.js", "src/b.js", "src/d.js"]);
+      assert.deepEqual(report.output.changes, DELETE_AND_RENAME_CHANGES);
+      assert.equal(report.steps[0].status, "succeeded");
+      assert.equal(report.exitCode, null);
       const read = (path) => readFileSync(join(dir, "target", path), "utf8");
-      assert.equal(read("src/a.js"), "a;\n");
-      assert.equal(read("src/b.js"), "b;\n");
+      assert.equal(read("src/a.js"), dryRun ? "a;\n" : "b;\n");
+      if (dryRun) assert.equal(read("src/b.js"), "b;\n");
+      else assert.throws(() => read("src/b.js"), { code: "ENOENT" });
       assert.equal(read("src/d.js"), dryRun ? "d;\n" : "d2;\n");
     }
   },
@@ -381,7 +375,7 @@ for (const host of Object.keys(HOSTS)) {
 
   // Every host commits a step's file changes through the same checks.
   test(
-    `${host}: file.delete() and another callback's file.rename() onto the file fail both`,
+    `${host}: file.delete() vacates the path for another callback's file.rename()`,
     HOSTS[host],
     async () => {
       for (const concurrency of [1, 4]) {
@@ -392,19 +386,12 @@ for (const host of Object.keys(HOSTS)) {
         const target = { "src/a.js": "a;\n", "src/b.js": "b;\n", "src/d.js": "d;\n" };
         const result = await runWorkflow(path, { target });
         assert.equal(result.status, "succeeded", `${concurrency}: ${result.error}`);
-        assert.deepEqual(result.output.failures, DELETED_AND_REPLACED, `${concurrency}`);
-        // The callbacks that failed have no output; the other one's change lands.
-        assert.deepEqual(result.output.outputs, ["src/d.js"], `${concurrency}`);
-        assert.deepEqual(
-          result.output.changes,
-          { written: ["src/d.js"], renamed: [], deleted: [] },
-          `${concurrency}`,
-        );
-        assert.equal(result.step("Move").status, "partial");
-        assert.equal(result.step("Move").error, "2 of 3 files failed");
-        // Finished with files failed: the exit code the CLI ends with.
-        assert.equal(result.exitCode, 2);
-        assert.deepEqual(result.files, { ...target, "src/d.js": "d2;\n" }, `${concurrency}`);
+        assert.deepEqual(result.output.failures, [], `${concurrency}`);
+        assert.deepEqual(result.output.outputs, ["src/a.js", "src/b.js", "src/d.js"]);
+        assert.deepEqual(result.output.changes, DELETE_AND_RENAME_CHANGES, `${concurrency}`);
+        assert.equal(result.step("Move").status, "succeeded");
+        assert.equal(result.exitCode, null);
+        assert.deepEqual(result.files, { "src/a.js": "b;\n", "src/d.js": "d2;\n" });
       }
     },
   );
@@ -440,14 +427,18 @@ export default async function main({ params }) {
       for (const escape of [false, true]) {
         const result = await runWorkflow(workflow, { target, params: { escape } });
         assert.equal(result.status, "succeeded", result.error);
-        const kept = escape ? ["b", "d"] : ["d"];
+        const kept = escape ? ["b", "d"] : ["a", "b", "d"];
         assert.deepEqual(result.output, {
           outputs: kept.map((name) => `src/${name}.js`),
-          failures: escape ? ["src/a.js"] : ["src/a.js", "src/b.js"],
-          changes: { written: kept.map((name) => `made/${name}.js`), renamed: [], deleted: [] },
+          failures: escape ? ["src/a.js"] : [],
+          changes: {
+            written: kept.map((name) => `made/${name}.js`),
+            renamed: escape ? [] : DELETE_AND_RENAME_CHANGES.renamed,
+            deleted: escape ? [] : DELETE_AND_RENAME_CHANGES.deleted,
+          },
         });
         assert.deepEqual(result.files, {
-          ...target,
+          ...(escape ? target : { "src/a.js": "b;\n", "src/d.js": "d;\n" }),
           ...Object.fromEntries(kept.map((name) => [`made/${name}.js`, "made;\n"])),
         });
       }

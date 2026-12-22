@@ -206,6 +206,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
                     units.push(merge::Unit {
                         label,
                         changes: Vec::new(),
+                        own_changes: Vec::new(),
                     });
                     unit_files.push(Vec::new());
                     units.len() - 1
@@ -238,10 +239,12 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
                         Ok(None) => None,
                         Err(error) => {
                             failures.push((path, error));
-                            if creates {
-                                rejected
-                                    .entry(unit)
-                                    .or_insert_with(|| BATCH_CREATE.to_string());
+                            // A shared commit may have come from this
+                            // callback. As when it throws, discard the
+                            // batch's commits rather than keep its delete.
+                            if creates || outcome.batch.is_some() {
+                                let because = if creates { BATCH_CREATE } else { BATCH_COMMIT };
+                                rejected.entry(unit).or_insert_with(|| because.to_string());
                             }
                             continue;
                         }
@@ -267,6 +270,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         units.push(merge::Unit {
             label: "the reducer".to_string(),
             changes: committed,
+            own_changes: Vec::new(),
         });
         Some(value)
     } else {
@@ -421,23 +425,6 @@ pub(crate) fn merge_own_files(
             std::iter::once(change.path().to_string()).chain(to)
         })
         .collect();
-    // `file.delete()` in one callback and `file.rename()` onto that path in
-    // another go through the merge too, where they clash as a `deleteFile()`
-    // and a replacement do: alone, the commit below took the delete as
-    // making room for the rename, and the deleted file's text was replaced
-    // by the renamed one's, with no failure.
-    let direct_deletes: std::collections::HashSet<&str> = own
-        .iter()
-        .filter(|(_, plan)| matches!(plan.change, Change::Delete))
-        .map(|(_, plan)| plan.path.as_str())
-        .collect();
-    let replaced: std::collections::HashSet<String> = own
-        .iter()
-        .filter_map(|(_, plan)| match &plan.change {
-            Change::Move { to, .. } if direct_deletes.contains(to.as_str()) => Some(to.clone()),
-            _ => None,
-        })
-        .collect();
     let mut alone = Vec::new();
     for (unit, plan) in own {
         let moved_to = match &plan.change {
@@ -446,10 +433,8 @@ pub(crate) fn merge_own_files(
         };
         if committed_paths.contains(&plan.path)
             || moved_to.is_some_and(|to| committed_paths.contains(to))
-            || (matches!(plan.change, Change::Delete) && replaced.contains(&plan.path))
-            || moved_to.is_some_and(|to| replaced.contains(to))
         {
-            units[unit].changes.extend(merge::own_file(plan));
+            units[unit].own_changes.extend(merge::own_file(plan));
         } else {
             alone.push((unit, plan));
         }
@@ -555,10 +540,9 @@ fn split_commits(
     Ok(each)
 }
 
-/// Whether `committed` deletes a file and puts one at its path (creates it,
-/// or moves another file onto it). From one callback that replaces the
-/// file; from two, one of them is lost, which the merge can tell only when
-/// each callback's commits are its own.
+/// Whether shared commits delete and replace a file. The merge needs to
+/// distinguish a callback's explicit replacement from an independent
+/// delete, so it needs the commits attributed to individual callbacks.
 fn replaces_a_file(committed: &[Committed]) -> bool {
     let deleted: std::collections::HashSet<&str> = committed
         .iter()
@@ -572,33 +556,6 @@ fn replaces_a_file(committed: &[Committed]) -> bool {
         Committed::Move { to, .. } => deleted.contains(to.as_str()),
         _ => false,
     })
-}
-
-/// [`replaces_a_file`] for the callbacks' own files: whether one of a
-/// batch's callbacks deletes its file (`file.delete()`) and another renames
-/// its file onto that path (`file.rename()`).
-fn renames_onto_a_deleted_file(paths: &[&str], outcomes: &[Result<FileOutcome, String>]) -> bool {
-    let mut deleted = std::collections::HashSet::new();
-    let mut renamed_to = Vec::new();
-    for (path, outcome) in paths.iter().zip(outcomes) {
-        let Ok(outcome) = outcome else { continue };
-        // As `fold` reads them: a delete wins, else the last rename counts.
-        if outcome
-            .effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::Delete))
-        {
-            deleted.insert(path.to_string());
-        } else if let Some(Effect::Rename { to }) = outcome
-            .effects
-            .iter()
-            .rev()
-            .find(|effect| matches!(effect, Effect::Rename { .. }))
-        {
-            renamed_to.extend(changes::normalize(to));
-        }
-    }
-    renamed_to.iter().any(|to| deleted.contains(to))
 }
 
 /// Whether the order of `committed` (one `commitChanges()` call's changes
@@ -1068,6 +1025,7 @@ pub(crate) fn commit_effects(
                 units.push(merge::Unit {
                     label: format!("the callback for {path}"),
                     changes: Vec::new(),
+                    own_changes: Vec::new(),
                 });
                 paths.push(path);
             }
@@ -1520,15 +1478,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                         && outcomes.len() > 1
                         && outcomes.iter().all(Result::is_ok)
                         && effects.other_files.is_empty()
-                        && (order_matters(&committed)
-                            || replaces_a_file(&committed)
-                            || renames_onto_a_deleted_file(
-                                &indices
-                                    .iter()
-                                    .map(|&index| files[index].path.as_str())
-                                    .collect::<Vec<_>>(),
-                                &outcomes,
-                            ))
+                        && (order_matters(&committed) || replaces_a_file(&committed))
                     {
                         drop(compat);
                         transaction.finish(false);
