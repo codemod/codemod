@@ -162,7 +162,7 @@ class Session {
   }
 
   #root(entry: RootEntry): unknown {
-    const key = `${entry.canonical}\0${entry.textId}`;
+    const key = `${entry.canonical}\0${entry.language}\0${entry.textId}`;
     let root = this.#roots.get(key);
     if (root === undefined) {
       if (entry.text === undefined) {

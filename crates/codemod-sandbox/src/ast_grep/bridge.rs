@@ -11,8 +11,8 @@
 //!   Coming out it is
 //!   `{ "$node": key, "root": n }`, where `n` indexes the answer's `roots`:
 //!   `{ file, relative, language, textId, text? }`, the file's text sent the
-//!   first time this bridge names that text, so the host parses each file
-//!   once;
+//!   first time this bridge names that file, language and text version, so
+//!   the host parses each distinct tree once;
 //! - a root going in is `{ "$rootOf": key, "source": id }`; coming
 //!   out it is `{ "$root": n }`;
 //! - a lookup or a function is a handle, `{ "$handle": id, type }`, kept
@@ -26,6 +26,7 @@
 //! `{ error: { name, message } }`.
 
 use std::collections::{HashMap, HashSet};
+use std::str::FromStr;
 use std::sync::Arc;
 
 use rquickjs::function::{Rest, This};
@@ -37,6 +38,7 @@ use serde_json::{json, Map, Value as Json};
 
 use super::analysis::{hosted_root_for_text, Lookup, Nodes};
 use super::sg_node::{document_source, parse_node_key, SgNodeRjs, SgRootInner, SgRootRjs};
+use crate::sandbox::engine::codemod_lang::CodemodLang;
 
 /// The global the handles are kept in.
 const HANDLES: &str = "__codemodSemanticHandles";
@@ -82,29 +84,40 @@ impl InputSource {
         }
     }
 
-    fn root(&mut self, snapshot: Arc<SgRootInner>) -> Arc<SgRootInner> {
+    fn root<'js>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        snapshot: Arc<SgRootInner>,
+    ) -> Result<Arc<SgRootInner>> {
         match self {
-            Self::Root(root) => Arc::clone(root),
-            Self::Text { text, .. } => {
-                let text = std::mem::take(text);
-                let root = if text == document_source(&snapshot.grep) {
-                    snapshot
-                } else {
-                    snapshot.with_hosted_source(text)
+            Self::Root(root) => Ok(Arc::clone(root)),
+            Self::Text { text, language } => {
+                let lang = match language {
+                    Some(language) => CodemodLang::from_str(language).map_err(|_| {
+                        Exception::throw_type(
+                            ctx,
+                            "codemod/semantic: unsupported language for the input node",
+                        )
+                    })?,
+                    None => *snapshot.grep.lang(),
                 };
+                let root = snapshot.with_hosted_source(std::mem::take(text), lang);
                 *self = Self::Root(Arc::clone(&root));
-                root
+                Ok(root)
             }
         }
     }
 }
 
+/// A tree named by the wire entry's `(canonical, language, textId)`.
+type RootKey = (String, CodemodLang, usize);
+
 /// One host's bridge: the texts it was sent and the handles it holds. Use
 /// it with one context.
 #[derive(Default)]
 pub struct SemanticBridge {
-    /// `(file, textId)` of each text sent.
-    sent: HashSet<(String, usize)>,
+    /// Each tree whose text has already been sent.
+    sent: HashSet<RootKey>,
     next_handle: u32,
     /// The files keys named so far, each parsed once: a step's files read
     /// the same for the whole step.
@@ -117,7 +130,7 @@ pub struct SemanticBridge {
 #[derive(Default)]
 struct Roots {
     list: Vec<Json>,
-    index: HashMap<(String, usize), usize>,
+    index: HashMap<RootKey, usize>,
 }
 
 impl SemanticBridge {
@@ -325,23 +338,26 @@ impl SemanticBridge {
     /// this bridge names it.
     fn root_entry(&mut self, root: &Arc<SgRootInner>, roots: &mut Roots) -> usize {
         let file = root.canonical_filename().to_string();
+        let language = *root.grep.lang();
         let text_id = root.text_id();
-        if let Some(&at) = roots.index.get(&(file.clone(), text_id)) {
+        let key = (file, language, text_id);
+        if let Some(&at) = roots.index.get(&key) {
             return at;
         }
         let mut entry = json!({
             "file": root.filename(),
-            "canonical": file,
+            "canonical": key.0,
             "relative": root.relative_filename(),
-            "language": SgNodeRjs::root_node(root).language_name(),
+            "language": language.to_string(),
             "textId": text_id,
         });
-        if self.sent.insert((file.clone(), text_id)) {
+        if self.sent.insert(key.clone()) {
             entry["text"] = Json::String(document_source(&root.grep).into_owned());
         }
+        let at = roots.list.len();
         roots.list.push(entry);
-        roots.index.insert((file, text_id), roots.list.len() - 1);
-        roots.list.len() - 1
+        roots.index.insert(key, at);
+        at
     }
     fn decode<'js>(
         &mut self,
@@ -406,7 +422,7 @@ impl SemanticBridge {
                                     ));
                                     }
                                 }
-                                Ok(source.root(snapshot))
+                                source.root(ctx, snapshot)
                             })?;
                     return if fields.contains_key("$node") {
                         node.into_js(ctx)

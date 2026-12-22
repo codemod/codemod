@@ -2219,6 +2219,120 @@ export default async function main() {
   },
 );
 
+for (const [other, text, expected] of [
+  [
+    "python",
+    "f()\ng()\n",
+    { typescript: ["call_expression", "call_expression", null], python: ["call", "call", null] },
+  ],
+  [
+    "tsx",
+    "f()\ng()\nconst element = <Tag>text;\n",
+    {
+      typescript: ["call_expression", "call_expression", "type_assertion"],
+      tsx: ["call_expression", "call_expression", "jsx_opening_element"],
+    },
+  ],
+]) {
+  for (const named of [false, true]) {
+    for (const host of ["quickjs", "node"]) {
+      test(
+        `semantic roots keep the grammar of ${named ? "named" : "anonymous"} TypeScript and ${other} parses on ${host}`,
+        HOSTS[host],
+        async () => {
+          const dir = scratch({
+            "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { lookup } from "codemod/semantic";
+export default async function main() {
+  const results = [];
+  for (const order of [${JSON.stringify(["typescript", other])}, ${JSON.stringify([other, "typescript"])}]) {
+    const result = await step(order.join(" then "), forEachFile("a.ts", (file) => {
+      const [first, second] = order.map(language => {
+        const root = parse(${named ? "file" : "file.text"}, { language }).root();
+        return { f: root.find("f")!, g: root.find("g")! };
+      });
+      const describe = (node: any, whole: any) => {
+        const kinds = (n: any): string[] => [n.kind(), ...n.children().flatMap(kinds)];
+        return [
+          node?.parent()?.kind() ?? null,
+          whole?.kind() ?? null,
+          node ? kinds(node.getRoot().root()).find(k => k === "type_assertion" || k === "jsx_opening_element") ?? null : null,
+        ];
+      };
+      // First return each root in its own answer, then put both roots in one answer.
+      const separate = [first, second].map(({ f, g }) => {
+        const [edge] = lookup([[f, g, { whole: g.parent() }]]).get(f)!;
+        return describe(edge.node, edge.whole);
+      });
+      const [edge] = lookup([[first.f, first.g, { other: second.g, whole: first.g.parent(), otherWhole: second.g.parent() }]]).get(first.f)!;
+      return { separate, together: [describe(edge.node, edge.whole), describe(edge.other, edge.otherWhole)] };
+    }));
+    results.push(result.outputs[0]);
+  }
+  return results;
+}
+`,
+          });
+          const result = await run(join(dir, "workflow.ts"), { target: { "a.ts": text }, host });
+          assert.equal(result.status, "succeeded", result.error);
+          assert.deepEqual(
+            result.output,
+            [
+              ["typescript", other],
+              [other, "typescript"],
+            ].map((order) => {
+              const trees = order.map((language) => expected[language]);
+              return { separate: trees, together: trees };
+            }),
+          );
+        },
+      );
+    }
+  }
+}
+
+test(
+  "semantic answers parse the same file, language and text only once on Node.js",
+  HOSTS.node,
+  async () => {
+    const text = "f()\ng()\n";
+    const dir = scratch({
+      "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { lookup } from "codemod/semantic";
+export default async function main() {
+  const result = await step("Find", forEachFile("a.ts", (file) => {
+    const root = parse(file).root();
+    const f = root.find("f")!;
+    const edges = lookup([[f, root.find("g")!]]);
+    // The addon allocates one source ID per parse, shared by all of its nodes.
+    const inputId = (f as any)._semanticSourceId();
+    const answers = Array.from({ length: 3 }, () => {
+      const { node } = edges.get(f)![0];
+      return [node.text(), (node as any)._semanticSourceId() - inputId];
+    });
+    return { answers, nextParse: (parse(file).root() as any)._semanticSourceId() - inputId };
+  }));
+  return result.outputs[0];
+}
+`,
+    });
+    const result = await run(join(dir, "workflow.ts"), { target: { "a.ts": text }, host: "node" });
+    assert.equal(result.status, "succeeded", result.error);
+    assert.deepEqual(result.output, {
+      answers: [
+        ["g", 1],
+        ["g", 1],
+        ["g", 1],
+      ],
+      nextParse: 2,
+    });
+  },
+);
+
 /**
  * Callbacks imported from their files, each asking `symbols` before anything
  * else. `typed.ts` reaches `types` only through a helper that imports it

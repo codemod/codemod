@@ -109,9 +109,12 @@ impl SgRootInner {
     /// Reconstruct a hosted input with the text it was parsed from, keeping
     /// the step's provider attached so the normal snapshot checks apply.
     #[cfg(feature = "native")]
-    pub(crate) fn with_hosted_source(&self, text: String) -> Arc<Self> {
+    pub(crate) fn with_hosted_source(self: Arc<Self>, text: String, lang: Lang) -> Arc<Self> {
+        if lang == *self.grep.lang() && text == document_source(&self.grep) {
+            return self;
+        }
         Arc::new(Self {
-            grep: AstGrep::new(text, *self.grep.lang()),
+            grep: AstGrep::new(text, lang),
             filename: self.filename.clone(),
             relative_filename: self.relative_filename.clone(),
             target_directory: self.target_directory.clone(),
