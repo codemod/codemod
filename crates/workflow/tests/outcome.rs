@@ -647,15 +647,18 @@ fn later_steps_accept_only_the_bytes_the_run_itself_wrote() {
             }
         }
     }
-    for saved in ["a.ts", "b.ts"] {
+    for saved in ["a.ts", "b.ts", "generated.ts"] {
         let mut h = Harness::unattended();
         let root = h.target.path();
         h.write("a.ts", "initial");
         h.write("b.ts", "initial");
+        h.write(".gitignore", "generated.ts\n");
         git(root, &["init", "-q"]);
         git(root, &["add", "."]);
         git(root, &["commit", "-qm", "initial"]);
-        h.write("unrelated", "untracked");
+        if saved != "generated.ts" {
+            h.write("unrelated", "untracked");
+        }
         h.engine = codemod_workflow::Engine::new(
             h.store.clone(),
             Arc::new(Editor(root.join(saved))),
@@ -663,8 +666,10 @@ fn later_steps_accept_only_the_bytes_the_run_itself_wrote() {
             Default::default(),
         );
         let source = r#"
-import { step, forEachFile } from "codemod/workflow";
+import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { createFile } from "codemod/files";
 export default async function main() {
+  await step("Create", () => { commitChanges([createFile("generated.ts", "generated")]); });
   await step("First", forEachFile("a.ts", f => f.write("first")));
   await step("Again", forEachFile("a.ts", f => f.write("second")));
   await step("Save", () => 1);

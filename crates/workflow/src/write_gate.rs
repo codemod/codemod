@@ -115,6 +115,17 @@ impl WriteGate {
                 "Could not determine Git status for '{path}', and this step would change it; nothing was written. Fix the Git error or use --allow-dirty to proceed anyway."
             )),
         };
+        // Git cannot tell us about an editor save or deletion of an ignored
+        // output. Once we wrote a path we have stronger evidence: require it
+        // to match our last write, including whether the entry existed.
+        if let Some(files) = files {
+            let written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+            for &file in files {
+                if written.contains_key(file) {
+                    dirty.insert(file.to_string());
+                }
+            }
+        }
         dirty.retain(|file| !self.is_ours(file));
         if !not_a_repository && dirty.is_empty() {
             return Ok(());
