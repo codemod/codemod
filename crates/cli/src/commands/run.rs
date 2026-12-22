@@ -236,7 +236,8 @@ pub async fn handler(
             // `package` is the name the registry found: a bare name may have
             // resolved to the official scope, so codemod 1.x gets the full one.
             info!("Package {package} is legacy, running npx codemod@legacy");
-            let shown = butterflow_core::registry::display_package_name(&package);
+            let shown =
+                butterflow_core::registry::display_package_name(&package, Some(&registry_url));
             progress(format!(
                 "{}",
                 style(format!("⚠️ Package {shown} is legacy")).yellow()
@@ -301,7 +302,7 @@ pub async fn handler(
     progress(format!(
         "{} 🏁 Running codemod: {}",
         style("[2/2]").bold().dim(),
-        shown_package_name(&args.package, &resolved_package),
+        shown_package_name(&args.package, &resolved_package, &registry_url),
     ));
 
     let target_path = args
@@ -810,18 +811,20 @@ fn run_legacy_codemod_with_raw_args(raw_args: &[String]) -> Result<()> {
 }
 
 /// What `Running codemod:` shows: the path for a local package, else the
-/// name the registry resolved, short for an official package unless an
-/// unscoped package of that name exists too.
+/// name the registry resolved. Only the public registry may show a short
+/// name, and a shadow notice always accompanies the explicit official name.
 fn shown_package_name(
     requested: &str,
     resolved: &butterflow_core::registry::ResolvedPackage,
+    registry_url: &str,
 ) -> String {
     if resolved.registry_metadata.is_none() {
         requested.to_string()
-    } else if resolved.shadows_unscoped {
-        butterflow_core::registry::format_package_spec(&resolved.spec)
     } else {
-        butterflow_core::registry::display_package_spec(&resolved.spec)
+        butterflow_core::registry::display_package_spec(
+            &resolved.spec,
+            (!resolved.shadows_unscoped).then_some(registry_url),
+        )
     }
 }
 

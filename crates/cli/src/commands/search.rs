@@ -1,4 +1,5 @@
 use anyhow::Result;
+use butterflow_core::registry::{package_selector, PUBLIC_REGISTRY_URL};
 use clap::Args;
 use serde::Serialize;
 use tabled::{Table, Tabled};
@@ -68,6 +69,7 @@ struct SearchResponseOutput<'a> {
 struct PackageOutput<'a> {
     #[serde(flatten)]
     package: &'a RegistrySearchPackage,
+    package_spec: String,
     metadata_coverage: MetadataCoverage,
 }
 
@@ -95,7 +97,11 @@ pub async fn handler(args: &Command) -> Result<()> {
             println!("{}", serde_yaml::to_string(&output)?);
         }
         OutputFormat::Table => {
-            print_table(&search_result.response, args)?;
+            print_table(
+                &search_result.response,
+                args,
+                search_result.public_registry.then_some(PUBLIC_REGISTRY_URL),
+            )?;
         }
     }
 
@@ -136,7 +142,11 @@ struct PackageRow {
     author: String,
 }
 
-fn print_table(result: &RegistrySearchResponse, args: &Command) -> Result<()> {
+fn print_table(
+    result: &RegistrySearchResponse,
+    args: &Command,
+    registry_url: Option<&str>,
+) -> Result<()> {
     use tabled::settings::{object::Columns, Alignment, Modify, Style};
 
     if result.packages.is_empty() {
@@ -150,7 +160,7 @@ fn print_table(result: &RegistrySearchResponse, args: &Command) -> Result<()> {
         .packages
         .iter()
         .map(|package| {
-            let name = table_package_name(package.scope.as_deref(), &package.name);
+            let name = table_package_name(package, registry_url);
 
             let downloads = format_number(package.download_count);
             let stars = format_number(package.star_count);
@@ -184,24 +194,16 @@ fn print_table(result: &RegistrySearchResponse, args: &Command) -> Result<()> {
     Ok(())
 }
 
-/// The table's name for a package, as you would type it to run that
-/// package: `pqc-audit` for `@codemod/pqc-audit` (what `codemod pqc-audit`
-/// runs), and always `@/pqc-audit` for the unscoped one: a bare name runs the
-/// official package, which may exist without being in these results (another
-/// page, or filtered out). JSON and YAML output keep the registry's name.
-fn table_package_name(scope: Option<&str>, name: &str) -> String {
-    let official = butterflow_core::registry::OFFICIAL_SCOPE.trim_start_matches('@');
-    match scope {
-        Some(scope) => {
-            let scope = scope.trim_start_matches('@');
-            if scope == official {
-                name.to_string()
-            } else {
-                format!("@{scope}/{name}")
-            }
-        }
-        None => format!("{}{name}", butterflow_core::registry::UNSCOPED_PREFIX),
-    }
+/// Only use a public short name for a listed official package that isn't
+/// marked as restricted. A restricted package may be hidden during lookup.
+fn table_package_name(package: &RegistrySearchPackage, registry_url: Option<&str>) -> String {
+    let allow_short = package.login_required != Some(true) && package.pro_required != Some(true);
+    package_selector(
+        registry_url.filter(|_| allow_short),
+        package.scope.as_deref(),
+        &package.name,
+        None,
+    )
 }
 
 fn build_search_output(result: &RegistrySearchResponse) -> SearchResponseOutput<'_> {
@@ -212,6 +214,7 @@ fn build_search_output(result: &RegistrySearchResponse) -> SearchResponseOutput<
             .iter()
             .map(|package| PackageOutput {
                 package,
+                package_spec: package_selector(None, package.scope.as_deref(), &package.name, None),
                 metadata_coverage: package.metadata_coverage(),
             })
             .collect(),
@@ -311,24 +314,37 @@ mod tests {
 
     #[test]
     fn table_names_run_the_package_of_their_row() {
-        for (scope, expected) in [
-            (Some("codemod"), "pqc-audit"),
-            (Some("@codemod"), "pqc-audit"),
-            (Some("acme"), "@acme/pqc-audit"),
-            // Never bare: that runs @codemod/pqc-audit when it exists, whether
-            // or not this page of results lists it.
-            (None, "@/pqc-audit"),
+        let mut package = search_fixture();
+        package.name = "x".into();
+        for (scope, public, custom) in [
+            (Some("codemod"), "x", "@codemod/x"),
+            (Some("@codemod"), "x", "@codemod/x"),
+            (Some("other"), "@other/x", "@other/x"),
+            (None, "@/x", "@/x"),
         ] {
-            assert_eq!(super::table_package_name(scope, "pqc-audit"), expected);
+            package.scope = scope.map(str::to_string);
+            assert_eq!(
+                table_package_name(&package, Some(PUBLIC_REGISTRY_URL)),
+                public
+            );
+            assert_eq!(
+                table_package_name(&package, Some("http://127.0.0.1:9")),
+                custom
+            );
         }
+        package.scope = Some("codemod".into());
+        package.login_required = Some(true);
+        assert_eq!(
+            table_package_name(&package, Some(PUBLIC_REGISTRY_URL)),
+            "@codemod/x"
+        );
     }
 
     use super::*;
     use crate::suitability::{RegistryPackageOrganization, RegistryPackageOwner};
 
-    #[test]
-    fn build_search_output_embeds_metadata_coverage_summary() {
-        let package = RegistrySearchPackage {
+    fn search_fixture() -> RegistrySearchPackage {
+        RegistrySearchPackage {
             id: "pkg-1".to_string(),
             name: "jest-to-vitest".to_string(),
             scope: Some("codemod".to_string()),
@@ -365,11 +381,14 @@ mod tests {
             adoption_score: None,
             pro_required: None,
             login_required: None,
-        };
+        }
+    }
 
+    #[test]
+    fn build_search_output_embeds_metadata_coverage_summary() {
         let response = RegistrySearchResponse {
             total: 1,
-            packages: vec![package],
+            packages: vec![search_fixture()],
         };
         let output = build_search_output(&response);
 
@@ -379,5 +398,9 @@ mod tests {
             output.threshold_route_preview.reason,
             "insufficient_metadata"
         );
+        let row = &serde_json::to_value(output).unwrap()["packages"][0];
+        assert_eq!(row["name"], "jest-to-vitest");
+        assert_eq!(row["scope"], "codemod");
+        assert_eq!(row["package_spec"], "@codemod/jest-to-vitest");
     }
 }

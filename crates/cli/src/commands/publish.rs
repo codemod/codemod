@@ -175,7 +175,13 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         println!(
             "  {} {}",
             style("Package:").dim(),
-            style(format_package_name(&response.package)).cyan()
+            style(butterflow_core::registry::package_selector(
+                None,
+                response.package.scope.as_deref(),
+                &response.package.name,
+                None,
+            ))
+            .cyan()
         );
         println!(
             "  {} {}",
@@ -224,7 +230,9 @@ fn print_dry_run(
         );
         return;
     }
-    let name = published_name(manifest).unwrap_or_else(|_| manifest.name.clone());
+    let name = published_name(manifest)
+        .map(|name| butterflow_core::registry::display_package_name(&name, None))
+        .unwrap_or_else(|_| manifest.name.clone());
     println!(
         "{} Dry run: package is ready to publish (nothing was uploaded)",
         style("✓").green().bold()
@@ -862,14 +870,6 @@ pub(crate) fn validate_package_name(name: &str) -> Result<()> {
 
 fn is_valid_semver(version: &str) -> bool {
     semver::Version::parse(version).is_ok()
-}
-
-fn format_package_name(package: &PublishedPackage) -> String {
-    if let Some(scope) = &package.scope {
-        format!("{}/{}", scope, package.name)
-    } else {
-        package.name.clone()
-    }
 }
 
 fn get_stored_auth_token(storage: &TokenStorage, registry_url: &str) -> Result<String> {

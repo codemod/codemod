@@ -273,8 +273,9 @@ async fn unpublish_package(
 
 fn format_package_name(package: &UnpublishedPackage) -> String {
     if let Some(scope) = &package.scope {
-        format!("{}/{}", scope, package.name)
+        butterflow_core::registry::package_selector(None, Some(scope), &package.name, None)
     } else {
+        // Unlike `run`, `unpublish` always addresses the REST name directly.
         package.name.clone()
     }
 }

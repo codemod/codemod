@@ -35,6 +35,7 @@ impl Default for RegistrySearchRequest {
 #[derive(Debug)]
 pub struct RegistrySearchResult {
     pub response: RegistrySearchResponse,
+    pub public_registry: bool,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -233,6 +234,7 @@ async fn search_registry_with(
     let response_body: RegistrySearchResponse = serde_json::from_slice(&body)?;
     Ok(RegistrySearchResult {
         response: response_body,
+        public_registry: butterflow_core::registry::is_public_registry(registry_url),
     })
 }
 

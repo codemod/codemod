@@ -25,7 +25,7 @@ use butterflow_core::config::{
     DeferredInteractionError, InstallSkillExecutionRequest, InstallSkillExecutor, SelectionPrompt,
     SelectionPromptCallback, SelectionPromptOption,
 };
-use butterflow_core::registry::RegistryError;
+use butterflow_core::registry::{display_package_name, RegistryError};
 use butterflow_core::structured_log::OutputFormat as WorkflowOutputFormat;
 use butterflow_models::step::{InstallSkillHarness, InstallSkillScope};
 use codemod_telemetry::send_event::BaseEvent;
@@ -639,7 +639,9 @@ fn emit_install_output(rendered_output: &str) {
 fn render_install_output_logs(output: &PackageSkillInstallOutput) -> String {
     let mut rendered = format!(
         "Installed package skill `{}` for `{}` ({})",
-        output.package_id, output.harness, output.scope
+        display_package_name(&output.package_id, None),
+        output.harness,
+        output.scope
     );
     rendered.push('\n');
 
@@ -681,7 +683,9 @@ fn render_install_output_logs(output: &PackageSkillInstallOutput) -> String {
 fn render_install_output_table(output: &PackageSkillInstallOutput) -> String {
     let mut rendered = format!(
         "Package: {}\nHarness: {}\nScope: {}\n",
-        output.package_id, output.harness, output.scope
+        display_package_name(&output.package_id, None),
+        output.harness,
+        output.scope
     );
     if output.installed.is_empty() {
         rendered.push_str("No skills were installed.\n");
@@ -995,9 +999,10 @@ fn unsupported_skill_install_error(
 
     match behavior_shape {
         PackageBehaviorShape::WorkflowOnly => format!(
-            "Package `{package_id}` at {} does not provide skill behavior (detected `{}`). Run it with `codemod run {package_id}`.",
+            "Package `{package_id}` at {} does not provide skill behavior (detected `{}`). Run it with `codemod run {}`.",
             package_dir.display(),
             behavior_shape.as_str(),
+            display_package_name(package_id, None),
         ),
         PackageBehaviorShape::Missing => format!(
             "Package `{package_id}` at {} does not provide workflow or skill behavior (detected `{}`). Add `{}` for skill installs or `workflow.yaml` for executable runs.",

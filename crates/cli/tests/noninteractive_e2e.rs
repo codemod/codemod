@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use hyper::service::{make_service_fn, service_fn};
 use hyper::{Body, Response, Server, StatusCode};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 fn write(root: &Path, path: &str, contents: &str) {
     let path = root.join(path);
@@ -33,6 +34,7 @@ fn run(root: &Path, registry: &str, args: &[&str], code: i32) -> Output {
         .env("HOME", root.join("home"))
         .env("USERPROFILE", root.join("home"))
         .env("XDG_CONFIG_HOME", root.join("home"))
+        .env("XDG_DATA_HOME", root.join("home/data"))
         .env("APPDATA", root.join("home"))
         .env("NO_PROXY", "127.0.0.1")
         .env_remove("CODEMOD_AUTH_TOKEN")
@@ -91,6 +93,162 @@ fn run(root: &Path, registry: &str, args: &[&str], code: i32) -> Output {
 fn document(output: &Output) -> Value {
     serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stdout)))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cache_clear_respects_the_saved_custom_registry_and_prints_the_exact_name() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    write(
+        root,
+        "home/codemod/config.json",
+        r#"{"default_registry":"http://127.0.0.1:9"}"#,
+    );
+    let official = "home/data/codemod/cache/packages/@codemod/x/v1/marker";
+    let unscoped = "home/data/codemod/cache/packages/global/x/v1/marker";
+    write(root, official, "");
+    write(root, unscoped, "");
+    // Only a classifier input: clearing cache never contacts either host.
+    let cleared = run(root, "https://app.codemod.com", &["cache", "clear", "x"], 0);
+    assert!(String::from_utf8(cleared.stdout)
+        .unwrap()
+        .contains("Cache cleared for package: @/x"));
+    assert!(root.join(official).is_file());
+    assert!(!root.join(unscoped).exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn custom_registry_search_table_json_and_run_names_round_trip() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    write(root, "input.txt", "untouched");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let registry_url = format!("http://{}", listener.local_addr().unwrap());
+    let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::default(),
+    ));
+    for (path, content) in [
+        ("codemod.yaml", "schema_version: '1.0'\nname: x\nversion: '1.0.0'\ndescription: Fixture\nauthor: Fixture\nengine: '2.2'\nworkflow: workflow.ts\n"),
+        ("workflow.ts", "import { step } from 'codemod/workflow';\nexport default async function main() { await step('fixture', () => null); }\n"),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        archive.append_data(&mut header, path, content.as_bytes()).unwrap();
+    }
+    let archive = archive.into_inner().unwrap().finish().unwrap();
+    let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = requests.clone();
+    let server = Server::from_tcp(listener)
+        .unwrap()
+        .serve(make_service_fn(move |_| {
+            let archive = archive.clone();
+            let seen = seen.clone();
+            async move {
+                Ok::<_, Infallible>(service_fn(move |request| {
+                    let path = request.uri().path();
+                    let reply = match path {
+                        "/api/v1/registry/search" => {
+                            let packages: Vec<_> = [None, Some("codemod"), Some("@other")]
+                            .iter()
+                            .map(|scope| json!({
+                                "id": format!("{scope:?}/x"), "name": "x", "scope": scope,
+                                "author": "fixture", "created_at": "2026-01-01",
+                                "owner": {"id": "fixture", "username": "fixture", "name": "Fixture"}
+                            }))
+                            .collect();
+                            Response::new(Body::from(
+                                json!({"total": 3, "packages": packages}).to_string(),
+                            ))
+                        }
+                        path if path.ends_with("/download/1.0.0") => {
+                            Response::new(Body::from(archive.clone()))
+                        }
+                        path => {
+                            seen.lock().unwrap().push(path.to_string());
+                            let scope = match path {
+                                "/api/v1/registry/packages/@codemod/x" => Some("@codemod"),
+                                "/api/v1/registry/packages/@other/x" => Some("@other"),
+                                "/api/v1/registry/packages/x" => None,
+                                _ => {
+                                    return std::future::ready(Ok(Response::builder()
+                                        .status(404)
+                                        .body(Body::empty())
+                                        .unwrap()))
+                                }
+                            };
+                            Response::new(Body::from(json!({
+                            "id": path, "name": "x", "scope": scope, "is_legacy": false,
+                            "latest_version": "1.0.0",
+                            "versions": {"1.0.0": {"version": "1.0.0", "size": archive.len(),
+                                "checksum": format!("{:x}", Sha256::digest(&archive))}}
+                        }).to_string()))
+                        }
+                    };
+                    std::future::ready(Ok::<_, Infallible>(reply))
+                }))
+            }
+        }));
+    let task = tokio::spawn(server);
+    tokio::task::block_in_place(|| {
+        let table = run(root, &registry_url, &["search", "x"], 0);
+        let table = String::from_utf8(table.stdout).unwrap();
+        let selectors: Vec<_> = table
+            .lines()
+            .filter_map(|line| line.strip_prefix('│')?.split('│').next().map(str::trim))
+            .filter(|name| *name != "📦 Name")
+            .collect();
+        assert_eq!(selectors, ["@/x", "@codemod/x", "@other/x"]);
+
+        let output = document(&run(
+            root,
+            &registry_url,
+            &["search", "x", "--format", "json"],
+            0,
+        ));
+        let rows = output["packages"].as_array().unwrap();
+        let run_selector = |selector: &str, expected_path: &str| {
+            requests.lock().unwrap().clear();
+            let result = run(
+                root,
+                &registry_url,
+                &[
+                    "run",
+                    selector,
+                    "--target",
+                    ".",
+                    "--allow-dirty",
+                    "--no-interactive",
+                ],
+                0,
+            );
+            let output = String::from_utf8(result.stdout).unwrap();
+            let shown = output
+                .lines()
+                .find_map(|line| line.split_once("Running codemod: "))
+                .map(|(_, name)| name)
+                .unwrap();
+            assert_eq!(requests.lock().unwrap().as_slice(), [expected_path]);
+            shown.to_string()
+        };
+
+        for ((row, shown), (scope, expected_path)) in rows.iter().zip(selectors).zip([
+            (Value::Null, "/api/v1/registry/packages/x"),
+            (json!("codemod"), "/api/v1/registry/packages/@codemod/x"),
+            (json!("@other"), "/api/v1/registry/packages/@other/x"),
+        ]) {
+            assert_eq!(row["name"], "x");
+            assert_eq!(row["scope"], scope);
+            let from_json = row["package_spec"].as_str().unwrap();
+            assert_eq!(run_selector(from_json, expected_path), shown);
+            assert_eq!(run_selector(shown, expected_path), shown);
+        }
+        assert_eq!(run_selector("x", "/api/v1/registry/packages/x"), "@/x");
+    });
+    task.abort();
 }
 
 #[tokio::test]

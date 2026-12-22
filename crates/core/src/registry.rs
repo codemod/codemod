@@ -692,7 +692,7 @@ impl RegistryClient {
 
         info!(
             "Resolving package: {} from registry: {}",
-            format_package_spec(&requested_spec),
+            source,
             redact_url(registry)
         );
 
@@ -722,20 +722,19 @@ impl RegistryClient {
 
         // Determine version to use. When the official package shadows an
         // unscoped one, the error names how to ask for the unscoped one.
-        let version = determine_version(&package_spec, &package_info).map_err(|error| {
-            match error {
+        let version =
+            determine_version(&package_spec, &package_info).map_err(|error| match error {
                 RegistryError::VersionNotFound { version, package } if shadows_unscoped => {
                     RegistryError::VersionNotFound {
                         version: version.clone(),
                         package: format!(
-                            "{package} (for the unscoped package, use {UNSCOPED_PREFIX}{}@{version})",
-                            package_spec.name
+                            "{package} (for the unscoped package, use {})",
+                            package_selector(None, None, &package_spec.name, Some(&version))
                         ),
                     }
                 }
                 error => error,
-            }
-        })?;
+            })?;
 
         // Get or create cache directory
         let artifact = &package_info.versions[&version];
@@ -759,8 +758,13 @@ impl RegistryClient {
 
         let (package_dir, dry_run_only) = if should_download {
             info!(
-                "Downloading package: {}@{version}",
-                registry_package_web_path(&package_spec)
+                "Downloading package: {}",
+                package_selector(
+                    None,
+                    package_spec.scope.as_deref(),
+                    &package_spec.name,
+                    Some(&version)
+                )
             );
             let (dir, dry_run_only) = self
                 .download_and_extract_package(
@@ -1028,11 +1032,11 @@ impl RegistryClient {
             let status = response.status;
             if status == reqwest::StatusCode::NOT_FOUND {
                 return Err(RegistryError::PackageNotFound {
-                    package: format_package_spec(spec),
+                    package: display_package_spec(spec, None),
                 });
             } else if status == reqwest::StatusCode::FORBIDDEN {
                 return Err(RegistryError::AccessDenied {
-                    package: format_package_spec(spec),
+                    package: display_package_spec(spec, None),
                 });
             }
 
@@ -1317,19 +1321,39 @@ pub fn is_public_registry(registry_url: &str) -> bool {
         && url.fragment().is_none()
 }
 
-/// The name to show a person: `pqc-audit` for `@codemod/pqc-audit`, since a
-/// bare name resolves to the official scope first; any other package keeps
-/// its full name. Logs, JSON and telemetry use [`format_package_spec`].
-pub fn display_package_spec(spec: &PackageSpec) -> String {
-    if spec.scope.as_deref().map(normalize_scope).as_deref() == Some(OFFICIAL_SCOPE) {
-        let short = PackageSpec {
-            scope: None,
-            ..spec.clone()
-        };
-        format_package_spec(&short)
-    } else {
-        format_package_spec(spec)
+/// A command argument for a known registry package, not a web path or a
+/// raw metadata field. Unscoped packages use `@/` so an official package
+/// can never shadow them. With a public registry URL, an official package
+/// may use its short name; pass `None` when only the exact scope will do.
+pub fn package_selector(
+    registry_url: Option<&str>,
+    scope: Option<&str>,
+    name: &str,
+    version: Option<&str>,
+) -> String {
+    let name = match scope {
+        Some(scope)
+            if scope.trim_start_matches('@') == OFFICIAL_SCOPE.trim_start_matches('@')
+                && registry_url.is_some_and(is_public_registry) =>
+        {
+            name.to_string()
+        }
+        Some(scope) => format!("{}/{name}", normalize_scope(scope)),
+        None => format!("{UNSCOPED_PREFIX}{name}"),
+    };
+    match version {
+        Some(version) => format!("{name}@{version}"),
+        None => name,
     }
+}
+
+pub fn display_package_spec(spec: &PackageSpec, registry_url: Option<&str>) -> String {
+    package_selector(
+        registry_url,
+        spec.scope.as_deref(),
+        &spec.name,
+        spec.version.as_deref(),
+    )
 }
 
 /// Written before a name, `@/` asks for the unscoped package: `@/pqc-audit`
@@ -1357,19 +1381,20 @@ pub fn parse_requested_package(source: &str) -> Result<(PackageSpec, bool)> {
 /// unscoped package of that name exists too.
 pub fn shadow_notice(spec: &PackageSpec) -> String {
     format!(
-        "{name} is {OFFICIAL_SCOPE}/{name}; an unscoped {name} exists too, run it as {UNSCOPED_PREFIX}{name}",
-        name = spec.name
+        "{name} is {OFFICIAL_SCOPE}/{name}; an unscoped {name} exists too, run it as {unscoped}",
+        name = spec.name,
+        unscoped = package_selector(None, None, &spec.name, None)
     )
 }
 
-/// [`display_package_spec`] for a name as typed: `@codemod/x@1.0.0` shows
-/// as `x@1.0.0`. Local paths and names that do not parse are returned as is.
-pub fn display_package_name(source: &str) -> String {
+/// [`display_package_spec`] for a resolved package ID. Local paths and
+/// invalid names are returned as is.
+pub fn display_package_name(source: &str, registry_url: Option<&str>) -> String {
     if is_local_source(source) {
         return source.to_string();
     }
-    parse_package_spec(source)
-        .map(|spec| display_package_spec(&spec))
+    parse_requested_package(source)
+        .map(|(spec, _)| display_package_spec(&spec, registry_url))
         .unwrap_or_else(|_| source.to_string())
 }
 
@@ -1518,7 +1543,7 @@ fn determine_version(spec: &PackageSpec, package_info: &PackageInfo) -> Result<S
 
         return Err(RegistryError::VersionNotFound {
             version: selector.clone(),
-            package: format_package_spec(spec),
+            package: package_selector(None, spec.scope.as_deref(), &spec.name, None),
         });
     }
 
@@ -1544,7 +1569,7 @@ fn determine_version(spec: &PackageSpec, package_info: &PackageInfo) -> Result<S
         .filter(|version| package_info.versions.contains_key(*version))
         .cloned()
         .ok_or_else(|| RegistryError::NoVersionAvailable {
-            package: format_package_spec(spec),
+            package: display_package_spec(spec, None),
         })
 }
 
@@ -3283,7 +3308,10 @@ mod tests {
             format_package_spec(&resolved.spec),
             "@codemod/example@1.0.0"
         );
-        assert_eq!(display_package_spec(&resolved.spec), "example@1.0.0");
+        assert_eq!(
+            display_package_spec(&resolved.spec, Some(PUBLIC_REGISTRY_URL)),
+            "example@1.0.0"
+        );
         assert_eq!(
             resolved.registry_metadata.unwrap().package_web_path,
             "@codemod/example"
@@ -3378,7 +3406,7 @@ mod tests {
         // Only the unscoped package: still found, never the official one.
         let missing = resolve_source(&url, "@/nothing").await.unwrap_err();
         assert!(
-            matches!(&missing, RegistryError::PackageNotFound { package } if package == "nothing"),
+            matches!(&missing, RegistryError::PackageNotFound { package } if package == "@/nothing"),
             "{missing:?}"
         );
         server.abort();
@@ -3441,7 +3469,7 @@ mod tests {
         let error = resolve_public_source(&url, "example").await.unwrap_err();
 
         assert!(
-            matches!(&error, RegistryError::PackageNotFound { package } if package == "example"),
+            matches!(&error, RegistryError::PackageNotFound { package } if package == "@/example"),
             "{error:?}"
         );
         server.abort();
@@ -3455,7 +3483,10 @@ mod tests {
         assert_eq!(format_package_spec(&official.spec), "@codemod/example");
         let other = resolve_source(&url, "@other/example").await.unwrap();
         assert_eq!(format_package_spec(&other.spec), "@other/example");
-        assert_eq!(display_package_spec(&other.spec), "@other/example");
+        assert_eq!(
+            display_package_spec(&other.spec, Some(&url)),
+            "@other/example"
+        );
 
         assert_eq!(
             info_requests(&heads),
@@ -3493,18 +3524,67 @@ mod tests {
         for (typed, shown) in [
             ("@codemod/pqc-audit", "pqc-audit"),
             ("@codemod/pqc-audit@2.0.1", "pqc-audit@2.0.1"),
-            ("pqc-audit", "pqc-audit"),
+            ("pqc-audit", "@/pqc-audit"),
+            ("@/pqc-audit", "@/pqc-audit"),
             ("@acme/pqc-audit", "@acme/pqc-audit"),
             ("./pqc-audit", "./pqc-audit"),
         ] {
-            assert_eq!(display_package_name(typed), shown, "{typed}");
+            assert_eq!(
+                display_package_name(typed, Some(PUBLIC_REGISTRY_URL)),
+                shown,
+                "{typed}"
+            );
         }
         let without_at = PackageSpec {
             scope: Some("codemod".into()),
             name: "pqc-audit".into(),
             version: None,
         };
-        assert_eq!(display_package_spec(&without_at), "pqc-audit");
+        assert_eq!(
+            display_package_spec(&without_at, Some(PUBLIC_REGISTRY_URL)),
+            "pqc-audit"
+        );
+        assert_eq!(
+            display_package_spec(&without_at, None),
+            "@codemod/pqc-audit"
+        );
+    }
+
+    #[tokio::test]
+    async fn registry_package_selectors_round_trip_even_when_names_overlap() {
+        let (url, _, server) = registry_with(&[Some("@codemod"), Some("@other"), None]).await;
+        for public in [true, false] {
+            let registry = if public { PUBLIC_REGISTRY_URL } else { &url };
+            for (typed, expected_scope) in [
+                ("example", public.then_some("@codemod")),
+                ("@codemod/example", Some("@codemod")),
+                ("@other/example", Some("@other")),
+                ("@/example", None),
+            ] {
+                let resolved = resolve_source_with_official_probe(&url, typed, public)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    resolved.spec.scope.as_deref(),
+                    expected_scope,
+                    "{registry} {typed}"
+                );
+                // Check both the text display and the exact machine selector.
+                for registry in [Some(registry), None] {
+                    let shown = display_package_spec(&resolved.spec, registry);
+                    let pasted = resolve_source_with_official_probe(&url, &shown, public)
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        pasted.spec.scope.as_deref(),
+                        expected_scope,
+                        "{registry:?} {typed} -> {shown}"
+                    );
+                    assert_eq!(pasted.spec.name, resolved.spec.name);
+                }
+            }
+        }
+        server.abort();
     }
 
     async fn assert_resolve_package_downloads_from_resolved_path(

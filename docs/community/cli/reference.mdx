@@ -362,7 +362,7 @@ npx codemod <package-name>
 
 </CodeGroup>
 
-On the public registry (`https://app.codemod.com`), official packages run by their short name: `npx codemod pqc-audit` runs `@codemod/pqc-audit`, and the full name works too. A name without a scope is looked up in `@codemod` first, then as an unscoped package. When both exist, the official one runs and the run prints one line saying so. To run the unscoped package, write `@/` before its name: `npx codemod @/pqc-audit` (also in `codemod run`, in `codemod` workflow steps, and in `codemod cache clear`). The `codemod search` table lists an unscoped package as `@/pqc-audit`, so every name in it runs the package of its row; `--format json` and `yaml` keep the registry's name and scope. A path starting with `./`, `../` or `/` is always a local package and never goes to the registry. See [registry request failures](/community/troubleshooting#registry-request-fails) if the lookup or download fails.
+On the public registry (`https://app.codemod.com`), official packages run by their short name: `npx codemod pqc-audit` runs `@codemod/pqc-audit`, and the full name works too. A name without a scope is looked up in `@codemod` first, then as an unscoped package. When both exist, the official one runs and the run prints one line saying so. To run the unscoped package, write `@/` before its name: `npx codemod @/pqc-audit` (also in `codemod run`, in `codemod` workflow steps, and in `codemod cache clear`). Copy the name from the `codemod search` table, or use `package_spec` from JSON or YAML output, to run the package against the same registry. `name` and `scope` in structured output remain raw registry fields. A path starting with `./`, `../` or `/` is always a local package and never goes to the registry. See [registry request failures](/community/troubleshooting#registry-request-fails) if the lookup or download fails.
 
 The `@codemod` short-name lookup belongs to the public registry only. When you point the CLI at a custom registry (with `CODEMOD_REGISTRY_URL`, `--registry`, or `codemod login --registry`), bare names are looked up as written there: `pqc-audit` means the unscoped `pqc-audit`, and `@codemod/pqc-audit` is looked up only if you write it. Scoped and `@/` names keep their spelling on every registry. If the public registry's official lookup fails for any reason other than "not found", the run stops instead of falling back to the unscoped package.
 
@@ -1388,7 +1388,7 @@ npx codemod cache info
 
 **`cache list`**
 
-List cached packages.
+List cached packages. Copy a name from the table into `codemod cache clear` to clear that entry.
 
 ```bash
 npx codemod cache list [--detailed]
