@@ -7,10 +7,18 @@ use language_core::{
     SymbolLocation,
 };
 use ra_ap_hir::{HirDisplay, Semantics};
-use ra_ap_ide::{FilePosition, FindAllRefsConfig, GotoDefinitionConfig, NavigationTarget};
-use ra_ap_ide_db::{ra_fixture::RaFixtureConfig, RootDatabase};
-use ra_ap_syntax::{ast, AstNode, NodeOrToken, SyntaxNode, TextRange, TextSize};
-use std::collections::BTreeMap;
+use ra_ap_ide::{FileId, FilePosition, FindAllRefsConfig, GotoDefinitionConfig, NavigationTarget};
+use ra_ap_ide_db::{
+    base_db::SourceDatabase,
+    defs::{Definition, NameRefClass},
+    ra_fixture::RaFixtureConfig,
+    RootDatabase,
+};
+use ra_ap_syntax::{
+    ast::{self, HasName},
+    AstNode, NodeOrToken, SyntaxNode, TextRange, TextSize,
+};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 fn fixture_config<'a>() -> RaFixtureConfig<'a> {
@@ -221,108 +229,138 @@ pub(crate) fn references(
 /// rust-analyzer's references stop at `use a::b as c`: the uses of `c` are
 /// uses of `b`'s declaration, so they are added, with the alias itself, for
 /// each reference that is the renamed path of a `use` (followed through
-/// aliases of aliases, a few levels deep).
+/// aliases of aliases).
 fn add_alias_uses(ws: &RaWorkspace, by_file: &mut BTreeMap<PathBuf, Vec<SymbolLocation>>) {
-    const MAX_ALIASES: usize = 32;
-    let mut queue: Vec<(PathBuf, SymbolLocation)> = by_file
+    let uses: Vec<(FileId, SymbolLocation)> = by_file
         .iter()
-        .flat_map(|(path, locations)| locations.iter().map(|l| (path.clone(), l.clone())))
+        .filter_map(|(path, locations)| Some((ws.file_id(path)?, locations)))
+        .flat_map(|(file, locations)| locations.iter().map(move |l| (file, l.clone())))
         .collect();
-    let mut followed = 0;
-    while let Some((path, location)) = queue.pop() {
-        if followed >= MAX_ALIASES {
-            break;
-        }
-        let Some(file_id) = ws.file_id(&path) else {
+    for (file, range, of) in ws.with_db(|db| alias_uses(db, ws, &uses)) {
+        let Some(path) = ws.path(file) else {
             continue;
         };
+        let of = &uses[of].1;
+        by_file
+            .entry(path.clone())
+            .or_default()
+            .push(SymbolLocation::new(
+                path,
+                range_of(range),
+                of.kind,
+                of.name.clone(),
+            ));
+    }
+}
+
+/// For each of `uses` that is the path a `use ... as alias` renames: the
+/// alias, and every use of it in the workspace's files, each with the index
+/// in `uses` of the one it comes from.
+///
+/// The files are searched once for all the aliases found so far, then again
+/// for the aliases of those. Each alias of a declaration is searched for
+/// once, however many `use`s make it, so this ends without a limit (one
+/// would leave uses out with no sign of it).
+fn alias_uses(
+    db: &RootDatabase,
+    ws: &RaWorkspace,
+    uses: &[(FileId, SymbolLocation)],
+) -> Vec<(FileId, TextRange, usize)> {
+    let mut found = Vec::new();
+    let mut next: HashMap<FileId, Vec<(TextRange, usize)>> = HashMap::new();
+    for (of, (file, location)) in uses.iter().enumerate() {
         let range = TextRange::new(location.range.start.into(), location.range.end.into());
-        let found = ws.with_db(|db| alias_uses(db, ws, file_id, range));
-        if found.is_empty() {
-            continue;
+        next.entry(*file).or_default().push((range, of));
+    }
+    let mut seen: HashSet<(FileId, TextRange)> = next
+        .iter()
+        .flat_map(|(file, ranges)| ranges.iter().map(|(range, _)| (*file, *range)))
+        .collect();
+    let mut followed: HashSet<(Definition, String)> = HashSet::new();
+    loop {
+        let mut aliases: HashMap<String, Vec<(Definition, usize)>> = HashMap::new();
+        for (file, ranges) in std::mem::take(&mut next) {
+            // One per file: it keeps every tree it parses.
+            let sema = Semantics::new(db);
+            let source = sema.parse_guess_edition(file);
+            for (range, of) in ranges {
+                let Some((alias, target)) = renamed_by_use(&sema, source.syntax(), range) else {
+                    continue;
+                };
+                let alias_range = alias.syntax().text_range();
+                if seen.insert((file, alias_range)) {
+                    found.push((file, alias_range, of));
+                }
+                let alias = alias.text().to_string();
+                if followed.insert((target, alias.clone())) {
+                    aliases.entry(alias).or_default().push((target, of));
+                }
+            }
         }
-        followed += 1;
-        for (file_path, range) in found {
-            let locations = by_file.entry(file_path.clone()).or_default();
-            if locations
-                .iter()
-                .any(|l| l.range.start == range.start && l.range.end == range.end)
-            {
+        if aliases.is_empty() {
+            return found;
+        }
+        for path in ws.local_files() {
+            let Some(file) = ws.file_id(&path) else {
+                continue;
+            };
+            if !names_any(db.file_text(file).text(db), &aliases) {
                 continue;
             }
-            let found = SymbolLocation::new(
-                file_path.clone(),
-                range,
-                location.kind,
-                location.name.clone(),
-            );
-            locations.push(found.clone());
-            queue.push((file_path, found));
+            let sema = Semantics::new(db);
+            let root = sema.parse_guess_edition(file);
+            for candidate in root.syntax().descendants().filter_map(ast::NameRef::cast) {
+                let Some(targets) = aliases.get(candidate.text()) else {
+                    continue;
+                };
+                let Some(NameRefClass::Definition(def, _)) =
+                    NameRefClass::classify(&sema, &candidate)
+                else {
+                    continue;
+                };
+                let Some(&(_, of)) = targets.iter().find(|(target, _)| *target == def) else {
+                    continue;
+                };
+                let range = candidate.syntax().text_range();
+                if seen.insert((file, range)) {
+                    found.push((file, range, of));
+                    next.entry(file).or_default().push((range, of));
+                }
+            }
         }
     }
 }
 
+/// Whether a word of `text` is one of `names`: reads it once, however many
+/// names there are.
+fn names_any<T>(text: &str, names: &HashMap<String, T>) -> bool {
+    let raw = names.keys().any(|name| name.starts_with("r#"));
+    text.split(|c: char| c.is_ascii() && !c.is_ascii_alphanumeric() && c != '_')
+        .any(|word| names.contains_key(word) || (raw && names.contains_key(&format!("r#{word}"))))
+}
+
 /// When the name at `range` is the path a `use ... as alias` renames: the
-/// alias, and every use of it in the workspace's files.
-fn alias_uses(
-    db: &RootDatabase,
-    ws: &RaWorkspace,
-    file_id: ra_ap_ide::FileId,
+/// alias, and what the path names.
+fn renamed_by_use<'db>(
+    sema: &Semantics<'db, RootDatabase>,
+    source: &SyntaxNode,
     range: TextRange,
-) -> Vec<(PathBuf, ByteRange)> {
-    use ra_ap_ide_db::{base_db::SourceDatabase, defs::NameRefClass};
-    use ra_ap_syntax::ast::HasName;
-    let sema = Semantics::new(db);
-    let source = sema.parse_guess_edition(file_id);
-    let Some(name_ref) = source
-        .syntax()
+) -> Option<(ast::Name, Definition<'db>)> {
+    let name_ref = source
         .token_at_offset(range.start())
-        .right_biased()
-        .and_then(|token| token.parent_ancestors().find_map(ast::NameRef::cast))
-    else {
-        return Vec::new();
-    };
-    let Some(use_tree) = name_ref.syntax().ancestors().find_map(ast::UseTree::cast) else {
-        return Vec::new();
-    };
-    let renamed = use_tree
-        .path()
-        .and_then(|path| path.segment())
-        .and_then(|segment| segment.name_ref());
-    let alias = use_tree.rename().and_then(|rename| rename.name());
-    let (Some(alias), true) = (alias, renamed.as_ref() == Some(&name_ref)) else {
-        return Vec::new();
-    };
-    let Some(NameRefClass::Definition(target, _)) = NameRefClass::classify(&sema, &name_ref) else {
-        return Vec::new();
-    };
-    let alias_text = alias.text().to_string();
-    let mut found = Vec::new();
-    if let Some(path) = ws.path(file_id) {
-        found.push((path, range_of(alias.syntax().text_range())));
+        .right_biased()?
+        .parent_ancestors()
+        .find_map(ast::NameRef::cast)?;
+    let use_tree = name_ref.syntax().ancestors().find_map(ast::UseTree::cast)?;
+    let renamed = use_tree.path()?.segment()?.name_ref()?;
+    let alias = use_tree.rename()?.name()?;
+    if renamed != name_ref {
+        return None;
     }
-    for path in ws.local_files() {
-        let Some(id) = ws.file_id(&path) else {
-            continue;
-        };
-        if !db.file_text(id).text(db).contains(alias_text.as_str()) {
-            continue;
-        }
-        let root = sema.parse_guess_edition(id);
-        for candidate in root.syntax().descendants().filter_map(ast::NameRef::cast) {
-            if candidate.text() != alias_text.as_str() {
-                continue;
-            }
-            let same = match NameRefClass::classify(&sema, &candidate) {
-                Some(NameRefClass::Definition(def, _)) => def == target,
-                _ => false,
-            };
-            if same {
-                found.push((path.clone(), range_of(candidate.syntax().text_range())));
-            }
-        }
+    match NameRefClass::classify(sema, &name_ref)? {
+        NameRefClass::Definition(target, _) => Some((alias, target)),
+        _ => None,
     }
-    found
 }
 
 /// The type of the expression, pattern, name or type at `range`, as

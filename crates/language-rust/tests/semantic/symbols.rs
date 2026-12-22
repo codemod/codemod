@@ -107,6 +107,73 @@ fn references_follow_use_as_aliases() {
     assert_eq!(shop.references("src/lib.rs", "h()"), expected);
 }
 
+/// Each module imports the function under its own name: none of them is a
+/// chain, so how many there are must not end the search.
+#[test]
+fn references_follow_every_one_of_many_shallow_aliases() {
+    const MODULES: usize = 40;
+    let mut lib = "mod util;\n".to_string();
+    for i in 0..MODULES {
+        lib.push_str(&format!(
+            "mod m{i} {{ use crate::util::helper as alias_{i}; pub fn f() -> u32 {{ alias_{i}() }} }}\n"
+        ));
+    }
+    let shop = Project::new(&[
+        ("src/lib.rs", &lib),
+        ("src/util.rs", "pub fn helper() -> u32 { 1 }\n"),
+    ]);
+    let found = shop.references("src/util.rs", "helper");
+    let missing: Vec<usize> = (0..MODULES)
+        .filter(|i| {
+            let alias = format!("src/lib.rs:alias_{i}");
+            found.iter().filter(|name| **name == alias).count() != 2
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "aliases without their uses: {missing:?}"
+    );
+    assert_eq!(found.len(), 3 * MODULES);
+}
+
+/// Aliases of aliases, however long the chain.
+#[test]
+fn references_follow_long_alias_chains() {
+    const LINKS: usize = 40;
+    let mut lib = "mod util;\nmod c0 { pub use crate::util::helper as n0; }\n".to_string();
+    for i in 1..LINKS {
+        lib.push_str(&format!(
+            "mod c{i} {{ pub use crate::c{0}::n{0} as n{i}; }}\n",
+            i - 1
+        ));
+    }
+    lib.push_str(&format!("fn last() -> u32 {{ c{0}::n{0}() }}\n", LINKS - 1));
+    let shop = Project::new(&[
+        ("src/lib.rs", &lib),
+        ("src/util.rs", "pub fn helper() -> u32 { 1 }\n"),
+    ]);
+    let found = shop.references("src/util.rs", "helper");
+    // `helper`, then each name where it is made and where it is used.
+    assert_eq!(found.len(), 1 + 2 * LINKS, "{found:?}");
+}
+
+/// Names that come back around (`x`, `y`, `x`), and imports that only name
+/// each other: every use is found once, and the search ends.
+#[test]
+fn references_end_on_alias_cycles() {
+    let shop = Project::new(&[
+        (
+            "src/lib.rs",
+            "mod util;\nmod a { pub use crate::util::helper as x; }\nmod b { pub use crate::a::x as y; }\nmod c { pub use crate::b::y as x; }\nmod d { pub use crate::e::x as y; }\nmod e { pub use crate::d::y as x; }\npub fn f() -> u32 { c::x() + b::y() }\n",
+        ),
+        ("src/util.rs", "pub fn helper() -> u32 { 1 }\n"),
+    ]);
+    assert_eq!(
+        shop.references("src/util.rs", "helper"),
+        ["helper", "x", "x", "y", "y", "x", "x", "y"].map(|name| format!("src/lib.rs:{name}"))
+    );
+}
+
 #[test]
 fn references_cover_every_file_of_the_crate() {
     let shop = Project::new(&[
