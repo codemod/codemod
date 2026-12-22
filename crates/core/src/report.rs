@@ -332,9 +332,9 @@ impl ShareBudget<'_> {
     }
 }
 
-/// One metric string as shared: the run's known secrets and well-known
+/// One name, path or label as shared: the run's known secrets and well-known
 /// token formats replaced by their markers.
-fn share_metric_text(text: &str, redact: &dyn Fn(&str) -> String) -> String {
+fn share_text(text: &str, redact: &dyn Fn(&str) -> String) -> String {
     scrub_secrets(&redact(text)).0
 }
 
@@ -355,8 +355,8 @@ fn share_metrics(
             let mut cardinality = HashMap::new();
             for (key, value) in labels {
                 cardinality
-                    .entry(share_metric_text(key, redact))
-                    .or_insert_with(|| share_metric_text(value, redact));
+                    .entry(share_text(key, redact))
+                    .or_insert_with(|| share_text(value, redact));
             }
             ReportMetricEntry {
                 cardinality,
@@ -364,7 +364,7 @@ fn share_metrics(
             }
         });
         shared
-            .entry(share_metric_text(name, redact))
+            .entry(share_text(name, redact))
             .or_default()
             .extend(entries);
     }
@@ -492,6 +492,8 @@ impl ExecutionReport {
     /// - Without it, diff text is removed and the report is consolidated-only, so workflow
     ///   structure and step names aren't shared either.
     /// - `target_path` is cleared so local disk paths aren't shared.
+    /// - Every name, path, label and link a run can put a secret in is redacted as the diff
+    ///   text is, at every level.
     pub fn strip_for_sharing(
         &self,
         options: &ShareOptions,
@@ -526,7 +528,8 @@ impl ExecutionReport {
             .registry_link_url
             .as_deref()
             .map(crate::registry::redact_url);
-        stripped.codemod_name = shared_codemod_name(&stripped.codemod_name);
+        // Redacted first: a value with a `/` in it would be cut.
+        stripped.codemod_name = shared_codemod_name(&share_text(&stripped.codemod_name, redact));
         stripped.code_included = Some(false);
 
         match options.level {
@@ -576,6 +579,35 @@ impl ExecutionReport {
                     .collect();
                 stripped.diff_groups = Vec::new();
             }
+        }
+
+        // Step labels and file paths can hold a secret too. After the diff
+        // text: whether a file is withheld is decided on the path it had.
+        let redact_all = |texts: &mut dyn Iterator<Item = &mut String>| {
+            for text in texts {
+                *text = share_text(text, redact);
+            }
+        };
+        redact_all(
+            &mut stripped
+                .codemod_version
+                .iter_mut()
+                .chain(&mut stripped.registry_link_url),
+        );
+        for group in &mut stripped.diff_groups {
+            redact_all(&mut std::iter::once(&mut group.step_name).chain(&mut group.step_id));
+        }
+        for diff in stripped.diffs.iter_mut().chain(
+            stripped
+                .diff_groups
+                .iter_mut()
+                .flat_map(|group| &mut group.diffs),
+        ) {
+            redact_all(
+                &mut std::iter::once(&mut diff.path)
+                    .chain(&mut diff.step_id)
+                    .chain(&mut diff.step_name),
+            );
         }
 
         stripped
@@ -1517,6 +1549,51 @@ mod tests {
                 .iter()
                 .any(|entry| entry.cardinality.get("plain").map(String::as_str) == Some("ok")));
         }
+    }
+
+    #[test]
+    fn every_string_a_run_can_put_a_secret_in_is_redacted() {
+        let mut diff = file("src/tok_live_123.ts", "+x\n");
+        diff.step_id = Some("id tok_live_123".to_string());
+        diff.step_name = Some("Deploy tok_live_123".to_string());
+        let mut report = report_with(vec![diff]);
+        report.diff_groups[0].step_id = Some("id tok_live_123".to_string());
+        // A known token format is replaced without the run knowing it.
+        let github = format!("ghp_{}", "a1B2c3D4e5".repeat(4));
+        report.diff_groups[0].step_name = format!("Deploy tok_live_123 {github}");
+        report.codemod_name = "codemod-tok_live_123".to_string();
+        report.codemod_version = Some("1.0.0-tok_live_123".to_string());
+        report.registry_link_url = Some("https://reg.example.com/tok_live_123".to_string());
+        for (level, include_code) in [
+            (ShareLevel::MetricsOnly, false),
+            (ShareLevel::WithFiles, false),
+            (ShareLevel::WithFiles, true),
+        ] {
+            let json = serde_json::to_string(&share(&report, level, include_code)).unwrap();
+            assert!(!json.contains("tok_live_123"), "{json}");
+            assert!(!json.contains(&github), "{json}");
+        }
+        let shared = share(&report, ShareLevel::WithFiles, true);
+        assert_eq!(
+            shared.diff_groups[0].step_name,
+            "Deploy [redacted:env.API_TOKEN] [redacted:github-token]"
+        );
+        assert_eq!(shared.diffs[0].path, "src/[redacted:env.API_TOKEN].ts");
+    }
+
+    #[test]
+    fn a_redacted_path_is_withheld_for_the_name_it_had() {
+        // The whole name is the secret: its marker doesn't look sensitive.
+        let report = report_with(vec![file("deploy/server.key", "+hunter2\n")]);
+        let shared = report.strip_for_sharing(
+            &ShareOptions {
+                level: ShareLevel::WithFiles,
+                include_code: true,
+            },
+            &|text: &str| text.replace("server.key", "[redacted:env.API_TOKEN]"),
+        );
+        assert_eq!(shared.diffs[0].path, "deploy/[redacted:env.API_TOKEN]");
+        assert!(!serde_json::to_string(&shared).unwrap().contains("hunter2"));
     }
 
     #[test]

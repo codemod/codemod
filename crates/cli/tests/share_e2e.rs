@@ -11,6 +11,9 @@ use hyper::service::{make_service_fn, service_fn};
 use hyper::{Body, Response, Server, StatusCode};
 use serde_json::{json, Value};
 
+/// A credential-like environment variable's value, in every run.
+const ENV_SECRET: &str = "fixture_env_value_13579";
+
 fn write(root: &Path, path: &str, contents: &str) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -30,6 +33,7 @@ fn run(root: &Path, registry: &str, args: &[&str]) -> Output {
         .env("USERPROFILE", root.join("home"))
         .env("XDG_CONFIG_HOME", root.join("home"))
         .env("APPDATA", root.join("home"))
+        .env("FIXTURE_API_TOKEN", ENV_SECRET)
         .env("NO_PROXY", "127.0.0.1")
         .env_remove("CODEMOD_AUTH_TOKEN")
         .env_remove("CODEMOD_V1")
@@ -188,24 +192,52 @@ import { step, forEachFile } from "codemod/workflow";
 interface Params {
   /** @secret */
   token: string;
+  note: string;
 }
 export default async function main({ params }: { params: Params }) {
-  await step("Write token", forEachFile("*.ts", (file) => file.write(file.text.replaceAll("TOKEN_HERE", params.token))));
+  // The secret is in the step's label and in the new file name too.
+  await step(`Write ${params.token}`, forEachFile("*.ts", (file) => {
+    file.write(file.text.replaceAll("TOKEN_HERE", params.token));
+    file.rename(`d-${params.token}.ts`);
+  }));
+  await step(`Use ${params.note}`, forEachFile("*.ts", (file) => file.write(file.text + "// done\n")));
 }
 "#,
         );
         let param = format!("token={secret}");
+        // Not marked secret, but the value of a credential-like variable.
+        let note = format!("note={ENV_SECRET}");
         cli(
             &[
                 "workflow", "run", "-w", "secret-wf", "--target", "secret-target", "--allow-dirty",
-                "--share", "--param", &param,
+                "--share", "--param", &param, "--param", &note,
             ],
             0,
         );
-        assert!(fs::read_to_string(root.join("secret-target/d.ts")).unwrap().contains(&secret));
-        let upload = take_upload().to_string();
-        assert!(!upload.contains(&secret), "{upload}");
-        assert!(upload.contains("[redacted:param.token]"), "{upload}");
+        let renamed = root.join(format!("secret-target/d-{secret}.ts"));
+        assert!(fs::read_to_string(renamed).unwrap().contains(&secret));
+        let report = take_upload();
+        let upload = report.to_string();
+        assert!(!upload.contains(&secret), "{report:#}");
+        assert!(!upload.contains(ENV_SECRET), "{report:#}");
+        let labels: Vec<_> = report["diffGroups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|group| [&group["stepName"], &group["diffs"][0]["stepName"]])
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Write [redacted:param.token]",
+                "Write [redacted:param.token]",
+                "Use [redacted:env.FIXTURE_API_TOKEN]",
+                "Use [redacted:env.FIXTURE_API_TOKEN]",
+            ]
+        );
+        for diff in report["diffs"].as_array().unwrap() {
+            assert_eq!(diff["path"], "d-[redacted:param.token].ts", "{report:#}");
+        }
 
         // Keys written in the code are replaced by markers, with a note.
         let stripe = format!("sk_{}_{}", "live", "51HxAbCdEfGhIjKlMnOpQrSt");

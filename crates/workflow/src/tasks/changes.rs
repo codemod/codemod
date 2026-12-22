@@ -362,10 +362,18 @@ pub(crate) fn commit(
             });
         }
         // The report (local or shared) shows secrets the run knows, such as
-        // a `@secret` param a step wrote into a file, by their markers.
+        // a `@secret` param a step wrote into a file, by their markers: in
+        // the diff, the step's label and the file's path. Whether the path
+        // may hold secrets is decided on the path it had.
         let mut diff = diff;
-        if let std::borrow::Cow::Owned(redacted) = run.redactor.text(&diff.diff_text) {
-            diff.diff_text = redacted;
+        diff.sensitive |= butterflow_core::report::is_sensitive_share_path(&diff.path);
+        for text in [&mut diff.diff_text, &mut diff.path]
+            .into_iter()
+            .chain(&mut diff.step_name)
+        {
+            if let std::borrow::Cow::Owned(redacted) = run.redactor.text(text) {
+                *text = redacted;
+            }
         }
         summary.add_diff(diff);
     }
