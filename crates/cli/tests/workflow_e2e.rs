@@ -3103,6 +3103,60 @@ export default async function workflow() {
     assert_eq!(fixture.read("src/a.ts"), "let a = 2;\n");
 }
 
+#[test]
+fn upgrade_preserves_comments_and_checks_the_overlapping_edit_receiver() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\nengine: \"2.1\"\n"),
+    );
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { step, forEachFile } from "codemod/workflow";
+import { parse as parseSource } from "codemod/ast-grep";
+function custom(parseSource: () => { edited(value: string): string }, path: string) {
+  return parseSource().edited(path);
+}
+export default async function workflow() {
+  const { outputs } = await step("Rewrite", forEachFile("src/a.ts", file => {
+    const audit = { edited(path, user = "default") { return {path, user}; } };
+    const root = parseSource("typescript", "f(x);").root();
+    const edits = [root.find("f(x)").replace("g()"), root.find("x").replace("y")];
+    return [audit.edited(file.path), root.commitEdits(/* nested calls */ edits)];
+  }));
+  return outputs;
+}
+"#,
+    );
+    let before = fixture.run(&["--format", "jsonl"]);
+    assert!(before.status.success(), "{}", text(&before));
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("cannot tell if audit.edited()"),
+        "{}",
+        text(&output)
+    );
+    let source = fs::read_to_string(fixture.package.path().join("workflow.ts")).unwrap();
+    assert!(source.contains("audit.edited(file.path)"), "{source}");
+    assert!(source.contains("parseSource().edited(path)"), "{source}");
+    assert!(
+        source
+            .contains(r#"root.commitEdits(/* nested calls */ edits, { overlaps: "first-wins" })"#),
+        "{source}"
+    );
+    let after = fixture.run(&["--format", "jsonl", "--compat", "off"]);
+    assert!(after.status.success(), "{}", text(&after));
+    assert_eq!(
+        run_finished(&before)["output"],
+        serde_json::json!([[{"path": "src/a.ts", "user": "default"}, "g();"]])
+    );
+    assert_eq!(
+        run_finished(&after)["output"],
+        run_finished(&before)["output"]
+    );
+}
+
 /// pqc-audit asks `definition()` about `security.ALGORITHM` after
 /// `from . import security`. 2.1 answered from the files the step had read:
 /// the module name stopped at its import here, and the attribute had none.

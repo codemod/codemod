@@ -562,7 +562,9 @@ function bindingsOf(path: string, text: string): Bindings {
 }
 
 function bindingOf(bindings: Bindings, node: SgNode | null | undefined): number[] | undefined {
-  return node?.kind() === "identifier" ? bindings.get(node.range().start.index) : undefined;
+  return node && ["identifier", "type_identifier"].includes(node.kind())
+    ? bindings.get(node.range().start.index)
+    : undefined;
 }
 
 /** What this binding is declared or assigned with. */
@@ -634,6 +636,71 @@ function codemodNode(root: SgNode, object: SgNode, bindings: Bindings): boolean 
     }
   }
   return false;
+}
+
+function hasAstGrepImport(
+  root: SgNode,
+  binding: number[],
+  bindings: Bindings,
+  names: string[],
+): boolean {
+  return root.findAll({ rule: { kind: "import_statement" } }).some((node) => {
+    if (
+      !/^(["'])(?:codemod[/:](?:ast-grep|main)|@codemod\.com\/jssg-types(?:\/main)?)\1$/.test(
+        node.field("source")?.text() ?? "",
+      )
+    )
+      return false;
+    return node.findAll({ rule: { kind: "import_specifier" } }).some((spec) => {
+      const name = spec.field("name");
+      return (
+        names.includes(name?.text() ?? "") &&
+        bindingOf(bindings, spec.field("alias") ?? name) === binding
+      );
+    });
+  });
+}
+
+/** Recognize an edit receiver without assuming that any local `parse` or
+ * method named `find` is the ast-grep API. */
+function editReceiver(
+  root: SgNode,
+  object: SgNode,
+  bindings: Bindings,
+  seen = new Set<number[]>(),
+): boolean {
+  const binding = bindingOf(bindings, object);
+  if (binding) {
+    if (seen.has(binding)) return false;
+    const values = valuesOf(root, binding, bindings);
+    if (values.length > 0) {
+      seen.add(binding);
+      const known = values.every((value) => editReceiver(root, value, bindings, seen));
+      seen.delete(binding);
+      return known;
+    }
+    return ["required_parameter", "optional_parameter"].some((kind) =>
+      root.findAll({ rule: { kind } }).some((param) => {
+        if (bindingOf(bindings, param.field("pattern")) !== binding) return false;
+        const type = param
+          .field("type")
+          ?.children()
+          .find((node) => node.isNamed());
+        const name = type?.kind() === "generic_type" ? type.field("name") : type;
+        const imported = bindingOf(bindings, name);
+        return !!imported && hasAstGrepImport(root, imported, bindings, ["SgNode", "SgRoot"]);
+      }),
+    );
+  }
+  if (object.kind() !== "call_expression") return false;
+  const callee = object.field("function");
+  if (callee?.kind() === "member_expression") {
+    const base = callee.field("object");
+    const method = callee.field("property")?.text() ?? "";
+    return !!base && NODE_CALL.test(`.${method}(`) && editReceiver(root, base, bindings, seen);
+  }
+  const parser = bindingOf(bindings, callee);
+  return !!parser && hasAstGrepImport(root, parser, bindings, ["parse"]);
 }
 
 /**
@@ -808,11 +875,22 @@ function moduleLayout(
       if (callee?.kind() !== "member_expression") continue;
       const property = callee.field("property")?.text() ?? "";
       if (property !== "commitEdits" && property !== "edited") continue;
+      const object = callee.field("object");
       const args = call.field("arguments");
-      const given = args?.children().filter((child) => child.isNamed()) ?? [];
-      if (!args || given.length !== 1 || given[0]!.kind() === "spread_element") continue;
-      if (cannotOverlap(given[0]!, root, () => (bindings ??= bindingsOf(path, current)))) continue;
-      edits.push(args.replace(`(${given[0]!.text()}, { overlaps: "first-wins" })`));
+      const given = args
+        ?.children()
+        .filter((child) => child.isNamed() && child.kind() !== "comment");
+      if (!object || given?.length !== 1 || given[0]!.kind() === "spread_element") continue;
+      const getBindings = () => (bindings ??= bindingsOf(path, current));
+      if (cannotOverlap(given[0]!, root, getBindings)) continue;
+      if (!editReceiver(root, object, getBindings())) {
+        todos.push(
+          `${path}: cannot tell if ${object.text()}.${property}() is an ast-grep call; add { overlaps: "first-wins" } only if it is`,
+        );
+        continue;
+      }
+      const at = given[0]!.range().end.index;
+      edits.push({ startPos: at, endPos: at, insertedText: ', { overlaps: "first-wins" }' });
     }
     if (edits.length > 0) {
       current = root.commitEdits(edits, { overlaps: "first-wins" });

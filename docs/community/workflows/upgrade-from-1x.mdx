@@ -58,7 +58,7 @@ In a later release, a package with no `engine` in its `codemod.yaml` will run on
 
 When upgrading a package in compatibility mode, the command adds `{ overlaps: "first-wins" }` to `commitEdits` and `edited` calls that may overlap and omit options. This includes edit arrays passed to helpers that could add more edits. Importing `codemod/semantic` does not change this default. Explicit options and the overlap default in packages that already declare engine 2.2 or later stay unchanged.
 
-If `upgrade` can't tell whether a `definition()` or `references()` call belongs to an ast-grep node, it leaves the call in place and reports a TODO. Check the receiver before replacing the call.
+If `upgrade` can't tell whether a `definition()`, `references()`, `commitEdits()`, or `edited()` call belongs to ast-grep, it leaves the call in place and reports a TODO. Check the receiver before changing the call.
 
 ### Commands and flags that changed
 
