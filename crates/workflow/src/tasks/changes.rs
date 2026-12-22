@@ -805,6 +805,14 @@ fn apply_steps<'a>(
         .iter()
         .map(|p| (p.path.as_str(), p.original.as_slice()))
         .collect();
+    // Read every source mode before replacing any entry: the source of
+    // one move may also be the destination of an earlier one.
+    let mut moved_modes = HashMap::new();
+    for plan in planned {
+        if let Change::Move { to, .. } = &plan.change {
+            moved_modes.insert(to.as_str(), permissions(&target.join(&plan.path))?);
+        }
+    }
     let mut rewritten: HashSet<&str> = HashSet::new();
     for plan in planned {
         let (to, bytes): (&str, &[u8]) = match &plan.change {
@@ -837,7 +845,8 @@ fn apply_steps<'a>(
             originals.get(to).copied()
         };
         let permissions = before.map(|_| permissions(&full)).transpose()?;
-        replace_entry(target, to, before, Some(bytes), permissions.clone())?;
+        let mode = moved_modes.remove(to).or_else(|| permissions.clone());
+        replace_entry(target, to, before, Some(bytes), mode)?;
         undo.push(Undo::Entry {
             path: to,
             before,

@@ -840,3 +840,28 @@ fn a_file_deleted_and_created_again_in_one_commit_is_replaced() {
         }
     }
 }
+#[cfg(unix)]
+#[test]
+fn moving_an_executable_binary_keeps_its_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Harness::new();
+    let tool = h.target.path().join("tool");
+    std::fs::write(&tool, [0xff, 0, 1]).unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o751)).unwrap();
+    let report = h.start(
+        &format!(
+            r#"{IMPORTS}
+export default async function main() {{
+  await step("Move", () => {{ commitChanges([moveFile("tool", "renamed")]); }});
+}}"#
+        ),
+        Value::Null,
+    );
+    output(&report).unwrap();
+    let renamed = h.target.path().join("renamed");
+    assert_eq!(std::fs::read(&renamed).unwrap(), [0xff, 0, 1]);
+    assert_eq!(
+        renamed.metadata().unwrap().permissions().mode() & 0o777,
+        0o751
+    );
+}
