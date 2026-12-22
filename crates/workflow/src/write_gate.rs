@@ -31,6 +31,7 @@ pub(crate) struct WriteGate {
     /// (`RunSettings::check_uncommitted`): the outermost one.
     run_id: String,
     store: Arc<dyn RunStore>,
+    resumed: bool,
     answer: Mutex<Option<Result<(), String>>>,
     /// Only the exact contents we committed are ours. Never learn these by
     /// rereading disk after writing: an editor could have saved by then.
@@ -44,11 +45,17 @@ enum GitError {
 }
 
 impl WriteGate {
-    pub(crate) fn new(target: &Path, run_id: &str, store: Arc<dyn RunStore>) -> Self {
+    pub(crate) fn new(
+        target: &Path,
+        run_id: &str,
+        store: Arc<dyn RunStore>,
+        resumed: bool,
+    ) -> Self {
         Self {
             target: target.to_path_buf(),
             run_id: run_id.to_string(),
             store,
+            resumed,
             answer: Mutex::new(None),
             written: Mutex::default(),
         }
@@ -128,7 +135,7 @@ impl WriteGate {
         });
         let path = self.target.display().to_string();
         let is_ours = |file: &str| self.matches_write(file) == Some(true);
-        let git = dirty_paths(&self.target, pending.as_deref(), &is_ours);
+        let git = dirty_paths(&self.target, pending.as_deref(), &is_ours, !self.resumed);
         let (not_a_repository, mut changes) = match git {
             Ok(paths) => (false, paths),
             Err(GitError::NotARepository) => (true, BTreeSet::new()),
@@ -210,9 +217,10 @@ fn dirty_paths(
     target: &Path,
     files: Option<&[&str]>,
     is_ours: &dyn Fn(&str) -> bool,
+    allow_ignored: bool,
 ) -> Result<BTreeSet<String>, GitError> {
     let Some(files) = files else {
-        return status(target, None, is_ours);
+        return status(target, None, is_ours, false);
     };
     let mut roots = HashMap::new();
     let mut batches = HashMap::<&str, Vec<&str>>::new();
@@ -232,9 +240,12 @@ fn dirty_paths(
     }
     let mut dirty = BTreeSet::new();
     for (root, paths) in batches {
-        for path in status(&target.join(root), Some(&paths), &|path| {
-            is_ours(&format!("{root}{path}"))
-        })? {
+        for path in status(
+            &target.join(root),
+            Some(&paths),
+            &|path| is_ours(&format!("{root}{path}")),
+            allow_ignored,
+        )? {
             dirty.insert(format!("{root}{path}"));
         }
     }
@@ -245,6 +256,7 @@ fn status(
     target: &Path,
     files: Option<&[&str]>,
     is_ours: &dyn Fn(&str) -> bool,
+    allow_ignored: bool,
 ) -> Result<BTreeSet<String>, GitError> {
     let git = |args: &[&str]| {
         Command::new("git")
@@ -330,19 +342,27 @@ fn status(
     // 2.2.1 allowed regenerating ignored files on an otherwise clean tree.
     // Require Git to identify them explicitly: absence from status alone
     // could also mean a hidden tracked change or an uninspected repository.
-    if !unknown.is_empty() {
-        let (out, dirty) = if scope.is_some() {
+    // Never extend the exception to a resume: we no longer have hashes
+    // for generated outputs which may have been edited in the meantime.
+    if allow_ignored && !unknown.is_empty() {
+        let out = if scope.is_some() {
             let all = git(&status_args)?;
             if !all.status.success() {
                 return Err(GitError::Unknown);
             }
-            let dirty = changed_paths(&all.stdout, prefix);
-            (all, dirty)
+            all
         } else {
-            (out, dirty)
+            out
         };
-        if !out.stdout.is_empty() && (dirty.is_empty() || !dirty.iter().all(|path| is_ours(path))) {
-            return Ok(touched);
+        // Even our own change to an ignore rule could have hidden a
+        // previously untracked file. Check the whole tree, including
+        // ignore files higher up than the target.
+        for path in changed_paths(&out.stdout, "") {
+            if Path::new(&path).ends_with(".gitignore")
+                || !path.strip_prefix(prefix).is_some_and(is_ours)
+            {
+                return Ok(touched);
+            }
         }
         for batch in unknown.chunks(64) {
             let mut args = vec![

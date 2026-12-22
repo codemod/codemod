@@ -663,6 +663,7 @@ impl Engine {
                 &record.target,
                 &record.id,
                 Arc::clone(&store),
+                false,
             ))
         });
         let mut execution = self.begin(
@@ -781,8 +782,7 @@ impl Engine {
         }
         // Steps recorded from here on are this version's.
         record.codemod_version = Some(CODEMOD_VERSION.to_string());
-        // A run that already wrote is not checked again: it made the changes
-        // there may be. One that never got past the check checks again.
+        // A previous clean write isn't permission to overwrite dirty files.
         if options.allow_dirty {
             record.settings.check_uncommitted = false;
         }
@@ -799,6 +799,7 @@ impl Engine {
                 &record.target,
                 &record.id,
                 Arc::clone(&store),
+                true,
             ))
         });
         let mut execution = self.begin(

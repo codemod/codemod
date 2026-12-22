@@ -762,6 +762,57 @@ fn only_ignored_files_in_otherwise_clean_repos_keep_the_generated_file_exception
 }
 
 #[test]
+fn changing_gitignore_cannot_turn_untracked_work_into_a_generated_input() {
+    let h = Harness::unattended();
+    let root = h.target.path();
+    git(root, &["init", "-q"]);
+    h.write(".gitignore", "other\n");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "initial"]);
+    h.write("generated.txt", "user work");
+    let report = checked_start(
+        &h,
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Ignore", forEachFile(".gitignore", f => f.write("generated.txt\n")));
+  await step("Rewrite", forEachFile("generated.txt", f => f.write("new")));
+}
+"#,
+    );
+    assert_eq!(h.read("generated.txt"), "user work");
+    assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("generated.txt")));
+}
+
+#[test]
+fn resume_cannot_assume_an_ignored_output_is_still_ours() {
+    let h = Harness::unattended();
+    let root = h.target.path();
+    git(root, &["init", "-q"]);
+    h.write(".gitignore", "generated.txt\n");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "initial"]);
+    let source = r#"
+import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { createFile } from "codemod/files";
+export default async function main() {
+  await step("Generate", () => { commitChanges([createFile("generated.txt", "first")]); });
+  await step("Wait", () => { throw new Error("pause"); });
+  await step("Rewrite", forEachFile("generated.txt", f => f.write("last")));
+}
+"#;
+    let report = checked_start(&h, source);
+    assert_eq!(h.read("generated.txt"), "first");
+    h.write("generated.txt", "user work");
+    let resumed = h.resume(
+        &report,
+        Some(&source.replace("throw new Error(\"pause\");", "return 1;")),
+    );
+    assert_eq!(h.read("generated.txt"), "user work");
+    assert!(matches!(resumed.ending, Ending::Failed(ref e) if e.contains("generated.txt")));
+}
+
+#[test]
 fn staged_and_assume_unchanged_files_are_protected() {
     for kind in ["staged", "assume-unchanged"] {
         let h = Harness::unattended();
