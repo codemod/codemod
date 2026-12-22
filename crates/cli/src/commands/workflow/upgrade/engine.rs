@@ -125,9 +125,10 @@ fn print_outcome(ending: &Ending, target: &Path, dry_run: bool) {
         Ending::Succeeded(output) => {
             let upgraded = output["upgraded"].as_array().cloned().unwrap_or_default();
             let modules = output["modules"].as_array().cloned().unwrap_or_default();
-            let engine_set = output["engine"]
-                .as_array()
-                .is_some_and(|set| set.iter().any(|p| p["engine"].is_string()));
+            let engine_set = output["engine"].as_array().is_some_and(|set| {
+                set.iter()
+                    .any(|p| p["engine"].is_string() || p["incomplete"].as_bool() == Some(true))
+            });
             let changed = modules.iter().any(|file| {
                 !strings(&file["changes"]).is_empty() || !strings(&file["todos"]).is_empty()
             });
@@ -246,6 +247,11 @@ fn print_engine(engine: &Value) {
                 } else {
                     ""
                 }
+            );
+        } else if package["incomplete"].as_bool() == Some(true) {
+            println!(
+                "  {} {name}: some files could not be upgraded; engine unchanged. Fix the errors and rerun upgrade",
+                style("!").yellow(),
             );
         } else if let Some(todos) = package["compat"].as_u64().filter(|n| *n > 0) {
             println!(

@@ -2349,11 +2349,10 @@ export default async function workflow() {
 
 /// A 1.x package whose transform imports only `@codemod.com/jssg-types` and
 /// relies on what 2.2 removed: `definition()`, `references()` and
-/// overlapping edits. `workflow upgrade` rewrites them, writes
-/// `engine: "2.2"`, and the package gives the same output in 2.2 mode as it
-/// did in 2.1 compatibility mode.
+/// overlapping edits. The call on a user function's return stays a TODO;
+/// the partly upgraded package keeps compatibility and the same output.
 #[test]
-fn upgrade_moves_a_1x_package_to_the_2_2_api_with_the_same_output() {
+fn upgrading_a_1x_package_with_an_uncertain_receiver_keeps_its_output() {
     let fixture = Fixture::new();
     fixture.package_file(
         "codemod.yaml",
@@ -2415,7 +2414,7 @@ export default function transform(root: SgRoot<TS>) {
     assert!(output.status.success(), "{}", text(&output));
     let manifest = fs::read_to_string(fixture.package.path().join("codemod.yaml")).unwrap();
     assert!(
-        manifest.contains("engine: \"2.2\""),
+        !manifest.contains("engine: \"2.2\""),
         "{manifest}\n{}",
         text(&output)
     );
@@ -2424,20 +2423,23 @@ export default function transform(root: SgRoot<TS>) {
         "import { symbols } from \"codemod/semantic\";",
         "definitionByNode(node, \"typescript\")",
         "function definitionByNode<M extends TypesMap>(node: SgNode<M>, lang: AnalysisLanguage): DefinitionResult<M> | null {",
-        "referencesByFile(decl, \"typescript\", true)",
+        "for (const ref of decl.references())",
         "node.commitEdits(edits, { overlaps: \"first-wins\" })",
-        "function referencesByFile<M extends TypesMap>(",
     ] {
         assert!(transform.contains(expected), "{expected}\n{transform}");
     }
     assert!(!transform.contains(".definition({"), "{transform}");
 
-    let after = fixture.run(&["--format", "jsonl", "--dry-run", "--compat", "off"]);
+    assert!(
+        text(&output).contains("cannot tell if decl.references()"),
+        "{}",
+        text(&output)
+    );
+    let after = fixture.run(&["--format", "jsonl", "--dry-run"]);
     assert!(after.status.success(), "{}", text(&after));
     assert_eq!(diff_of(&after), compat_diff, "{}", text(&after));
-    let after = fixture.run(&["--format", "jsonl", "--dry-run"]);
     assert!(
-        !text(&after).contains("\"event\":\"compat\""),
+        text(&after).contains("\"event\":\"compat\""),
         "{}",
         text(&after)
     );
@@ -2603,12 +2605,10 @@ export function rename(file: { path: string; text: string }) {
     assert_eq!(fixture.read("src/a.ts"), "let a = 1\n");
 }
 
-/// The corpus's leftover TODOs: `definition()` on a loop variable over
-/// `findAll`, on `def.node` of an earlier definition (with `def` reassigned),
-/// and `references()` in a `.map` callback. `upgrade` rewrites them all, and
-/// the upgraded package gives the same diff as it did in compatibility mode.
+/// Rewrite node iteration calls without guessing the origin of fields on a
+/// mutable definition result. The partly upgraded workflow still works.
 #[test]
-fn upgrade_rewrites_definitions_on_loop_variables_and_def_node() {
+fn upgrade_rewrites_calls_on_loop_variables_but_not_mutable_definitions() {
     let fixture = Fixture::new();
     fixture.package_file(
         "codemod.yaml",
@@ -2663,11 +2663,15 @@ export default async function main() {
 
     let output = upgrade(&fixture, &[]);
     assert!(output.status.success(), "{}", text(&output));
-    assert!(!text(&output).contains("TODO"), "{}", text(&output));
+    assert!(
+        text(&output).contains("cannot tell if def.node.definition()"),
+        "{}",
+        text(&output)
+    );
     let workflow = fs::read_to_string(fixture.package.path().join("workflow.ts")).unwrap();
     for expected in [
         "definitionByNode(id, \"typescript\")",
-        "definitionByNode(def.node, \"typescript\")",
+        "def = def.node.definition();",
         "referencesByFile(use, \"typescript\"",
     ] {
         assert!(workflow.contains(expected), "{expected}\n{workflow}");
@@ -2676,7 +2680,7 @@ export default async function main() {
     let after = fixture.run(&["--format", "jsonl", "--dry-run"]);
     assert!(after.status.success(), "{}", text(&after));
     assert!(
-        !text(&after).contains("\"event\":\"compat\""),
+        text(&after).contains("\"event\":\"compat\""),
         "{}",
         text(&after)
     );
@@ -3127,6 +3131,166 @@ export default async function workflow() {
 }
 
 #[test]
+fn upgrade_leaves_optional_calls_and_unproven_definition_receivers_unchanged() {
+    let fixture = Fixture::new();
+    fixture.target_file("src/a.ts", "function local() {} local();\n");
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\nengine: \"2.1\"\n"),
+    );
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+const mine = { definition: () => "mine" };
+export default async function workflow() {
+  const { outputs } = await step("Check", forEachFile("src/a.ts", file => {
+    const root = parse(file, { language: "typescript" }).root();
+    function maybe() { return file.path === "src/a.ts" ? null : root.find("local"); }
+    function outer() {
+      function nested() { return root.find("local"); }
+      return null;
+    }
+    const def = root.find("local()").field("function").definition();
+    def.node = mine;
+    return [maybe()?.definition() ?? "none", outer()?.definition() ?? "none", def.node.definition()];
+  }));
+  return outputs;
+}
+"#,
+    );
+    let before = fixture.run(&["--format", "jsonl"]);
+    assert!(before.status.success(), "{}", text(&before));
+    let upgrade = upgrade(&fixture, &[]);
+    assert!(upgrade.status.success(), "{}", text(&upgrade));
+    let source = fs::read_to_string(fixture.package.path().join("workflow.ts")).unwrap();
+    for call in [
+        "maybe()?.definition()",
+        "outer()?.definition()",
+        "def.node.definition()",
+    ] {
+        assert!(source.contains(call), "{source}");
+    }
+    let after = fixture.run(&["--format", "jsonl"]);
+    assert!(after.status.success(), "{}", text(&after));
+    assert_eq!(
+        run_finished(&before)["output"],
+        serde_json::json!([["none", "none", "mine"]])
+    );
+    assert_eq!(
+        run_finished(&after)["output"],
+        run_finished(&before)["output"]
+    );
+}
+
+#[test]
+fn upgrade_uses_the_right_grammar_for_every_source_extension() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\n"),
+    );
+    fixture.package_file("workflow.ts", "export default function workflow() {}\n");
+    for ext in ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"] {
+        let source = r#"
+export function helper(edits) {
+  const root = parse("typescript", "f(x);").root();
+  return root.commitEdits(edits);
+}
+export function uncertain(root) { return root.definition(); }
+"#;
+        let text = if ext == "cjs" {
+            format!(
+                "const parse = require('codemod/ast-grep').parse;\n{}\nmodule.exports = helper;",
+                source.replace("export ", "")
+            )
+        } else {
+            format!("import {{ parse }} from 'codemod/ast-grep';\n{source}")
+        };
+        fixture.package_file(&format!("lib/helper.{ext}"), &text);
+    }
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    for ext in ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"] {
+        let source =
+            fs::read_to_string(fixture.package.path().join(format!("lib/helper.{ext}"))).unwrap();
+        assert!(source.contains("first-wins"), "{ext}: {source}");
+        assert!(source.contains("uncertain(root) { return root.definition(); }"));
+    }
+}
+
+#[test]
+fn a_partial_upgrade_keeps_the_failed_packages_engine_unchanged() {
+    // Inject a failure into the actual upgrade callback without turning a
+    // parser bug into part of the test contract.
+    let original = include_str!("../src/commands/workflow/upgrade/workflow.ts");
+    let selected = "return moduleLayout(file.path, file.text, (text) => file.write(text), info);";
+    let workflow = original.replacen(
+        selected,
+        &format!(
+            "if (file.path === \"broken.ts\") throw new Error(\"simulated file upgrade failure\");\n{selected}"
+        ),
+        1,
+    );
+    assert_ne!(workflow, original);
+    for pinned in [false, true] {
+        let fixture = Fixture::new();
+        let manifest = format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\nengine: \"2.1\"\n");
+        if pinned {
+            fixture.package_file("codemod.yaml", &manifest);
+        }
+        fixture.package_file("workflow.ts", "export default function workflow() {}\n");
+        fixture.package_file(
+            "broken.ts",
+            "import { kind } from 'codemod/main';\nexport const old = kind;\n",
+        );
+        fixture.package_file("other/codemod.yaml", &manifest);
+        fixture.package_file(
+            "other/workflow.ts",
+            "export default function workflow() {}\n",
+        );
+        let file = fixture.store.path().join("upgrade.ts");
+        fs::write(&file, &workflow).unwrap();
+        let output = fixture.codemod(&[
+            "workflow",
+            "run",
+            "-w",
+            file.to_str().unwrap(),
+            "--target",
+            fixture.package.path().to_str().unwrap(),
+            "--format",
+            "jsonl",
+            "--no-interactive",
+            "--allow-dirty",
+            "--compat",
+            "off",
+        ]);
+        assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+        assert!(
+            text(&output).contains("simulated file upgrade failure"),
+            "{}",
+            text(&output)
+        );
+        let path = fixture.package.path().join("codemod.yaml");
+        if pinned {
+            assert_eq!(fs::read_to_string(&path).unwrap(), manifest);
+        } else {
+            assert!(!path.exists());
+        }
+        let other = fs::read_to_string(fixture.package.path().join("other/codemod.yaml")).unwrap();
+        assert!(other.contains("engine: \"2.2\""), "{other}");
+
+        let retry = upgrade(&fixture, &[]);
+        assert!(retry.status.success(), "{}", text(&retry));
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains("engine: \"2.2\""));
+        let fixed = fs::read_to_string(fixture.package.path().join("broken.ts")).unwrap();
+        assert!(fixed.contains("codemod/ast-grep"), "{fixed}");
+    }
+}
+
+#[test]
 fn upgrade_keeps_first_wins_when_an_edit_array_escapes_to_a_helper() {
     let fixture = Fixture::new();
     fixture.package_file(
@@ -3168,15 +3332,14 @@ fn upgrade_preserves_comments_and_checks_the_overlapping_edit_receiver() {
         "workflow.ts",
         r#"import { step, forEachFile } from "codemod/workflow";
 import { parse as parseSource } from "codemod/ast-grep";
-function custom(parseSource: () => { edited(value: string): string }, path: string) {
-  return parseSource().edited(path);
-}
+class Audit { edited(path, user = "default") { return {path, user}; } }
 export default async function workflow() {
   const { outputs } = await step("Rewrite", forEachFile("src/a.ts", file => {
     const audit = { edited(path, user = "default") { return {path, user}; } };
+    const classAudit = new Audit();
     const root = parseSource("typescript", "f(x);").root();
     const edits = [root.find("f(x)").replace("g()"), root.find("x").replace("y")];
-    return [audit.edited(file.path), root.commitEdits(/* nested calls */ edits)];
+    return [audit.edited(file.path), classAudit.edited(file.path), root.commitEdits(/* nested calls */ edits)];
   }));
   return outputs;
 }
@@ -3186,14 +3349,9 @@ export default async function workflow() {
     assert!(before.status.success(), "{}", text(&before));
     let output = upgrade(&fixture, &[]);
     assert!(output.status.success(), "{}", text(&output));
-    assert!(
-        text(&output).contains("cannot tell if audit.edited()"),
-        "{}",
-        text(&output)
-    );
     let source = fs::read_to_string(fixture.package.path().join("workflow.ts")).unwrap();
     assert!(source.contains("audit.edited(file.path)"), "{source}");
-    assert!(source.contains("parseSource().edited(path)"), "{source}");
+    assert!(source.contains("classAudit.edited(file.path)"), "{source}");
     assert!(
         source
             .contains(r#"root.commitEdits(/* nested calls */ edits, { overlaps: "first-wins" })"#),
@@ -3203,7 +3361,7 @@ export default async function workflow() {
     assert!(after.status.success(), "{}", text(&after));
     assert_eq!(
         run_finished(&before)["output"],
-        serde_json::json!([[{"path": "src/a.ts", "user": "default"}, "g();"]])
+        serde_json::json!([[{"path": "src/a.ts", "user": "default"}, {"path": "src/a.ts", "user": "default"}, "g();"]])
     );
     assert_eq!(
         run_finished(&after)["output"],

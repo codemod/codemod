@@ -90,24 +90,22 @@ export default async function upgrade({ params }: { params: Params }) {
   const upgrading = plans.filter((plan) => plan.converted.length > 0);
   if (upgrading.length > 0) await upgradeYaml(upgrading, params);
   // What each package says about its engine, languages and analysis scope.
-  const packageFiles = (
-    await step(
-      "Read packages",
-      forEachFile(
-        {
-          include: [...PACKAGE_FILES, ...PACKAGE_FILES.map((name) => `**/${name}`)],
-          exclude: SKIPPED,
-        },
-        (file) => ({
-          path: file.path,
-          text: file.text,
-          currentEngine:
-            /(^|\/)codemod\.yaml$/.test(file.path) && manifestUsesCurrentEngine(file.text),
-        }),
-      ),
-    )
-  ).outputs as { path: string; text: string; currentEngine: boolean }[];
-  const packages = packageInfo(packageFiles);
+  const packageFiles = await step(
+    "Read packages",
+    forEachFile(
+      {
+        include: [...PACKAGE_FILES, ...PACKAGE_FILES.map((name) => `**/${name}`)],
+        exclude: SKIPPED,
+      },
+      (file) => ({
+        path: file.path,
+        text: file.text,
+        currentEngine:
+          /(^|\/)codemod\.yaml$/.test(file.path) && manifestUsesCurrentEngine(file.text),
+      }),
+    ),
+  );
+  const packages = packageInfo(packageFiles.outputs);
   // A named workflow can need changes to its own package's manifest and
   // shared helpers, but packages nested in it were not selected.
   const selected = params.file ? (plans[0]?.package ?? null) : null;
@@ -120,6 +118,9 @@ export default async function upgrade({ params }: { params: Params }) {
     }),
   );
   const changed = modules.outputs as ModuleLayoutChange[];
+  const failedPackages = [...packageFiles.failures, ...modules.failures].map(({ path }) =>
+    /(^|\/)codemod\.yaml$/.test(path) ? directoryOf(path) : (packageOf(packages, path)?.dir ?? "."),
+  );
   const todos = [
     ...changed.flatMap((change) => change.todos),
     ...upgrading.flatMap((plan) =>
@@ -131,8 +132,9 @@ export default async function upgrade({ params }: { params: Params }) {
   const engine = await step(
     "Set engine",
     forEachFile({ include: ["**/codemod.yaml"], exclude: SKIPPED }, (file) => {
-      const dir = file.path.split("/").slice(0, -1).join("/") || ".";
+      const dir = directoryOf(file.path);
       if (selected !== null && selected !== dir) return;
+      if (failedPackages.includes(dir)) return { package: dir, incomplete: true };
       const left = todos.filter((todo) => packageOf(packages, todo.split(": ")[0]!)?.dir === dir);
       if (left.length > 0) return { package: dir, compat: left.length };
       // A workflow.yaml always runs in compatibility mode.
@@ -157,7 +159,9 @@ export default async function upgrade({ params }: { params: Params }) {
     ? todos.filter((todo) => packageOf(packages, todo.split(": ")[0]!) === bare)
     : [];
   const created: unknown[] = [];
-  if (bare?.bare && bareTodos.length === 0) {
+  if (bare && failedPackages.includes(bare.dir)) {
+    created.push({ package: ".", incomplete: true });
+  } else if (bare?.bare && bareTodos.length === 0) {
     await step("Add codemod.yaml", () =>
       commitChanges([createFile("codemod.yaml", bareManifest(bare.bare!))]),
     );
@@ -209,16 +213,18 @@ interface PackageInfo {
   bare?: string;
 }
 
+const directoryOf = (path: string) => path.split("/").slice(0, -1).join("/") || ".";
+
 function packageInfo(
   files: { path: string; text: string; currentEngine: boolean }[],
 ): PackageInfo[] {
-  const dirOf = (path: string) => path.split("/").slice(0, -1).join("/") || ".";
   // Packages are where codemod.yaml files are; a workflow file belongs to
   // the nearest one up (the target's own, without one).
   const byDir = new Map<string, PackageInfo>();
   for (const { path, currentEngine } of files) {
     if (path === "codemod.yaml" || path.endsWith("/codemod.yaml")) {
-      byDir.set(dirOf(path), { dir: dirOf(path), languages: [], workspace: false, currentEngine });
+      const dir = directoryOf(path);
+      byDir.set(dir, { dir, languages: [], workspace: false, currentEngine });
     }
   }
   for (const { path, text } of files) {
@@ -578,24 +584,27 @@ function bindingOf(bindings: Bindings, node: SgNode | null | undefined): Binding
     : undefined;
 }
 
-/** A simple local initializer and every later write, or unknown. */
-function valuesOf(root: SgNode, binding: Binding, bindings: Bindings): SgNode[] | null {
+/** A simple const initializer, or unknown. */
+function constValue(root: SgNode, binding: Binding, bindings: Bindings): SgNode | null {
+  if (binding.writes.length > 0) return null;
   const declaration = root
     .findAll({ rule: { kind: "variable_declarator" } })
     .find((d) => bindingOf(bindings, d.field("name")) === binding);
-  const value = declaration?.field("value");
-  if (!value) return null;
-  const assigned = new Map<number, SgNode>();
-  for (const assignment of root.findAll({ rule: { kind: "assignment_expression" } })) {
-    const left = assignment.field("left");
-    const right = assignment.field("right");
-    if (left && right && bindingOf(bindings, left) === binding)
-      assigned.set(left.range().start.index, right);
-  }
-  // Includes destructuring and compound operations that `assigned` ignores.
-  if (binding.writes.some((offset) => !assigned.has(offset))) return null;
-  return [value, ...binding.writes.map((offset) => assigned.get(offset)!)];
+  if (
+    !declaration
+      ?.parent()
+      ?.children()
+      .some((node) => node.kind() === "const")
+  )
+    return null;
+  return declaration.field("value");
 }
+
+const namedChild = (node: SgNode | null | undefined) =>
+  node?.children().find((child) => child.isNamed() && child.kind() !== "comment");
+
+const optionalCall = (...parts: (SgNode | null | undefined)[]) =>
+  parts.some((node) => node?.children().some((child) => child.text() === "?."));
 
 function nodeFromIteration(
   root: SgNode,
@@ -606,6 +615,7 @@ function nodeFromIteration(
   const isNodeList = (expr: SgNode | null | undefined) => {
     const callee = expr?.kind() === "call_expression" ? expr.field("function") : null;
     return (
+      !optionalCall(expr, callee) &&
       NODE_LISTS.includes(callee?.field("property")?.text() ?? "") &&
       isNode(callee?.field("object"))
     );
@@ -633,11 +643,9 @@ function nodeFromIteration(
     const callee = call?.kind() === "call_expression" ? call.field("function") : null;
     const method = callee?.field("property")?.text() ?? "";
     if (!ITERATORS.includes(method)) continue;
-    const firstArg = arrow
-      .parent()
-      ?.children()
-      .find((child) => child.isNamed() && child.kind() !== "comment");
+    const firstArg = namedChild(arrow.parent());
     if (
+      !optionalCall(call, callee) &&
       firstArg?.range().start.index === arrow.range().start.index &&
       isNodeList(callee?.field("object"))
     )
@@ -669,105 +677,86 @@ function hasAstGrepImport(
   });
 }
 
-/** Recognize a receiver only when its possible origins are known. */
+/** Only inline ast-grep chains, const aliases, node iterations and parameters
+ * with imported ast-grep types are proof for the new semantic rewrites. */
 function codemodNode(root: SgNode, object: SgNode, bindings: Bindings): boolean {
   const seen = new Set<Binding>();
-  const definitions = new Set<Binding>();
-  const withBinding = (binding: Binding, check: () => boolean): boolean => {
-    if (seen.has(binding)) return false;
-    seen.add(binding);
-    const known = check();
-    seen.delete(binding);
-    return known;
-  };
-  const firstNamed = (node: SgNode | null | undefined) =>
-    node?.children().find((child) => child.isNamed() && child.kind() !== "comment");
-  const isDefinition = (expr: SgNode) => {
-    const callee = expr.kind() === "call_expression" ? expr.field("function") : null;
-    return callee?.field("property")?.text() === "definition" && isNode(callee.field("object"));
-  };
-  const nodeResult = (expr: SgNode | undefined): "absent" | "node" | "unknown" => {
-    // A nullable result is still useful to callers that guard the value.
-    if (expr?.kind() === "null") return "absent";
-    if (expr?.kind() === "ternary_expression") {
-      const yes = nodeResult(expr.field("consequence") ?? undefined);
-      const no = nodeResult(expr.field("alternative") ?? undefined);
-      if (yes === "unknown" || no === "unknown") return "unknown";
-      return yes === "node" || no === "node" ? "node" : "absent";
-    }
-    return isNode(expr) ? "node" : "unknown";
-  };
   const isNode = (expr: SgNode | null | undefined): boolean => {
     if (!expr) return false;
     if (["parenthesized_expression", "non_null_expression"].includes(expr.kind()))
-      return isNode(firstNamed(expr));
-    if (expr.kind() === "member_expression") {
-      // `def.node` / `def.nameNode`, with reassignment from another lookup
-      // on that definition's node allowed once its origin is known.
-      if (!["node", "nameNode"].includes(expr.field("property")?.text() ?? "")) return false;
-      const binding = bindingOf(bindings, expr.field("object"));
-      if (!binding) return false;
-      if (definitions.has(binding)) return true;
-      return withBinding(binding, () => {
-        const values = valuesOf(root, binding, bindings);
-        if (!values || !isDefinition(values[0]!)) return false;
-        definitions.add(binding);
-        const known = values.slice(1).every(isDefinition);
-        definitions.delete(binding);
-        return known;
-      });
-    }
+      return isNode(namedChild(expr));
     const binding = bindingOf(bindings, expr);
-    if (binding)
-      return withBinding(binding, () => {
-        const values = valuesOf(root, binding, bindings);
-        if (values) return values.every(isNode);
-        // Don't mistake assignments in a function for its parameter's
-        // initial value, or overlook a write the AST walk didn't understand.
-        if (binding.writes.length > 0) return false;
-        if (nodeFromIteration(root, binding, bindings, isNode)) return true;
-        return ["required_parameter", "optional_parameter"].some((kind) =>
-          root.findAll({ rule: { kind } }).some((param) => {
-            if (bindingOf(bindings, param.field("pattern")) !== binding) return false;
-            const type = firstNamed(param.field("type"));
-            const name = type?.kind() === "generic_type" ? type.field("name") : type;
-            const imported = bindingOf(bindings, name);
-            const initial = param.field("value");
-            return (
-              !!imported &&
-              hasAstGrepImport(root, imported, bindings, ["SgNode", "SgRoot"]) &&
-              (!initial || isNode(initial))
-            );
-          }),
-        );
-      });
+    if (binding) {
+      if (binding.writes.length > 0 || seen.has(binding)) return false;
+      seen.add(binding);
+      const value = constValue(root, binding, bindings);
+      const known = value
+        ? isNode(value)
+        : nodeFromIteration(root, binding, bindings, isNode) ||
+          root.findAll({ rule: { kind: "formal_parameters" } }).some((params) =>
+            params.children().some((param) => {
+              if (param.kind() !== "required_parameter" || param.field("value")) return false;
+              if (bindingOf(bindings, param.field("pattern")) !== binding) return false;
+              const type = namedChild(param.field("type"));
+              const name = type?.kind() === "generic_type" ? type.field("name") : type;
+              const imported = bindingOf(bindings, name);
+              return !!imported && hasAstGrepImport(root, imported, bindings, ["SgNode", "SgRoot"]);
+            }),
+          );
+      seen.delete(binding);
+      return known;
+    }
     if (expr.kind() !== "call_expression") return false;
     const callee = expr.field("function");
+    if (optionalCall(expr, callee)) return false;
     if (callee?.kind() === "member_expression") {
       const method = callee.field("property")?.text() ?? "";
       return NODE_METHODS.includes(method) && isNode(callee.field("object"));
     }
     const called = bindingOf(bindings, callee);
-    if (!called || called.writes.length > 0) return false;
-    if (hasAstGrepImport(root, called, bindings, ["parse"])) return true;
-    return withBinding(called, () => {
-      const fn = root
-        .findAll({ rule: { kind: "function_declaration" } })
-        .find((node) => bindingOf(bindings, node.field("name")) === called);
-      const body = fn?.field("body");
-      if (!body || fn?.children().some((node) => node.kind() === "async")) return false;
-      const last = body
-        .children()
-        .filter((node) => node.isNamed() && node.kind() !== "comment")
-        .at(-1);
-      if (last?.kind() !== "return_statement") return false;
-      const returns = body
-        .findAll({ rule: { kind: "return_statement" } })
-        .map((node) => nodeResult(firstNamed(node)));
-      return returns.includes("node") && !returns.includes("unknown");
-    });
+    return (
+      !!called && called.writes.length === 0 && hasAstGrepImport(root, called, bindings, ["parse"])
+    );
   };
   return isNode(object);
+}
+
+/** 2.2.1's edit migration also handled untyped JSSG and cross-file nodes.
+ * Exclude clearly unrelated object methods without narrowing that coverage. */
+function ownEditMethod(
+  root: SgNode,
+  receiver: SgNode,
+  method: string,
+  bindings: Bindings,
+): boolean {
+  const binding = bindingOf(bindings, receiver);
+  const object = binding ? constValue(root, binding, bindings) : receiver;
+  if (object?.kind() === "new_expression") {
+    const ctor = bindingOf(bindings, object.field("constructor"));
+    if (!ctor || ctor.writes.length > 0) return false;
+    const klass = root
+      .findAll({ rule: { kind: "class_declaration" } })
+      .find((node) => bindingOf(bindings, node.field("name")) === ctor);
+    return (
+      klass
+        ?.field("body")
+        ?.children()
+        .some(
+          (node) =>
+            node.kind() === "method_definition" &&
+            node.field("name")?.text() === method &&
+            !node.children().some((child) => child.kind() === "static"),
+        ) ?? false
+    );
+  }
+  return (
+    object?.kind() === "object" &&
+    object.children().some((node) => {
+      if (node.kind() === "method_definition") return node.field("name")?.text() === method;
+      if (node.kind() === "pair") return node.field("key")?.text() === method;
+      return false;
+    })
+  );
 }
 
 /**
@@ -951,12 +940,7 @@ function moduleLayout(
       if (!object || given?.length !== 1 || given[0]!.kind() === "spread_element") continue;
       const getBindings = () => (bindings ??= bindingsOf(path, current));
       if (cannotOverlap(given[0]!, root, getBindings)) continue;
-      if (!codemodNode(root, object, getBindings())) {
-        todos.push(
-          `${path}: cannot tell if ${object.text()}.${property}() is an ast-grep call; add { overlaps: "first-wins" } only if it is`,
-        );
-        continue;
-      }
+      if (ownEditMethod(root, object, property, getBindings())) continue;
       const at = given[0]!.range().end.index;
       edits.push({ startPos: at, endPos: at, insertedText: ', { overlaps: "first-wins" }' });
     }
@@ -1016,7 +1000,8 @@ function moduleLayout(
       const inner = args.text().slice(1, -1).trim();
       if (
         NODE_QUERIES.includes(property) &&
-        !codemodNode(root, object, (bindings ??= bindingsOf(path, current)))
+        (optionalCall(call, callee) ||
+          !codemodNode(root, object, (bindings ??= bindingsOf(path, current))))
       ) {
         ambiguous.add(
           `${path}: left ${object.text()}.${property}() as it is: if ${object.text()} is a Codemod node or root, write ${property}(${object.text()}${inner ? ", ..." : ""}) with ${property} from codemod/semantic`,
@@ -1288,7 +1273,9 @@ function symbolQueries(
     if (!object || !args || (property !== "definition" && property !== "references")) continue;
     if (object.kind() === "this") continue;
     const node = object.text();
-    const known = codemodNode(root, object, (bindings ??= bindingsOf(path, text)));
+    const known =
+      !optionalCall(call, callee) &&
+      codemodNode(root, object, (bindings ??= bindingsOf(path, text)));
     if (lang && known) {
       used = true;
       if (property === "definition" && typed) {
