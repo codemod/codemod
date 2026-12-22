@@ -876,6 +876,189 @@ fn a_dirty_file_inside_a_gitlink_or_untracked_repository_is_protected() {
     }
 }
 
+fn nested_checkout(h: &Harness, kind: &str) {
+    let upstream = tempfile::tempdir().unwrap();
+    common::write(upstream.path(), "a.ts", "initial");
+    common::write(upstream.path(), "b.ts", "initial");
+    git(upstream.path(), &["init", "-q"]);
+    git(upstream.path(), &["add", "."]);
+    git(upstream.path(), &["commit", "-qm", "initial"]);
+
+    let root = h.target.path();
+    h.write("outer.ts", "initial");
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "initial"]);
+    let source = upstream.path().to_str().unwrap();
+    match kind {
+        "clone" => git(root, &["clone", "-q", source, "lib"]),
+        // Keep the main worktree alive for as long as its linked checkout.
+        "linked" => {
+            git(root, &["clone", "-q", source, ".backing"]);
+            common::write(root, ".git/info/exclude", "/.backing/\n");
+            git(
+                &root.join(".backing"),
+                &["worktree", "add", "--detach", "../lib"],
+            );
+        }
+        "submodule" => {
+            git(
+                root,
+                &[
+                    "-c",
+                    "protocol.file.allow=always",
+                    "submodule",
+                    "add",
+                    "-q",
+                    source,
+                    "lib",
+                ],
+            );
+            git(root, &["commit", "-qm", "add lib"]);
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn saving_or_stashing_nested_work_allows_the_refused_step_to_resume() {
+    for kind in ["clone", "linked", "submodule"] {
+        for stash in [true, false] {
+            let h = Harness::unattended();
+            nested_checkout(&h, kind);
+            h.write("lib/a.ts", "user work");
+            let report = checked_start(
+                &h,
+                r#"
+import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { deleteFile } from "codemod/files";
+export default async function main() {
+  await step("Outer", forEachFile("outer.ts", f => f.write("first")));
+  await step("Inner", () => { commitChanges([deleteFile("lib/a.ts")]); });
+}
+"#,
+            );
+            assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("lib/a.ts")));
+            assert_eq!(h.read("outer.ts"), "first");
+            assert_eq!(h.read("lib/a.ts"), "user work");
+            let lib = h.target.path().join("lib");
+            if stash {
+                git(&lib, &["stash", "push", "--", "a.ts"]);
+            } else {
+                git(&lib, &["commit", "-qm", "save user work", "--", "a.ts"]);
+            }
+            let resumed = h.resume(&report, None);
+            assert!(
+                matches!(resumed.ending, Ending::Succeeded(_)),
+                "{kind}, stash={stash}: {:?}",
+                resumed.ending
+            );
+            assert!(!h.exists("lib/a.ts"));
+            assert_eq!(resumed.run.settings.dirty_paths, Some(Default::default()));
+        }
+    }
+}
+
+#[test]
+fn partially_cleaning_a_nested_checkout_only_unblocks_the_saved_file() {
+    let h = Harness::unattended();
+    nested_checkout(&h, "clone");
+    h.write("lib/a.ts", "user a");
+    h.write("lib/b.ts", "user b");
+    let report = checked_start(
+        &h,
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Outer", forEachFile("outer.ts", f => f.write("first")));
+  await step("A", forEachFile("lib/a.ts", f => f.write("new a")));
+  await step("B", forEachFile("lib/b.ts", f => f.write("new b")));
+}
+"#,
+    );
+    assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("lib/a.ts")));
+    let lib = h.target.path().join("lib");
+    git(&lib, &["stash", "push", "--", "a.ts"]);
+    let report = h.resume(&report, None);
+    assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("lib/b.ts")));
+    assert_eq!(h.read("lib/a.ts"), "new a");
+    assert_eq!(h.read("lib/b.ts"), "user b");
+    assert_eq!(
+        report.run.settings.dirty_paths,
+        Some(["lib/b.ts".to_owned()].into())
+    );
+
+    git(&lib, &["commit", "-qm", "save b", "--", "b.ts"]);
+    let report = h.resume(&report, None);
+    assert!(
+        matches!(report.ending, Ending::Succeeded(_)),
+        "{:?}",
+        report.ending
+    );
+    assert_eq!(h.read("lib/a.ts"), "new a");
+    assert_eq!(h.read("lib/b.ts"), "new b");
+    assert_eq!(report.run.settings.dirty_paths, Some(Default::default()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_clean_nested_clone_allows_a_file_edit_but_blocks_a_whole_target_step() {
+    let h = Harness::new();
+    nested_checkout(&h, "clone");
+    let root = h.target.path();
+    let report = checked_start(
+        &h,
+        r#"
+import { step, forEachFile, shell } from "codemod/workflow";
+export default async function main() {
+  await step("Edit", forEachFile("lib/a.ts", f => f.write("new")));
+  await step("Shell", shell("mv lib replaced"));
+}
+"#,
+    );
+    assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("(lib/)")));
+    assert_eq!(h.read("lib/a.ts"), "new");
+    assert!(root.join("lib/.git").is_dir());
+    assert!(!root.join("replaced").exists());
+    assert_eq!(
+        report.run.settings.dirty_paths,
+        Some(["lib/".to_owned()].into())
+    );
+}
+
+#[test]
+fn a_nested_status_never_hides_an_explicit_outer_dirty_file() {
+    for staged in [false, true] {
+        let h = Harness::unattended();
+        let root = h.target.path();
+        h.write("lib/a.ts", "initial outer");
+        git(root, &["init", "-q"]);
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "initial"]);
+        let lib = root.join("lib");
+        git(&lib, &["init", "-q"]);
+        h.write("lib/a.ts", "user work");
+        git(&lib, &["add", "."]);
+        git(&lib, &["commit", "-qm", "saved only inside"]);
+        h.write("lib/b.ts", "dirty inside");
+        if staged {
+            git(root, &["add", "lib/a.ts"]);
+        }
+        let report = checked_start(
+            &h,
+            r#"
+import { step, commitChanges } from "codemod/workflow";
+import { deleteFile } from "codemod/files";
+export default async function main() {
+  await step("Delete", () => { commitChanges([deleteFile("lib/a.ts")]); });
+}
+"#,
+        );
+        assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("lib/a.ts")));
+        assert_eq!(h.read("lib/a.ts"), "user work");
+    }
+}
+
 #[test]
 fn an_unreadable_nested_repository_blocks_its_whole_directory_only() {
     let h = Harness::unattended();
@@ -904,7 +1087,7 @@ export default async function main() {
     assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("lib/new.ts")));
     assert_eq!(
         report.run.settings.dirty_paths,
-        Some(["lib".to_owned()].into())
+        Some(["lib".to_owned(), "lib/old.ts".to_owned()].into())
     );
 }
 
@@ -929,6 +1112,146 @@ export default async function main() {
     );
     assert_eq!(h.read("generated.txt"), "user work");
     assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("generated.txt")));
+}
+
+#[test]
+fn a_resume_keeps_initial_user_work_hidden_by_a_new_ignore_rule() {
+    let h = Harness::new();
+    let root = h.target.path();
+    h.write(".gitignore", "other\n");
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "initial"]);
+    h.write("new.txt", "user work");
+    let report = checked_start(
+        &h,
+        r#"
+import { step, approval, forEachFile, commitChanges } from "codemod/workflow";
+import { deleteFile } from "codemod/files";
+export default async function main() {
+  await step("Ignore", forEachFile(".gitignore", f => f.write("new.txt\n")));
+  await step(approval("Continue?"));
+  await step("Delete", () => { commitChanges([deleteFile("new.txt")]); });
+}
+"#,
+    );
+    assert!(matches!(report.ending, Ending::AwaitingApproval(_)));
+    assert_eq!(
+        report.run.settings.dirty_paths,
+        Some(["new.txt".to_owned()].into())
+    );
+    let approver = Harness::with(
+        h.store.clone(),
+        Arc::new(NonInteractive { approve_all: true }),
+    );
+    let resumed = approver.engine.resume(&report.run.id).unwrap();
+    assert!(matches!(resumed.ending, Ending::Failed(ref e) if e.contains("new.txt")));
+    assert_eq!(h.read("new.txt"), "user work");
+}
+
+#[test]
+fn a_resume_drops_a_stashed_new_file_or_a_committed_change() {
+    for cleanup in ["stash-new", "commit-new", "commit-delete"] {
+        let h = Harness::unattended();
+        let root = h.target.path();
+        h.write("outer.ts", "initial");
+        if cleanup == "commit-delete" {
+            h.write("a.ts", "initial");
+        }
+        git(root, &["init", "-q"]);
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "initial"]);
+        if cleanup == "commit-delete" {
+            git(root, &["rm", "--", "a.ts"]);
+        } else {
+            h.write("a.ts", "user work");
+        }
+        let report = checked_start(
+            &h,
+            r#"
+import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { files, createFile, deleteFile } from "codemod/files";
+export default async function main() {
+  await step("Outer", forEachFile("outer.ts", f => f.write("first")));
+  await step("Edit", () => { commitChanges([files.exists("a.ts") ? deleteFile("a.ts") : createFile("a.ts", "new")]); });
+}
+"#,
+        );
+        assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("a.ts")));
+        if cleanup == "stash-new" {
+            git(
+                root,
+                &["stash", "push", "--include-untracked", "--", "a.ts"],
+            );
+        } else {
+            if cleanup == "commit-new" {
+                git(root, &["add", "--", "a.ts"]);
+            }
+            git(root, &["commit", "-qm", "save user change", "--", "a.ts"]);
+        }
+        let resumed = h.resume(&report, None);
+        assert!(
+            matches!(resumed.ending, Ending::Succeeded(_)),
+            "{cleanup}: {:?}",
+            resumed.ending
+        );
+        assert_eq!(resumed.run.settings.dirty_paths, Some(Default::default()));
+        if cleanup == "commit-new" {
+            assert!(!h.exists("a.ts"));
+        } else {
+            assert_eq!(h.read("a.ts"), "new");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_large_saved_snapshot_does_not_exceed_the_git_argument_limit_on_resume() {
+    let h = Harness::unattended();
+    let root = h.target.path();
+    h.write("outer.ts", "initial");
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "initial"]);
+
+    const COUNT: usize = 20_000;
+    let suffix = "long".repeat(30);
+    std::fs::create_dir(root.join("items")).unwrap();
+    for i in 0..COUNT {
+        // Over 2 MB of pathspecs, above the usual Linux ARG_MAX.
+        std::fs::write(root.join(format!("items/{i:05}-{suffix}.ts")), "user work").unwrap();
+    }
+    let report = checked_start(
+        &h,
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Outer", forEachFile("outer.ts", f => f.write("first")));
+  await step("Edit", forEachFile("items/00000-*.ts", f => f.write("new")));
+}
+"#,
+    );
+    assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("items/00000-")));
+    assert_eq!(
+        report
+            .run
+            .settings
+            .dirty_paths
+            .as_ref()
+            .map(|paths| paths.len()),
+        Some(COUNT)
+    );
+
+    git(root, &["add", "--", "items"]);
+    git(root, &["commit", "-qm", "save items", "--", "items"]);
+    let resumed = h.resume(&report, None);
+    assert!(
+        matches!(resumed.ending, Ending::Succeeded(_)),
+        "{:?}",
+        resumed.ending
+    );
+    assert_eq!(h.read(&format!("items/00000-{suffix}.ts")), "new");
+    assert_eq!(resumed.run.settings.dirty_paths, Some(Default::default()));
 }
 
 #[test]

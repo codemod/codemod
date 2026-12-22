@@ -2,7 +2,7 @@
 //! steps check that snapshot, not the worktree the run has changed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -57,23 +57,29 @@ impl WriteGate {
         files: Option<&[&str]>,
     ) -> Result<(), String> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let path = self.target.display();
+        // Shell and agent steps run in a file target's parent directory.
+        // Use that same base for status and for the paths in the snapshot.
+        let target = if self.target.is_file() {
+            self.target.parent().unwrap_or(&self.target)
+        } else {
+            &self.target
+        };
+        let path = target.display();
         let captured;
         let dirty = match &*state {
             State::Approved => return Ok(()),
             State::Snapshot(dirty) => Some(dirty),
             State::Unchecked(saved) => {
+                let mut inspected = BTreeSet::new();
                 captured = match saved {
                     // Nothing to drop, even if this run's worktree is now dirty.
                     Some(saved) if saved.is_empty() => Some(BTreeSet::new()),
-                    _ => match tree_status(&self.target, false) {
-                        Ok(mut now) => {
-                            if let Some(saved) = saved {
-                                // A user can commit or stash pre-existing work
-                                // before resuming. Never adopt any new paths.
-                                now = saved.iter().filter(|path| overlaps(&now, path)).cloned().collect();
-                            }
-                            Some(now)
+                    _ => match tree_status(target, false, &mut inspected) {
+                        Ok((root, now)) => {
+                            Some(match saved {
+                                Some(saved) => refresh(target, &root, saved, &now, &inspected),
+                                None => now,
+                            })
                         }
                         Err(GitError::Unavailable) => Some(saved.clone().unwrap_or_default()),
                         Err(GitError::NotARepository) => None,
@@ -167,6 +173,8 @@ impl WriteGate {
 
 /// A dirty file, its parent (which may be replacing a directory), or a
 /// dirty entry above it (a deleted file or an unreadable nested repo).
+/// `lib/` marks only the directory entry of a clean nested repo, not any
+/// files below it: it matches `lib` through the range check, not `lib/a`.
 fn overlaps(paths: &BTreeSet<String>, file: &str) -> bool {
     if file.is_empty() {
         return !paths.is_empty();
@@ -188,25 +196,77 @@ fn git(target: &Path, args: &[&str]) -> std::io::Result<Output> {
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
         .args(args)
         .current_dir(target)
+        .env("LC_ALL", "C")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
         .output()
 }
 
-fn tree_status(target: &Path, nested: bool) -> Result<BTreeSet<String>, GitError> {
+fn git_missing(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::NotFound;
+    if error.kind() != NotFound
+        || !Command::new("git")
+            .arg("--version")
+            .output()
+            .is_err_and(|e| e.kind() == NotFound)
+    {
+        return false;
+    }
+    // ENOENT can also mean a present executable has a missing interpreter
+    // or loader. Don't call that "Git isn't installed."
+    let names: &[&str] = if cfg!(windows) {
+        &["git", "git.exe", "git.com", "git.cmd", "git.bat"]
+    } else {
+        &["git"]
+    };
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).all(|dir| {
+            names.iter().all(|name| {
+                dir.join(name)
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == NotFound)
+            })
+        })
+    })
+}
+
+fn tree_status(
+    target: &Path,
+    nested: bool,
+    inspected: &mut BTreeSet<PathBuf>,
+) -> Result<(PathBuf, BTreeSet<String>), GitError> {
+    if !target.is_dir() {
+        return Err(GitError::Unknown);
+    }
     let info = git(
         target,
         &["rev-parse", "--is-inside-work-tree", "--show-prefix"],
     )
-    .map_err(|_| GitError::Unavailable)?;
+    .map_err(|e| {
+        if git_missing(&e) {
+            GitError::Unavailable
+        } else {
+            GitError::Unknown
+        }
+    })?;
     if !info.status.success() {
-        return Err(GitError::NotARepository);
+        return Err(
+            if info.status.code() == Some(128)
+                && info.stderr.starts_with(b"fatal: not a git repository")
+            {
+                GitError::NotARepository
+            } else {
+                GitError::Unknown
+            },
+        );
     }
     let info = std::str::from_utf8(&info.stdout).map_err(|_| GitError::Unknown)?;
     let (inside, prefix) = info.split_once('\n').ok_or(GitError::Unknown)?;
-    if inside.trim_end_matches('\r') != "true" {
-        return Err(GitError::NotARepository);
+    match inside.trim_end_matches('\r') {
+        "true" => {}
+        "false" => return Err(GitError::NotARepository),
+        _ => return Err(GitError::Unknown),
     }
     // Strip Git's line ending, not leading/trailing spaces in a path.
     let prefix = prefix
@@ -217,6 +277,10 @@ fn tree_status(target: &Path, nested: bool) -> Result<BTreeSet<String>, GitError
         // A broken .git directory can make Git find the outer checkout.
         return Err(GitError::Unknown);
     }
+    let root = target
+        .ancestors()
+        .nth(prefix.split_terminator('/').count())
+        .ok_or(GitError::Unknown)?;
     let out = git(
         target,
         &[
@@ -233,8 +297,8 @@ fn tree_status(target: &Path, nested: bool) -> Result<BTreeSet<String>, GitError
     }
     let mut dirty = BTreeSet::new();
     let mut repo_dirs = HashMap::new();
-    let mut inspected = BTreeSet::new();
-    for (path, entry_changed) in changed_paths(&out.stdout, prefix)? {
+    let mut repos = BTreeSet::new();
+    for (path, entry_changed) in changed_paths(&out.stdout)? {
         // Git reports a dirty gitlink or an untracked nested repository
         // as one directory (or lists its files if it is broken).
         // A deletion or rename of the outer entry still blocks that path.
@@ -244,15 +308,18 @@ fn tree_status(target: &Path, nested: bool) -> Result<BTreeSet<String>, GitError
             .filter_map(Path::to_str)
             .find(|dir| {
                 *repo_dirs.entry((*dir).to_owned()).or_insert_with(|| {
-                    let full = target.join(dir);
+                    let full = root.join(dir);
                     full.symlink_metadata().is_ok_and(|m| m.is_dir())
                         && full.join(".git").symlink_metadata().is_ok()
                 })
             });
         if let Some(repo) = repo {
-            if inspected.insert(repo.to_owned()) {
-                match tree_status(&target.join(repo), true) {
-                    Ok(inner) if !inner.is_empty() => {
+            if repos.insert(repo.to_owned()) {
+                match tree_status(&root.join(repo), true, inspected) {
+                    Ok((_, inner)) => {
+                        if inner.is_empty() && path == repo {
+                            dirty.insert(format!("{repo}/"));
+                        }
                         dirty.extend(inner.into_iter().map(|child| {
                             if child.is_empty() {
                                 repo.to_owned()
@@ -261,23 +328,32 @@ fn tree_status(target: &Path, nested: bool) -> Result<BTreeSet<String>, GitError
                             }
                         }));
                     }
-                    _ => {
+                    Err(_) => {
                         dirty.insert(repo.to_owned());
                     }
                 }
             }
-            if !entry_changed {
+            // Only replace the outer placeholder, never an explicitly
+            // dirty file the outer worktree tracks inside the inner one.
+            if path == repo && !entry_changed {
                 continue;
             }
         }
         dirty.insert(path);
     }
-    Ok(dirty)
+    inspected.insert(root.to_path_buf());
+    Ok((
+        root.to_path_buf(),
+        dirty
+            .into_iter()
+            .map(|path| relative_git_path(prefix, path))
+            .collect(),
+    ))
 }
 
-/// Git's porcelain paths are root-relative. Keep both names of a rename
-/// and keep a dirty entry replacing the target directory itself.
-fn changed_paths(porcelain: &[u8], prefix: &str) -> Result<BTreeMap<String, bool>, GitError> {
+/// Keep both names of a rename. These paths are relative to the root,
+/// even if the workflow targets only one subdirectory of that worktree.
+fn changed_paths(porcelain: &[u8]) -> Result<BTreeMap<String, bool>, GitError> {
     let mut paths = BTreeMap::new();
     let mut entries = porcelain
         .split(|byte| *byte == 0)
@@ -295,11 +371,14 @@ fn changed_paths(porcelain: &[u8], prefix: &str) -> Result<BTreeMap<String, bool
             let name = std::str::from_utf8(name)
                 .map_err(|_| GitError::Unknown)?
                 .trim_end_matches('/');
-            if let Some(relative) = name.strip_prefix(prefix) {
-                *paths.entry(relative.to_owned()).or_default() |= entry_changed;
-            } else if !prefix.is_empty() && name == prefix.trim_end_matches('/') {
-                paths.insert(String::new(), true);
+            if name.is_empty()
+                || !Path::new(name)
+                    .components()
+                    .all(|part| matches!(part, Component::Normal(_)))
+            {
+                return Err(GitError::Unknown);
             }
+            *paths.entry(name.to_owned()).or_default() |= entry_changed;
             Ok(())
         };
         read(name)?;
@@ -310,6 +389,133 @@ fn changed_paths(porcelain: &[u8], prefix: &str) -> Result<BTreeMap<String, bool
     Ok(paths)
 }
 
+/// Paths above or beside the target don't match scoped file writes, but
+/// still block a shell or another step that can write anywhere.
+fn relative_git_path(prefix: &str, path: String) -> String {
+    if prefix.is_empty() {
+        return path;
+    }
+    if let Some(relative) = path.strip_prefix(prefix) {
+        return relative.to_owned();
+    }
+    if path == prefix.trim_end_matches('/') {
+        return String::new();
+    }
+    let mut base = prefix.split_terminator('/').peekable();
+    let mut name = path.split('/').peekable();
+    while base.peek().is_some() && base.peek() == name.peek() {
+        base.next();
+        name.next();
+    }
+    base.map(|_| "..").chain(name).collect::<Vec<_>>().join("/")
+}
+
+/// Status alone can't tell a committed file from an ignored one. Keep a
+/// saved path unless it is already absent or provably tracked and clean.
+fn refresh(
+    target: &Path,
+    root: &Path,
+    saved: &BTreeSet<String>,
+    now: &BTreeSet<String>,
+    inspected: &BTreeSet<PathBuf>,
+) -> BTreeSet<String> {
+    let mut keep = saved.clone();
+    let mut batches = BTreeMap::<PathBuf, BTreeMap<String, &str>>::new();
+    for path in saved {
+        // A saved clean-nested-root marker still matters if the outer
+        // entry now gets expanded to dirty paths beneath that root.
+        if overlaps(now, path.trim_end_matches('/')) {
+            continue;
+        }
+        let Some(full) = snapshot_path(target, root, path) else {
+            continue;
+        };
+        match full.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                keep.remove(path);
+            }
+            Err(_) => {}
+            Ok(_) => {
+                let Some(repo) = enclosing_repo(root, &full) else {
+                    continue;
+                };
+                let Some(relative) = full.strip_prefix(repo).ok().and_then(Path::to_str) else {
+                    continue;
+                };
+                #[cfg(windows)]
+                let relative = relative.replace('\\', "/");
+                #[cfg(not(windows))]
+                let relative = relative.to_owned();
+                batches
+                    .entry(repo.to_owned())
+                    .or_default()
+                    .insert(relative, path);
+            }
+        }
+    }
+    for (repo, mut paths) in batches {
+        if !inspected.contains(&repo) {
+            // A submodule can disappear from the parent's status after a
+            // stash, or a repo may have become ignored. Check it directly.
+            let Ok((_, status)) = tree_status(&repo, true, &mut BTreeSet::new()) else {
+                continue;
+            };
+            paths.retain(|path, _| !overlaps(&status, path));
+        }
+        if paths.is_empty() {
+            continue;
+        }
+        // Read the index once per worktree. Passing the whole saved set as
+        // pathspecs can hit the system's argument limit on large resumes.
+        let Ok(out) = git(&repo, &["ls-files", "-v", "-z"]) else {
+            continue;
+        };
+        if out.status.success() {
+            for entry in out.stdout.split(|byte| *byte == 0) {
+                // H is normally tracked; -v gives assume-unchanged entries
+                // lowercase tags, and skip-worktree entries have tag S.
+                if let Some(path) = entry
+                    .strip_prefix(b"H ")
+                    .and_then(|p| std::str::from_utf8(p).ok())
+                {
+                    if let Some(saved) = paths.get(path) {
+                        keep.remove(*saved);
+                    }
+                }
+            }
+        }
+    }
+    keep
+}
+
+fn snapshot_path(target: &Path, root: &Path, path: &str) -> Option<PathBuf> {
+    let mut full = target.to_owned();
+    for part in Path::new(path).components() {
+        match part {
+            Component::Normal(name) => full.push(name),
+            Component::ParentDir if full != root => {
+                full.pop();
+            }
+            _ => return None,
+        }
+    }
+    full.starts_with(root).then_some(full)
+}
+
+fn enclosing_repo<'a>(root: &'a Path, full: &'a Path) -> Option<&'a Path> {
+    for dir in full.parent()?.ancestors() {
+        if dir == root {
+            return Some(root);
+        }
+        match dir.join(".git").symlink_metadata() {
+            Ok(_) => return Some(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,10 +523,15 @@ mod tests {
     #[test]
     fn porcelain_paths_are_from_the_target() {
         let out = b" M packages/app/src/a.ts\0?? packages/app/package-lock.json\0R  packages/app/new.ts\0packages/app/old.ts\0D  packages/app/deleted.ts\0?? other/x.ts\0";
-        let paths = changed_paths(out, "packages/app/").unwrap();
+        let paths: BTreeSet<_> = changed_paths(out)
+            .unwrap()
+            .into_keys()
+            .map(|path| relative_git_path("packages/app/", path))
+            .collect();
         assert_eq!(
-            paths.into_keys().collect::<Vec<_>>(),
+            paths.into_iter().collect::<Vec<_>>(),
             [
+                "../../other/x.ts",
                 "deleted.ts",
                 "new.ts",
                 "old.ts",
@@ -337,5 +548,13 @@ mod tests {
         assert!(overlaps(&paths, "app"));
         assert!(!overlaps(&paths, "library/untouched.ts"));
         assert!(!overlaps(&paths, "app/untouched.ts"));
+    }
+
+    #[test]
+    fn a_clean_nested_root_blocks_replacing_the_root_but_not_its_files() {
+        let paths = ["lib/".to_owned()].into();
+        assert!(overlaps(&paths, "lib"));
+        assert!(!overlaps(&paths, "lib/a.ts"));
+        assert!(overlaps(&paths, ""));
     }
 }

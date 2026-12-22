@@ -1878,6 +1878,187 @@ fn run_strict(fixture: &Fixture, extra: &[&str]) -> Output {
     fixture.codemod(&args)
 }
 
+#[cfg(unix)]
+fn run_shell_at(fixture: &Fixture, target: &Path, path: Option<&Path>) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_codemod"));
+    command
+        .args(["workflow", "run", "-w"])
+        .arg(fixture.package.path())
+        .arg("--target")
+        .arg(target)
+        .arg("--no-interactive")
+        .env("CODEMOD_RUN_STORE_DIR", fixture.store.path())
+        .env("DISABLE_ANALYTICS", "true");
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    command.output().unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shell_at_a_file_target_checks_the_parent_worktree() {
+    for state in ["dirty", "clean", "paused"] {
+        let fixture = Fixture::new();
+        clean_repo(&fixture);
+        if state == "dirty" {
+            fixture.target_file("src/a.ts", "user work");
+        }
+        fixture.package_file(
+            "workflow.ts",
+            &r#"
+import { step, shell, approval } from "codemod/workflow";
+export default async function main() {
+  PAUSE
+  await step("Shell", shell("printf changed > a.ts"));
+}
+"#
+            .replace(
+                "PAUSE",
+                if state == "paused" {
+                    r#"await step(approval("Continue?"));"#
+                } else {
+                    ""
+                },
+            ),
+        );
+        let output = run_shell_at(&fixture, &fixture.target.path().join("src/a.ts"), None);
+        match state {
+            "dirty" => {
+                assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+                assert!(text(&output).contains("(a.ts)"), "{}", text(&output));
+                assert_eq!(fixture.read("src/a.ts"), "user work");
+                continue;
+            }
+            "paused" => {
+                assert_eq!(output.status.code(), Some(3), "{}", text(&output));
+                let id = latest_run_id(&fixture);
+                let resumed = fixture.codemod(&[
+                    "workflow",
+                    "resume",
+                    "--id",
+                    &id,
+                    "--approve",
+                    "--no-interactive",
+                ]);
+                assert!(resumed.status.success(), "{}", text(&resumed));
+            }
+            _ => assert!(output.status.success(), "{}", text(&output)),
+        }
+        assert_eq!(fixture.read("src/a.ts"), "changed");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_subfolder_file_step_ignores_a_dirty_sibling_but_a_shell_does_not() {
+    let fixture = Fixture::new();
+    fixture.target_file("src/deep/a.ts", "initial");
+    fixture.target_file("sibling.txt", "initial");
+    clean_repo(&fixture);
+    fixture.target_file("sibling.txt", "user work");
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import { step, forEachFile, shell } from "codemod/workflow";
+export default async function main() {
+  await step("Edit", forEachFile("a.ts", f => f.write("scoped")));
+  await step("Shell", shell("printf lost > sibling.txt", { cwd: '../..' }));
+}
+"#,
+    );
+    let output = run_shell_at(&fixture, &fixture.target.path().join("src/deep"), None);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("(../../sibling.txt)"),
+        "{}",
+        text(&output)
+    );
+    assert_eq!(fixture.read("src/deep/a.ts"), "scoped");
+    assert_eq!(fixture.read("sibling.txt"), "user work");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shell_can_skip_missing_git_but_does_not_skip_a_failed_git_check() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    for (name, git) in [
+        ("missing", None),
+        ("error", Some("#!/bin/sh\nexit 42\n")),
+        ("killed", Some("#!/bin/sh\nkill -KILL $$\n")),
+        ("broken loader", Some("#!/nonexistent/interpreter\n")),
+    ] {
+        let fixture = Fixture::new();
+        clean_repo(&fixture);
+        fixture.target_file("src/a.ts", "user work");
+        fixture.package_file(
+            "workflow.ts",
+            r#"
+import { step, shell } from "codemod/workflow";
+export default async function main() { await step(shell("printf changed > src/a.ts")); }
+"#,
+        );
+        let path = TempDir::new().unwrap();
+        symlink("/bin/sh", path.path().join("sh")).unwrap();
+        if let Some(source) = git {
+            let executable = path.path().join("git");
+            fs::write(&executable, source).unwrap();
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let output = run_shell_at(&fixture, fixture.target.path(), Some(path.path()));
+        if git.is_none() {
+            assert!(output.status.success(), "{}", text(&output));
+            assert_eq!(fixture.read("src/a.ts"), "changed");
+        } else {
+            assert_eq!(output.status.code(), Some(1), "{name}: {}", text(&output));
+            assert!(
+                text(&output).contains("Could not determine Git status"),
+                "{name}: {}",
+                text(&output)
+            );
+            assert_eq!(fixture.read("src/a.ts"), "user work");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shell_refuses_missing_and_unenterable_targets() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    clean_repo(&fixture);
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import { step, shell } from "codemod/workflow";
+export default async function main() { await step(shell("printf lost > src/a.ts")); }
+"#,
+    );
+    let root = fixture.target.path();
+    let missing = run_shell_at(&fixture, &root.join("missing"), None);
+    assert_eq!(missing.status.code(), Some(1), "{}", text(&missing));
+    assert!(
+        text(&missing).contains("Could not determine Git status"),
+        "{}",
+        text(&missing)
+    );
+
+    let mode = fs::metadata(root).unwrap().permissions();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o000)).unwrap();
+    let denied = fs::read_dir(root).is_err();
+    let output = denied.then(|| run_shell_at(&fixture, root, None));
+    fs::set_permissions(root, mode).unwrap();
+    if let Some(output) = output {
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+        assert!(
+            text(&output).contains("Could not determine Git status"),
+            "{}",
+            text(&output)
+        );
+    }
+    assert_eq!(fixture.read("src/a.ts"), "var a = 1;\n");
+}
+
 #[test]
 fn a_run_that_only_reads_is_not_stopped_by_uncommitted_changes() {
     let fixture = Fixture::new();

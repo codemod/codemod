@@ -399,7 +399,7 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
 </ResponseField>
 
 <ResponseField name="--allow-dirty" type="boolean">
-  Let the run overwrite uncommitted work or change a target Git cannot check. Otherwise, before the first write, Codemod saves the paths Git reports as dirty, including changes inside dirty submodules and nested repositories. A file step only stops for paths it would write, rename, or delete. A shell, agent, `install-skill`, or managed Git step may change any file, so it stops for any path in that snapshot. An interactive run asks; an unattended run fails the step and names the blocking paths. A run that only reads, a dry run, or a run without Git installed skips the check.
+  Let the run overwrite uncommitted work or change a target Git cannot check. Otherwise, before the first write, Codemod saves the paths Git reports as dirty, including changes inside dirty submodules and nested repositories. A file step only stops for paths it would write, rename, or delete. A shell, agent, `install-skill`, or managed Git step may change any file, so it checks the whole checkout, even if you target a subfolder. For a shell or agent step targeting a file, the check starts in that file's parent directory. An interactive run asks; an unattended run fails the step and names the blocking paths. A run that only reads, a dry run, or a run without Git installed skips the check.
 
   The snapshot does not detect edits made after the first write check, including during a pause, or files Git hides with ignore rules, `assume-unchanged`, or `skip-worktree`.
 </ResponseField>
@@ -581,7 +581,7 @@ The run continues with what it was started with: `--managed-git` and `--agent` c
 
 Each run records the codemod version that ran it (`codemodVersion` in `workflow status --format json`). Function and `forEachFile` steps are matched by a hash of the code the CLI builds from them, which another version may build differently. When you resume a run another version made and some finished steps no longer match, `workflow resume` refuses and names the version and the steps: resume it with that version (`npx codemod@<version> workflow resume --id <ID>`), or pass `--force` to run those steps again.
 
-On resume, Codemod keeps the dirty paths saved before the first write, dropping any you have committed or stashed. It does not add new paths. If the run paused or was refused before its first write, the next write takes a fresh snapshot instead. A previous approval to overwrite uncommitted work or a previous `--allow-dirty` still applies.
+On resume, Codemod keeps the dirty paths saved before the first write. It drops paths that are now absent and no longer dirty, or tracked and clean, such as work you committed or stashed. Making an originally dirty file ignored does not clear it from the snapshot. Codemod does not add new paths. If the run paused or was refused before its first write, the next write takes a fresh snapshot instead. A previous approval to overwrite uncommitted work or a previous `--allow-dirty` still applies.
 
 ```bash
 npx codemod workflow resume --id <ID> [--approve [<QUESTION_ID>]] [--force] [--rerun-step <STEP_ID>] [--skip-step <STEP_ID>] [--param <KEY=VALUE>]
