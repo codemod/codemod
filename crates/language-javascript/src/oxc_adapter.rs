@@ -334,6 +334,36 @@ fn destructured_dynamic_imports(semantic: &oxc::semantic::Semantic) -> Vec<Impor
             _ => continue,
         };
         if let (Some(symbol), Some(module)) = (id.symbol_id.get(), module) {
+            // This is a binding-level inference, not a reaching-definitions
+            // analysis. Even writes in another scope or branch may change the
+            // helper before a call. A `var` redeclaration (including in a
+            // `for...of` head) can also write without an OXC write reference.
+            if scoping
+                .get_resolved_references(symbol)
+                .any(|r| r.is_write())
+                || scoping.symbol_redeclarations(symbol).iter().any(|decl| {
+                    if decl.span == id.span {
+                        return false;
+                    }
+                    let nodes = semantic.nodes();
+                    match nodes.kind(decl.declaration) {
+                        // TypeScript overload signatures only declare types.
+                        AstKind::Function(function) => function.body.is_some(),
+                        // A bare `var x;` doesn't assign to x, except in a
+                        // loop head where x receives each key or value.
+                        AstKind::VariableDeclarator(other) => {
+                            other.init.is_some()
+                                || matches!(
+                                    nodes.parent_kind(nodes.parent_id(decl.declaration)),
+                                    AstKind::ForInStatement(_) | AstKind::ForOfStatement(_)
+                                )
+                        }
+                        _ => true,
+                    }
+                })
+            {
+                continue;
+            }
             loaders.insert(symbol, module);
         }
     }

@@ -4600,6 +4600,138 @@ console.log(x);
         );
     }
 
+    #[test]
+    fn references_do_not_follow_rebound_dynamic_import_loaders() {
+        let dir = TempDir::new().unwrap();
+        let old = dir.path().join("old.mjs");
+        let source = "export let action = () => 'old';\naction = () => 'updated';\n";
+        fs::write(&old, source).unwrap();
+        fs::write(
+            dir.path().join("new.mjs"),
+            "export const action = () => 'new';\n",
+        )
+        .unwrap();
+
+        for (filename, declaration, write) in [
+            (
+                "plain.mjs",
+                "let load = () => import('./old.mjs');",
+                "load = next;",
+            ),
+            (
+                "nested.mjs",
+                "let load = () => import('./old.mjs');",
+                "function set() { load = next; } set();",
+            ),
+            (
+                "branch.mjs",
+                "let load = () => import('./old.mjs');",
+                "if (flag) load = next;",
+            ),
+            (
+                "logical.mjs",
+                "let load = () => import('./old.mjs');",
+                "load &&= next;",
+            ),
+            (
+                "array.mjs",
+                "let load = () => import('./old.mjs');",
+                "[load] = [next];",
+            ),
+            (
+                "object.mjs",
+                "let load = () => import('./old.mjs');",
+                "({ x: load } = { x: next });",
+            ),
+            (
+                "loop.mjs",
+                "var load = () => import('./old.mjs');",
+                "while (flag) { load = next; }",
+            ),
+            (
+                "for-of.mjs",
+                "var load = () => import('./old.mjs');",
+                "for (load of [next]) {}",
+            ),
+            (
+                "for-var-of.mjs",
+                "var load = () => import('./old.mjs');",
+                "for (var load of [next]) {}",
+            ),
+            (
+                "for-var-in.mjs",
+                "var load = () => import('./old.mjs');",
+                "for (var load in { next }) {}",
+            ),
+            (
+                "var.mjs",
+                "var load = () => import('./old.mjs');",
+                "var load = next;",
+            ),
+            (
+                "function.mjs",
+                "function load() { return import('./old.mjs'); }",
+                "load = next;",
+            ),
+            (
+                "live.mjs",
+                "export let load = () => import('./old.mjs');",
+                "load = next;",
+            ),
+            (
+                "typed.ts",
+                "let load: () => Promise<unknown> = () => import('./old.mjs');",
+                "load = next as typeof load;",
+            ),
+        ] {
+            fs::write(
+                dir.path().join(filename),
+                format!(
+                    "const next = () => import('./new.mjs');\n{declaration}\n{write}\nconst {{ action }} = await load();\naction();\n"
+                ),
+            )
+            .unwrap();
+        }
+        // A write to a same-named binding doesn't change the outer loader.
+        // The outer binding can be mutable and exported, as long as it isn't
+        // reassigned; likewise the module's ESM export remains a live binding.
+        fs::write(
+            dir.path().join("stable.mjs"),
+            "export let load = () => import('./old.mjs');\nfor (let load of []) { load = null; }\nfunction shadow(load = null) { load = null; }\nconst { action } = await load();\naction();\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("stable.ts"),
+            "var load = () => import('./old.mjs');\nvar load: typeof load;\nconst { action } = await load();\naction();\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("overload.ts"),
+            "function load(): Promise<unknown>;\nfunction load() { return import('./old.mjs'); }\nconst { action = () => 'fallback' } = await load();\naction();\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("live-import.mjs"),
+            "import { action } from './old.mjs';\naction();\n",
+        )
+        .unwrap();
+
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(
+            references_outside(&analyzer, &old, source, "action"),
+            [
+                "live-import.mjs:action",
+                "live-import.mjs:action",
+                "overload.ts:action",
+                "overload.ts:action = () => 'fallback'",
+                "stable.mjs:action",
+                "stable.mjs:action",
+                "stable.ts:action",
+                "stable.ts:action",
+            ]
+        );
+    }
+
     /// The `export:` entry points of every function, as `file:label`.
     fn export_entries(analyzer: &AccurateAnalyzer) -> Vec<String> {
         let mut found: Vec<String> = analyzer
