@@ -146,14 +146,29 @@ fn check_containment(target: &Path, path: &str) -> Result<(), String> {
     let mut prefix = target.to_path_buf();
     for component in Path::new(path).components() {
         prefix.push(component);
+        if !prefix.starts_with(target) {
+            return Err(format!(
+                "refusing to change '{path}': the path must stay inside the target"
+            ));
+        }
         match fs::symlink_metadata(&prefix) {
-            Ok(_) => {
-                let resolved = fs::canonicalize(&prefix)
-                    .map_err(|e| format!("cannot resolve '{}': {e}", prefix.display()))?;
-                if !resolved.starts_with(target) {
+            Ok(metadata) => {
+                // A link inside the target can alias a different dirty file
+                // just as easily as a link pointing outside it can.
+                let linked = metadata.is_symlink();
+                #[cfg(windows)]
+                let linked = linked || {
+                    use std::os::windows::fs::MetadataExt;
+                    metadata.file_attributes() & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT
+                };
+                if linked {
                     return Err(format!(
-                        "refusing to change '{path}': the path must stay inside the target"
+                        "refusing to change '{path}': the path must stay inside the target and not traverse symbolic links"
                     ));
+                }
+                #[cfg(unix)]
+                if metadata.is_file() && std::os::unix::fs::MetadataExt::nlink(&metadata) > 1 {
+                    return Err(format!("refusing to change hard-linked file '{path}'"));
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
@@ -186,7 +201,7 @@ pub(crate) fn commit(
     if task.canceled() {
         return Err("canceled".to_string());
     }
-    if !planned.is_empty() {
+    let root = if !planned.is_empty() {
         let root = fs::canonicalize(target)
             .map_err(|e| format!("cannot resolve target '{}': {e}", target.display()))?;
         for plan in &planned {
@@ -195,7 +210,10 @@ pub(crate) fn commit(
                 check_containment(&root, to)?;
             }
         }
-    }
+        root
+    } else {
+        target.to_path_buf()
+    };
     let overlay = run.overlay.as_deref();
     let exists = |path: &str| match overlay {
         Some(overlay) => overlay.exists(path),
@@ -255,8 +273,13 @@ pub(crate) fn commit(
                     })
                     .collect();
                 run.before_write(Some(&files))?;
+                if fs::canonicalize(target).as_ref().ok() != Some(&root) {
+                    return Err(
+                        "the target changed while this step ran; nothing was written".into(),
+                    );
+                }
             }
-            apply(target, &planned)?;
+            apply(&root, &planned)?;
             if let Some(gate) = &run.write_gate {
                 gate.record(&planned);
             }
@@ -686,13 +709,65 @@ mod partial_write_tests {
 }
 
 /// How to take one applied operation back.
-enum Undo {
-    /// Put this text back (the file was overwritten or removed).
-    Restore(PathBuf, Vec<u8>),
-    /// Remove a file the commit created.
-    Remove(PathBuf),
+enum Undo<'a> {
+    /// Revert an entry only if it still contains what we installed.
+    Entry {
+        path: &'a str,
+        before: Option<&'a [u8]>,
+        after: Option<&'a [u8]>,
+        permissions: Option<fs::Permissions>,
+    },
     /// Rename back (a rename that only changed letter case).
     Rename { from: PathBuf, to: PathBuf },
+}
+
+/// Never truncate a path. Stage the complete file next to its destination,
+/// then check the entry again (an approval can take minutes) and replace
+/// the entry itself. A new destination must still be absent at installation.
+fn replace_entry(
+    target: &Path,
+    path: &str,
+    before: Option<&[u8]>,
+    after: Option<&[u8]>,
+    permissions: Option<fs::Permissions>,
+) -> Result<(), String> {
+    use std::io::Write;
+    let full = target.join(path);
+    let io = |e: std::io::Error| format!("{}: {e}", full.display());
+    check_containment(target, path)?;
+    let staged = if let Some(bytes) = after {
+        let parent = full
+            .parent()
+            .ok_or_else(|| format!("invalid path '{path}'"))?;
+        fs::create_dir_all(parent).map_err(io)?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".codemod-");
+        #[cfg(unix)]
+        if permissions.is_none() {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o666));
+        }
+        let mut file = builder.tempfile_in(parent).map_err(io)?;
+        file.write_all(bytes).map_err(io)?;
+        if let Some(permissions) = permissions {
+            file.as_file().set_permissions(permissions).map_err(io)?;
+        }
+        Some(file)
+    } else {
+        None
+    };
+    check_containment(target, path)?;
+    if let Some(expected) = before {
+        if fs::read(&full).map_err(io)? != expected {
+            return Err(format!("'{path}' changed on disk while this step ran"));
+        }
+    }
+    match staged {
+        Some(file) if before.is_none() => file.persist_noclobber(&full).map_err(|e| io(e.error))?,
+        Some(file) => file.persist(&full).map_err(|e| io(e.error))?,
+        None => return fs::remove_file(&full).map_err(io),
+    };
+    Ok(())
 }
 
 /// Write the plan to disk: new contents first, then the files that moved
@@ -703,20 +778,28 @@ fn apply(target: &Path, planned: &[PlannedChange]) -> Result<(), String> {
     if result.is_err() {
         for step in undo.into_iter().rev() {
             // Best effort: the original error is the one to report.
-            let _ = match step {
-                Undo::Restore(path, text) => fs::write(path, text),
-                Undo::Remove(path) => fs::remove_file(path),
-                Undo::Rename { from, to } => fs::rename(from, to),
+            match step {
+                Undo::Entry {
+                    path,
+                    before,
+                    after,
+                    permissions,
+                } => {
+                    let _ = replace_entry(target, path, after, before, permissions);
+                }
+                Undo::Rename { from, to } => {
+                    let _ = fs::rename(from, to);
+                }
             };
         }
     }
     result
 }
 
-fn apply_steps(
+fn apply_steps<'a>(
     target: &Path,
-    planned: &[PlannedChange],
-    undo: &mut Vec<Undo>,
+    planned: &'a [PlannedChange],
+    undo: &mut Vec<Undo<'a>>,
 ) -> Result<(), String> {
     let originals: HashMap<&str, &[u8]> = planned
         .iter()
@@ -734,6 +817,8 @@ fn apply_steps(
         let full = target.join(to);
         let case_only = to != plan.path && same_file(&from, &full);
         if case_only {
+            check_containment(target, &plan.path)?;
+            check_containment(target, to)?;
             fs::rename(&from, &full).map_err(|e| format!("{}: {e}", from.display()))?;
             undo.push(Undo::Rename {
                 from: full.clone(),
@@ -742,36 +827,23 @@ fn apply_steps(
             // The old spelling is gone with the rename; nothing to remove.
             rewritten.insert(plan.path.as_str());
         }
-        if let Some(parent) = full.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        }
         // What the path held before: this file's own text after a case-only
         // rename, else the text of the planned file that is moving away.
         let before = if case_only {
             Some(plan.original.as_slice())
+        } else if matches!(plan.change, Change::Create(_)) {
+            None
         } else {
-            originals.get(to).copied().filter(|_| full.exists())
+            originals.get(to).copied()
         };
-        if matches!(plan.change, Change::Create(_)) {
-            use std::io::Write;
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&full)
-                .map_err(|e| format!("{}: {e}", full.display()))?;
-            undo.push(Undo::Remove(full.clone()));
-            file.write_all(bytes)
-                .map_err(|e| format!("{}: {e}", full.display()))?;
-            rewritten.insert(to);
-            continue;
-        }
-        // Recorded before writing: `fs::write` empties the file first, so a
-        // write that fails part-way still has to be taken back.
-        undo.push(match before {
-            Some(original) => Undo::Restore(full.clone(), original.to_vec()),
-            None => Undo::Remove(full.clone()),
+        let permissions = before.map(|_| permissions(&full)).transpose()?;
+        replace_entry(target, to, before, Some(bytes), permissions.clone())?;
+        undo.push(Undo::Entry {
+            path: to,
+            before,
+            after: Some(bytes),
+            permissions,
         });
-        fs::write(&full, bytes).map_err(|e| format!("{}: {e}", full.display()))?;
         rewritten.insert(to);
     }
     for plan in planned {
@@ -781,10 +853,29 @@ fn apply_steps(
             continue;
         }
         let full = target.join(&plan.path);
-        fs::remove_file(&full).map_err(|e| format!("{}: {e}", full.display()))?;
-        undo.push(Undo::Restore(full, plan.original.clone()));
+        let permissions = permissions(&full)?;
+        replace_entry(target, &plan.path, Some(&plan.original), None, None)?;
+        undo.push(Undo::Entry {
+            path: &plan.path,
+            before: Some(&plan.original),
+            after: None,
+            permissions: Some(permissions),
+        });
     }
     Ok(())
+}
+
+fn permissions(path: &Path) -> Result<fs::Permissions, String> {
+    let permissions = fs::symlink_metadata(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .permissions();
+    // Never transfer setuid/setgid to a newly created file.
+    #[cfg(unix)]
+    let permissions = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::Permissions::from_mode(permissions.mode() & 0o777)
+    };
+    Ok(permissions)
 }
 
 impl TaskContext<'_> {

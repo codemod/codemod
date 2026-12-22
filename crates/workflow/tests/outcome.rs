@@ -381,6 +381,32 @@ fn a_no_stops_the_run_before_it_writes() {
 }
 
 #[test]
+fn an_editor_save_during_approval_is_not_overwritten() {
+    struct Save(std::path::PathBuf);
+    impl Interaction for Save {
+        fn is_interactive(&self) -> bool {
+            true
+        }
+        fn approve(&self, approval: &Approval) -> Decision {
+            assert!(matches!(approval, Approval::UncommittedChanges { .. }));
+            std::fs::write(&self.0, "saved while asking").unwrap();
+            Decision::Approved
+        }
+    }
+    let mut h = Harness::new();
+    dirty(&h);
+    h.engine = codemod_workflow::Engine::new(
+        h.store.clone(),
+        h.events.clone(),
+        Arc::new(Save(h.target.path().join("a.ts"))),
+        Default::default(),
+    );
+    let report = checked_start(&h, WRITES);
+    assert_eq!(h.read("a.ts"), "saved while asking");
+    assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("changed on disk")));
+}
+
+#[test]
 fn unattended_runs_never_write_over_uncommitted_changes() {
     let harness = Harness::with(
         Arc::new(MemoryStore::default()),

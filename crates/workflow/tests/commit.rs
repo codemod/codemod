@@ -17,6 +17,48 @@ import { files, createFile, moveFile, deleteFile } from "codemod/files";
 /// Another file's root, as the step started.
 const OTHER: &str = "const other = (path) => parse({ path, text: files.read(path) }).root();";
 
+#[cfg(unix)]
+#[test]
+fn replacements_never_write_through_links_even_with_dirty_checks_disabled() {
+    use std::os::unix::fs::symlink;
+    for link in ["symlink", "parent", "outside", "hardlink"] {
+        for replacement in [
+            r#"createFile("link.txt", "new")"#,
+            r#"moveFile("source.txt", "link.txt")"#,
+        ] {
+            let h = Harness::new();
+            let root = h.target.path();
+            let outside = tempfile::tempdir().unwrap();
+            h.write("source.txt", "new");
+            h.write("dir/real.txt", "user work");
+            let real = root.join("dir/real.txt");
+            let entry = root.join("link.txt");
+            let external = outside.path().join("real.txt");
+            std::fs::write(&external, "outside work").unwrap();
+            match link {
+                "symlink" => symlink(&real, &entry).unwrap(),
+                "parent" => symlink(root.join("dir"), &entry).unwrap(),
+                "outside" => symlink(&external, &entry).unwrap(),
+                _ => std::fs::hard_link(&real, &entry).unwrap(),
+            }
+            let mut source = format!(
+                r#"{IMPORTS}
+export default async function main() {{
+  await step("Replace", () => {{ commitChanges([deleteFile("link.txt"), {replacement}]); }});
+}}"#
+            );
+            if link == "parent" {
+                source = source.replace("link.txt", "link.txt/real.txt");
+            }
+            let report = h.start(&source, Value::Null);
+            assert_eq!(h.read("dir/real.txt"), "user work", "{link}: {replacement}");
+            assert_eq!(std::fs::read_to_string(&external).unwrap(), "outside work");
+            assert!(output(&report).is_err(), "{link}: {replacement}");
+            assert_eq!(h.read("source.txt"), "new");
+        }
+    }
+}
+
 /// `forEachFile` over `src/*.js` with `body`, which sees `file`, `root` and
 /// `other(path)` (another file's root). Gives the harness and the step's
 /// failures (or its error, when every file failed).
