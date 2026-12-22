@@ -462,6 +462,106 @@ fn a_failed_archive_does_not_record_partially_applied_files() {
     assert_eq!(read(&state), before);
 }
 
+#[cfg(unix)]
+#[test]
+fn links_and_read_only_files_skip_the_whole_skill_update() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let update = serve_update(&runtime, "codemod", "skill", "full.tar");
+    for (mode, file, reason) in [
+        ("linked", "SKILL.md", "file_symlink"),
+        ("dangling", "SKILL.md", "file_symlink"),
+        ("read_only", "SKILL.md", "file_read_only"),
+        ("linked_skill", "SKILL.md", "file_in_symlinked_directory"),
+        (
+            "linked_companion",
+            "sdk-migration.md",
+            "file_in_symlinked_directory",
+        ),
+        ("read_only_dir", "SKILL.md", "file_in_read_only_directory"),
+    ] {
+        let sandbox = Sandbox::new();
+        sandbox.install("cursor");
+        let root = sandbox.repo(".cursor/skills/codemod");
+        let skill = root.join("SKILL.md");
+        let notes = root.join("notes.md");
+        let original = read(&skill);
+        let saved = sandbox.repo("saved");
+        let link = match mode {
+            "linked" | "dangling" => {
+                fs::rename(&skill, &saved).unwrap();
+                let destination = if mode == "linked" {
+                    saved.clone()
+                } else {
+                    sandbox.repo("missing")
+                };
+                symlink(destination, &skill).unwrap();
+                Some(skill.clone())
+            }
+            "read_only" => {
+                fs::set_permissions(&skill, fs::Permissions::from_mode(0o444)).unwrap();
+                None
+            }
+            "linked_skill" => {
+                fs::rename(&root, &saved).unwrap();
+                symlink(&saved, &root).unwrap();
+                Some(root.clone())
+            }
+            "linked_companion" => {
+                fs::create_dir(&saved).unwrap();
+                let dir = root.join("commands");
+                symlink(&saved, &dir).unwrap();
+                Some(dir)
+            }
+            "read_only_dir" => {
+                fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).unwrap();
+                None
+            }
+            _ => unreachable!(),
+        };
+        let output = sandbox.update(&update);
+        if mode == "read_only_dir" {
+            // Restore permissions before TempDir drops, even if the test fails.
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert_skipped(&output, "codemod", file, reason);
+        if let Some(link) = link {
+            assert!(link.is_symlink(), "{mode}: replaced {}", link.display());
+        }
+        if mode == "dangling" {
+            assert!(!skill.exists());
+            assert_eq!(read(&saved), original);
+        } else {
+            assert_eq!(read(&skill), original);
+        }
+        assert!(!notes.exists(), "{mode}: applied part of the update");
+        if mode == "linked_companion" {
+            assert!(!saved.join("sdk-migration.md").exists());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_skills_root_still_supports_updates() {
+    use std::os::unix::fs::symlink;
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let sandbox = Sandbox::new();
+    sandbox.install("cursor");
+    let root = sandbox.repo(".cursor/skills");
+    let dotfiles = sandbox.repo("dotfiles");
+    fs::rename(&root, &dotfiles).unwrap();
+    symlink(&dotfiles, &root).unwrap();
+
+    let update = serve_update(&runtime, "codemod", "skill", "full.tar");
+    assert_eq!(applied(&sandbox.update(&update)), 1);
+    assert!(root.is_symlink());
+    assert_eq!(read(&dotfiles.join("codemod/SKILL.md")), UPDATED);
+    assert_eq!(read(&dotfiles.join("codemod/notes.md")), UPDATED);
+}
+
 #[test]
 fn setup_still_applies_an_update_to_the_files_it_just_wrote() {
     let runtime = tokio::runtime::Runtime::new().unwrap();

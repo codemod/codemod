@@ -257,10 +257,10 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
         }
     }
 
-    // An update that would overwrite an edit is skipped whole, so a skill never
-    // ends up half updated.
+    // Check every path before any writes, including new paths in archives.
+    // Reject the whole component rather than updating only some of its files.
     staged_updates.retain(|update| {
-        let Some((path, reason)) = edited_file(update, fingerprints) else {
+        let Some((path, reason)) = protected_update_target(update, fingerprints) else {
             return true;
         };
         let file = format_output_path(path);
@@ -269,10 +269,20 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
                 "Didn't update `{}`: {file} was edited, so it stays as it is. To replace the edits with Codemod's version, run `npx codemod ai --force`.",
                 update.id
             ),
-            _ => format!(
+            FILE_NOT_RECORDED => format!(
                 "Didn't update `{}`: {file} is already there and Codemod can't tell whether it was edited, so it stays as it is. Move it away to get the update.",
                 update.id
             ),
+            _ => {
+                let protection = match reason {
+                    FILE_SYMLINK => "is a symlink",
+                    FILE_IN_SYMLINKED_DIRECTORY => "is inside a symlinked skill folder",
+                    FILE_READ_ONLY => "is read-only",
+                    FILE_IN_READ_ONLY_DIRECTORY => "needs to be written in a read-only folder",
+                    _ => unreachable!("unknown file protection reason"),
+                };
+                format!("Didn't update `{}`: {file} {protection}, so the whole update was skipped.", update.id)
+            }
         });
         results.push(AutoSafeComponentResult {
             id: update.id.clone(),
@@ -339,15 +349,51 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
 
 const FILE_EDITED: &str = "file_edited";
 const FILE_NOT_RECORDED: &str = "file_not_recorded";
+const FILE_SYMLINK: &str = "file_symlink";
+const FILE_IN_SYMLINKED_DIRECTORY: &str = "file_in_symlinked_directory";
+const FILE_READ_ONLY: &str = "file_read_only";
+const FILE_IN_READ_ONLY_DIRECTORY: &str = "file_in_read_only_directory";
 
-/// The first file `update` would replace that isn't what Codemod last wrote
-/// there, and why. A missing file has nothing to lose. A matching payload
-/// alone doesn't establish ownership of a file already present on disk.
-fn edited_file<'a>(
+/// The first target this update must not replace, and why. Check links
+/// without following them, before fingerprinting (which follows links and
+/// can't distinguish a dangling link from an absent file).
+fn protected_update_target<'a>(
     update: &'a StagedComponentUpdate,
     fingerprints: &ManagedFileFingerprints,
 ) -> Option<(&'a Path, &'static str)> {
     update.writes.iter().find_map(|write| {
+        let path = write.path.as_path();
+        if let Ok(metadata) = fs::symlink_metadata(path) {
+            if metadata.file_type().is_symlink() {
+                return Some((path, FILE_SYMLINK));
+            }
+            if metadata.permissions().readonly() {
+                return Some((path, FILE_READ_ONLY));
+            }
+        }
+        if let Some(parent) = path.parent() {
+            // A skill uses its directory as display_path; a single-file
+            // component uses the path to the file. Don't inspect ancestors
+            // above that boundary: the user may have linked the skills root.
+            if parent
+                .ancestors()
+                .take_while(|directory| directory.starts_with(&update.display_path))
+                .any(|directory| fs::symlink_metadata(directory).is_ok_and(|m| m.is_symlink()))
+            {
+                return Some((path, FILE_IN_SYMLINKED_DIRECTORY));
+            }
+            // Atomic replacement needs a writable parent, including when
+            // missing subdirectories must first be created for archive files.
+            if parent
+                .ancestors()
+                .find_map(|directory| fs::metadata(directory).ok())
+                .is_some_and(|directory| directory.is_dir() && directory.permissions().readonly())
+            {
+                return Some((path, FILE_IN_READ_ONLY_DIRECTORY));
+            }
+        }
+        // A missing file has nothing to lose. A matching payload alone
+        // doesn't establish ownership of a file already present on disk.
         let current = content_fingerprint(&write.path)?;
         match fingerprints.get(&normalize_lexically(&write.path)) {
             Some(recorded) if *recorded == current => None,
@@ -922,6 +968,23 @@ pub(in crate::commands::ai) fn write_component_bytes(
     path: &Path,
     bytes: &[u8],
 ) -> std::io::Result<()> {
+    // Recheck the leaf before the atomic write, in case it changed since the
+    // preflight or this is a rollback. Rename can otherwise bypass file
+    // permissions or replace a link the user has just put there.
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_symlink() || metadata.permissions().readonly() => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "refusing to replace a symlink or read-only file: {}",
+                    path.display()
+                ),
+            ));
+        }
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
     let parent = path
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -935,12 +998,16 @@ pub(in crate::commands::ai) fn write_component_bytes(
         builder.permissions(fs::Permissions::from_mode(0o666));
     }
     let mut temp = builder.tempfile_in(parent)?;
-    if let Ok(metadata) = fs::metadata(path) {
+    if let Some(metadata) = &metadata {
         temp.as_file().set_permissions(metadata.permissions())?;
     }
     temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
-    temp.persist(path)?;
+    if metadata.is_some() {
+        temp.persist(path)?;
+    } else {
+        temp.persist_noclobber(path)?;
+    }
     Ok(())
 }
 

@@ -1929,6 +1929,7 @@ fn project_relative_runner_path(runner_path: &Path, project_root: &Path) -> Stri
 
 /// Backs up a file without replacing an existing backup, then deletes it.
 fn remove_user_file_with_backup(path: &Path) -> AdapterResult<PathBuf> {
+    require_writable_config_path(path)?;
     let bytes = fs::read(path).map_err(|error| {
         HarnessAdapterError::InstallFailed(format!(
             "Failed to read {} before removing it: {error}",
@@ -1936,6 +1937,7 @@ fn remove_user_file_with_backup(path: &Path) -> AdapterResult<PathBuf> {
         ))
     })?;
     let backup_path = back_up_config_file(path, &bytes)?;
+    require_writable_config_path(path)?;
     fs::remove_file(path).map_err(|error| {
         HarnessAdapterError::InstallFailed(format!("Failed to remove {}: {error}", path.display()))
     })?;
@@ -2462,6 +2464,23 @@ fn config_files_written() -> &'static std::sync::Mutex<HashMap<PathBuf, ConfigFi
     WRITTEN.get_or_init(Default::default)
 }
 
+fn require_writable_config_path(path: &Path) -> AdapterResult<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_symlink() || metadata.permissions().readonly() => {
+            Err(HarnessAdapterError::InstallFailed(format!(
+                "Left {} unchanged because it is a symlink or read-only.",
+                path.display()
+            )))
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(HarnessAdapterError::InstallFailed(format!(
+            "Failed to inspect {}: {error}",
+            path.display()
+        ))),
+    }
+}
+
 /// Writes a harness config file that the user (or the harness) also edits,
 /// such as `~/.claude.json`, `.cursor/mcp.json` or `~/.codex/config.toml`.
 /// Unchanged content isn't written. Otherwise the current file is first copied
@@ -2473,8 +2492,14 @@ fn write_user_config_file(path: &Path, bytes: &[u8]) -> AdapterResult<bool> {
     let mut written = config_files_written()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let backup_path = match fs::read(&path) {
-        Ok(existing) if existing == bytes => return Ok(false),
+    let existing = fs::read(&path);
+    if existing.as_ref().is_ok_and(|existing| existing == bytes) {
+        return Ok(false);
+    }
+    // The path above is canonical when a dotfiles link has a target. A
+    // dangling link can't be canonicalized and must not be replaced.
+    require_writable_config_path(&path)?;
+    let backup_path = match existing {
         Ok(existing)
             if written.get(&path).and_then(|write| write.bytes.as_ref()) == Some(&existing) =>
         {
@@ -7231,6 +7256,69 @@ mod tests {
         assert_eq!(fs::read_to_string(&backup).unwrap(), "existing user backup");
         assert_eq!(fs::read_to_string(&numbered).unwrap(), "original config");
         assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn harness_config_changes_preserve_links_and_read_only_files() {
+        use std::os::unix::fs::symlink;
+
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let root = runtime_paths.cwd;
+        let config = root.join("config.toml");
+        let target = root.join("dotfiles.toml");
+        let dangling = root.join("missing.toml");
+        symlink(&dangling, &config).unwrap();
+        assert!(write_user_config_file(&config, b"update").is_err());
+        assert!(config.is_symlink());
+        assert!(!dangling.exists());
+
+        fs::remove_file(&config).unwrap();
+        fs::write(&target, "original").unwrap();
+        symlink(&target, &config).unwrap();
+        assert!(write_user_config_file(&config, b"update").unwrap());
+        assert!(config.is_symlink());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "update");
+        assert!(remove_user_file_with_backup(&config).is_err());
+        assert!(config.is_symlink());
+
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o444)).unwrap();
+        assert!(write_user_config_file(&config, b"replace").is_err());
+        assert!(remove_user_file_with_backup(&target).is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "update");
+        assert!(fs::metadata(&target).unwrap().permissions().readonly());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_backup_creation_never_replaces_a_link() {
+        use std::os::unix::fs::symlink;
+
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let root = runtime_paths.cwd;
+        let config = root.join("config.toml");
+        let backup = config_backup_path(&config);
+        let missing = root.join("missing");
+        let sentinel = root.join("sentinel");
+        fs::write(&config, "first").unwrap();
+        symlink(&missing, &backup).unwrap();
+        fs::write(&sentinel, "user content").unwrap();
+        let numbered = root.join("config.toml.codemod-backup.1");
+        symlink(&sentinel, &numbered).unwrap();
+
+        assert!(write_user_config_file(&config, b"second").unwrap());
+        assert_eq!(
+            fs::read_to_string(root.join("config.toml.codemod-backup.2")).unwrap(),
+            "first"
+        );
+        assert_eq!(
+            remove_user_file_with_backup(&config).unwrap(),
+            root.join("config.toml.codemod-backup.3")
+        );
+        assert!(backup.is_symlink());
+        assert!(numbered.is_symlink());
+        assert!(!missing.exists());
+        assert_eq!(fs::read_to_string(sentinel).unwrap(), "user content");
     }
 
     #[test]
