@@ -1927,19 +1927,28 @@ fn project_relative_runner_path(runner_path: &Path, project_root: &Path) -> Stri
         .join("/")
 }
 
-/// Copies a file to `<file>.codemod-backup`, then deletes it.
+/// Backs up a file without replacing an existing backup, then deletes it.
 fn remove_user_file_with_backup(path: &Path) -> AdapterResult<PathBuf> {
-    let backup_path = config_backup_path(path);
-    fs::copy(path, &backup_path).map_err(|error| {
+    let bytes = fs::read(path).map_err(|error| {
         HarnessAdapterError::InstallFailed(format!(
-            "Failed to back up {} to {} before removing it: {error}",
-            path.display(),
-            backup_path.display()
+            "Failed to read {} before removing it: {error}",
+            path.display()
         ))
     })?;
+    let backup_path = back_up_config_file(path, &bytes)?;
     fs::remove_file(path).map_err(|error| {
         HarnessAdapterError::InstallFailed(format!("Failed to remove {}: {error}", path.display()))
     })?;
+    config_files_written()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(
+            path.to_path_buf(),
+            ConfigFileWrite {
+                bytes: None,
+                backup_path: Some(backup_path.clone()),
+            },
+        );
     Ok(backup_path)
 }
 
@@ -2140,10 +2149,19 @@ fn remove_periodic_update_trigger_with_runtime(
 
     let mut notes = Vec::new();
     if removed_hook {
+        let original_path =
+            fs::canonicalize(integration_path).unwrap_or_else(|_| integration_path.clone());
+        let backup_path = config_files_written()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&original_path)
+            .and_then(|write| write.backup_path.clone());
+        let backup_note = backup_path
+            .map(|path| format!(" The file before the change is at {}.", path.display()))
+            .unwrap_or_default();
         notes.push(format!(
-            "Removed the update check an earlier `codemod ai` added to {} (--update-policy manual). The file before the change is at {}.",
+            "Removed the update check an earlier `codemod ai` added to {} (--update-policy manual).{backup_note}",
             integration_path.display(),
-            config_backup_path(integration_path).display()
         ));
     }
 
@@ -2389,11 +2407,57 @@ fn config_backup_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+fn back_up_config_file(path: &Path, bytes: &[u8]) -> AdapterResult<PathBuf> {
+    let base = config_backup_path(path);
+    let save = || -> std::io::Result<PathBuf> {
+        let parent = base
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+        temp.write_all(bytes)?;
+        if let Ok(metadata) = fs::metadata(path) {
+            temp.as_file().set_permissions(metadata.permissions())?;
+        }
+        temp.as_file().sync_all()?;
+        let mut suffix = 0u64;
+        loop {
+            let candidate = if suffix == 0 {
+                base.clone()
+            } else {
+                let mut name = base.as_os_str().to_os_string();
+                name.push(format!(".{suffix}"));
+                PathBuf::from(name)
+            };
+            match temp.persist_noclobber(&candidate) {
+                Ok(_) => return Ok(candidate),
+                Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    temp = error.file;
+                    suffix += 1;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    };
+    save().map_err(|error| {
+        HarnessAdapterError::InstallFailed(format!(
+            "Failed to back up {} at {}: {error}",
+            path.display(),
+            base.display()
+        ))
+    })
+}
+
+struct ConfigFileWrite {
+    bytes: Option<Vec<u8>>,
+    backup_path: Option<PathBuf>,
+}
+
 /// What this process last wrote to each config file, so a second change in
 /// one run (the MCP entry, then the update hook) keeps the backup of what the
 /// user had instead of replacing it with our first write.
-fn config_files_written() -> &'static std::sync::Mutex<HashMap<PathBuf, Vec<u8>>> {
-    static WRITTEN: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, Vec<u8>>>> =
+fn config_files_written() -> &'static std::sync::Mutex<HashMap<PathBuf, ConfigFileWrite>> {
+    static WRITTEN: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, ConfigFileWrite>>> =
         std::sync::OnceLock::new();
     WRITTEN.get_or_init(Default::default)
 }
@@ -2409,34 +2473,34 @@ fn write_user_config_file(path: &Path, bytes: &[u8]) -> AdapterResult<bool> {
     let mut written = config_files_written()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    match fs::read(&path) {
+    let backup_path = match fs::read(&path) {
         Ok(existing) if existing == bytes => return Ok(false),
-        Ok(existing) if written.get(&path) == Some(&existing) => {}
-        Ok(existing) => {
-            let backup_path = config_backup_path(&path);
-            fs::write(&backup_path, existing).map_err(|error| {
-                HarnessAdapterError::InstallFailed(format!(
-                    "Failed to back up {} to {} before changing it: {error}",
-                    path.display(),
-                    backup_path.display()
-                ))
-            })?;
-            if let Ok(metadata) = fs::metadata(&path) {
-                let _ = fs::set_permissions(&backup_path, metadata.permissions());
-            }
+        Ok(existing)
+            if written.get(&path).and_then(|write| write.bytes.as_ref()) == Some(&existing) =>
+        {
+            written
+                .get(&path)
+                .and_then(|write| write.backup_path.clone())
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(existing) => Some(back_up_config_file(&path, &existing)?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
             return Err(HarnessAdapterError::InstallFailed(format!(
                 "Failed to read {}: {error}",
                 path.display()
             )))
         }
-    }
+    };
     write_atomic(&path, bytes)?;
     // Canonical now that the file exists, as the next call looks it up.
     let path = fs::canonicalize(&path).unwrap_or(path);
-    written.insert(path, bytes.to_vec());
+    written.insert(
+        path,
+        ConfigFileWrite {
+            bytes: Some(bytes.to_vec()),
+            backup_path,
+        },
+    );
     Ok(true)
 }
 
@@ -7134,8 +7198,39 @@ mod tests {
         assert!(write_user_config_file(&path, b"model = \"gpt-5\"\n[mcp]\n").unwrap());
         assert_eq!(
             fs::read_to_string(config_backup_path(&path)).unwrap(),
+            "model = \"o3\"\n"
+        );
+        assert_eq!(
+            fs::read_to_string(path.with_file_name("config.toml.codemod-backup.1")).unwrap(),
             "model = \"gpt-5\"\n"
         );
+    }
+
+    #[test]
+    fn changing_or_removing_a_config_preserves_existing_backups() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let path = runtime_paths.cwd.join("config.toml");
+        let backup = config_backup_path(&path);
+        let numbered = path.with_file_name("config.toml.codemod-backup.1");
+        fs::write(&backup, "existing user backup").unwrap();
+        fs::write(&path, "original config").unwrap();
+
+        assert!(write_user_config_file(&path, b"updated config").unwrap());
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "existing user backup");
+        assert_eq!(fs::read_to_string(&numbered).unwrap(), "original config");
+
+        let removed_backup = remove_user_file_with_backup(&path).unwrap();
+        assert_eq!(
+            removed_backup,
+            path.with_file_name("config.toml.codemod-backup.2")
+        );
+        assert_eq!(
+            fs::read_to_string(removed_backup).unwrap(),
+            "updated config"
+        );
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "existing user backup");
+        assert_eq!(fs::read_to_string(&numbered).unwrap(), "original config");
+        assert!(!path.exists());
     }
 
     #[test]
