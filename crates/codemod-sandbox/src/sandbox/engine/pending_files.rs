@@ -676,15 +676,25 @@ impl Drop for TakenFile {
 impl Transaction {
     /// Whether this transaction staged a new file.
     pub fn created_files(&self) -> bool {
+        !self.created().is_empty()
+    }
+
+    /// The new files this transaction staged so far, in the order it did.
+    pub fn created(&self) -> Vec<PathBuf> {
         let state = self.files.lock();
-        state.held.get(&self.thread).is_some_and(|paths| {
-            paths.iter().any(|path| {
+        state
+            .held
+            .get(&self.thread)
+            .into_iter()
+            .flatten()
+            .filter(|path| {
                 state
                     .files
-                    .get(path)
+                    .get(*path)
                     .is_some_and(|file| file.before.is_none())
             })
-        })
+            .cloned()
+            .collect()
     }
 
     /// Whether another transaction was given a file instead of this one, to

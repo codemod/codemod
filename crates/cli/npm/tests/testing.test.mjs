@@ -409,6 +409,51 @@ for (const host of Object.keys(HOSTS)) {
     },
   );
 
+  // A callback the commit refuses keeps nothing it did, its new files too.
+  test(
+    `${host}: files.create() in a callback whose changes are refused creates nothing`,
+    HOSTS[host],
+    async () => {
+      const workflow = join(
+        scratch({
+          "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { files } from "codemod/files";
+export default async function main({ params }) {
+  const moved = await step("Move", forEachFile({ include: "src/*.js" }, (file) => {
+    files.create(file.path.replace("src/", "made/"), "made;\\n");
+    if (params.escape) {
+      if (file.path === "src/a.js") file.rename("../escape.js");
+    } else {
+      if (file.path === "src/a.js") file.delete();
+      if (file.path === "src/b.js") file.rename("src/a.js");
+    }
+    return file.path;
+  }));
+  return { outputs: moved.outputs, failures: moved.failures.map((f) => f.path), changes: moved.changes };
+}
+`,
+        }),
+        "workflow.ts",
+      );
+      const target = { "src/a.js": "a;\n", "src/b.js": "b;\n", "src/d.js": "d;\n" };
+      for (const escape of [false, true]) {
+        const result = await runWorkflow(workflow, { target, params: { escape } });
+        assert.equal(result.status, "succeeded", result.error);
+        const kept = escape ? ["b", "d"] : ["d"];
+        assert.deepEqual(result.output, {
+          outputs: kept.map((name) => `src/${name}.js`),
+          failures: escape ? ["src/a.js"] : ["src/a.js", "src/b.js"],
+          changes: { written: kept.map((name) => `made/${name}.js`), renamed: [], deleted: [] },
+        });
+        assert.deepEqual(result.files, {
+          ...target,
+          ...Object.fromEntries(kept.map((name) => [`made/${name}.js`, "made;\n"])),
+        });
+      }
+    },
+  );
+
   test(
     `${host}: renames that lose no file land, and two files renamed to one path fail the step`,
     HOSTS[host],

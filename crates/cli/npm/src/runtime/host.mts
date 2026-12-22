@@ -683,6 +683,7 @@ async function forEachFileIn(
   const outputs: ({ output: Json } | undefined)[] = Array.from({ length: total });
   const failures: { path: string; error: string }[] = [];
   const effects: FileEffects[] = [];
+  // What the reducer creates.
   const created: [string, string][] = [];
   const concurrency = selector.concurrency ?? 1;
   const fold = task.reducer ? inOrderFold(task, outer, step, concurrency, created) : undefined;
@@ -705,8 +706,10 @@ async function forEachFileIn(
         if (fold) fold.output(index, path, output);
         else outputs[index] = { output };
       }
-      if (done.length) effects.push({ path, original: text, effects: done });
-      created.push(...targetFiles.created());
+      // Its new files go with its changes: refused, it keeps neither.
+      const made = targetFiles.created();
+      if (done.length || made.length)
+        effects.push({ path, original: text, effects: done, created: made });
       if (recoveredSyntax()) step.syntaxErrors.add(path);
     } catch (error) {
       failures.push({ path, error: describeError(error) });

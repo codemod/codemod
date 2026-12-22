@@ -85,6 +85,8 @@ export interface FileEffects {
   /** The file's text when the step read it. */
   original: string;
   effects: import("./orchestrator.mts").FileEffect[];
+  /** The files it created, which are left out if its changes are refused. */
+  created: [path: string, text: string][];
 }
 
 export interface NativeFiles {
@@ -162,7 +164,10 @@ export interface NativeRun {
   selectFiles(
     selector: string,
   ): Promise<{ language: string | null; files: [path: string, text: string][] }>;
-  /** Commit what a step's callbacks did to its files (`FileEffects[]` as JSON). */
+  /**
+   * Commit what a step's callbacks did to its files (`FileEffects[]` as JSON),
+   * with the files its reducer or function created (`[path, text][]` as JSON).
+   */
   commitFiles(
     position: number,
     label: string,

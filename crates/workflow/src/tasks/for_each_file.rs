@@ -97,6 +97,14 @@ pub(crate) struct FileOutcome {
     /// they merge, and fail, together.
     #[serde(skip)]
     pub batch: Option<usize>,
+    /// The files `files.create()` staged while the callback ran (with
+    /// `created_batch`, while its batch ran).
+    #[serde(skip)]
+    pub created: Vec<PathBuf>,
+    /// With `concurrency`, the batch whose callbacks share one `created`:
+    /// they are kept, and fail, together.
+    #[serde(skip)]
+    pub created_batch: Option<usize>,
 }
 
 /// One file's outcome in a batch (`__runBatch` in js/callback_prelude.ts).
@@ -130,7 +138,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     let (selector, files) = select_paths(run, request.selector)?;
     let Ran {
         outcomes,
-        other_changes,
+        mut other_changes,
         reduced,
         v1,
         mut syntax_errors,
@@ -165,6 +173,10 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     let mut own: Vec<(usize, PlannedChange)> = Vec::new();
     let mut unit_files: Vec<Vec<usize>> = Vec::new();
     let mut batches: std::collections::HashMap<usize, usize> = Default::default();
+    // The files each unit created, which go when it fails.
+    let mut created_by: Vec<(usize, PathBuf)> = Vec::new();
+    let mut sharing_created: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut rejected: BTreeMap<usize, String> = BTreeMap::new();
     let mut entries: Vec<(String, Option<Value>)> = Vec::new();
     // Where `file.rename` moves each file: two to one path fail the whole
     // step, as they did before `commitChanges()`.
@@ -183,12 +195,32 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
             Ok(Done::Skipped | Done::NotText) => {}
             Err(error) => failures.push((path, error)),
             Ok(Done::Ran { outcome, original }) => {
+                let outcome = *outcome;
                 if outcome.recovered_syntax {
                     syntax_errors.insert(path.clone());
                 }
                 // A file the callback left alone is not part of the commit, so
                 // steps over other files may change it meanwhile.
                 ran.push(path.clone());
+                let mut new_unit = |label: String| {
+                    units.push(merge::Unit {
+                        label,
+                        changes: Vec::new(),
+                    });
+                    unit_files.push(Vec::new());
+                    units.len() - 1
+                };
+                let unit = match outcome.batch {
+                    Some(batch) => *batches
+                        .entry(batch)
+                        .or_insert_with(|| new_unit(format!("the batch of callbacks with {path}"))),
+                    None => new_unit(format!("the callback for {path}")),
+                };
+                let creates = !outcome.created.is_empty() || outcome.created_batch.is_some();
+                created_by.extend(outcome.created.into_iter().map(|file| (unit, file)));
+                if let Some(batch) = outcome.created_batch {
+                    sharing_created.entry(batch).or_default().push(unit);
+                }
                 let plan = match original {
                     None => None,
                     Some(original) => match fold(path.clone(), original, outcome.effects) {
@@ -206,23 +238,14 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
                         Ok(None) => None,
                         Err(error) => {
                             failures.push((path, error));
+                            if creates {
+                                rejected
+                                    .entry(unit)
+                                    .or_insert_with(|| BATCH_CREATE.to_string());
+                            }
                             continue;
                         }
                     },
-                };
-                let mut new_unit = |label: String| {
-                    units.push(merge::Unit {
-                        label,
-                        changes: Vec::new(),
-                    });
-                    unit_files.push(Vec::new());
-                    units.len() - 1
-                };
-                let unit = match outcome.batch {
-                    Some(batch) => *batches
-                        .entry(batch)
-                        .or_insert_with(|| new_unit(format!("the batch of callbacks with {path}"))),
-                    None => new_unit(format!("the callback for {path}")),
                 };
                 units[unit].changes.extend(outcome.committed);
                 own.extend(plan.map(|plan| (unit, plan)));
@@ -249,7 +272,19 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     } else {
         None
     };
-    let merged = merge_own_files(task, &mut units, own);
+    let links = merge::Links {
+        failed: rejected,
+        together: sharing_created.into_values().collect(),
+        because: BATCH_CREATE,
+    };
+    let merged = merge_own_files(task, &mut units, own, &links);
+    // A callback that failed creates none of its files.
+    let not_created: std::collections::HashSet<PathBuf> = created_by
+        .into_iter()
+        .filter(|(unit, _)| merged.failed.contains_key(unit))
+        .map(|(_, file)| file)
+        .collect();
+    other_changes.retain(|change| change.original.is_some() || !not_created.contains(&change.path));
     let mut failed_entries = std::collections::HashSet::new();
     for (&unit, error) in &merged.failed {
         if Some(unit) == reducer {
@@ -351,8 +386,8 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
 /// The end of a `forEachFile` step, for every host: what the callbacks
 /// committed (`units`, by callback or batch) merged with each callback's
 /// change to its own file (`own`, by unit). Gives one change per file and
-/// the units that failed, with why; a failed unit's own-file change is left
-/// out with its commits.
+/// the units that failed (`links` has more reasons to), with why; a failed
+/// unit's own-file change is left out with its commits.
 ///
 /// Only the own-file changes that can meet another unit's go through the
 /// merge: the rest would come out as they went in, after holding a second
@@ -361,6 +396,7 @@ pub(crate) fn merge_own_files(
     task: &TaskContext<'_>,
     units: &mut [merge::Unit],
     own: Vec<(usize, PlannedChange)>,
+    links: &merge::Links,
 ) -> merge::Merged {
     let committed_paths: std::collections::HashSet<String> = units
         .iter()
@@ -406,7 +442,7 @@ pub(crate) fn merge_own_files(
             alone.push((unit, plan));
         }
     }
-    let mut merged = merge::merge(units, &merge::step_start(task));
+    let mut merged = merge::merge_linked(units, &merge::step_start(task), links);
     let alone: Vec<PlannedChange> = alone
         .into_iter()
         .filter(|(unit, _)| !merged.failed.contains_key(unit))
@@ -443,6 +479,36 @@ fn attach_commits(
                 first.committed = committed;
             }
         }
+    }
+}
+
+/// Give a batch's callbacks the files they created: each its own when they
+/// ran one at a time (`each`), else they share them. (When one of a batch
+/// that created files failed, all of them have already.)
+fn attach_created(
+    outcomes: &mut [Result<FileOutcome, String>],
+    created: Vec<PathBuf>,
+    each: Option<Vec<Vec<PathBuf>>>,
+    batch: usize,
+) {
+    if created.is_empty() {
+        return;
+    }
+    if let Some(each) = each {
+        for (outcome, own) in outcomes.iter_mut().zip(each) {
+            if let Ok(outcome) = outcome {
+                outcome.created = own;
+            }
+        }
+        return;
+    }
+    if outcomes.len() > 1 {
+        for outcome in outcomes.iter_mut().flatten() {
+            outcome.created_batch = Some(batch);
+        }
+    }
+    if let Some(Ok(first)) = outcomes.first_mut() {
+        first.created = created;
     }
 }
 
@@ -545,6 +611,8 @@ fn order_matters(committed: &[Committed]) -> bool {
 
 const BATCH_COMMIT: &str = "a callback in the batch failed; with `concurrency`, the batch's commitChanges() calls are kept together or not at all, so none were kept";
 
+const BATCH_CREATE: &str = "a callback in the batch failed; no files.create() changes were kept";
+
 fn hard_file_failure(message: String, total: usize) -> TaskError {
     TaskError::FailedFiles {
         message: if total > 0 {
@@ -568,7 +636,7 @@ enum Done {
     /// The callback ran. `original` is the text it was given, kept only when
     /// it asked for changes. With a reducer, its output went to the fold.
     Ran {
-        outcome: FileOutcome,
+        outcome: Box<FileOutcome>,
         original: Option<String>,
     },
 }
@@ -945,6 +1013,9 @@ pub(crate) fn select_paths(
     Ok((selector, paths))
 }
 
+/// New files, by path, with their text.
+type NewFiles = Vec<(String, String)>;
+
 /// One file a callback ran on, and what it did to it.
 #[derive(Debug, Deserialize)]
 pub(crate) struct FileEffects {
@@ -952,6 +1023,9 @@ pub(crate) struct FileEffects {
     pub original: String,
     #[serde(default)]
     pub effects: Vec<Effect>,
+    /// The files it created (`files.create()`), with their text.
+    #[serde(default)]
+    pub created: NewFiles,
 }
 
 /// Fold each file's effects into planned changes and commit them, for a
@@ -959,16 +1033,16 @@ pub(crate) struct FileEffects {
 /// CLI's way ([`merge_own_files`]), each file's callback a unit of its
 /// own, so callbacks whose changes can't both land fail as they do there.
 /// Files whose effects are invalid, or whose callback clashed with
-/// another, become failures instead.
+/// another, become failures instead, and what their callbacks created is
+/// left out. `created` is what the step created otherwise (its reducer, or
+/// a function step).
 pub(crate) fn commit_effects(
     task: &TaskContext<'_>,
     files: Vec<FileEffects>,
-    created: Vec<(String, String)>,
+    created: NewFiles,
 ) -> Result<(Value, Vec<Value>), String> {
-    let mut planned: Vec<_> = created
-        .into_iter()
-        .map(|(path, text)| PlannedChange::create(path, text))
-        .collect();
+    // By unit, or `None` for a callback that did nothing else.
+    let mut created_by: Vec<(Option<usize>, NewFiles)> = Vec::new();
     let mut failures = Vec::new();
     let mut units: Vec<merge::Unit> = Vec::new();
     let mut paths: Vec<String> = Vec::new();
@@ -978,20 +1052,28 @@ pub(crate) fn commit_effects(
         match fold(file.path, file.original, file.effects) {
             Ok(Some(plan)) => {
                 own.push((units.len(), plan));
+                created_by.push((Some(units.len()), file.created));
                 units.push(merge::Unit {
                     label: format!("the callback for {path}"),
                     changes: Vec::new(),
                 });
                 paths.push(path);
             }
-            Ok(None) => {}
+            Ok(None) => created_by.push((None, file.created)),
             Err(error) => failures.push(json!({ "path": path, "error": error })),
         }
     }
-    let merged = merge_own_files(task, &mut units, own);
+    let merged = merge_own_files(task, &mut units, own, &merge::Links::default());
     for (unit, error) in &merged.failed {
         failures.push(json!({ "path": paths[*unit], "error": error }));
     }
+    let mut planned: Vec<PlannedChange> = created_by
+        .into_iter()
+        .filter(|(unit, _)| unit.is_none_or(|unit| !merged.failed.contains_key(&unit)))
+        .flat_map(|(_, created)| created)
+        .chain(created)
+        .map(|(path, text)| PlannedChange::create(path, text))
+        .collect();
     planned.extend(merged.planned);
     let changes = changes::commit(task, &planned, task.run.dry_run)?;
     Ok((changes, failures))
@@ -1311,6 +1393,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                 let outcomes = loop {
                     let transaction = other_files.pending.begin();
                     let mut in_file_order: Option<Vec<Vec<Committed>>> = None;
+                    let mut created_in_order: Option<Vec<Vec<PathBuf>>> = None;
                     if concurrency == 1 {
                         // The one file the adapter may take for this callback.
                         let selected = &files[indices[0]];
@@ -1321,15 +1404,21 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                         if one_at_a_time {
                             let mut each = Vec::with_capacity(indices.len());
                             let mut kept = Vec::new();
+                            let mut created: Vec<Vec<PathBuf>> = Vec::new();
+                            let mut so_far = 0;
                             for (&index, text) in indices.iter().zip(&texts) {
                                 let promise: Promise = run_batch
                                     .call((vec![files[index].path.as_str()], vec![text.as_str()]))?;
                                 let json = isolate::unless_stopped(&ctx, cancel, promise.into_future::<String>()).await?;
                                 kept.push(sandbox.take_committed());
+                                let staged = transaction.created();
+                                created.push(staged[so_far..].to_vec());
+                                so_far = staged.len();
                                 // `[outcome]`: one file's.
                                 each.push(json.trim().trim_start_matches('[').trim_end_matches(']').to_string());
                             }
                             in_file_order = Some(kept);
+                            created_in_order = Some(created);
                             return Ok(format!("[{}]", each.join(",")));
                         }
                         let paths: Vec<&str> = indices.iter().map(|&index| files[index].path.as_str()).collect();
@@ -1434,6 +1523,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                         one_at_a_time = true;
                         continue;
                     }
+                    let created = transaction.created();
                     match outcomes.as_mut_slice() {
                         // One file, in its own transaction.
                         [outcome] => {
@@ -1477,7 +1567,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             let error = if !effects.other_files.is_empty() || transaction.unsettled() {
                                 Some(NOT_SUPPORTED)
                             } else if transaction.created_files() && batch.iter().any(Result::is_err) {
-                                Some("a callback in the batch failed; no files.create() changes were kept")
+                                Some(BATCH_CREATE)
                             } else {
                                 None
                             };
@@ -1489,6 +1579,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             transaction.finish(error.is_none());
                         }
                     }
+                    attach_created(&mut outcomes, created, created_in_order, indices[0]);
                     match per_callback {
                         // A callback that failed keeps none of its own.
                         Some(each) => {
@@ -1517,7 +1608,10 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             in_order.put(*index, entry);
                         }
                         let original = (!outcome.effects.is_empty()).then_some(text);
-                        Done::Ran { outcome, original }
+                        Done::Ran {
+                            outcome: Box::new(outcome),
+                            original,
+                        }
                     });
                     if let (Some(in_order), Err(_)) = (in_order, &outcome) {
                         in_order.put(*index, None);

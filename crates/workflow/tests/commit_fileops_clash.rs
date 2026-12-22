@@ -424,3 +424,97 @@ fn direct_renames_onto_a_path_another_callback_vacates_still_land() {
         assert_eq!(after[..2], [text("b;\n"), text("a;\n")], "{mode:?}");
     }
 }
+
+/// Each callback creates `made/<name>` with `files.create()`; then, by
+/// `params.how`, `src/a.js` and `src/b.js` clash (a delete and a rename onto
+/// the file, or two commits), or `src/a.js` renames outside the target.
+const CREATES: &str = r#"
+import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { files, createFile } from "codemod/files";
+
+export default async function main({ params }) {
+  const result = await step(forEachFile({ include: "src/*.js" SELECTOR }, async (file) => {
+    if (params.wait) await null;
+    const name = file.path.slice("src/".length);
+    files.create("made/" + name, "made;\n");
+    if (params.how === "rename") {
+      if (name === "a.js") file.delete();
+      if (name === "b.js") file.rename("src/a.js");
+    } else if (params.how === "commit") {
+      if (name === "a.js") commitChanges([createFile("lib/x.js", "a;\n")]);
+      if (name === "b.js") commitChanges([createFile("lib/x.js", "b;\n")]);
+    } else if (name === "a.js") file.rename("../escape.js");
+    return name;
+  }));
+  return { outputs: result.outputs, failures: result.failures.map((f) => f.path), written: result.changes.written };
+}
+"#;
+
+const CREATORS: [&str; 6] = ["a.js", "b.js", "c.js", "d.js", "e.js", "f.js"];
+
+/// Gives what the step reported, after checking that the files it says it
+/// wrote are the ones that are there.
+fn run_creates(selector: &str, wait: bool, how: &str) -> Value {
+    let h = Harness::new();
+    for name in CREATORS {
+        h.write(&format!("src/{name}"), &format!("{name};\n"));
+    }
+    let report = h.start(
+        &CREATES.replace("SELECTOR", selector),
+        json!({ "how": how, "wait": wait }),
+    );
+    let value = output(&report).unwrap_or_else(|error| panic!("the workflow failed: {error}"));
+    let written = value["written"].as_array().unwrap();
+    for name in CREATORS {
+        let made = format!("made/{name}");
+        assert_eq!(
+            h.exists(&made),
+            written.contains(&json!(made)),
+            "{made}: {value}"
+        );
+        assert_eq!(h.read(&format!("src/{name}")), format!("{name};\n"));
+    }
+    assert!(!h.exists("lib/x.js"), "{value}");
+    value
+}
+
+/// A callback whose changes are refused keeps none of the files it created.
+#[test]
+fn a_refused_callback_creates_no_files() {
+    let paths = |from: &str, names: &[&str]| -> Vec<String> {
+        names.iter().map(|name| format!("{from}{name}")).collect()
+    };
+    for (how, refused) in [("rename", 2), ("commit", 2), ("escape", 1)] {
+        assert_eq!(
+            run_creates("", false, how),
+            json!({
+                "outputs": CREATORS[refused..],
+                "failures": paths("src/", &CREATORS[..refused]),
+                "written": paths("made/", &CREATORS[refused..]),
+            }),
+            "{how}"
+        );
+    }
+}
+
+/// With `concurrency`, a batch's new files can't always be told apart: then
+/// they are kept together or not at all, as when a callback of the batch
+/// throws. Either way a file is there exactly when its callback did not
+/// fail, and the other batch's are kept.
+#[test]
+fn a_refused_callback_creates_no_files_with_concurrency() {
+    for (how, refused) in [("rename", 2), ("commit", 2), ("escape", 1)] {
+        for wait in [false, true] {
+            let value = run_creates(", concurrency: 3", wait, how);
+            let failures = value["failures"].as_array().unwrap();
+            let written = value["written"].as_array().unwrap();
+            for (i, name) in CREATORS.iter().enumerate() {
+                let failed = failures.contains(&json!(format!("src/{name}")));
+                let made = written.contains(&json!(format!("made/{name}")));
+                assert_ne!(failed, made, "{how}/{wait}, {name}: {value}");
+                assert!(failed || i >= refused, "{how}/{wait}, {name}: {value}");
+                assert!(made || i < 3, "{how}/{wait}, {name}: {value}");
+            }
+        }
+    }
+}

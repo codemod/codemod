@@ -40,8 +40,38 @@ pub(crate) type Base<'a> = dyn Fn(&str) -> std::io::Result<Vec<u8>> + 'a;
 
 /// Merge `units`. `base` gives a file's bytes as the step started.
 pub(crate) fn merge(units: &[Unit], base: &Base<'_>) -> Merged {
-    let mut merged = Merged::default();
+    merge_linked(units, base, &Links::default())
+}
+
+/// What else decides which units fail, besides their changes.
+#[derive(Debug, Default)]
+pub(crate) struct Links {
+    /// Units that failed before the merge, with why.
+    pub failed: BTreeMap<usize, String>,
+    /// Units that are kept together or not at all: when one of a group
+    /// fails, so do the others.
+    pub together: Vec<Vec<usize>>,
+    /// Why those others fail.
+    pub because: &'static str,
+}
+
+/// [`merge`], with units that `links` fails too.
+pub(crate) fn merge_linked(units: &[Unit], base: &Base<'_>, links: &Links) -> Merged {
+    let mut merged = Merged {
+        failed: links.failed.clone(),
+        ..Merged::default()
+    };
     loop {
+        for group in &links.together {
+            if group.iter().any(|unit| merged.failed.contains_key(unit)) {
+                for &unit in group {
+                    merged
+                        .failed
+                        .entry(unit)
+                        .or_insert_with(|| links.because.to_string());
+                }
+            }
+        }
         let alive = |unit: usize| !merged.failed.contains_key(&unit);
         match attempt(units, &alive, base) {
             Ok(planned) => {

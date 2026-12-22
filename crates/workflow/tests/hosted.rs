@@ -496,3 +496,55 @@ fn a_hosted_commit_without_a_clash_is_as_it_was() {
     assert!(error.contains("are both renamed to 'src/y.js'"), "{error}");
     assert!(h.exists("src/a.js") && h.exists("src/d.js") && !h.exists("src/y.js"));
 }
+
+/// What a callback created goes with its changes: refused (it clashed, or
+/// renamed outside the target), it creates nothing. What other callbacks
+/// and the reducer created is kept.
+#[test]
+fn a_hosted_callback_whose_changes_are_refused_creates_nothing() {
+    for dry_run in [false, true] {
+        let h = Harness::new();
+        for name in ["a", "b", "c", "d", "e"] {
+            h.write(&format!("src/{name}.js"), &format!("{name};\n"));
+        }
+        let file = |name: &str, effects: serde_json::Value| {
+            json!({
+                "path": format!("src/{name}.js"),
+                "original": format!("{name};\n"),
+                "effects": effects,
+                "created": [[format!("made/{name}.js"), "made;\n"]],
+            })
+        };
+        let committed = open_for(&h, dry_run)
+            .commit_files(
+                0,
+                "Move".into(),
+                json!([
+                    file("a", json!([{ "op": "delete" }])),
+                    file("b", json!([{ "op": "rename", "to": "src/a.js" }])),
+                    file("c", json!([{ "op": "rename", "to": "../escape.js" }])),
+                    file("d", json!([{ "op": "write", "text": "d2;\n" }])),
+                    file("e", json!([])),
+                ]),
+                vec![("made/reducer.js".to_string(), "made;\n".to_string())],
+            )
+            .unwrap();
+        assert_eq!(committed["failures"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            committed["changes"],
+            json!({
+                "written": ["made/d.js", "made/e.js", "made/reducer.js", "src/d.js"],
+                "renamed": [],
+                "deleted": [],
+            }),
+            "dry run {dry_run}"
+        );
+        for name in ["a", "b", "c", "d", "e", "reducer"] {
+            assert_eq!(
+                h.exists(&format!("made/{name}.js")),
+                !dry_run && ["d", "e", "reducer"].contains(&name),
+                "dry run {dry_run}: {name}"
+            );
+        }
+    }
+}
