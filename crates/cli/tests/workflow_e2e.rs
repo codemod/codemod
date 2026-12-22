@@ -1996,6 +1996,41 @@ export default async function main() {
 }
 
 #[test]
+fn a_run_preserves_leading_spaces_in_the_git_prefix() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+import { forEachFile, step } from "codemod/workflow";
+import replace from "./scripts/replace.ts";
+export default async function main() {
+  await step("Replace var", forEachFile("a.ts", replace));
+}
+"#,
+    );
+    fixture.target_file(" app/a.ts", "var a = 1;\n");
+    clean_repo(&fixture);
+    fixture.target_file(" app/a.ts", "var a = 42;\n");
+
+    let output = fixture.codemod(&[
+        "workflow",
+        "run",
+        "-w",
+        fixture.package.path().to_str().unwrap(),
+        "--target",
+        fixture.target.path().join(" app").to_str().unwrap(),
+        "--no-interactive",
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("uncommitted changes") && text(&output).contains("(a.ts)"),
+        "{}",
+        text(&output)
+    );
+    assert_eq!(fixture.read(" app/a.ts"), "var a = 42;\n");
+}
+
+#[test]
 fn a_shell_step_counts_as_a_write() {
     let fixture = Fixture::new();
     fixture.package_file(

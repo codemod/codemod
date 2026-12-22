@@ -218,9 +218,15 @@ fn tree_state(target: &Path) -> Option<Tree> {
     else {
         return Some(dirty(TreeState::Unknown));
     };
+    // Keep whitespace in directory names; Git only adds a line terminator.
+    let prefix = String::from_utf8_lossy(&prefix.stdout);
+    let prefix = prefix
+        .strip_suffix("\r\n")
+        .or_else(|| prefix.strip_suffix('\n'))
+        .unwrap_or(&prefix);
     Some(Tree {
         state: TreeState::Dirty,
-        dirty: changed_paths(&out.stdout, String::from_utf8_lossy(&prefix.stdout).trim()),
+        dirty: changed_paths(&out.stdout, prefix),
     })
 }
 
