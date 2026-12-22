@@ -7,7 +7,7 @@ use super::types::{
 };
 use crate::commands::harness_adapter::{
     content_fingerprint, normalize_lexically, ManagedComponentKind, ManagedComponentSnapshot,
-    ManagedFileFingerprints,
+    ManagedFileFingerprints, ManagedFileWrite,
 };
 use crate::commands::output::format_output_path;
 use butterflow_core::utils::get_cache_dir;
@@ -282,19 +282,23 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
         });
         false
     });
-    let staged_paths = staged_updates
+    let staged_files = staged_updates
         .iter()
         .map(|update| {
-            let paths = update.writes.iter().map(|write| write.path.clone());
-            (update.id.clone(), paths.collect::<Vec<_>>())
+            let files = update.writes.iter().map(|write| ManagedFileWrite {
+                component_id: update.id.clone(),
+                path: write.path.clone(),
+                fingerprint: sha256_hex(&write.bytes),
+            });
+            (update.id.clone(), files.collect::<Vec<_>>())
         })
         .collect::<HashMap<_, _>>();
     let apply_result = apply_staged_component_updates(staged_updates);
-    execution.written_paths = apply_result
+    execution.written_files = apply_result
         .components
         .iter()
         .filter(|component| component.status == AutoSafeComponentStatus::Applied)
-        .filter_map(|component| staged_paths.get(&component.id))
+        .filter_map(|component| staged_files.get(&component.id))
         .flatten()
         .cloned()
         .collect();
@@ -337,17 +341,14 @@ const FILE_EDITED: &str = "file_edited";
 const FILE_NOT_RECORDED: &str = "file_not_recorded";
 
 /// The first file `update` would replace that isn't what Codemod last wrote
-/// there, and why. A missing file, or one that already has the new content,
-/// has nothing to lose.
+/// there, and why. A missing file has nothing to lose. A matching payload
+/// alone doesn't establish ownership of a file already present on disk.
 fn edited_file<'a>(
     update: &'a StagedComponentUpdate,
     fingerprints: &ManagedFileFingerprints,
 ) -> Option<(&'a Path, &'static str)> {
     update.writes.iter().find_map(|write| {
         let current = content_fingerprint(&write.path)?;
-        if current == sha256_hex(&write.bytes) {
-            return None;
-        }
         match fingerprints.get(&normalize_lexically(&write.path)) {
             Some(recorded) if *recorded == current => None,
             Some(_) => Some((write.path.as_path(), FILE_EDITED)),
@@ -921,10 +922,26 @@ pub(in crate::commands::ai) fn write_component_bytes(
     path: &Path,
     bytes: &[u8],
 ) -> std::io::Result<()> {
-    if let Some(parent_dir) = path.parent() {
-        fs::create_dir_all(parent_dir)?;
+    let parent = path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".codemod-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o666));
     }
-    fs::write(path, bytes)
+    let mut temp = builder.tempfile_in(parent)?;
+    if let Ok(metadata) = fs::metadata(path) {
+        temp.as_file().set_permissions(metadata.permissions())?;
+    }
+    temp.write_all(bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path)?;
+    Ok(())
 }
 
 pub(in crate::commands::ai) fn is_auto_safe_apply_supported_kind(

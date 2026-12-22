@@ -385,6 +385,84 @@ fn an_update_never_writes_part_of_a_skill_with_an_edited_file() {
 }
 
 #[test]
+fn later_archives_can_update_unedited_files_added_by_an_earlier_archive() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let sandbox = Sandbox::new();
+    sandbox.install("cursor");
+    let skill = sandbox.repo(".cursor/skills/codemod/SKILL.md");
+    let notes = skill.with_file_name("notes.md");
+    let original = read(&skill);
+    let first = format!("{original}\nFirst update.\n");
+    let second = format!("{original}\nSecond update.\n");
+    let manifest = |version, content| {
+        serve_version(&runtime, "codemod", "skill", "full.tar", version, content)
+    };
+    let update1 = manifest("99.0.0", &first);
+    let update2 = manifest("100.0.0", &second);
+
+    assert_eq!(applied(&sandbox.update(&update1)), 1);
+    assert_eq!(read(&notes), first);
+    // A local check also has to keep the fingerprints of the remote files
+    // it did not write.
+    sandbox.ai(&[
+        "--harness",
+        "cursor",
+        "--update-check",
+        "--update-source",
+        "local",
+    ]);
+    assert_eq!(applied(&sandbox.update(&update2)), 1);
+    assert_eq!(read(&notes), second);
+
+    fs::write(&notes, EDIT).unwrap();
+    let update3 = manifest("101.0.0", &first);
+    assert_skipped(
+        &sandbox.update(&update3),
+        "codemod",
+        "notes.md",
+        "file_edited",
+    );
+    assert_eq!(read(&skill), second);
+    assert_eq!(read(&notes), EDIT);
+}
+
+#[test]
+fn a_failed_archive_does_not_record_partially_applied_files() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let sandbox = Sandbox::new();
+    sandbox.install("cursor");
+    let skill = sandbox.repo(".cursor/skills/codemod/SKILL.md");
+    let notes = skill.with_file_name("notes.md");
+    let command = skill.with_file_name("commands").join("sdk-migration.md");
+    let state = sandbox.repo(".cursor/codemod/managed-install-state.json");
+    let before = read(&state);
+    let original = read(&skill);
+    fs::create_dir(&notes).unwrap();
+    let update = serve_update(&runtime, "codemod", "skill", "full.tar");
+    let failed = sandbox.update(&update);
+    assert_eq!(
+        failed["update_policy"]["auto_safe_apply"]["rolled_back"],
+        true
+    );
+    assert_eq!(read(&skill), original);
+    assert!(!command.exists());
+    assert_eq!(read(&state), before);
+
+    // An interrupted run can leave extra bytes without committed ownership.
+    // Never claim an existing file just because it matches the next archive.
+    fs::remove_dir(&notes).unwrap();
+    fs::write(&notes, UPDATED).unwrap();
+    assert_skipped(
+        &sandbox.update(&update),
+        "codemod",
+        "notes.md",
+        "file_not_recorded",
+    );
+    assert_eq!(read(&skill), original);
+    assert_eq!(read(&state), before);
+}
+
+#[test]
 fn setup_still_applies_an_update_to_the_files_it_just_wrote() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let manifest = serve_update(&runtime, "command:codemod", "command", "codemod.md");

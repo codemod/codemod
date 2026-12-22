@@ -1,3 +1,4 @@
+use crate::commands::harness_adapter::ManagedFileWrite;
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -140,7 +141,7 @@ pub(in crate::commands::ai) struct ComponentBackup {
 pub(in crate::commands::ai) struct AutoSafeApplyExecution {
     pub(in crate::commands::ai) result: Option<AutoSafeApplyResult>,
     /// The files the applied updates wrote (none of a failed or rolled back one).
-    pub(in crate::commands::ai) written_paths: Vec<PathBuf>,
+    pub(in crate::commands::ai) written_files: Vec<ManagedFileWrite>,
     pub(in crate::commands::ai) warnings: Vec<String>,
 }
 

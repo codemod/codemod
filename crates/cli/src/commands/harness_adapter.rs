@@ -2867,9 +2867,18 @@ fn upsert_managed_block(
 #[derive(Clone, Copy, Debug)]
 pub enum WrittenFiles<'a> {
     /// Setup ran: it wrote (or checked) every component.
-    All,
+    Setup(&'a [ManagedFileWrite]),
     /// `codemod ai update` wrote only these.
-    Only(&'a [PathBuf]),
+    Only(&'a [ManagedFileWrite]),
+}
+
+/// Ownership evidence for a successfully applied remote file. Fingerprint the
+/// bytes we supplied to the writer, not whatever is on disk afterward.
+#[derive(Clone, Debug)]
+pub struct ManagedFileWrite {
+    pub component_id: String,
+    pub path: PathBuf,
+    pub fingerprint: String,
 }
 
 /// Records the components `codemod ai` manages. Only a file this run wrote
@@ -2905,7 +2914,7 @@ fn persist_managed_install_state_with_runtime(
         harness,
         scope,
         components,
-        WrittenFiles::All,
+        WrittenFiles::Setup(&[]),
         runtime_paths,
     )
 }
@@ -2919,44 +2928,83 @@ fn persist_managed_install_state_with_options(
 ) -> AdapterResult<ManagedStateWriteResult> {
     let state_path = managed_state_path_for_harness(harness, scope, runtime_paths)?;
     let lock_guard = acquire_managed_state_lock(&state_path)?;
-    let mut expected_state = build_managed_install_state(
-        harness,
-        scope,
-        components,
-        state_paths_root(scope, runtime_paths),
-    );
+    let root = state_paths_root(scope, runtime_paths);
+    let mut expected_state = build_managed_install_state(harness, scope, components, root);
     let previous = read_managed_install_state_if_present(&state_path)
         .ok()
         .flatten();
     if let Some(previous) = &previous {
         expected_state.removed = previous.removed.clone();
     }
-    if let WrittenFiles::Only(written) = written {
-        if let Some(previous) = previous {
-            let written = written
-                .iter()
-                .map(|path| normalize_lexically(path))
-                .collect::<HashSet<_>>();
-            // Match by the file the entry names, not its spelling: a state
-            // written before 2.3.0 records an absolute path where the new one
-            // is relative. Matching only on equal strings would fingerprint
-            // the bytes on disk, a hand edit included, as Codemod's own.
-            let root = state_paths_root(scope, runtime_paths);
-            for component in &mut expected_state.components {
-                let path = normalize_lexically(&state_path_from_string(&component.path, root));
-                if written.contains(&path) {
-                    continue;
-                }
-                if let Some(recorded) = previous.components.iter().find(|recorded| {
-                    recorded.id == component.id
-                        && normalize_lexically(&state_path_from_string(&recorded.path, root))
-                            == path
-                }) {
-                    component.fingerprint = recorded.fingerprint.clone();
-                }
+    // Match by the file the entry names, not its spelling: a state before
+    // 2.3.0 can record an absolute path where the new one is relative.
+    let resolved = |entry: &ManagedInstallStateComponent| {
+        normalize_lexically(&state_path_from_string(&entry.path, root))
+    };
+    if matches!(written, WrittenFiles::Only(_)) {
+        for component in &mut expected_state.components {
+            component.fingerprint = previous.as_ref().and_then(|previous| {
+                previous
+                    .components
+                    .iter()
+                    .find(|recorded| {
+                        recorded.id == component.id && resolved(recorded) == resolved(component)
+                    })
+                    .and_then(|recorded| recorded.fingerprint.clone())
+            });
+        }
+    }
+    if let Some(previous) = previous {
+        // Setup enumerates bundled files, not additional files from an earlier
+        // archive. Keep their old fingerprints, including if they were edited.
+        for mut recorded in previous.components {
+            let path = resolved(&recorded);
+            if recorded.kind == ManagedComponentKind::Skill.as_str()
+                && path.is_file()
+                && !expected_state
+                    .components
+                    .iter()
+                    .any(|entry| resolved(entry) == path)
+                && components.iter().any(|owner| {
+                    owner.kind == ManagedComponentKind::Skill
+                        && recorded.id.starts_with(&format!("{}-file:", owner.id))
+                        && owner
+                            .path
+                            .parent()
+                            .is_some_and(|parent| path.starts_with(normalize_lexically(parent)))
+                })
+            {
+                recorded.path = state_path_string(&path, root);
+                expected_state.components.push(recorded);
             }
         }
     }
+    let writes = match written {
+        WrittenFiles::Setup(writes) | WrittenFiles::Only(writes) => writes,
+    };
+    for write in writes {
+        let path = normalize_lexically(&write.path);
+        if let Some(entry) = expected_state
+            .components
+            .iter_mut()
+            .find(|entry| resolved(entry) == path)
+        {
+            entry.fingerprint = Some(write.fingerprint.clone());
+        } else {
+            // Only a skill archive can install paths not in the component list.
+            let path = state_path_string(&path, root);
+            expected_state
+                .components
+                .push(ManagedInstallStateComponent {
+                    id: format!("{}-file:{path}", write.component_id),
+                    kind: ManagedComponentKind::Skill.as_str().to_string(),
+                    path,
+                    version: None,
+                    fingerprint: Some(write.fingerprint.clone()),
+                });
+        }
+    }
+    sort_managed_components(&mut expected_state.components);
     let result = persist_managed_install_state_locked(&state_path, &expected_state);
     lock_guard.release();
     result
@@ -3390,12 +3438,7 @@ fn build_managed_install_state(
         .iter()
         .map(|snapshot| managed_state_component_from_snapshot(snapshot, root))
         .collect::<Vec<_>>();
-    state_components.sort_by(|left, right| {
-        left.kind
-            .cmp(&right.kind)
-            .then_with(|| left.id.cmp(&right.id))
-            .then_with(|| left.path.cmp(&right.path))
-    });
+    sort_managed_components(&mut state_components);
 
     ManagedInstallState {
         schema_version: CODEMOD_MANAGED_STATE_SCHEMA_VERSION.to_string(),
@@ -3404,6 +3447,15 @@ fn build_managed_install_state(
         components: state_components,
         removed: Vec::new(),
     }
+}
+
+fn sort_managed_components(components: &mut [ManagedInstallStateComponent]) {
+    components.sort_by(|left, right| {
+        left.kind
+            .cmp(&right.kind)
+            .then_with(|| left.id.cmp(&right.id))
+            .then_with(|| left.path.cmp(&right.path))
+    });
 }
 
 fn managed_state_component_from_snapshot(

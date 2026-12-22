@@ -508,12 +508,12 @@ async fn handle_install_like_action(
         &managed_components,
     );
     // Setup has just written the files, so the state's fingerprints are older.
-    let fingerprints = if setup_ran {
-        current_file_fingerprints(&managed_components)
-    } else {
+    let mut fingerprints =
         recorded_file_fingerprints(resolved_adapter.harness, install_inputs.scope)
-            .unwrap_or_else(|error| exit_adapter_error(error, command.format))
-    };
+            .unwrap_or_else(|error| exit_adapter_error(error, command.format));
+    if setup_ran {
+        fingerprints.extend(current_file_fingerprints(&managed_components));
+    }
     let auto_safe_apply = maybe_apply_auto_safe_updates(
         &update_policy,
         &component_decisions,
@@ -546,9 +546,9 @@ async fn handle_install_like_action(
             .push("Executed managed update reconciliation for existing components.".to_string());
     }
     let written = if setup_ran {
-        WrittenFiles::All
+        WrittenFiles::Setup(&auto_safe_apply.written_files)
     } else {
-        WrittenFiles::Only(&auto_safe_apply.written_paths)
+        WrittenFiles::Only(&auto_safe_apply.written_files)
     };
     let managed_state = match persist_managed_install_state(
         resolved_adapter.harness,

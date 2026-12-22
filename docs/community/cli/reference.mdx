@@ -134,7 +134,7 @@ npx codemod ai update [--harness <claude|goose|opencode|cursor|codex|auto>] [--p
 
 If managed install state is missing, `ai update` automatically falls back to an install flow and then applies update reconciliation.
 
-`ai update` doesn't overwrite a skill or command file you edited. It skips the whole component, including the skill's other files, and names the edited file. `--force` doesn't change this; to replace your edits with Codemod's version, run `npx codemod ai --force`.
+`ai update` doesn't overwrite a skill or command file you edited. It tracks files added by earlier skill updates too. If an update would overwrite an edit or an untracked file, it skips the whole component and names the file. `--force` doesn't change this; to replace edits to bundled files with Codemod's version, run `npx codemod ai --force`.
 
 `ai` performs internal skill validation checks during install flow.
 
