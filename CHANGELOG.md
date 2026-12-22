@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [2.3.0] - Unreleased
+## [2.3.0] - 2026-12-22
 
 - *(compat)* In 2.1 compatibility mode, `root.write()` on a root that `references()` or `definition()` gave works in `workflow run` (a workflow.yaml js-ast-grep step, or a workflow.ts without an engine marker), as it did in `jssg run`; it threw "root.write() is for files found through symbols(lang).definition or .references". `remove-statsig-feature-flag@1.1.0` failed 7 of its 16 multi-file cases there.
 - *(semantic)* Rust `callers` on a workspace with `cfg` variants analyzes each variant once, and neighboring variants share unchanged analysis. It is faster than 2.2.1 on most crates and always uses less memory (a 2-file crate: about 3.6 s and 0.95 GB, from 7.3 s and 1.45 GB); a repository with nested Cargo workspaces can take longer per step (see the nested-workspaces entry). On trait-heavy code it can be somewhat slower, because it finds trait and macro callers 2.2.1 missed: the callers of rustls's `encrypt` take 27 s instead of 21.5 s (1.5 GB instead of 2.1 GB) and include 14 trait callers 2.2.1 didn't find.

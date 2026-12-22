@@ -1,4 +1,4 @@
-# Codemod 2.3.0 (draft release notes)
+# Codemod 2.3.0
 
 Full list: the 2.3.0 entry in the [CLI 2.0 changelog](https://docs.codemod.com/community/workflows/changelog).
 
