@@ -3291,6 +3291,93 @@ fn a_partial_upgrade_keeps_the_failed_packages_engine_unchanged() {
 }
 
 #[test]
+fn upgrade_reports_unreadable_sources_and_retries_after_they_are_restored() {
+    let content = "import { parse } from 'codemod/ast-grep';\nexport function fix(edits) { return parse('typescript', 'x;').root().commitEdits(edits); }\n";
+    let manifest = format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\nengine: \"2.1\"\n");
+    let fixture = Fixture::new();
+    for dir in ["bad", "good"] {
+        fixture.package_file(&format!("{dir}/codemod.yaml"), &manifest);
+        fixture.package_file(
+            &format!("{dir}/workflow.ts"),
+            "export default function workflow() {}\n",
+        );
+        fixture.package_file(&format!("{dir}/fix.ts"), content);
+    }
+    let path = fixture.package.path();
+    fs::write(path.join("bad/fix.ts"), [0xff]).unwrap();
+    fs::write(path.join("good/asset.bin"), [0xff]).unwrap();
+    fixture.package_file("good/.gitignore", "ignored/\n");
+    fs::create_dir(path.join("good/ignored")).unwrap();
+    fs::write(path.join("good/ignored/file.ts"), [0xff]).unwrap();
+    let first = upgrade(&fixture, &[]);
+    assert_eq!(first.status.code(), Some(2), "{}", text(&first));
+    assert!(text(&first).contains("bad/fix.ts"), "{}", text(&first));
+    assert!(
+        !text(&first).contains("good/ignored/file.ts"),
+        "{}",
+        text(&first)
+    );
+    assert_eq!(
+        fs::read_to_string(path.join("bad/codemod.yaml")).unwrap(),
+        manifest
+    );
+    assert!(fs::read_to_string(path.join("good/codemod.yaml"))
+        .unwrap()
+        .contains("engine: \"2.2\""));
+
+    fs::write(path.join("bad/fix.ts"), content).unwrap();
+    let retry = upgrade(&fixture, &[]);
+    assert!(retry.status.success(), "{}", text(&retry));
+    assert!(fs::read_to_string(path.join("bad/fix.ts"))
+        .unwrap()
+        .contains("first-wins"));
+    assert!(fs::read_to_string(path.join("bad/codemod.yaml"))
+        .unwrap()
+        .contains("engine: \"2.2\""));
+}
+
+#[cfg(unix)]
+#[test]
+fn upgrading_a_named_workflow_only_checks_readability_in_its_package() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let manifest = format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\nengine: \"2.1\"\n");
+    fixture.package_file("codemod.yaml", &manifest);
+    fixture.package_file("workflow.ts", "export default function workflow() {}\n");
+    fixture.package_file("nested/codemod.yaml", &manifest);
+    fixture.package_file(
+        "nested/workflow.ts",
+        "export default function workflow() {}\n",
+    );
+    let path = fixture.package.path();
+    fs::write(path.join("nested/binary.ts"), [0xff]).unwrap();
+    let unreadable = path.join("fix.ts");
+    fixture.package_file("fix.ts", "import { kind } from 'codemod/main';\n");
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+    let main = path.join("workflow.ts");
+    if fs::read(&unreadable).is_err() {
+        let first = fixture.codemod(&["workflow", "upgrade", main.to_str().unwrap()]);
+        assert_eq!(first.status.code(), Some(2), "{}", text(&first));
+        assert!(text(&first).contains("fix.ts"), "{}", text(&first));
+        assert!(
+            !text(&first).contains("nested/binary.ts cannot be upgraded"),
+            "{}",
+            text(&first)
+        );
+        assert_eq!(
+            fs::read_to_string(path.join("codemod.yaml")).unwrap(),
+            manifest
+        );
+    }
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o600)).unwrap();
+    let retry = fixture.codemod(&["workflow", "upgrade", main.to_str().unwrap()]);
+    assert!(retry.status.success(), "{}", text(&retry));
+    assert!(fs::read_to_string(unreadable)
+        .unwrap()
+        .contains("codemod/ast-grep"));
+}
+
+#[test]
 fn upgrade_keeps_first_wins_when_an_edit_array_escapes_to_a_helper() {
     let fixture = Fixture::new();
     fixture.package_file(
@@ -3336,10 +3423,11 @@ class Audit { edited(path, user = "default") { return {path, user}; } }
 export default async function workflow() {
   const { outputs } = await step("Rewrite", forEachFile("src/a.ts", file => {
     const audit = { edited(path, user = "default") { return {path, user}; } };
+    const other = audit;
     const classAudit = new Audit();
     const root = parseSource("typescript", "f(x);").root();
     const edits = [root.find("f(x)").replace("g()"), root.find("x").replace("y")];
-    return [audit.edited(file.path), classAudit.edited(file.path), root.commitEdits(/* nested calls */ edits)];
+    return [audit.edited(file.path), classAudit.edited(file.path), other.edited(/* path */ file.path), root.commitEdits(/* nested calls */ edits)];
   }));
   return outputs;
 }
@@ -3353,6 +3441,15 @@ export default async function workflow() {
     assert!(source.contains("audit.edited(file.path)"), "{source}");
     assert!(source.contains("classAudit.edited(file.path)"), "{source}");
     assert!(
+        source.contains("other.edited(/* path */ file.path)"),
+        "{source}"
+    );
+    assert!(
+        text(&output).contains("cannot tell if other.edited()"),
+        "{}",
+        text(&output)
+    );
+    assert!(
         source
             .contains(r#"root.commitEdits(/* nested calls */ edits, { overlaps: "first-wins" })"#),
         "{source}"
@@ -3361,7 +3458,7 @@ export default async function workflow() {
     assert!(after.status.success(), "{}", text(&after));
     assert_eq!(
         run_finished(&before)["output"],
-        serde_json::json!([[{"path": "src/a.ts", "user": "default"}, {"path": "src/a.ts", "user": "default"}, "g();"]])
+        serde_json::json!([[{"path": "src/a.ts", "user": "default"}, {"path": "src/a.ts", "user": "default"}, {"path": "src/a.ts", "user": "default"}, "g();"]])
     );
     assert_eq!(
         run_finished(&after)["output"],

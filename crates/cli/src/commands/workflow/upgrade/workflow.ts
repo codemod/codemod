@@ -105,7 +105,14 @@ export default async function upgrade({ params }: { params: Params }) {
       }),
     ),
   );
-  const packages = packageInfo(packageFiles.outputs);
+  const unreadableManifests = unreadableFiles(packageFiles).filter(({ path }) =>
+    /(^|\/)codemod\.yaml$/.test(path),
+  );
+  // An unreadable manifest still marks a package boundary.
+  const packages = packageInfo([
+    ...packageFiles.outputs,
+    ...unreadableManifests.map(({ path }) => ({ path, text: "", currentEngine: false })),
+  ]);
   // A named workflow can need changes to its own package's manifest and
   // shared helpers, but packages nested in it were not selected.
   const selected = params.file ? (plans[0]?.package ?? null) : null;
@@ -118,8 +125,16 @@ export default async function upgrade({ params }: { params: Params }) {
     }),
   );
   const changed = modules.outputs as ModuleLayoutChange[];
-  const failedPackages = [...packageFiles.failures, ...modules.failures].map(({ path }) =>
-    /(^|\/)codemod\.yaml$/.test(path) ? directoryOf(path) : (packageOf(packages, path)?.dir ?? "."),
+  const owner = (path: string) => packageOf(packages, path)?.dir ?? ".";
+  const unreadable = [
+    ...new Map(
+      [...unreadableManifests, ...unreadableFiles(modules)]
+        .filter(({ path }) => selected === null || selected === owner(path))
+        .map((failure) => [failure.path, failure]),
+    ).values(),
+  ];
+  const failedPackages = [...packageFiles.failures, ...modules.failures, ...unreadable].map(
+    ({ path }) => owner(path),
   );
   const todos = [
     ...changed.flatMap((change) => change.todos),
@@ -169,7 +184,7 @@ export default async function upgrade({ params }: { params: Params }) {
   } else if (bare) {
     created.push({ package: ".", compat: bareTodos.length });
   }
-  return {
+  const output = {
     upgraded: upgrading.map(({ package: name, converted, warnings, notes, rewrite: changed }) => ({
       package: name,
       converted,
@@ -180,6 +195,18 @@ export default async function upgrade({ params }: { params: Params }) {
     modules: modules.outputs,
     engine: [...engine.outputs, ...created],
   };
+  if (unreadable.length > 0) {
+    fail("Some selected files could not be read as UTF-8", {
+      output: { ...output, unreadable },
+      exitCode: 2,
+    });
+  }
+  return output;
+}
+
+/** Files forEachFile could not read, not failures of ordinary workflow steps. */
+function unreadableFiles(result: object): { path: string; error: string }[] {
+  return (result as { unreadable?: { path: string; error: string }[] }).unreadable ?? [];
 }
 
 /** The codemod.yaml `upgrade` writes for a workflow.ts that had none. */
@@ -940,7 +967,15 @@ function moduleLayout(
       if (!object || given?.length !== 1 || given[0]!.kind() === "spread_element") continue;
       const getBindings = () => (bindings ??= bindingsOf(path, current));
       if (cannotOverlap(given[0]!, root, getBindings)) continue;
-      if (ownEditMethod(root, object, property, getBindings())) continue;
+      if (args?.find({ rule: { kind: "comment" } })) {
+        // 2.2.1 did not rewrite calls with comments among the arguments.
+        if (optionalCall(call, callee) || !codemodNode(root, object, getBindings())) {
+          todos.push(
+            `${path}: cannot tell if ${object.text()}.${property}() is an ast-grep call; add { overlaps: "first-wins" } only if it is`,
+          );
+          continue;
+        }
+      } else if (ownEditMethod(root, object, property, getBindings())) continue;
       const at = given[0]!.range().end.index;
       edits.push({ startPos: at, endPos: at, insertedText: ', { overlaps: "first-wins" }' });
     }

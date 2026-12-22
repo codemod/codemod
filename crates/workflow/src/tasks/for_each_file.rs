@@ -161,7 +161,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     let mut total = 0;
     // Files the callback ran on, for the run summary's unmodified count.
     let mut ran: Vec<String> = Vec::new();
-    let mut not_text: Vec<String> = Vec::new();
+    let mut not_text = Vec::new();
     let mut failures: Vec<(String, String)> = Vec::new();
     let mut planned = Vec::new();
     // What each callback (or batch) committed, merged below; and its files,
@@ -186,13 +186,13 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         if matches!(outcome, Ok(Done::Skipped)) {
             continue;
         }
-        if matches!(outcome, Ok(Done::NotText)) {
-            not_text.push(path);
+        if let Ok(Done::NotText(error)) = outcome {
+            not_text.push((path, error));
             continue;
         }
         total += 1;
         match outcome {
-            Ok(Done::Skipped | Done::NotText) => {}
+            Ok(Done::Skipped | Done::NotText(_)) => {}
             Err(error) => failures.push((path, error)),
             Ok(Done::Ran { outcome, original }) => {
                 let outcome = *outcome;
@@ -314,7 +314,11 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
             not_text.len(),
             if not_text.len() == 1 { "file" } else { "files" },
             if not_text.len() == 1 { "is" } else { "are" },
-            not_text[..not_text.len().min(NAMED)].join(", "),
+            not_text[..not_text.len().min(NAMED)]
+                .iter()
+                .map(|(path, _)| path.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
             if more > 0 {
                 format!(" and {more} more")
             } else {
@@ -372,6 +376,14 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
             "failures": failures,
         }),
     };
+    if !not_text.is_empty() {
+        result["unreadable"] = Value::Array(
+            not_text
+                .into_iter()
+                .map(|(path, error)| json!({ "path": path, "error": error }))
+                .collect(),
+        );
+    }
     if let Some(usage) = assessed {
         result["assessed"] = json!(usage);
     }
@@ -632,7 +644,7 @@ enum Done {
     /// Without the selector's `containing` text: not one of the step's files.
     Skipped,
     /// Not UTF-8 text (or unreadable): left out, and named in the step's log.
-    NotText,
+    NotText(String),
     /// The callback ran. `original` is the text it was given, kept only when
     /// it asked for changes. With a reducer, its output went to the fold.
     Ran {
@@ -941,7 +953,7 @@ pub(crate) fn callback_outputs(
         .filter_map(|(Selected { path, .. }, outcome)| {
             let output =
                 match outcome.unwrap_or_else(|| Err("the file was not processed".to_string())) {
-                    Ok(Done::Skipped | Done::NotText) => return None,
+                    Ok(Done::Skipped | Done::NotText(_)) => return None,
                     Ok(Done::Ran { outcome, .. }) => match outcome.error {
                         Some(error) if !outcome.ok => Err(error),
                         _ => Ok(outcome.output),
@@ -1189,11 +1201,11 @@ pub(crate) fn include_globs(
 }
 
 /// A selected file's text: the dry run's view of it when there is one, else
-/// what is on disk. `None` when it is not UTF-8 or cannot be read.
-fn read_text(selected: &Selected, overlay: Option<&Overlay>) -> Option<String> {
+/// what is on disk. An error when it is not UTF-8 or cannot be read.
+fn read_text(selected: &Selected, overlay: Option<&Overlay>) -> std::io::Result<String> {
     match overlay {
-        Some(overlay) => overlay.read(&selected.path, &selected.file).ok(),
-        None => fs::read_to_string(&selected.file).ok(),
+        Some(overlay) => overlay.read(&selected.path, &selected.file),
+        None => fs::read_to_string(&selected.file),
     }
 }
 
@@ -1205,7 +1217,7 @@ fn read_selected_file(
     containing: Option<&str>,
     overlay: Option<&Overlay>,
 ) -> Option<String> {
-    let text = read_text(selected, overlay)?;
+    let text = read_text(selected, overlay).ok()?;
     match containing {
         Some(needle) if !text.contains(needle) => None,
         _ => Some(text),
@@ -1366,13 +1378,13 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                 for index in range {
                     let read = read_text(&files[index], overlay);
                     let done = match read {
-                        None => Done::NotText,
-                        Some(text) if containing.is_none_or(|needle| text.contains(needle)) => {
+                        Err(error) => Done::NotText(error.to_string()),
+                        Ok(text) if containing.is_none_or(|needle| text.contains(needle)) => {
                             indices.push(index);
                             texts.push(text);
                             continue;
                         }
-                        Some(_) => Done::Skipped,
+                        Ok(_) => Done::Skipped,
                     };
                     if let Some(in_order) = in_order {
                         in_order.put(index, None);

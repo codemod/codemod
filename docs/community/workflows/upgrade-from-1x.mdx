@@ -60,7 +60,7 @@ When upgrading a package in compatibility mode, the command adds `{ overlaps: "f
 
 If `upgrade` can't tell whether a semantic call such as `definition()` or `references()` belongs to ast-grep, it leaves the call in place and reports a TODO. For example, a variable might hold an ast-grep node on one path and an unrelated value on another. Check the possible values before changing the call.
 
-If a file fails to upgrade, the package's engine setting stays unchanged. Fix the file error and rerun `codemod workflow upgrade`.
+If a source file selected for import migration fails or can't be read as UTF-8, the package's engine setting stays unchanged and `upgrade` exits with code 2. Other packages can still be upgraded. Fix the file error and rerun `codemod workflow upgrade`.
 
 ### Commands and flags that changed
 

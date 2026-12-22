@@ -159,6 +159,25 @@ fn print_outcome(ending: &Ending, target: &Path, dry_run: bool) {
             super::types_hint(target);
         }
         Ending::FailedWithOutput { output, .. } => {
+            if let Some(unreadable) = output["unreadable"]
+                .as_array()
+                .filter(|files| !files.is_empty())
+            {
+                for file in unreadable {
+                    eprintln!(
+                        "{} {} cannot be upgraded: {}",
+                        style("✗").red(),
+                        file["path"].as_str().unwrap_or_default(),
+                        file["error"].as_str().unwrap_or("could not read the file"),
+                    );
+                }
+                let upgraded = output["upgraded"].as_array().map_or(&[][..], Vec::as_slice);
+                for package in upgraded {
+                    print_package(package, upgraded.len() > 1);
+                }
+                print_modules(output["modules"].as_array().map_or(&[][..], Vec::as_slice));
+                print_engine(&output["engine"]);
+            }
             for blocked in output["blocked"].as_array().into_iter().flatten() {
                 eprintln!(
                     "{} {} cannot be upgraded:",
