@@ -4,7 +4,7 @@ Full list: the 2.3.0 entry in the [CLI 2.0 changelog](https://docs.codemod.com/c
 
 ## Highlights
 
-- **Run official packages by their short name.** `npx codemod pqc-audit` runs `@codemod/pqc-audit`. A bare name looks in `@codemod` first, so nobody else can take an official package's short name. Write `@/name` to run an unscoped package with the same name.
+- **Run official packages by their short name.** `npx codemod pqc-audit` runs `@codemod/pqc-audit`. On the public registry, a bare name looks in `@codemod` first, so nobody else can take an official package's short name. A custom registry looks up bare names as written. Write `@/name` to run an unscoped package with the same name.
 - **Share run reports with their diffs.** `--share` (or **Share** in the local report) publishes a link. Diffs are included by default, with secrets, keys, `.env` and credential files left out or redacted. `--no-share-code` shares without diffs.
 - **Search the registry with several words.** `codemod search legacy logger` now works.
 - **Less time and memory on most big repositories.** Across our pqc-audit test corpus, total time dropped to about three quarters of 2.2.1's and median peak memory to about 0.7 of it; a few repositories got slower (see "Changes that may affect you").
@@ -33,6 +33,8 @@ Full list: the 2.3.0 entry in the [CLI 2.0 changelog](https://docs.codemod.com/c
 
 ## Changes that may affect you
 
+- **Uncommitted changes stop a file step only for the files it would change.** 2.2.1 refused to write whenever the repository had any uncommitted change. Shell, agent, `install-skill` and managed Git steps can change any file, so they still check the whole checkout. Codemod notes which files are uncommitted once, before the run's first write, so edits you make to other files after that aren't detected.
+- **File steps refuse files with several hard links** on Unix, even with `--allow-dirty`. 2.2.1 changed them, along with every other name for the same file.
 - `commitChanges()` checks every pair of callbacks for overlapping edits, and for a standalone delete of a file that another callback explicitly replaces by deleting and recreating it (or moving onto it). Every callback in a clash fails and names the others, with `concurrency` too; other callbacks' changes are still written. With `concurrency`, commits a callback makes after an `await` are normally checked together with the rest of its batch.
 - `files.list(glob)` skips ignored files. Pass `{ includeIgnored: true }` to list them.
 - **`workflow status` and `workflow list` say `partial` for a run that finished with failed files**, with `exitCode: 2` in their JSON. They used to say `succeeded` with `exitCode: null`. A script that checks for `succeeded` after an exit `2` will see the new word. Runs saved by older versions show the same way. The stored status itself is unchanged, so 2.2 still reads these runs. `workflow resume` on such a run says it is already finished, as before.
@@ -46,7 +48,6 @@ Full list: the 2.3.0 entry in the [CLI 2.0 changelog](https://docs.codemod.com/c
 - **TypeScript generic tagged templates.** The TypeScript parser misreads valid code like ``tag<T>`...` ``. Lookups and edits around those lines may be wrong. The fix belongs in the upstream tree-sitter TypeScript grammar.
 - **The `run_finished` event still says `succeeded`** (with `failed_files` above 0) for a run that `workflow status` shows as `partial`.
 - **`workflow list` in text mode has no exit-code column.** A partial run shows as `partial` there; `workflow list --format json` and `workflow status` show the exit code.
-- **A clash can run callbacks twice.** In the CLI with `concurrency`, a batch that shares its commits and contains the delete/rename clash runs again one callback at a time, so those callbacks and their `ask()` calls run, and are billed, twice.
-- **After the delete/rename clash, a change that depended on the failed rename fails the step.**
+- **A batch can run its callbacks twice.** With `concurrency`, when callbacks' shared commits edit one place in a file, or delete a file and put another at its path, the batch runs again one callback at a time. Those callbacks and their `ask()` calls run, and are billed, twice.
 - **Stale text in a dry run after a non-text move.** In a dry run, a file that is not text moved over a source file leaves the old text in semantic lookups.
 - **Step log write failures are not reported.** A workflow can exit successfully even when writing its step log failed. Check the log is there if you rely on it.

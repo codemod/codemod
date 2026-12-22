@@ -8,7 +8,7 @@ You'll write a workflow that replaces `var` with `let` in every JavaScript file 
 
 ## 1. Make a project to change
 
-Create a directory `my-app` with two files, and commit them. The CLI won't write to a repository with uncommitted changes, so you can always undo a run with Git.
+Create a directory `my-app` with two files, and commit them. The CLI won't change files that have uncommitted changes, so you can always undo a run with Git.
 
 ```js src/cart.js
 var total = 0;
