@@ -5475,6 +5475,32 @@ console.log(x);
     }
 
     #[test]
+    fn callees_keep_both_branches_when_arguments_aliases_a_parameter() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("guarded.cjs");
+        let source = "function yes() { return 'yes'; }\nfunction no() { return 'no'; }\nfunction choose(enabled) { const write = (arguments[0] = true); return enabled ? yes : no; }\nmodule.exports = choose(false)();\n";
+        fs::write(&path, source).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let graph = analyzer
+            .call_graph(
+                &path,
+                source,
+                range_of(source, "choose(false)()"),
+                CallGraphOptions::default(),
+            )
+            .unwrap();
+        let mut names: Vec<_> = graph
+            .files
+            .iter()
+            .flat_map(|file| &file.entries)
+            .filter(|entry| entry.resolved)
+            .filter_map(|entry| entry.name.as_deref())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["no", "yes"]);
+    }
+
+    #[test]
     fn constructor_value_survives_a_same_named_type_alias() {
         let dir = TempDir::new().unwrap();
         let api = r#"

@@ -22,6 +22,7 @@ use oxc::semantic::{AstNode, NodeId, Semantic, SemanticBuilder, SymbolFlags, Sym
 use oxc::span::{GetSpan, Span};
 use parking_lot::RwLock;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -737,6 +738,7 @@ impl<'s, 'a> Builder<'s, 'a> {
 
     fn collect_functions(&mut self) {
         let nodes = self.semantic.nodes();
+        let functions_using_arguments = OnceCell::new();
         for node in nodes.iter() {
             let (span, own_name) = match node.kind() {
                 // An overload signature or `declare function` has no body:
@@ -811,7 +813,14 @@ impl<'s, 'a> Builder<'s, 'a> {
                         _ => unreachable!("only functions have a simple return"),
                     };
                     if !r#async {
-                        self.record_guarded_return(flow_node, value, params, returned);
+                        self.record_guarded_return(
+                            flow_node,
+                            node.id(),
+                            value,
+                            params,
+                            returned,
+                            &functions_using_arguments,
+                        );
                     }
                 }
             }
@@ -884,9 +893,11 @@ impl<'s, 'a> Builder<'s, 'a> {
     fn record_guarded_return(
         &mut self,
         function: u32,
+        function_ast: NodeId,
         expression: u32,
         params: &FormalParameters<'a>,
         returned: &Expression<'a>,
+        functions_using_arguments: &OnceCell<FxHashSet<NodeId>>,
     ) {
         let Expression::ConditionalExpression(conditional) = returned.get_inner_expression() else {
             return;
@@ -910,6 +921,32 @@ impl<'s, 'a> Builder<'s, 'a> {
         }) else {
             return;
         };
+        // In a sloppy-mode function with simple parameters, `arguments[i]`
+        // aliases parameter `i`: a write through `arguments` can change the
+        // parameter after the call. The call's literal argument then no
+        // longer decides which branch of the conditional return is taken.
+        // Arrows have no `arguments` of their own, so their references
+        // belong to the enclosing function.
+        // Include resolved references too: a bare `var arguments;` in the
+        // function leaves the mapped arguments object in that binding.
+        let functions_using_arguments = functions_using_arguments.get_or_init(|| {
+            let nodes = self.semantic.nodes();
+            nodes
+                .iter()
+                .filter(|node| {
+                    matches!(node.kind(), AstKind::IdentifierReference(id) if id.name == "arguments")
+                })
+                .filter_map(|node| {
+                    nodes
+                        .ancestors(node.id())
+                        .find(|parent| matches!(parent.kind(), AstKind::Function(_)))
+                        .map(AstNode::id)
+                })
+                .collect()
+        });
+        if functions_using_arguments.contains(&function_ast) {
+            return;
+        }
         let yes = self.node(conditional.consequent.span());
         let no = self.node(conditional.alternate.span());
         self.flow.guarded_returns.insert(
@@ -2834,6 +2871,37 @@ mod tests {
         assert!(flow.in_edges[function.node as usize]
             .iter()
             .any(|(_, kind)| *kind == FlowEdgeKind::Return));
+    }
+
+    #[test]
+    fn guarded_returns_ignore_functions_with_an_arguments_alias() {
+        let plain = "function pick(enabled) { return enabled ? yes : no; }";
+        let plain_flow = flow(plain);
+        assert!(plain_flow
+            .guarded_returns
+            .contains_key(&plain_flow.functions[0].node));
+
+        for aliased in [
+            "function pick(enabled) { const write = (arguments[0] = true); return enabled ? yes : no; }",
+            "function pick(enabled) { var arguments; const write = (arguments[0] = true); return enabled ? yes : no; }",
+            "function pick(enabled) { const write = (() => { arguments[0] = true; })(); return enabled ? yes : no; }",
+        ] {
+            let aliased_flow = flow(aliased);
+            assert!(aliased_flow.guarded_returns.is_empty(), "{aliased}");
+            assert!(
+                aliased_flow.in_edges[aliased_flow.functions[0].node as usize]
+                    .iter()
+                    .any(|(_, kind)| *kind == FlowEdgeKind::Return)
+            );
+        }
+
+        // Another function's `arguments` doesn't disable this one's guard.
+        let mixed = "function pick(enabled) { return enabled ? yes : no; }\nfunction other(x) { const write = (arguments[0] = true); return x ? yes : no; }";
+        let mixed_flow = flow(mixed);
+        assert!(mixed_flow
+            .guarded_returns
+            .contains_key(&mixed_flow.functions[0].node));
+        assert_eq!(mixed_flow.guarded_returns.len(), 1);
     }
 
     #[test]
