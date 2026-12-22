@@ -5,12 +5,14 @@
 //!
 //! Requests and answers are JSON. Values cross as they are, except:
 //!
-//! - a node is `{ "$node": key }` going in; coming out it is
+//! - a node is `{ "$node": key, "source": id }` going in, with its full text
+//!   in the request's `sources` the first time this bridge sees that parse.
+//!   Coming out it is
 //!   `{ "$node": key, "root": n }`, where `n` indexes the answer's `roots`:
 //!   `{ file, relative, language, textId, text? }`, the file's text sent the
 //!   first time this bridge names that text, so the host parses each file
 //!   once;
-//! - a root going in is `{ "$rootOf": key }`, the key of a node in it; coming
+//! - a root going in is `{ "$rootOf": key, "source": id }`; coming
 //!   out it is `{ "$root": n }`;
 //! - a lookup or a function is a handle, `{ "$handle": id, type }`, kept
 //!   here until the host releases it; going in it is `{ "$handle": id }`;
@@ -49,6 +51,36 @@ struct Request {
     property: Option<String>,
     args: Vec<Json>,
     release: Vec<u32>,
+    sources: Vec<InputText>,
+}
+
+#[derive(Deserialize)]
+struct InputText {
+    id: u32,
+    text: String,
+}
+
+enum InputSource {
+    Text(String),
+    Root(Arc<SgRootInner>),
+}
+
+impl InputSource {
+    fn root(&mut self, snapshot: Arc<SgRootInner>) -> Arc<SgRootInner> {
+        match self {
+            Self::Root(root) => Arc::clone(root),
+            Self::Text(text) => {
+                let text = std::mem::take(text);
+                let root = if text == document_source(&snapshot.grep) {
+                    snapshot
+                } else {
+                    snapshot.with_hosted_source(text)
+                };
+                *self = Self::Root(Arc::clone(&root));
+                root
+            }
+        }
+    }
 }
 
 /// One host's bridge: the texts it was sent and the handles it holds. Use
@@ -61,6 +93,8 @@ pub struct SemanticBridge {
     /// The files keys named so far, each parsed once: a step's files read
     /// the same for the whole step.
     nodes: Nodes,
+    /// A host parse's root, after its source has been checked once.
+    sources: HashMap<u32, InputSource>,
 }
 
 /// The `roots` of one answer.
@@ -114,6 +148,9 @@ impl SemanticBridge {
     }
 
     async fn answer<'js>(&mut self, ctx: &Ctx<'js>, request: Request) -> Result<Json> {
+        for InputText { id, text } in request.sources {
+            self.sources.insert(id, InputSource::Text(text));
+        }
         let handles = global_object(ctx, HANDLES)?;
         for id in &request.release {
             handles.remove(id.to_string())?;
@@ -121,7 +158,7 @@ impl SemanticBridge {
         let args = request
             .args
             .iter()
-            .map(|arg| decode(ctx, &mut self.nodes, &handles, arg))
+            .map(|arg| self.decode(ctx, &handles, arg))
             .collect::<Result<Vec<_>>>()?;
         let undefined = || Value::new_undefined(ctx.clone());
         let value = if let Some(name) = &request.call {
@@ -289,6 +326,84 @@ impl SemanticBridge {
         roots.index.insert((file, text_id), roots.list.len() - 1);
         roots.list.len() - 1
     }
+    fn decode<'js>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        handles: &Object<'js>,
+        value: &Json,
+    ) -> Result<Value<'js>> {
+        Ok(match value {
+            Json::Null => Value::new_null(ctx.clone()),
+            Json::Bool(b) => Value::new_bool(ctx.clone(), *b),
+            Json::Number(n) => match n.as_i64().and_then(|n| i32::try_from(n).ok()) {
+                Some(n) => Value::new_int(ctx.clone(), n),
+                None => Value::new_float(ctx.clone(), n.as_f64().unwrap_or(f64::NAN)),
+            },
+            Json::String(s) => s.as_str().into_js(ctx)?,
+            Json::Array(items) => {
+                let array = Array::new(ctx.clone())?;
+                for (at, item) in items.iter().enumerate() {
+                    array.set(at, self.decode(ctx, handles, item)?)?;
+                }
+                array.into_value()
+            }
+            Json::Object(fields) => {
+                if let Some(Json::String(key)) =
+                    fields.get("$node").or_else(|| fields.get("$rootOf"))
+                {
+                    let source = fields
+                        .get("source")
+                        .and_then(Json::as_u64)
+                        .and_then(|id| u32::try_from(id).ok());
+                    let source =
+                        source
+                            .and_then(|id| self.sources.get_mut(&id))
+                            .ok_or_else(|| {
+                                rquickjs::Exception::throw_type(
+                                    ctx,
+                                    "codemod/semantic: no source for the input node",
+                                )
+                            })?;
+                    let node =
+                        self.nodes
+                            .resolve_with(ctx, key, "codemod/semantic", |snapshot| {
+                                if let InputSource::Root(root) = source {
+                                    if root.canonical_filename() != snapshot.canonical_filename() {
+                                        return Err(rquickjs::Exception::throw_type(
+                                        ctx,
+                                        "codemod/semantic: input source belongs to another file",
+                                    ));
+                                    }
+                                }
+                                Ok(source.root(snapshot))
+                            })?;
+                    return if fields.contains_key("$node") {
+                        node.into_js(ctx)
+                    } else {
+                        node.get_root(ctx.clone())?.into_js(ctx)
+                    };
+                }
+                if let Some(id) = fields.get("$handle").and_then(Json::as_u64) {
+                    let held: Value = handles.get(id.to_string())?;
+                    if held.is_undefined() {
+                        return Err(rquickjs::Exception::throw_message(
+                            ctx,
+                            "codemod/semantic: this lookup was released",
+                        ));
+                    }
+                    return Ok(held);
+                }
+                if fields.get("$undefined").is_some() {
+                    return Ok(Value::new_undefined(ctx.clone()));
+                }
+                let object = Object::new(ctx.clone())?;
+                for (name, field) in fields {
+                    object.set(name.as_str(), self.decode(ctx, handles, field)?)?;
+                }
+                object.into_value()
+            }
+        })
+    }
 }
 
 fn error(name: &str, message: &str) -> String {
@@ -308,55 +423,4 @@ fn global_object<'js>(ctx: &Ctx<'js>, name: &str) -> Result<Object<'js>> {
 fn drain<'js>(ctx: &Ctx<'js>, iterator: Value<'js>) -> Result<Value<'js>> {
     let collect: Function = ctx.eval("(iterator) => Array.from(iterator)")?;
     collect.call((iterator,))
-}
-
-fn decode<'js>(
-    ctx: &Ctx<'js>,
-    nodes: &mut Nodes,
-    handles: &Object<'js>,
-    value: &Json,
-) -> Result<Value<'js>> {
-    Ok(match value {
-        Json::Null => Value::new_null(ctx.clone()),
-        Json::Bool(b) => Value::new_bool(ctx.clone(), *b),
-        Json::Number(n) => match n.as_i64().and_then(|n| i32::try_from(n).ok()) {
-            Some(n) => Value::new_int(ctx.clone(), n),
-            None => Value::new_float(ctx.clone(), n.as_f64().unwrap_or(f64::NAN)),
-        },
-        Json::String(s) => s.as_str().into_js(ctx)?,
-        Json::Array(items) => {
-            let array = Array::new(ctx.clone())?;
-            for (at, item) in items.iter().enumerate() {
-                array.set(at, decode(ctx, nodes, handles, item)?)?;
-            }
-            array.into_value()
-        }
-        Json::Object(fields) => {
-            if let Some(Json::String(key)) = fields.get("$node") {
-                return nodes.resolve(ctx, key, "codemod/semantic")?.into_js(ctx);
-            }
-            if let Some(Json::String(key)) = fields.get("$rootOf") {
-                let node = nodes.resolve(ctx, key, "codemod/semantic")?;
-                return node.get_root(ctx.clone())?.into_js(ctx);
-            }
-            if let Some(id) = fields.get("$handle").and_then(Json::as_u64) {
-                let held: Value = handles.get(id.to_string())?;
-                if held.is_undefined() {
-                    return Err(rquickjs::Exception::throw_message(
-                        ctx,
-                        "codemod/semantic: this lookup was released",
-                    ));
-                }
-                return Ok(held);
-            }
-            if fields.get("$undefined").is_some() {
-                return Ok(Value::new_undefined(ctx.clone()));
-            }
-            let object = Object::new(ctx.clone())?;
-            for (name, field) in fields {
-                object.set(name.as_str(), decode(ctx, nodes, handles, field)?)?;
-            }
-            object.into_value()
-        }
-    })
 }

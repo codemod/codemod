@@ -2081,6 +2081,59 @@ test(
 );
 
 test(
+  "semantic lookups reject edited source even when a node key still matches",
+  { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
+  async () => {
+    const dir = scratch({
+      "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const result = await step("Find", forEachFile({ include: "a.ts", language: "typescript" }, (file) => {
+    const original = parse(file).root();
+    const from = (root: typeof original) =>
+      root.find({ rule: { kind: "call_expression" } })!.field("function")!;
+    const changed = parse({ ...file, text: file.text.replace("foo();", "bar();") }).root();
+    const otherEdit = parse({ ...file, text: file.text.replace("function foo", "function bar") }).root();
+    const { definition } = symbols("typescript");
+    const query = (node: ReturnType<typeof from>) => {
+      try {
+        return definition.get(node)?.[0]?.node.text() ?? null;
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    return {
+      sameKey: from(original).key() === from(changed).key(),
+      original: query(from(original)),
+      changed: query(from(changed)),
+      otherEdit: query(from(otherEdit)),
+      originalAgain: query(from(original)),
+    };
+  }));
+  return result.outputs[0];
+}
+`,
+    });
+    const outputs = {};
+    for (const host of ["quickjs", "node"]) {
+      const result = await run(join(dir, "workflow.ts"), {
+        target: { "a.ts": "function foo() {}\nfoo();\n" },
+        host,
+      });
+      assert.equal(result.status, "succeeded", `${host}: ${result.error}`);
+      outputs[host] = result.output;
+    }
+    assert.equal(outputs.quickjs.sameKey, true);
+    assert.equal(outputs.quickjs.original, "foo");
+    assert.match(outputs.quickjs.changed, /a\.ts changed in this step/);
+    assert.match(outputs.quickjs.otherEdit, /a\.ts changed in this step/);
+    assert.deepEqual(outputs.node, outputs.quickjs);
+  },
+);
+
+test(
   "a workflow whose callback module uses codemod/semantic passes its test by default",
   { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
   async () => {

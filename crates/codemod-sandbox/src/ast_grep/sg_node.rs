@@ -105,6 +105,25 @@ impl SgRootInner {
             .text_id
             .get_or_init(|| text_id_of(&document_source(&self.grep)) as u64) as usize
     }
+
+    /// Reconstruct a hosted input with the text it was parsed from, keeping
+    /// the step's provider attached so the normal snapshot checks apply.
+    #[cfg(feature = "native")]
+    pub(crate) fn with_hosted_source(&self, text: String) -> Arc<Self> {
+        Arc::new(Self {
+            grep: AstGrep::new(text, *self.grep.lang()),
+            filename: self.filename.clone(),
+            relative_filename: self.relative_filename.clone(),
+            target_directory: self.target_directory.clone(),
+            canonical_filename: self.canonical_filename.clone(),
+            text_id: std::sync::OnceLock::new(),
+            rename_to: Mutex::new(None),
+            matched_snapshot: Mutex::new(None),
+            semantic_provider: self.semantic_provider.clone(),
+            current_file_path: self.current_file_path.clone(),
+            transformed_file: false,
+        })
+    }
 }
 
 /// Texts at least this long are kept as JS strings by [`large_text`].

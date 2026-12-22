@@ -155,9 +155,9 @@ the step started. A step sees the edits of the steps before it, the same in a re
 run, and never its own: a callback that writes a file does not change what the next callback in the
 same step is told about it. To ask about an edit, ask in the next step.
 
-A root parsed from text the step produced (`parse({ path, text: edited })` after an edit) does not
-match what the answers describe, so a query on it throws `… changed in this step`, instead of
-pointing at the wrong code.
+A root parsed from text the step produced (`parse({ path, text: edited })`) does
+not match what the answers describe. A lookup on that text throws `… changed in this step` even
+if the edit left the queried node at the same byte offsets.
 
 ## Analysis Modes
 
