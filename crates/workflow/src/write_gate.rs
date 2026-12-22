@@ -13,7 +13,7 @@
 //! doesn't stop a codemod that edits `src/`. Steps that may change any file
 //! (`shell`, `agent`, ...) are stopped by any.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -37,20 +37,10 @@ pub(crate) struct WriteGate {
     written: Mutex<HashMap<String, Option<[u8; 32]>>>,
 }
 
-/// The target's git state, as far as the check goes.
 #[derive(Debug, PartialEq)]
-enum TreeState {
-    Clean,
-    Dirty,
+enum GitError {
     NotARepository,
     Unknown,
-}
-
-#[derive(Debug)]
-struct Tree {
-    state: TreeState,
-    /// Changed and untracked files, relative to the target.
-    dirty: BTreeSet<String>,
 }
 
 impl WriteGate {
@@ -118,78 +108,53 @@ impl WriteGate {
             return answer.clone();
         }
         let path = self.target.display().to_string();
-        let result = match tree_state(&self.target) {
-            None
-            | Some(Tree {
-                state: TreeState::Clean,
-                ..
-            }) => return Ok(()),
-            Some(Tree {
-                state: TreeState::Unknown,
-                ..
-            }) => Err(format!(
+        let (not_a_repository, mut dirty) = match dirty_paths(&self.target, files) {
+            Ok(paths) => (false, paths),
+            Err(GitError::NotARepository) => (true, BTreeSet::new()),
+            Err(GitError::Unknown) => return Err(format!(
                 "Could not determine Git status for '{path}', and this step would change it; nothing was written. Fix the Git error or use --allow-dirty to proceed anyway."
             )),
-            Some(mut tree) => {
-                let not_a_repository = tree.state == TreeState::NotARepository;
-                if files.is_none() && !not_a_repository {
-                    tree.dirty.retain(|file| !self.is_ours(file));
-                    if tree.dirty.is_empty() {
-                        return Ok(());
-                    }
-                }
-                // Only the step's own files: changes elsewhere are left as
-                // they are. Not remembered, since a later step may write
-                // one of them.
-                let touched: Vec<&str> = match files {
-                    Some(files) if !not_a_repository => files
-                        .iter()
-                        .copied()
-                        .filter(|file| tree.dirty.contains(*file) && !self.is_ours(file))
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                if files.is_some() && !not_a_repository && touched.is_empty() {
-                    return Ok(());
-                }
-                let approval = Approval::UncommittedChanges {
-                    path: path.clone(),
-                    not_a_repository,
-                };
-                let ask = Ask {
-                    id: approval.question_id(None),
-                    step: None,
-                    stop: Some(std::sync::Arc::clone(stop)),
-                    trusted: false,
-                };
-                let named = |files: Vec<&str>| {
-                    const SHOWN: usize = 5;
-                    let mut text = files
-                        .iter()
-                        .take(SHOWN)
-                        .copied()
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    if files.len() > SHOWN {
-                        text.push_str(&format!(" and {} more", files.len() - SHOWN));
-                    }
-                    text
-                };
-                match interaction.ask(&ask, &approval) {
-                    Decision::Approved => Ok(()),
-                    Decision::Denied | Decision::Deferred if not_a_repository => Err(format!(
-                        "The target path '{path}' is not tracked by Git, and this step would change it; nothing was written. Use --allow-dirty to proceed anyway."
-                    )),
-                    Decision::Denied | Decision::Deferred if !touched.is_empty() => Err(format!(
-                        "You have uncommitted changes in {path} to files this step would change ({}); nothing was written. Commit or stash them, or use --allow-dirty to proceed anyway.",
-                        named(touched)
-                    )),
-                    Decision::Denied | Decision::Deferred => Err(format!(
-                        "You have uncommitted changes in {path} ({}), and this step may change any file there; nothing was written. Commit or stash them, or use --allow-dirty to proceed anyway.",
-                        named(tree.dirty.iter().map(String::as_str).collect())
-                    )),
-                }
+        };
+        dirty.retain(|file| !self.is_ours(file));
+        if !not_a_repository && dirty.is_empty() {
+            return Ok(());
+        }
+        let approval = Approval::UncommittedChanges {
+            path: path.clone(),
+            not_a_repository,
+        };
+        let ask = Ask {
+            id: approval.question_id(None),
+            step: None,
+            stop: Some(std::sync::Arc::clone(stop)),
+            trusted: false,
+        };
+        let named = || {
+            const SHOWN: usize = 5;
+            let mut text = dirty
+                .iter()
+                .take(SHOWN)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            if dirty.len() > SHOWN {
+                text.push_str(&format!(" and {} more", dirty.len() - SHOWN));
             }
+            text
+        };
+        let result = match interaction.ask(&ask, &approval) {
+            Decision::Approved => Ok(()),
+            Decision::Denied | Decision::Deferred if not_a_repository => Err(format!(
+                "The target path '{path}' is not tracked by Git, and this step would change it; nothing was written. Use --allow-dirty to proceed anyway."
+            )),
+            Decision::Denied | Decision::Deferred if files.is_some() => Err(format!(
+                "You have uncommitted changes in {path} to files this step would change ({}); nothing was written. Commit or stash them, or use --allow-dirty to proceed anyway.",
+                named()
+            )),
+            Decision::Denied | Decision::Deferred => Err(format!(
+                "You have uncommitted changes in {path} ({}), and this step may change any file there; nothing was written. Commit or stash them, or use --allow-dirty to proceed anyway.",
+                named()
+            )),
         };
         if result.is_ok() {
             // Persist only a real yes. A clean write authorizes neither
@@ -213,56 +178,105 @@ impl WriteGate {
     }
 }
 
-/// `None` when git is not installed: there is nothing to check with.
-fn tree_state(target: &Path) -> Option<Tree> {
-    let git = |args: &[&str]| Command::new("git").args(args).current_dir(target).output();
-    if Command::new("git").arg("--version").output().is_err() {
-        return None;
-    }
-    let inside = git(&["rev-parse", "--is-inside-work-tree"])
-        .ok()
-        .filter(|out| {
-            out.status.success()
-                && String::from_utf8_lossy(&out.stdout)
-                    .trim()
-                    .eq_ignore_ascii_case("true")
-        });
-    if inside.is_none() {
-        return Some(Tree {
-            state: TreeState::NotARepository,
-            dirty: BTreeSet::new(),
-        });
-    }
-    let dirty = |state| Tree {
-        state,
-        dirty: BTreeSet::new(),
+/// Ask the worktree containing each file, not just the outer repository:
+/// the latter only sees a gitlink or `?? nested/`. One batch per repository,
+/// including when the target is above several worktrees. A `.git` file
+/// (linked worktrees and submodules) counts just like a directory.
+fn dirty_paths(target: &Path, files: Option<&[&str]>) -> Result<BTreeSet<String>, GitError> {
+    let Some(files) = files else {
+        return status(target, None);
     };
-    let Some(out) = git(&["status", "--porcelain", "-z", "--untracked-files=all"])
-        .ok()
-        .filter(|out| out.status.success())
-    else {
-        return Some(dirty(TreeState::Unknown));
-    };
-    if out.stdout.is_empty() {
-        return Some(dirty(TreeState::Clean));
+    let mut roots = HashMap::new();
+    let mut batches = HashMap::<&str, Vec<&str>>::new();
+    for &file in files {
+        let mut root = "";
+        for (slash, _) in file.rmatch_indices('/') {
+            let parent = &file[..slash];
+            let nested = roots
+                .entry(parent)
+                .or_insert_with(|| target.join(parent).join(".git").try_exists());
+            if *nested.as_ref().map_err(|_| GitError::Unknown)? {
+                root = &file[..=slash];
+                break;
+            }
+        }
+        batches.entry(root).or_default().push(&file[root.len()..]);
     }
-    // Paths are from the repository's root; the step's are from the target.
-    let Some(prefix) = git(&["rev-parse", "--show-prefix"])
-        .ok()
-        .filter(|out| out.status.success())
-    else {
-        return Some(dirty(TreeState::Unknown));
+    let mut dirty = BTreeSet::new();
+    for (root, paths) in batches {
+        for path in status(&target.join(root), Some(&paths))? {
+            dirty.insert(format!("{root}{path}"));
+        }
+    }
+    Ok(dirty)
+}
+
+fn status(target: &Path, files: Option<&[&str]>) -> Result<BTreeSet<String>, GitError> {
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .current_dir(target)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .map_err(|_| GitError::Unknown)
     };
-    // Keep whitespace in directory names; Git only adds a line terminator.
-    let prefix = String::from_utf8_lossy(&prefix.stdout);
-    let prefix = prefix
-        .strip_suffix("\r\n")
-        .or_else(|| prefix.strip_suffix('\n'))
-        .unwrap_or(&prefix);
-    Some(Tree {
-        state: TreeState::Dirty,
-        dirty: changed_paths(&out.stdout, prefix),
-    })
+    let info = git(&["rev-parse", "--is-inside-work-tree", "--show-prefix"])?;
+    if !info.status.success() {
+        return Err(GitError::NotARepository);
+    }
+    let info = std::str::from_utf8(&info.stdout).map_err(|_| GitError::Unknown)?;
+    let prefix = info
+        .strip_prefix("true\n")
+        .and_then(|s| s.strip_suffix('\n'))
+        .ok_or(GitError::Unknown)?;
+    let out = git(&[
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+    ])?;
+    if !out.status.success() {
+        return Err(GitError::Unknown);
+    }
+    let dirty = changed_paths(&out.stdout, prefix);
+    let Some(files) = files else { return Ok(dirty) };
+
+    // Silence from status is not evidence of a clean file: ignored files,
+    // assume-unchanged and skip-worktree entries can all be invisible. For
+    // existing files require an exact, ordinary index entry as well. `-v`
+    // lowercases assume-unchanged entries; skip-worktree has tag `S`.
+    let index = git(&["ls-files", "-v", "-z"])?;
+    if !index.status.success() {
+        return Err(GitError::Unknown);
+    }
+    let mut unchecked: HashSet<&str> = files.iter().copied().collect();
+    for entry in index.stdout.split(|b| *b == 0) {
+        if let Some(name) = entry
+            .strip_prefix(b"H ")
+            .and_then(|p| std::str::from_utf8(p).ok())
+        {
+            unchecked.remove(name);
+        }
+    }
+    let mut touched = BTreeSet::new();
+    for &file in files {
+        if dirty.contains(file)
+            || file
+                .match_indices('/')
+                .any(|(slash, _)| dirty.contains(&file[..slash]))
+            || (unchecked.contains(file)
+                && target
+                    .join(file)
+                    .try_exists()
+                    .map_err(|_| GitError::Unknown)?)
+        {
+            touched.insert(file.to_owned());
+        }
+    }
+    Ok(touched)
 }
 
 /// The paths in `git status --porcelain -z` output, from the directory
@@ -285,7 +299,7 @@ fn changed_paths(porcelain: &[u8], prefix: &str) -> BTreeSet<String> {
         }
         for name in names {
             if let Some(relative) = name.strip_prefix(prefix) {
-                paths.insert(relative.to_string());
+                paths.insert(relative.trim_end_matches('/').to_string());
             }
         }
     }

@@ -652,3 +652,85 @@ export default async function main() {
         );
     }
 }
+#[test]
+fn a_dirty_file_inside_a_gitlink_or_untracked_repository_is_protected() {
+    for tracked in [true, false] {
+        let h = Harness::unattended();
+        let root = h.target.path();
+        let lib = root.join("lib");
+        git(root, &["init", "-q"]);
+        h.write("lib/a.ts", "initial");
+        git(&lib, &["init", "-q"]);
+        git(&lib, &["add", "."]);
+        git(&lib, &["commit", "-qm", "initial"]);
+        if tracked {
+            git(root, &["add", "lib"]);
+            git(root, &["commit", "-qm", "gitlink"]);
+        }
+        h.write("lib/a.ts", "user work");
+        let report = checked_start(&h, &WRITES.replace("\"a.ts\"", "\"lib/a.ts\""));
+        assert_eq!(h.read("lib/a.ts"), "user work", "tracked: {tracked}");
+        assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("lib/a.ts")));
+    }
+}
+
+#[test]
+fn one_batch_checks_each_worktree_even_above_the_repo_root() {
+    let h = Harness::unattended();
+    let root = h.target.path();
+    h.write("first/a.ts", "initial");
+    let repo = root.join("first");
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "initial"]);
+    git(&repo, &["worktree", "add", "-q", "--detach", "../linked"]);
+    h.write("linked/a.ts", "user work");
+    let source = WRITES.replace("\"a.ts\"", "\"*/a.ts\"");
+    let report = checked_start(&h, &source);
+    assert!(
+        matches!(report.ending, Ending::Failed(ref e) if e.contains("(linked/a.ts)")),
+        "{:?}",
+        report.ending
+    );
+    assert_eq!(h.read("first/a.ts"), "initial");
+    assert_eq!(h.read("linked/a.ts"), "user work");
+    h.write("linked/a.ts", "initial");
+    let report = checked_start(&h, &source);
+    assert!(
+        matches!(report.ending, Ending::Succeeded(_)),
+        "{:?}",
+        report.ending
+    );
+    assert_eq!(h.read("linked/a.ts"), "let a = 1;\n");
+}
+
+#[test]
+fn ignored_untracked_and_staged_files_are_protected() {
+    for kind in ["ignored", "untracked", "staged", "assume-unchanged"] {
+        let h = Harness::unattended();
+        let root = h.target.path();
+        git(root, &["init", "-q"]);
+        let name = "å file.ts";
+        match kind {
+            "ignored" => h.write(".gitignore", name),
+            "assume-unchanged" => {
+                h.write(name, "initial");
+                git(root, &["add", "."]);
+                git(root, &["commit", "-qm", "initial"]);
+                git(root, &["update-index", "--assume-unchanged", name]);
+            }
+            _ => {}
+        }
+        h.write(name, "user work");
+        if kind == "staged" {
+            git(root, &["add", name]);
+        }
+        let report = checked_start(&h, &WRITES.replace("a.ts", name));
+        assert_eq!(h.read(name), "user work", "{kind}");
+        assert!(
+            matches!(report.ending, Ending::Failed(ref e) if e.contains(name)),
+            "{kind}: {:?}",
+            report.ending
+        );
+    }
+}
