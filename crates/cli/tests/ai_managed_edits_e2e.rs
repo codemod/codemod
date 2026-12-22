@@ -204,12 +204,14 @@ fn an_offline_periodic_check_keeps_a_newer_installed_skill() {
     // An update's manifest is authoritative even if SKILL.md has the old
     // marker, as a published update can retain the bundled frontmatter.
     let remote = format!("{}\n{UPDATED}", read(&skill));
-    let newer = serve_version(&runtime, "codemod", "skill", "skill.md", "99.0.0", &remote);
+    let newer = serve_version(&runtime, "codemod", "skill", "skill.md", "99.0", &remote);
     assert_eq!(applied(&sandbox.update(&newer)), 1);
-    let older = serve_version(&runtime, "codemod", "skill", "skill.md", "98.0.0", EDIT);
-    assert_eq!(applied(&sandbox.update(&older)), 0);
+    for version in ["98", "99.0-rc.1", "99.0.0"] {
+        let not_newer = serve_version(&runtime, "codemod", "skill", "skill.md", version, EDIT);
+        assert_eq!(applied(&sandbox.update(&not_newer)), 0);
+    }
 
-    for version in ["99.0.0", "unknown"] {
+    for version in ["99.0", "unknown"] {
         let state_path = sandbox.repo(".cursor/codemod/managed-install-state.json");
         let mut state: Value = serde_json::from_str(&read(&state_path)).unwrap();
         let recorded = state["components"]
@@ -218,7 +220,7 @@ fn an_offline_periodic_check_keeps_a_newer_installed_skill() {
             .iter_mut()
             .find(|entry| entry["id"] == "codemod")
             .unwrap();
-        assert_eq!(recorded["version"], "99.0.0");
+        assert_eq!(recorded["version"], "99.0");
         recorded["version"] = json!(version);
         fs::write(state_path, serde_json::to_vec(&state).unwrap()).unwrap();
         for flags in [&[][..], &["--update-check"][..]] {
@@ -239,6 +241,35 @@ fn an_offline_periodic_check_keeps_a_newer_installed_skill() {
                 })));
         }
     }
+}
+
+#[test]
+fn an_interrupted_update_tells_the_user_how_to_retry_without_claiming_the_file() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let sandbox = Sandbox::new();
+    sandbox.install("cursor");
+    let skill = sandbox.repo(".cursor/skills/codemod/SKILL.md");
+    let state = sandbox.repo(".cursor/codemod/managed-install-state.json");
+    let before = read(&state);
+    // The process could be interrupted after the write but before persisting
+    // ownership. These bytes could also have been written by the user.
+    fs::write(&skill, UPDATED).unwrap();
+    let update = serve_update(&runtime, "codemod", "skill", "skill.md");
+    let output = sandbox.update(&update);
+    assert_skipped(&output, "codemod", "SKILL.md", "file_edited");
+    assert!(output["warnings"]
+        .to_string()
+        .contains("move the file aside"));
+    assert!(output["warnings"]
+        .to_string()
+        .contains("npx codemod ai update"));
+    assert_eq!(read(&state), before);
+
+    let saved = sandbox.repo("saved.md");
+    fs::rename(&skill, &saved).unwrap();
+    assert_eq!(applied(&sandbox.update(&update)), 1);
+    assert_eq!(read(&skill), UPDATED);
+    assert_eq!(read(&saved), UPDATED);
 }
 
 #[test]

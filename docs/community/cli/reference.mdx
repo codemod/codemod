@@ -136,6 +136,8 @@ If managed install state is missing, `ai update` automatically falls back to an 
 
 `ai update` doesn't overwrite a skill or command file you edited. It tracks files added by earlier skill updates too. If an update would replace an edit, an untracked file, a symlink, or a read-only file, it skips the whole component and names the file. A symlink to the entire skills root is supported, but links inside an individual skill are left alone. `--force` doesn't change this; to replace edits to bundled files with Codemod's version, run `npx codemod ai --force`.
 
+If an interrupted update leaves a file that Codemod can't verify, move it aside and run `npx codemod ai update` again. In update manifests, abbreviated versions such as `99.0` compare as `99.0.0`.
+
 `ai` performs internal skill validation checks during install flow.
 
 **`ai list`**

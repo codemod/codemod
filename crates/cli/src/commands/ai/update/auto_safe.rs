@@ -266,11 +266,11 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
         let file = format_output_path(path);
         execution.warnings.push(match reason {
             FILE_EDITED => format!(
-                "Didn't update `{}`: {file} was edited, so it stays as it is. To replace the edits with Codemod's version, run `npx codemod ai --force`.",
+                "Didn't update `{}`: {file} changed since Codemod last recorded it, so it stays as it is. To keep a copy, move the file aside and rerun `npx codemod ai update`. To reset a bundled file, run `npx codemod ai --force`.",
                 update.id
             ),
             FILE_NOT_RECORDED => format!(
-                "Didn't update `{}`: {file} is already there and Codemod can't tell whether it was edited, so it stays as it is. Move it away to get the update.",
+                "Didn't update `{}`: {file} is already there and Codemod can't tell whether it was edited, so it stays as it is. To keep a copy, move the file aside and rerun `npx codemod ai update`.",
                 update.id
             ),
             _ => {

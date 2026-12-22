@@ -3901,7 +3901,7 @@ fn keep_skill_on_automatic_setup(
                     // Keep the non-comparable value in state so a later run
                     // cannot mistake the other (possibly stale) value for
                     // the installed version.
-                    if semver::Version::parse(recorded.trim()).is_err() {
+                    if parse_skill_version(&recorded).is_none() {
                         Some(recorded)
                     } else {
                         Some(marker)
@@ -3926,9 +3926,36 @@ fn keep_skill_on_automatic_setup(
 }
 
 pub(crate) fn compare_skill_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
-    let left = semver::Version::parse(left.trim()).ok()?;
-    let right = semver::Version::parse(right.trim()).ok()?;
+    let left = parse_skill_version(left)?;
+    let right = parse_skill_version(right)?;
     Some(left.cmp_precedence(&right))
+}
+
+fn parse_skill_version(value: &str) -> Option<semver::Version> {
+    let (number, qualifier) = managed_version_parts(value)?;
+    let (major, minor, patch) = number;
+    if qualifier.is_empty() {
+        Some(semver::Version::new(major, minor, patch))
+    } else {
+        semver::Version::parse(&format!("{major}.{minor}.{patch}{qualifier}")).ok()
+    }
+}
+
+/// Managed manifests historically accept abbreviated numbers (`99` or
+/// `99.0`). Fill missing parts or reject an unrecognizable version. Skill
+/// comparisons also interpret the qualifier, so they can't downgrade a
+/// release to a prerelease with the same number.
+pub(crate) fn managed_version_parts(value: &str) -> Option<((u64, u64, u64), &str)> {
+    let value = value.trim();
+    let (number, qualifier) = value.split_at(value.find(['-', '+']).unwrap_or(value.len()));
+    let mut parts = number.trim().split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().unwrap_or("0").parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(((major, minor, patch), qualifier))
 }
 
 fn install_mcs_skill_bundle_with_runtime(
