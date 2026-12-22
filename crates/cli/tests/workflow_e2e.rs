@@ -2762,9 +2762,8 @@ export default async function main() {
     );
 }
 
-/// `workflow upgrade` keeps 2.1's first-wins only where edits may overlap:
-/// not for one edit, not for a `.map` of replaces over a leaf kind, and not
-/// in a file already written for 2.2.
+/// `workflow upgrade` keeps 2.1's first-wins in a bare workflow package only
+/// where edits may overlap: not for one edit or a map of leaf replacements.
 #[test]
 fn upgrade_adds_first_wins_only_where_edits_may_overlap() {
     let fixture = Fixture::new();
@@ -2773,7 +2772,6 @@ fn upgrade_adds_first_wins_only_where_edits_may_overlap() {
         r#"import { step, forEachFile } from "codemod/workflow";
 import { parse } from "codemod/ast-grep";
 import { rewrite } from "./lib/rewrite.ts";
-import { modern } from "./lib/modern.ts";
 
 export default async function workflow() {
   await step("Rewrite", forEachFile("src/*.ts", (file) => {
@@ -2782,7 +2780,7 @@ export default async function workflow() {
     if (one) file.write(root.commitEdits([one.replace("let x = 1")]));
     const names = root.findAll({ rule: { kind: "identifier", regex: "^old$" } }).map((node) => node.replace("next"));
     file.write(root.commitEdits(names));
-    file.write(rewrite(file) + modern(file));
+    file.write(rewrite(file));
   }));
 }
 "#,
@@ -2797,17 +2795,6 @@ export function rewrite(file: { path: string; text: string }) {
 }
 "#,
     );
-    fixture.package_file(
-        "lib/modern.ts",
-        r#"import { parse } from "codemod/ast-grep";
-import { symbols } from "codemod/semantic";
-export function modern(file: { path: string; text: string }) {
-  const root = parse(file).root();
-  const refs = (symbols("typescript").references.get(root) ?? []).map(({ node }) => node.replace("z"));
-  return root.commitEdits(refs);
-}
-"#,
-    );
 
     let output = upgrade(&fixture, &[]);
     assert!(output.status.success(), "{}", text(&output));
@@ -2818,8 +2805,99 @@ export function modern(file: { path: string; text: string }) {
         rewrite.contains("root.commitEdits(calls, { overlaps: \"first-wins\" })"),
         "{rewrite}"
     );
-    let modern = fs::read_to_string(fixture.package.path().join("lib/modern.ts")).unwrap();
-    assert!(!modern.contains("first-wins"), "{modern}");
+}
+
+#[test]
+fn upgrade_preserves_overlap_policy_of_the_package_and_each_call() {
+    for (engine, compat, semantic) in [
+        ("engine: \"2.1\"\n", true, true),
+        ("", true, true),
+        ("", true, false),
+        ("engine: \"2.2\"\n", false, false),
+        ("'engine': '3'\n", false, false),
+    ] {
+        let fixture = Fixture::new();
+        fixture.package_file(
+            "codemod.yaml",
+            &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\n{engine}"),
+        );
+        // In compatibility mode, exercise the semantic import and literal
+        // overlap options in the same module as calls that use the default.
+        // In strict mode, no semantic import should be needed to keep it strict.
+        let import = if semantic {
+            "import { symbols } from \"codemod/semantic\";\n"
+        } else {
+            ""
+        };
+        let query = if semantic {
+            "symbols(\"typescript\").definition.get(inner);"
+        } else {
+            ""
+        };
+        let workflow = r#"import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+SEMANTIC
+export default async function workflow() {
+  const { outputs } = await step("Rewrite", forEachFile("src/a.ts", (file) => {
+    const root = parse("typescript", "f(x);").root();
+    const outer = root.find({ rule: { pattern: "f(x)" } })!;
+    const inner = root.find({ rule: { pattern: "x" } })!;
+    QUERY
+    const edits = [outer.replace("g()"), inner.replace("y")];
+    const attempt = (apply: () => string) => {
+      try {
+        return apply();
+      } catch (error) {
+        if (String(error).includes("edits overlap")) return "overlap";
+        throw error;
+      }
+    };
+    return [
+      attempt(() => root.commitEdits(edits)),
+      attempt(() => root.edited(edits).text()),
+      attempt(() => root.edited(edits, { overlaps: "error" }).text()),
+      attempt(() => root.edited(edits, { overlaps: "first-wins" }).text()),
+    ];
+  }));
+  return outputs;
+}
+"#
+        .replace("SEMANTIC", import)
+        .replace("QUERY", query);
+        fixture.package_file("workflow.ts", &workflow);
+        let expected = if compat { "g();" } else { "overlap" };
+        let expected = serde_json::json!([[expected, expected, "overlap", "g();"]]);
+        let check = |when| {
+            let output = fixture.run(&["--format", "jsonl"]);
+            assert!(
+                output.status.success(),
+                "{engine:?} {when}: {}",
+                text(&output)
+            );
+            let result = String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .find(|event| event["event"] == "run_finished")
+                .expect("missing run_finished event");
+            assert_eq!(
+                result["output"],
+                expected,
+                "{engine:?} {when}: {}",
+                text(&output)
+            );
+        };
+        check("before upgrade");
+        let output = upgrade(&fixture, &[]);
+        assert!(output.status.success(), "{engine:?}: {}", text(&output));
+        let manifest = fs::read_to_string(fixture.package.path().join("codemod.yaml")).unwrap();
+        let expected_engine = if compat {
+            "engine: \"2.2\""
+        } else {
+            engine.trim()
+        };
+        assert!(manifest.contains(expected_engine), "{manifest}");
+        check("after upgrade");
+    }
 }
 
 /// `workflow upgrade ./workflow.ts` upgrades the workflow's package, as

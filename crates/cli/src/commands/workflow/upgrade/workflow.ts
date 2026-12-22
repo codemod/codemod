@@ -21,7 +21,7 @@ import { commitChanges, fail, forEachFile, step } from "codemod/workflow";
 import { createFile } from "codemod/files";
 import { parse } from "codemod/ast-grep";
 import type { SgNode } from "codemod/ast-grep";
-import { planUpgrade } from "codemod/compat";
+import { manifestUsesCurrentEngine, planUpgrade } from "codemod/compat";
 
 interface Params {
   /** Keep the YAML workflow files next to the new workflow.ts files. */
@@ -89,8 +89,7 @@ export default async function upgrade({ params }: { params: Params }) {
   }
   const upgrading = plans.filter((plan) => plan.converted.length > 0);
   if (upgrading.length > 0) await upgradeYaml(upgrading, params);
-  // What each package's workflow says about languages and analysis scope,
-  // for the files of the package.
+  // What each package says about its engine, languages and analysis scope.
   const packageFiles = (
     await step(
       "Read packages",
@@ -102,10 +101,12 @@ export default async function upgrade({ params }: { params: Params }) {
         (file) => ({
           path: file.path,
           text: file.text,
+          currentEngine:
+            /(^|\/)codemod\.yaml$/.test(file.path) && manifestUsesCurrentEngine(file.text),
         }),
       ),
     )
-  ).outputs as { path: string; text: string }[];
+  ).outputs as { path: string; text: string; currentEngine: boolean }[];
   const packages = packageInfo(packageFiles);
   const modules = await step(
     "Update codemod imports",
@@ -140,7 +141,7 @@ export default async function upgrade({ params }: { params: Params }) {
       if (workflows.length > 0 && workflows.every((path) => /\.ya?ml$/.test(path))) {
         return { package: dir, compat: 0 };
       }
-      if (/^engine:\s*["']?2\.2/m.test(file.text)) return undefined;
+      if (packageOf(packages, file.path)?.currentEngine) return undefined;
       const next = /^engine:.*$/m.test(file.text)
         ? file.text.replace(/^engine:.*$/m, ENGINE_LINE)
         : `${file.text.replace(/\n?$/, "\n")}${ENGINE_LINE}\n`;
@@ -201,23 +202,32 @@ interface PackageInfo {
   languages: string[];
   /** Its workflow asks for workspace analysis: 2.1 answered across files. */
   workspace: boolean;
+  /** Its manifest declares engine 2.2 or later. */
+  currentEngine: boolean;
   /** Its workflow.ts, relative to `dir`, when it has no codemod.yaml. */
   bare?: string;
 }
 
-function packageInfo(files: { path: string; text: string }[]): PackageInfo[] {
+function packageInfo(
+  files: { path: string; text: string; currentEngine: boolean }[],
+): PackageInfo[] {
   const dirOf = (path: string) => path.split("/").slice(0, -1).join("/") || ".";
   // Packages are where codemod.yaml files are; a workflow file belongs to
   // the nearest one up (the target's own, without one).
   const byDir = new Map<string, PackageInfo>();
-  for (const { path } of files) {
+  for (const { path, currentEngine } of files) {
     if (path === "codemod.yaml" || path.endsWith("/codemod.yaml")) {
-      byDir.set(dirOf(path), { dir: dirOf(path), languages: [], workspace: false });
+      byDir.set(dirOf(path), { dir: dirOf(path), languages: [], workspace: false, currentEngine });
     }
   }
   for (const { path, text } of files) {
     const dir = packageOf([...byDir.values()], path)?.dir ?? ".";
-    const info: PackageInfo = byDir.get(dir) ?? { dir, languages: [], workspace: false };
+    const info: PackageInfo = byDir.get(dir) ?? {
+      dir,
+      languages: [],
+      workspace: false,
+      currentEngine: false,
+    };
     if (!byDir.has(dir) && dir === "." && /^(src\/)?workflow\.ts$/.test(path)) info.bare = path;
     for (const match of text.matchAll(/\blanguages?:\s*\[?\s*["']?([\w-]+)/g)) {
       if (!info.languages.includes(match[1]!)) info.languages.push(match[1]!);
@@ -688,16 +698,6 @@ function cannotOverlap(edits: SgNode, root: SgNode): boolean {
 }
 
 /**
- * Whether a module was written for the 2.2 API: it uses what 2.1 doesn't
- * have, so its `commitEdits` calls never relied on 2.1's first-wins.
- */
-function writtenFor22(text: string, imports: CodemodImport[]): boolean {
-  if (imports.some((entry) => entry.module === "semantic")) return true;
-  if (/\bcommitEdits\s*\([^()]*,\s*\{[^}]*\boverlaps\s*:/.test(text)) return true;
-  return /\bcommitChanges\s*\(\s*\[\s*createFile\s*\(/.test(text);
-}
-
-/**
  * Move a file's imports of the codemod modules to 2.1's layout, and rewrite
  * the calls that changed with them. `write` gets the new text; returns what
  * changed, or nothing when the file is already on 2.1's layout.
@@ -772,10 +772,10 @@ function moduleLayout(
     }
   }
 
-  // commitEdits(edits) / edited(edits): 2.1's first-wins, which 2.2 has to be
-  // asked for. Only where edits may overlap: not in code already written for
-  // 2.2, and not where the edits provably can't overlap.
-  if (!writtenFor22(text, imports)) {
+  // Only calls that rely on the 2.1 default need it made explicit.
+  // Importing a 2.2 API does not switch the package out of compatibility
+  // mode, and a call's explicit options don't affect other calls.
+  if (!info?.currentEngine) {
     const root = parse(language, current).root();
     const edits = [];
     for (const call of root.findAll({ rule: { kind: "call_expression" } })) {

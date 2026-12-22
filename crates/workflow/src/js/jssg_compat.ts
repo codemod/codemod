@@ -312,6 +312,15 @@ export interface UpgradePlan {
  */
 interface UpgradeHost {
   plan(path: string): string;
+  manifestUsesCurrentEngine(text: string): boolean;
+}
+
+/** Internal: read an engine marker the same way as `workflow run`. */
+export function manifestUsesCurrentEngine(text: string): boolean {
+  const host = (globalThis as { __codemodUpgradeHost?: UpgradeHost }).__codemodUpgradeHost;
+  if (!host)
+    throw new Error("manifestUsesCurrentEngine() runs only in a step or a forEachFile callback");
+  return host.manifestUsesCurrentEngine(text);
 }
 
 /**

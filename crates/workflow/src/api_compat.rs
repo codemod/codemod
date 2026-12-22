@@ -26,11 +26,7 @@ struct Manifest {
 fn manifest(package_dir: &Path) -> Option<Manifest> {
     let text = std::fs::read_to_string(package_dir.join("codemod.yaml")).ok()?;
     let yaml: serde_yaml::Value = serde_yaml::from_str(&text).unwrap_or_default();
-    let field = |key: &str| match yaml.get(key) {
-        Some(serde_yaml::Value::String(text)) => Some(text.clone()),
-        Some(serde_yaml::Value::Number(number)) => Some(number.to_string()),
-        _ => None,
-    };
+    let field = |key: &str| manifest_field(&yaml, key);
     let listed = yaml
         .get("workflows")
         .and_then(serde_yaml::Value::as_sequence)
@@ -50,6 +46,21 @@ fn manifest(package_dir: &Path) -> Option<Manifest> {
         engine: field("engine"),
         workflow: field("workflow").or(listed),
     })
+}
+
+fn manifest_field(yaml: &serde_yaml::Value, key: &str) -> Option<String> {
+    match yaml.get(key) {
+        Some(serde_yaml::Value::String(text)) => Some(text.clone()),
+        Some(serde_yaml::Value::Number(number)) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+/// Whether manifest text declares the current engine. Upgrade reads this
+/// from the target's pending files rather than from disk.
+pub(crate) fn manifest_uses_current_engine(text: &str) -> bool {
+    let yaml: serde_yaml::Value = serde_yaml::from_str(text).unwrap_or_default();
+    manifest_field(&yaml, "engine").is_some_and(|engine| is_current(&engine))
 }
 
 /// Whether code run in 2.1 compatibility mode (`compat`) resolves modules

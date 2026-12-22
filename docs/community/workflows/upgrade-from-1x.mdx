@@ -56,6 +56,8 @@ In a later release, a package with no `engine` in its `codemod.yaml` will run on
 
 `codemod workflow upgrade` moves the package to the 2.2 API with the same output, and adds `engine: "2.2"` to its `codemod.yaml` (it writes one for a `workflow.ts` that has none). When it leaves TODOs, the package stays in compatibility mode until you do them and add the line yourself. Pass `--compat off` to try a package on the 2.2 API, or `--compat 2.1` to run a 2.2 package as before.
 
+When upgrading a package in compatibility mode, the command adds `{ overlaps: "first-wins" }` to `commitEdits` and `edited` calls that may overlap and omit options. Importing `codemod/semantic` does not change this default. Explicit options and the overlap default in packages that already declare engine 2.2 or later stay unchanged.
+
 ### Commands and flags that changed
 
 | 1.x | 2.0 |

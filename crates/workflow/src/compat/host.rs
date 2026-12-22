@@ -1,5 +1,5 @@
-//! `__codemodUpgradeHost` in step and callback isolates: `plan(path)` for
-//! `planUpgrade()` of `codemod/compat` (js/jssg_compat.ts). It reads
+//! `__codemodUpgradeHost` in step and callback isolates, for the internal
+//! upgrade helpers in `codemod/compat` (js/jssg_compat.ts). It reads
 //! through the same files `codemod/files` does, so it sees what earlier
 //! steps changed and nothing outside the target.
 
@@ -38,6 +38,12 @@ pub(crate) fn install(
                 })
                 .and_then(|plan| serde_json::to_string(&plan).map_err(|e| e.to_string()))
                 .map_err(|e| Exception::throw_message(&ctx, &e))
+        })?,
+    )?;
+    host.set(
+        "manifestUsesCurrentEngine",
+        Function::new(ctx.clone(), |text: String| {
+            crate::api_compat::manifest_uses_current_engine(&text)
         })?,
     )?;
     ctx.globals().set("__codemodUpgradeHost", host)
