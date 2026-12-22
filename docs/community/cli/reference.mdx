@@ -401,7 +401,7 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
 <ResponseField name="--allow-dirty" type="boolean">
   Let the run overwrite uncommitted work or change a target Git cannot check. Otherwise, before the first write, Codemod saves the paths Git reports as dirty, including changes inside dirty submodules and nested repositories. A file step only stops for paths it would write, rename, or delete. A shell, agent, `install-skill`, or managed Git step may change any file, so it checks the whole checkout, even if you target a subfolder. For a shell or agent step targeting a file, the check starts in that file's parent directory. An interactive run asks; an unattended run fails the step and names the blocking paths. A run that only reads, a dry run, or a run without Git installed skips the check.
 
-  The snapshot does not detect edits made after the first write check, including during a pause, or files Git hides with ignore rules, `assume-unchanged`, or `skip-worktree`.
+  The snapshot does not detect edits made after the first write check, including during a pause, or files Git hides with ignore rules, `assume-unchanged`, or `skip-worktree`. It does include untracked files and submodule changes that your Git config hides, such as with `status.showUntrackedFiles=no`.
 </ResponseField>
 
 <ResponseField name="--approve" type="boolean">
