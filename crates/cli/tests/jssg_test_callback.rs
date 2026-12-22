@@ -87,6 +87,27 @@ fn a_transform_can_generate_workflow_source() {
 }
 
 #[test]
+fn the_default_keeps_existing_direct_tests_when_tests_fixtures_also_exists() {
+    let dir = package();
+    write(
+        dir.path(),
+        "transform.ts",
+        "export default function transform() { return 'const newValue = 2;\\n'; }\n",
+    );
+    write(dir.path(), "tests/fixtures/pass/input.ts", "const x = 1;\n");
+    write(
+        dir.path(),
+        "tests/fixtures/pass/expected.ts",
+        "const newValue = 2;\n",
+    );
+    let output = jssg_test(dir.path(), &["transform.ts"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(text(&output).contains("basic"), "{}", text(&output));
+    let explicit = jssg_test(dir.path(), &["transform.ts", "tests/fixtures"]);
+    assert!(explicit.status.success(), "{}", text(&explicit));
+}
+
+#[test]
 fn a_callback_passes_its_fixtures_and_its_return_value_is_snapshotted() {
     let dir = package();
     write(dir.path(), "tests/untouched/input.ts", "const c = 3;\n");

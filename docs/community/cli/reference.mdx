@@ -956,7 +956,7 @@ npx codemod jssg test <codemod_file> [test_directory] [options]
 </ResponseField>
 
 <ResponseField name="test_directory" type="string">
-  Optional positional parent directory containing your test case subdirectories (default: `"tests/fixtures"` when it exists, where `codemod init` puts cases, else `"tests"`). For example: `npx codemod jssg test ./transform.ts ./tests --language tsx`. Do not pass a specific test case subdirectory — use `--filter` instead.
+  Optional positional parent directory containing your test case subdirectories. The default is `"tests"` if it contains cases directly; otherwise, the command uses `"tests/fixtures"` when it exists (where `codemod init` puts cases). For example: `npx codemod jssg test ./transform.ts ./tests --language tsx`. Do not pass a specific test case subdirectory — use `--filter` instead.
 </ResponseField>
 
 <ResponseField name="--callback" type="boolean">

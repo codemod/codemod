@@ -63,7 +63,7 @@ pub struct Command {
     /// Path to the codemod file to test
     pub codemod_file: String,
 
-    /// Test directory containing test fixtures (default: tests)
+    /// Test directory containing test fixtures (default: tests, or tests/fixtures for init packages)
     pub test_directory: Option<String>,
 
     /// Language to process (can be specified in config file)
@@ -155,15 +155,35 @@ pub struct Command {
     pub compat: Option<String>,
 }
 
-/// The default test directory: `tests/fixtures` where `codemod init` puts
-/// cases, when it exists; else `tests`.
+/// Keep the original `tests` default if it already has direct cases. Use
+/// `tests/fixtures` for packages with the layout `codemod init` writes.
 fn default_test_directory(root: &Path) -> PathBuf {
-    let fixtures = Path::new("tests").join("fixtures");
-    if root.join(&fixtures).is_dir() {
+    let tests = Path::new("tests");
+    let fixtures = tests.join("fixtures");
+    if root.join(&fixtures).is_dir() && !has_direct_cases(&root.join(tests)) {
         fixtures
     } else {
-        PathBuf::from("tests")
+        tests.to_path_buf()
     }
+}
+
+fn has_direct_cases(tests: &Path) -> bool {
+    let Ok(cases) = std::fs::read_dir(tests) else {
+        // Let the runner report an unreadable suite, rather than falling back.
+        return true;
+    };
+    cases.flatten().any(|case| {
+        let dir = case.path();
+        (dir.join("input").is_dir() && dir.join("expected").is_dir())
+            || std::fs::read_dir(dir).is_ok_and(|files| {
+                files.flatten().any(|file| {
+                    let path = file.path();
+                    path.file_stem().is_some_and(|stem| stem == "input")
+                        && path.extension().is_some()
+                        && path.is_file()
+                })
+            })
+    })
 }
 
 /// A 2.x workflow file rather than a transform or a callback.
