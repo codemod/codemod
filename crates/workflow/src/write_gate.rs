@@ -108,7 +108,7 @@ impl WriteGate {
             return answer.clone();
         }
         let path = self.target.display().to_string();
-        let (not_a_repository, mut dirty) = match dirty_paths(&self.target, files) {
+        let (not_a_repository, mut dirty) = match dirty_paths(&self.target, files, &|path| self.is_ours(path)) {
             Ok(paths) => (false, paths),
             Err(GitError::NotARepository) => (true, BTreeSet::new()),
             Err(GitError::Unknown) => return Err(format!(
@@ -182,9 +182,13 @@ impl WriteGate {
 /// the latter only sees a gitlink or `?? nested/`. One batch per repository,
 /// including when the target is above several worktrees. A `.git` file
 /// (linked worktrees and submodules) counts just like a directory.
-fn dirty_paths(target: &Path, files: Option<&[&str]>) -> Result<BTreeSet<String>, GitError> {
+fn dirty_paths(
+    target: &Path,
+    files: Option<&[&str]>,
+    is_ours: &dyn Fn(&str) -> bool,
+) -> Result<BTreeSet<String>, GitError> {
     let Some(files) = files else {
-        return status(target, None);
+        return status(target, None, is_ours);
     };
     let mut roots = HashMap::new();
     let mut batches = HashMap::<&str, Vec<&str>>::new();
@@ -204,14 +208,20 @@ fn dirty_paths(target: &Path, files: Option<&[&str]>) -> Result<BTreeSet<String>
     }
     let mut dirty = BTreeSet::new();
     for (root, paths) in batches {
-        for path in status(&target.join(root), Some(&paths))? {
+        for path in status(&target.join(root), Some(&paths), &|path| {
+            is_ours(&format!("{root}{path}"))
+        })? {
             dirty.insert(format!("{root}{path}"));
         }
     }
     Ok(dirty)
 }
 
-fn status(target: &Path, files: Option<&[&str]>) -> Result<BTreeSet<String>, GitError> {
+fn status(
+    target: &Path,
+    files: Option<&[&str]>,
+    is_ours: &dyn Fn(&str) -> bool,
+) -> Result<BTreeSet<String>, GitError> {
     let git = |args: &[&str]| {
         Command::new("git")
             .args(args)
@@ -262,18 +272,50 @@ fn status(target: &Path, files: Option<&[&str]>) -> Result<BTreeSet<String>, Git
         }
     }
     let mut touched = BTreeSet::new();
+    let mut unknown = Vec::new();
     for &file in files {
         if dirty.contains(file)
             || file
                 .match_indices('/')
                 .any(|(slash, _)| dirty.contains(&file[..slash]))
-            || (unchecked.contains(file)
-                && target
-                    .join(file)
-                    .try_exists()
-                    .map_err(|_| GitError::Unknown)?)
         {
             touched.insert(file.to_owned());
+        } else if unchecked.contains(file)
+            && target
+                .join(file)
+                .try_exists()
+                .map_err(|_| GitError::Unknown)?
+        {
+            unknown.push(file);
+            touched.insert(file.to_owned());
+        }
+    }
+    // 2.2.1 allowed regenerating ignored files on an otherwise clean tree.
+    // Require Git to identify them explicitly: absence from status alone
+    // could also mean a hidden tracked change or an uninspected repository.
+    if !unknown.is_empty()
+        && (out.stdout.is_empty() || (!dirty.is_empty() && dirty.iter().all(|path| is_ours(path))))
+    {
+        for batch in unknown.chunks(64) {
+            let mut args = vec![
+                "--literal-pathspecs",
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "-z",
+                "--",
+            ];
+            args.extend_from_slice(batch);
+            let ignored = git(&args)?;
+            if !ignored.status.success() {
+                return Err(GitError::Unknown);
+            }
+            for entry in ignored.stdout.split(|b| *b == 0) {
+                if let Ok(name) = std::str::from_utf8(entry) {
+                    touched.remove(name);
+                }
+            }
         }
     }
     Ok(touched)

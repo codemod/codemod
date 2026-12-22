@@ -678,6 +678,7 @@ export default async function main() {
         );
     }
 }
+
 #[test]
 fn a_dirty_file_inside_a_gitlink_or_untracked_repository_is_protected() {
     for tracked in [true, false] {
@@ -731,21 +732,42 @@ fn one_batch_checks_each_worktree_even_above_the_repo_root() {
 }
 
 #[test]
-fn ignored_untracked_and_staged_files_are_protected() {
-    for kind in ["ignored", "untracked", "staged", "assume-unchanged"] {
+fn only_ignored_files_in_otherwise_clean_repos_keep_the_generated_file_exception() {
+    for (ignored, unrelated) in [(true, false), (true, true), (false, false), (false, true)] {
         let h = Harness::unattended();
         let root = h.target.path();
         git(root, &["init", "-q"]);
         let name = "å file.ts";
-        match kind {
-            "ignored" => h.write(".gitignore", name),
-            "assume-unchanged" => {
-                h.write(name, "initial");
-                git(root, &["add", "."]);
-                git(root, &["commit", "-qm", "initial"]);
-                git(root, &["update-index", "--assume-unchanged", name]);
-            }
-            _ => {}
+        h.write(".gitignore", if ignored { name } else { "other" });
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "initial"]);
+        h.write(name, "user work");
+        if unrelated {
+            h.write("unrelated", "extra");
+        }
+        let report = checked_start(&h, &WRITES.replace("a.ts", name));
+        if ignored && !unrelated {
+            assert_eq!(h.read(name), "let a = 1;\n", "{:?}", report.ending);
+            assert!(matches!(report.ending, Ending::Succeeded(_)));
+        } else {
+            assert_eq!(h.read(name), "user work");
+            assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains(name)));
+        }
+    }
+}
+
+#[test]
+fn staged_and_assume_unchanged_files_are_protected() {
+    for kind in ["staged", "assume-unchanged"] {
+        let h = Harness::unattended();
+        let root = h.target.path();
+        git(root, &["init", "-q"]);
+        let name = "å file.ts";
+        if kind == "assume-unchanged" {
+            h.write(name, "initial");
+            git(root, &["add", "."]);
+            git(root, &["commit", "-qm", "initial"]);
+            git(root, &["update-index", "--assume-unchanged", name]);
         }
         h.write(name, "user work");
         if kind == "staged" {

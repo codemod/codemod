@@ -194,8 +194,8 @@ pub(crate) struct RunContext {
     /// Node.js host) commits them only once the reducer is done.
     pub staged: crate::tasks::changes::Staged,
     /// Checks for uncommitted changes before a step changes its
-    /// target; `None` when nothing is checked (dry runs, tests, resumes,
-    /// `--allow-dirty`). Shared with nested codemods.
+    /// target; `None` when nothing is checked (dry runs, tests, explicit
+    /// dirty-write approval). Shared with nested codemods.
     pub write_gate: Option<Arc<crate::write_gate::WriteGate>>,
     /// For a nested codemod: the key of the step running it, which its own
     /// steps' keys start with. `None` for the run itself.
