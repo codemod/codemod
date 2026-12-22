@@ -103,6 +103,17 @@ impl Sandbox {
 
 /// Serves a manifest with one component at a newer version, and its payload.
 fn serve_update(runtime: &tokio::runtime::Runtime, id: &str, kind: &str, file: &str) -> String {
+    serve_version(runtime, id, kind, file, "99.0.0", UPDATED)
+}
+
+fn serve_version(
+    runtime: &tokio::runtime::Runtime,
+    id: &str,
+    kind: &str,
+    file: &str,
+    version: &str,
+    content: &str,
+) -> String {
     let payload = if file.ends_with(".tar") {
         // `skill.tar` has only the skill's SKILL.md, `full.tar` more files.
         let files: &[&str] = if file == "full.tar" {
@@ -113,15 +124,15 @@ fn serve_update(runtime: &tokio::runtime::Runtime, id: &str, kind: &str, file: &
         let mut archive = tar::Builder::new(Vec::new());
         for path in files {
             let mut header = tar::Header::new_gnu();
-            header.set_size(UPDATED.len() as u64);
+            header.set_size(content.len() as u64);
             header.set_mode(0o644);
             archive
-                .append_data(&mut header, path, UPDATED.as_bytes())
+                .append_data(&mut header, path, content.as_bytes())
                 .unwrap();
         }
         archive.into_inner().unwrap()
     } else {
-        UPDATED.as_bytes().to_vec()
+        content.as_bytes().to_vec()
     };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -131,7 +142,7 @@ fn serve_update(runtime: &tokio::runtime::Runtime, id: &str, kind: &str, file: &
         "components": [{
             "id": id,
             "kind": kind,
-            "version": "99.0.0",
+            "version": version,
             "checksumSha256": format!("{:x}", Sha256::digest(&payload)),
             "sourceUrl": format!("{base}/{file}"),
         }],
@@ -182,6 +193,52 @@ fn assert_skipped(output: &Value, id: &str, file: &str, reason: &str) {
 
 fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+#[test]
+fn an_offline_periodic_check_keeps_a_newer_installed_skill() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let sandbox = Sandbox::new();
+    sandbox.install("cursor");
+    let skill = sandbox.repo(".cursor/skills/codemod/SKILL.md");
+    // An update's manifest is authoritative even if SKILL.md has the old
+    // marker, as a published update can retain the bundled frontmatter.
+    let remote = format!("{}\n{UPDATED}", read(&skill));
+    let newer = serve_version(&runtime, "codemod", "skill", "skill.md", "99.0.0", &remote);
+    assert_eq!(applied(&sandbox.update(&newer)), 1);
+    let older = serve_version(&runtime, "codemod", "skill", "skill.md", "98.0.0", EDIT);
+    assert_eq!(applied(&sandbox.update(&older)), 0);
+
+    for version in ["99.0.0", "unknown"] {
+        let state_path = sandbox.repo(".cursor/codemod/managed-install-state.json");
+        let mut state: Value = serde_json::from_str(&read(&state_path)).unwrap();
+        let recorded = state["components"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry["id"] == "codemod")
+            .unwrap();
+        assert_eq!(recorded["version"], "99.0.0");
+        recorded["version"] = json!(version);
+        fs::write(state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+        for flags in [&[][..], &["--update-check"][..]] {
+            let mut args = vec![
+                "--harness",
+                "cursor",
+                "--update-policy",
+                "auto-safe",
+                "--require-signed-manifest",
+            ];
+            args.extend(flags);
+            let checked = sandbox.ai(&args);
+            assert_eq!(read(&skill), remote);
+            assert!(checked["update_policy"]["component_decisions"]
+                .as_array()
+                .is_some_and(|components| components.iter().any(|entry| {
+                    entry["id"] == "codemod" && entry["local_version"] == version
+                })));
+        }
+    }
 }
 
 #[test]
@@ -319,8 +376,8 @@ fn an_update_never_writes_part_of_a_skill_with_an_edited_file() {
     let sandbox = Sandbox::new();
     sandbox.install("cursor");
     let root = sandbox.repo(".cursor/skills/sdk-migration");
-    for _ in 0..2 {
-        assert_eq!(applied(&sandbox.update(&manifest)), 1);
+    for expected in [1, 0] {
+        assert_eq!(applied(&sandbox.update(&manifest)), expected);
         for name in names {
             assert_eq!(read(&root.join(name)), UPDATED, "{name}");
         }

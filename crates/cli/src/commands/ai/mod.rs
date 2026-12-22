@@ -39,7 +39,9 @@ use update::policy::{
     resolve_update_policy_context, UpdatePolicyResolveOptions, DEFAULT_UPDATE_SOURCE,
 };
 use update::reconcile::{build_component_reconcile_decisions, update_policy_runtime_message};
-use update::types::{UpdatePolicyMode, MANAGED_UPDATE_POLICY_LOCAL_SOURCE};
+use update::types::{
+    AutoSafeComponentStatus, UpdatePolicyMode, MANAGED_UPDATE_POLICY_LOCAL_SOURCE,
+};
 #[derive(Args, Debug)]
 #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
 #[command(
@@ -447,7 +449,7 @@ async fn handle_install_like_action(
     // `codemod ai update` with managed state writes no files itself: only the
     // updates applied below do.
     let mut setup_ran = true;
-    let (installed, managed_components) = if command.update {
+    let (installed, mut managed_components) = if command.update {
         let mut managed_state =
             read_managed_install_state(resolved_adapter.harness, install_inputs.scope)
                 .unwrap_or_else(|error| {
@@ -519,6 +521,24 @@ async fn handle_install_like_action(
         &fingerprints,
     )
     .await;
+
+    // A later online or offline check must compare with what was actually
+    // installed, not the previous bundled version or a stale SKILL.md marker.
+    if let Some(result) = &auto_safe_apply.result {
+        for component in managed_components
+            .iter_mut()
+            .filter(|component| component.kind == ManagedComponentKind::Skill)
+        {
+            if result.components.iter().any(|applied| {
+                applied.id == component.id && applied.status == AutoSafeComponentStatus::Applied
+            }) {
+                component.version = component_decisions
+                    .iter()
+                    .find(|decision| decision.id == component.id)
+                    .and_then(|decision| decision.remote_version.clone());
+            }
+        }
+    }
 
     warnings.extend(auto_safe_apply.warnings.iter().cloned());
     if command.update {

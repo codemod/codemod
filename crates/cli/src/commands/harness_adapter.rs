@@ -3722,6 +3722,74 @@ pub fn mcp_entry_left_out_by_user(harness: Harness, scope: InstallScope) -> bool
     })
 }
 
+/// A pristine file can still be newer than the CLI's bundle. Prefer the
+/// recorded version (it came from the manifest for a remote update), but
+/// never replace it if the on-disk marker indicates an even newer version.
+fn keep_skill_on_automatic_setup(
+    harness: Harness,
+    request: &InstallRequest,
+    runtime_paths: &RuntimePaths,
+    skill: &mut InstalledSkill,
+    bundled_content: &str,
+    pristine: &HashSet<PathBuf>,
+) -> bool {
+    if !request.unattended || request.force || !pristine.contains(&skill.path) {
+        return false;
+    }
+    let state_version = managed_state_path_for_harness(harness, request.scope, runtime_paths)
+        .ok()
+        .and_then(|path| read_managed_install_state_if_present(&path).ok().flatten())
+        .and_then(|state| {
+            let root = state_paths_root(request.scope, runtime_paths);
+            state
+                .components
+                .into_iter()
+                .find(|entry| {
+                    entry.id == skill.name
+                        && state_path_from_string(&entry.path, root) == skill.path
+                })
+                .and_then(|entry| entry.version)
+        });
+    let marker = read_skill_version_marker(&skill.path).ok();
+    let installed = match (state_version, marker) {
+        (Some(recorded), Some(marker)) => {
+            match compare_skill_versions(&recorded, &marker) {
+                Some(std::cmp::Ordering::Less) => Some(marker),
+                Some(_) => Some(recorded),
+                None => {
+                    // Keep the non-comparable value in state so a later run
+                    // cannot mistake the other (possibly stale) value for
+                    // the installed version.
+                    if semver::Version::parse(recorded.trim()).is_err() {
+                        Some(recorded)
+                    } else {
+                        Some(marker)
+                    }
+                }
+            }
+        }
+        (recorded, marker) => recorded.or(marker),
+    };
+    let comparison = installed
+        .as_deref()
+        .zip(skill.version.as_deref())
+        .and_then(|(local, bundle)| compare_skill_versions(local, bundle));
+    if comparison == Some(std::cmp::Ordering::Less)
+        || (comparison == Some(std::cmp::Ordering::Equal)
+            && fs::read(&skill.path).is_ok_and(|bytes| bytes == bundled_content.as_bytes()))
+    {
+        return false;
+    }
+    skill.version = installed;
+    true
+}
+
+pub(crate) fn compare_skill_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
+    let left = semver::Version::parse(left.trim()).ok()?;
+    let right = semver::Version::parse(right.trim()).ok()?;
+    Some(left.cmp_precedence(&right))
+}
+
 fn install_mcs_skill_bundle_with_runtime(
     harness: Harness,
     request: &InstallRequest,
@@ -3733,15 +3801,24 @@ fn install_mcs_skill_bundle_with_runtime(
     let skill_md_path = skills_root_for_harness(harness, request.scope, runtime_paths)?
         .join(MCS_SKILL_DIR_NAME)
         .join(SKILL_FILE_NAME);
-    let force = request.force || pristine.contains(&skill_md_path);
-    write_skill_file(&skill_md_path, MCS_SKILL_MD, force)?;
-
-    let mut installed = vec![InstalledSkill {
+    let mut skill = InstalledSkill {
         name: MCS_SKILL_COMPONENT_ID.to_string(),
         path: skill_md_path,
         version: Some(MCS_SKILL_VERSION.to_string()),
         scope: Some(request.scope),
-    }];
+    };
+    if !keep_skill_on_automatic_setup(
+        harness,
+        request,
+        runtime_paths,
+        &mut skill,
+        MCS_SKILL_MD,
+        &pristine,
+    ) {
+        let force = request.force || pristine.contains(&skill.path);
+        write_skill_file(&skill.path, MCS_SKILL_MD, force)?;
+    }
+    let mut installed = vec![skill];
 
     // The update check doesn't add back a `codemod` MCP entry the user
     // deleted; a run by hand does, and forgets the removal.
@@ -4091,6 +4168,27 @@ fn install_sdk_migration_skill_with_runtime(
     }
 
     let pristine = pristine_managed_paths(harness, request.scope, runtime_paths);
+    let mut skill = InstalledSkill {
+        name: SDK_MIGRATION_SKILL_COMPONENT_ID.to_string(),
+        path: paths.skill_md,
+        version: Some(SDK_MIGRATION_SKILL_VERSION.to_string()),
+        scope: Some(request.scope),
+    };
+    if keep_skill_on_automatic_setup(
+        harness,
+        request,
+        runtime_paths,
+        &mut skill,
+        SDK_MIGRATION_SKILL_MD,
+        &pristine,
+    ) {
+        return Ok(SdkMigrationInstall::Installed {
+            skill,
+            command_paths: Vec::new(),
+            other_files: Vec::new(),
+            kept_openai_yaml: None,
+        });
+    }
     // Each file of the skill is checked on its own: an edit next to an
     // untouched SKILL.md is kept too. Check them all before writing any.
     let files = sdk_migration_skill_files(harness, &paths.skill_root);
@@ -4110,7 +4208,7 @@ fn install_sdk_migration_skill_with_runtime(
     let other_files = files
         .iter()
         .map(|(path, _)| path.clone())
-        .filter(|path| path != &paths.skill_md)
+        .filter(|path| path != &skill.path)
         .collect::<Vec<_>>();
 
     let kept_openai_yaml = remove_stale_openai_yaml(
@@ -4142,12 +4240,7 @@ fn install_sdk_migration_skill_with_runtime(
     )?;
 
     Ok(SdkMigrationInstall::Installed {
-        skill: InstalledSkill {
-            name: SDK_MIGRATION_SKILL_COMPONENT_ID.to_string(),
-            path: paths.skill_md,
-            version: Some(SDK_MIGRATION_SKILL_VERSION.to_string()),
-            scope: Some(request.scope),
-        },
+        skill,
         command_paths,
         other_files,
         kept_openai_yaml,

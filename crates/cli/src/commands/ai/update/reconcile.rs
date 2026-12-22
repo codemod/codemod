@@ -3,7 +3,8 @@ use super::types::{
     ReconcileDecisionStatus, UpdatePolicyContext, UpdatePolicyMode, CURRENT_CLI_VERSION,
 };
 use crate::commands::harness_adapter::{
-    Harness, ManagedComponentSnapshot, ManagedStateWriteResult, ManagedStateWriteStatus,
+    compare_skill_versions, Harness, ManagedComponentKind, ManagedComponentSnapshot,
+    ManagedStateWriteResult, ManagedStateWriteStatus,
 };
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -135,7 +136,12 @@ fn reconcile_component(
         remote_component.version.trim().is_empty(),
     ) {
         (Some(local_version), false) => {
-            match compare_semver_like(local_version, remote_component.version.trim()) {
+            let comparison = if local_component.kind == ManagedComponentKind::Skill {
+                compare_skill_versions(local_version, &remote_component.version)
+            } else {
+                compare_semver_like(local_version, remote_component.version.trim())
+            };
+            match comparison {
                 Some(Ordering::Equal) => ComponentReconcileDecision {
                     id: local_component.id.clone(),
                     kind: local_component.kind.as_str().to_string(),

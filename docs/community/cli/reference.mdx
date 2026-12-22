@@ -102,6 +102,7 @@ Managed update policy is install-flag driven and shared by install-time reconcil
 - `--require-signed-manifest` or `--allow-unsigned-manifest` (optional override)
   `--update-source` only accepts `local`, `registry`, or an absolute `http(s)` URL (legacy `registry:`/`url:` aliases are rejected).
 The update check runs at most every 6 hours. Project runners call `npx -y codemod@latest ai …`, so the newest CLI refreshes Codemod's skills to its versions; user runners try the installed `codemod` executable first, then `codemod` on `PATH`, then the same `npx` command. Periodic runs enforce signed manifest verification via `--require-signed-manifest` in the generated runner command. Setup says once that the check is on and how to turn it off: remove the runner entry from the file listed above for your agent.
+Automatic checks keep your installed skill if the available version is older or the versions can't be compared, even if the registry is offline.
 After install, restart or reload your harness session so newly installed skills and command entrypoints are picked up.
 
 **`ai feedback`**
