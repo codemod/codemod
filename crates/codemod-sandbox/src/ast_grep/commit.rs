@@ -37,9 +37,11 @@ pub enum Committed {
     Move {
         from: String,
         to: String,
+        base_hash: Option<[u8; 32]>,
     },
     Delete {
         path: String,
+        base_hash: Option<[u8; 32]>,
     },
 }
 
@@ -48,7 +50,9 @@ impl Committed {
     /// the file it creates.
     pub fn path(&self) -> &str {
         match self {
-            Self::Edits { path, .. } | Self::Create { path, .. } | Self::Delete { path } => path,
+            Self::Edits { path, .. } | Self::Create { path, .. } | Self::Delete { path, .. } => {
+                path
+            }
             Self::Move { from, .. } => from,
         }
     }
@@ -128,8 +132,7 @@ fn commit_rjs<'js>(ctx: Ctx<'js>, changes: Value<'js>, options: Opt<Value<'js>>)
     };
     let workspace = Workspace {
         target: &target,
-        base: &|path: &Path| pending.text_at_step_start(path),
-        exists: &|path: &Path| pending.exists_at_step_start(path),
+        pending: &pending,
     };
     let request = read_request(&ctx, items, &workspace).map_err(&throw)?;
     let committed = request.check(&workspace, overlaps, check).map_err(&throw)?;
@@ -146,8 +149,7 @@ fn commit_rjs<'js>(ctx: Ctx<'js>, changes: Value<'js>, options: Opt<Value<'js>>)
 /// The target and its files as the step started.
 struct Workspace<'a> {
     target: &'a Path,
-    base: &'a dyn Fn(&Path) -> std::io::Result<String>,
-    exists: &'a dyn Fn(&Path) -> bool,
+    pending: &'a crate::sandbox::engine::PendingFiles,
 }
 
 impl Workspace<'_> {
@@ -198,12 +200,12 @@ impl Workspace<'_> {
     /// The file's text as the step started: `NotFound` when there is no
     /// file, `InvalidData` when it is not UTF-8 text.
     fn text(&self, relative: &str) -> std::io::Result<String> {
-        (self.base)(&self.full(relative))
+        self.pending.text_at_step_start(&self.full(relative))
     }
 
     /// Whether the file was there as the step started, text or not.
     fn exists(&self, relative: &str) -> bool {
-        (self.exists)(&self.full(relative))
+        self.pending.exists_at_step_start(&self.full(relative))
     }
 }
 
@@ -382,16 +384,25 @@ impl Request {
                 whole_file_write: false,
             });
         }
-        committed.extend(
-            self.deletes
-                .into_iter()
-                .map(|path| Committed::Delete { path }),
-        );
-        committed.extend(
-            self.moves
-                .into_iter()
-                .map(|(from, to)| Committed::Move { from, to }),
-        );
+        let source_hash = |path: &str| {
+            workspace
+                .pending
+                .source_hash(&workspace.full(path))
+                .map_err(|e| format!("{path}: cannot read the file ({e})"))
+        };
+        for path in self.deletes {
+            committed.push(Committed::Delete {
+                base_hash: source_hash(&path)?,
+                path,
+            });
+        }
+        for (from, to) in self.moves {
+            committed.push(Committed::Move {
+                base_hash: source_hash(&from)?,
+                from,
+                to,
+            });
+        }
         committed.extend(
             self.creates
                 .into_iter()

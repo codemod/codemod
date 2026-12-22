@@ -551,7 +551,7 @@ fn replaces_a_file(committed: &[Committed]) -> bool {
     let deleted: std::collections::HashSet<&str> = committed
         .iter()
         .filter_map(|change| match change {
-            Committed::Delete { path } => Some(path.as_str()),
+            Committed::Delete { path, .. } => Some(path.as_str()),
             _ => None,
         })
         .collect();

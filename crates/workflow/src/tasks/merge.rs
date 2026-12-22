@@ -143,6 +143,7 @@ pub(crate) fn own_file(plan: PlannedChange) -> Vec<Committed> {
         Change::Edit(text) => vec![whole(&plan.path, &plan.original, text)],
         Change::Move { to, bytes } => {
             let mut changes = vec![Committed::Move {
+                base_hash: Some(Sha256::digest(&plan.original).into()),
                 from: plan.path.clone(),
                 to,
             }];
@@ -154,7 +155,10 @@ pub(crate) fn own_file(plan: PlannedChange) -> Vec<Committed> {
             }
             changes
         }
-        Change::Delete => vec![Committed::Delete { path: plan.path }],
+        Change::Delete => vec![Committed::Delete {
+            base_hash: Some(Sha256::digest(&plan.original).into()),
+            path: plan.path,
+        }],
         Change::Create(text) => vec![Committed::Create {
             path: plan.path,
             text,
@@ -165,7 +169,6 @@ pub(crate) fn own_file(plan: PlannedChange) -> Vec<Committed> {
 /// An edit and who made it.
 struct Placed<'a> {
     unit: usize,
-    base_hash: &'a [u8; 32],
     edit: &'a Resolved,
     check: bool,
     whole_file_write: bool,
@@ -173,6 +176,7 @@ struct Placed<'a> {
 
 #[derive(Default)]
 struct File<'a> {
+    sources: Vec<(usize, Option<&'a [u8; 32]>)>,
     edits: Vec<Placed<'a>>,
     creates: Vec<(usize, &'a str)>,
     moves: Vec<(usize, &'a str)>,
@@ -202,16 +206,24 @@ fn attempt(
                     check,
                     whole_file_write,
                     ..
-                } => file.edits.extend(edits.iter().map(|edit| Placed {
-                    unit,
-                    base_hash,
-                    edit,
-                    check: *check,
-                    whole_file_write: *whole_file_write,
-                })),
+                } => {
+                    file.sources.push((unit, Some(base_hash)));
+                    file.edits.extend(edits.iter().map(|edit| Placed {
+                        unit,
+                        edit,
+                        check: *check,
+                        whole_file_write: *whole_file_write,
+                    }));
+                }
                 Committed::Create { text, .. } => file.creates.push((unit, text)),
-                Committed::Move { to, .. } => file.moves.push((unit, to)),
-                Committed::Delete { .. } => file.deletes.push(unit),
+                Committed::Move { to, base_hash, .. } => {
+                    file.sources.push((unit, base_hash.as_ref()));
+                    file.moves.push((unit, to));
+                }
+                Committed::Delete { base_hash, .. } => {
+                    file.sources.push((unit, base_hash.as_ref()));
+                    file.deletes.push(unit);
+                }
             }
         }
     }
@@ -349,14 +361,14 @@ fn attempt(
         };
         // `base` may be a live disk read. Never apply stale byte offsets
         // (or even calculate their line numbers) on an editor's new text.
-        if !edits.is_empty() {
+        if !file.sources.is_empty() {
             let now = bytes
                 .as_deref()
                 .map(|b| <[u8; 32]>::from(Sha256::digest(b)));
             let mut stale = false;
-            for placed in &edits {
-                if Some(placed.base_hash) != now.as_ref() {
-                    broken.push((placed.unit, format!("{path}: changed on disk after the edit was queued; none of this callback's changes were written")));
+            for &(unit, expected) in &file.sources {
+                if now.is_none() || expected.is_some_and(|hash| Some(hash) != now.as_ref()) {
+                    broken.push((unit, format!("{path}: changed on disk after the change was queued; none of this callback's changes were written")));
                     stale = true;
                 }
             }
@@ -472,8 +484,7 @@ fn attempt(
             continue;
         }
         let Some(bytes) = bytes else {
-            // commitChanges() saw the file; it is gone only if another step's
-            // commit raced it, which the commit itself reports.
+            // Missing sources were rejected above.
             continue;
         };
         if !file.deletes.is_empty() {
@@ -605,6 +616,39 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_or_changed_source_fails_the_whole_queued_commit() {
+        for change in [
+            Change::Delete,
+            Change::Move {
+                to: "moved.ts".into(),
+                bytes: BASE.into(),
+            },
+        ] {
+            let mut changes = own_file(PlannedChange {
+                path: "x.ts".into(),
+                original: BASE.into(),
+                change,
+            });
+            changes.push(Committed::Create {
+                path: "marker".into(),
+                text: "migrated".into(),
+            });
+            let units = [unit("apply", changes)];
+            for present in [false, true] {
+                let merged = merge(&units, &|path| {
+                    if present && path == "x.ts" {
+                        Ok(b"user work".to_vec())
+                    } else {
+                        Err(std::io::ErrorKind::NotFound.into())
+                    }
+                });
+                assert!(merged.planned.is_empty(), "{:?}", merged.planned);
+                assert!(merged.failed[&0].contains("changed"));
+            }
+        }
+    }
+
+    #[test]
     fn an_edit_queued_before_an_editor_save_is_never_rebased_onto_new_text() {
         let units = [unit("rename", vec![edit("x.ts", 6, 7, "updated")])];
         let saved = |_: &str| Ok(b"const newName = 2;\n".to_vec());
@@ -714,6 +758,7 @@ mod tests {
             unit(
                 "A",
                 vec![Committed::Move {
+                    base_hash: None,
                     from: "x.ts".into(),
                     to: "y.ts".into(),
                 }],
@@ -758,6 +803,7 @@ mod tests {
             unit(
                 "A",
                 vec![Committed::Delete {
+                    base_hash: None,
                     path: "x.ts".into(),
                 }],
             ),
@@ -855,6 +901,7 @@ mod tests {
     #[test]
     fn a_file_two_callbacks_delete_and_a_third_edits_fails_all_three() {
         let delete = || Committed::Delete {
+            base_hash: None,
             path: "x.ts".into(),
         };
         let units = [
@@ -871,6 +918,7 @@ mod tests {
     #[test]
     fn a_delete_and_another_callbacks_replace_of_the_file_fail_both() {
         let delete = || Committed::Delete {
+            base_hash: None,
             path: "x.ts".into(),
         };
         let replace = || {
@@ -912,9 +960,11 @@ mod tests {
                 "c0",
                 vec![
                     Committed::Delete {
+                        base_hash: None,
                         path: "x.ts".into(),
                     },
                     Committed::Move {
+                        base_hash: None,
                         from: "y.ts".into(),
                         to: "x.ts".into(),
                     },
@@ -923,6 +973,7 @@ mod tests {
             unit(
                 "c1",
                 vec![Committed::Delete {
+                    base_hash: None,
                     path: "x.ts".into(),
                 }],
             ),
@@ -936,6 +987,7 @@ mod tests {
     #[test]
     fn moves_and_creates_are_checked_against_every_other_one() {
         let mv = |from: &str, to: &str| Committed::Move {
+            base_hash: None,
             from: from.into(),
             to: to.into(),
         };
@@ -1063,6 +1115,7 @@ mod tests {
         let units = [unit(
             "A",
             vec![Committed::Move {
+                base_hash: None,
                 from: "a.bin".into(),
                 to: "b.bin".into(),
             }],
@@ -1086,7 +1139,10 @@ mod tests {
             let units = [unit(
                 "A",
                 vec![
-                    Committed::Delete { path: path.into() },
+                    Committed::Delete {
+                        base_hash: None,
+                        path: path.into(),
+                    },
                     Committed::Create {
                         path: path.into(),
                         text: "new\n".into(),
@@ -1113,9 +1169,11 @@ mod tests {
         };
         for change in [
             Committed::Delete {
+                base_hash: None,
                 path: "x.ts".into(),
             },
             Committed::Move {
+                base_hash: None,
                 from: "x.ts".into(),
                 to: "y.ts".into(),
             },

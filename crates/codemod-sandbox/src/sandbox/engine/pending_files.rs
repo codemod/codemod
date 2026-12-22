@@ -255,6 +255,25 @@ impl PendingFiles {
         self.read_base(&key(path))
     }
 
+    /// Fingerprint a move/delete source, including non-text files, at the
+    /// time it is queued. Only an in-memory binary in a dry run has no bytes
+    /// available through the text overlay.
+    #[cfg(feature = "native")]
+    pub(crate) fn source_hash(&self, path: &Path) -> std::io::Result<Option<[u8; 32]>> {
+        use sha2::{Digest, Sha256};
+        let key = key(path);
+        match self.base.as_ref().and_then(|base| (base.0)(&key)) {
+            Some(Ok(text)) => Ok(Some(Sha256::digest(text.as_bytes()).into())),
+            Some(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => Ok(None),
+            Some(Err(e)) => Err(e),
+            None => {
+                let mut hash = Sha256::new();
+                std::io::copy(&mut std::fs::File::open(key)?, &mut hash)?;
+                Ok(Some(hash.finalize().into()))
+            }
+        }
+    }
+
     /// Whether a file was at `path` as the step started, text or not. The
     /// base view answers a file that is not text with `InvalidData`.
     pub fn exists_at_step_start(&self, path: &Path) -> bool {
