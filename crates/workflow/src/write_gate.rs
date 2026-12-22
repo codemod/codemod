@@ -73,15 +73,17 @@ impl WriteGate {
         }
     }
 
-    fn is_ours(&self, file: &str) -> bool {
-        let written = self.written.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(expected) = written.get(file) else {
-            return false;
-        };
-        match std::fs::read(self.target.join(file)) {
-            Ok(bytes) => *expected == Some(Sha256::digest(bytes).into()),
+    /// None if the run never wrote this path.
+    fn matches_write(&self, file: &str) -> Option<bool> {
+        let expected = *self
+            .written
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(file)?;
+        Some(match std::fs::read(self.target.join(file)) {
+            Ok(bytes) => expected == Some(Sha256::digest(bytes).into()),
             Err(e) => expected.is_none() && e.kind() == std::io::ErrorKind::NotFound,
-        }
+        })
     }
 
     /// Whether the person approved writing over uncommitted changes.
@@ -107,26 +109,37 @@ impl WriteGate {
         if let Some(answer) = answer.as_ref() {
             return answer.clone();
         }
+        // A second edit to our own output only needs a byte comparison.
+        // Git may not even see an ignored output. Don't scan an entire
+        // repository again to verify a file we know exactly.
+        let mut dirty = BTreeSet::new();
+        let pending = files.map(|files| {
+            let mut pending = Vec::new();
+            for &file in files {
+                match self.matches_write(file) {
+                    None => pending.push(file),
+                    Some(false) => {
+                        dirty.insert(file.to_owned());
+                    }
+                    Some(true) => {}
+                }
+            }
+            pending
+        });
         let path = self.target.display().to_string();
-        let (not_a_repository, mut dirty) = match dirty_paths(&self.target, files, &|path| self.is_ours(path)) {
+        let is_ours = |file: &str| self.matches_write(file) == Some(true);
+        let git = dirty_paths(&self.target, pending.as_deref(), &is_ours);
+        let (not_a_repository, mut changes) = match git {
             Ok(paths) => (false, paths),
             Err(GitError::NotARepository) => (true, BTreeSet::new()),
             Err(GitError::Unknown) => return Err(format!(
                 "Could not determine Git status for '{path}', and this step would change it; nothing was written. Fix the Git error or use --allow-dirty to proceed anyway."
             )),
         };
-        // Git cannot tell us about an editor save or deletion of an ignored
-        // output. Once we wrote a path we have stronger evidence: require it
-        // to match our last write, including whether the entry existed.
-        if let Some(files) = files {
-            let written = self.written.lock().unwrap_or_else(|e| e.into_inner());
-            for &file in files {
-                if written.contains_key(file) {
-                    dirty.insert(file.to_string());
-                }
-            }
+        if files.is_none() {
+            changes.retain(|file| !is_ours(file));
         }
-        dirty.retain(|file| !self.is_ours(file));
+        dirty.append(&mut changes);
         if !not_a_repository && dirty.is_empty() {
             return Ok(());
         }
@@ -252,13 +265,26 @@ fn status(
         .strip_prefix("true\n")
         .and_then(|s| s.strip_suffix('\n'))
         .ok_or(GitError::Unknown)?;
-    let out = git(&[
+    // Limit small steps to their literal pathspecs. For a large batch a
+    // full scan avoids both argv limits and Git's per-entry pathspec cost.
+    let scope = files
+        .filter(|files| files.len() <= 32 && files.iter().map(|f| f.len()).sum::<usize>() <= 8192);
+    let scoped = |args: &[&str]| {
+        let Some(paths) = scope else { return git(args) };
+        let mut command = vec!["--literal-pathspecs"];
+        command.extend_from_slice(args);
+        command.push("--");
+        command.extend_from_slice(paths);
+        git(&command)
+    };
+    let status_args = [
         "status",
         "--porcelain",
         "-z",
         "--untracked-files=all",
         "--ignore-submodules=none",
-    ])?;
+    ];
+    let out = scoped(&status_args)?;
     if !out.status.success() {
         return Err(GitError::Unknown);
     }
@@ -269,7 +295,7 @@ fn status(
     // assume-unchanged and skip-worktree entries can all be invisible. For
     // existing files require an exact, ordinary index entry as well. `-v`
     // lowercases assume-unchanged entries; skip-worktree has tag `S`.
-    let index = git(&["ls-files", "-v", "-z"])?;
+    let index = scoped(&["ls-files", "-v", "-z"])?;
     if !index.status.success() {
         return Err(GitError::Unknown);
     }
@@ -304,9 +330,20 @@ fn status(
     // 2.2.1 allowed regenerating ignored files on an otherwise clean tree.
     // Require Git to identify them explicitly: absence from status alone
     // could also mean a hidden tracked change or an uninspected repository.
-    if !unknown.is_empty()
-        && (out.stdout.is_empty() || (!dirty.is_empty() && dirty.iter().all(|path| is_ours(path))))
-    {
+    if !unknown.is_empty() {
+        let (out, dirty) = if scope.is_some() {
+            let all = git(&status_args)?;
+            if !all.status.success() {
+                return Err(GitError::Unknown);
+            }
+            let dirty = changed_paths(&all.stdout, prefix);
+            (all, dirty)
+        } else {
+            (out, dirty)
+        };
+        if !out.stdout.is_empty() && (dirty.is_empty() || !dirty.iter().all(|path| is_ours(path))) {
+            return Ok(touched);
+        }
         for batch in unknown.chunks(64) {
             let mut args = vec![
                 "--literal-pathspecs",
