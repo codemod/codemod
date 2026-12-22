@@ -610,3 +610,45 @@ export default async function main({ params }) {
         ));
     }
 }
+
+#[test]
+fn later_steps_accept_only_the_bytes_the_run_itself_wrote() {
+    struct Editor(std::path::PathBuf);
+    impl codemod_workflow::events::EventSink for Editor {
+        fn emit(&self, event: Event) {
+            if matches!(event, Event::StepStarted { ref label, .. } if label == "Save") {
+                std::fs::write(&self.0, "user work").unwrap();
+            }
+        }
+    }
+    for saved in ["a.ts", "b.ts"] {
+        let mut h = Harness::unattended();
+        let root = h.target.path();
+        h.write("a.ts", "initial");
+        h.write("b.ts", "initial");
+        git(root, &["init", "-q"]);
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "initial"]);
+        h.write("unrelated", "untracked");
+        h.engine = codemod_workflow::Engine::new(
+            h.store.clone(),
+            Arc::new(Editor(root.join(saved))),
+            Arc::new(NonInteractive { approve_all: false }),
+            Default::default(),
+        );
+        let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("First", forEachFile("a.ts", f => f.write("first")));
+  await step("Again", forEachFile("a.ts", f => f.write("second")));
+  await step("Save", () => 1);
+  await step("Last", forEachFile("saved.ts", f => f.write("last")));
+}
+"#;
+        let report = checked_start(&h, &source.replace("saved.ts", saved));
+        assert_eq!(h.read(saved), "user work", "{:?}", report.ending);
+        assert!(
+            matches!(report.ending, Ending::Failed(ref e) if e.contains("uncommitted changes"))
+        );
+    }
+}

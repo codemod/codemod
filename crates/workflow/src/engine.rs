@@ -238,7 +238,7 @@ pub struct StartRequest {
     /// Run as a test: steps may be stopped at or stubbed, and nothing is
     /// persisted (changes on disk are made, in the target the test set up).
     pub test: Option<TestPlan>,
-    /// Before the run first changes the target, check it has no uncommitted
+    /// Before a step changes the target, check it has no uncommitted
     /// changes (and is in a git repository), and ask the [`Interaction`]
     /// (`Approval::UncommittedChanges`) when it does. A run that never
     /// changes anything is never checked. Ignored for dry runs and tests.

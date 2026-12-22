@@ -193,7 +193,7 @@ pub(crate) struct RunContext {
     /// `astGrep` step with a reducer on a host that folds in place (the
     /// Node.js host) commits them only once the reducer is done.
     pub staged: crate::tasks::changes::Staged,
-    /// Checks for uncommitted changes before the run first changes its
+    /// Checks for uncommitted changes before a step changes its
     /// target; `None` when nothing is checked (dry runs, tests, resumes,
     /// `--allow-dirty`). Shared with nested codemods.
     pub write_gate: Option<Arc<crate::write_gate::WriteGate>>,

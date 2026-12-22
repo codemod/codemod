@@ -1,4 +1,4 @@
-//! The check for uncommitted changes, made before a run first changes its
+//! The check for uncommitted changes, made before a step changes its
 //! target instead of before it starts, so a run that only reads (a check, a
 //! report) never stops at it.
 //!
@@ -13,14 +13,16 @@
 //! doesn't stop a codemod that edits `src/`. Steps that may change any file
 //! (`shell`, `agent`, ...) are stopped by any.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use butterflow_state::run_store::RunStore;
+use sha2::{Digest, Sha256};
 
 use crate::interaction::{Approval, Ask, Decision, Interaction};
+use crate::tasks::changes::{Change, PlannedChange};
 
 /// Asks once per run; every later write gets the same answer.
 pub(crate) struct WriteGate {
@@ -30,9 +32,9 @@ pub(crate) struct WriteGate {
     run_id: String,
     store: Arc<dyn RunStore>,
     answer: Mutex<Option<Result<(), String>>>,
-    /// The target's state before the run first wrote, read once: files the
-    /// run writes itself are not the person's changes.
-    before: Mutex<Option<Option<Tree>>>,
+    /// Only the exact contents we committed are ours. Never learn these by
+    /// rereading disk after writing: an editor could have saved by then.
+    written: Mutex<HashMap<String, Option<[u8; 32]>>>,
 }
 
 /// The target's git state, as far as the check goes.
@@ -58,7 +60,37 @@ impl WriteGate {
             run_id: run_id.to_string(),
             store,
             answer: Mutex::new(None),
-            before: Mutex::new(None),
+            written: Mutex::default(),
+        }
+    }
+
+    /// Called under the commit lock after a successful disk commit. Moves
+    /// can form chains or cycles, so destinations win over removals.
+    pub(crate) fn record(&self, planned: &[PlannedChange]) {
+        let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+        for plan in planned {
+            if matches!(plan.change, Change::Delete | Change::Move { .. }) {
+                written.insert(plan.path.clone(), None);
+            }
+        }
+        for plan in planned {
+            let (path, bytes) = match &plan.change {
+                Change::Move { to, bytes } => (to, bytes.as_slice()),
+                Change::Edit(text) | Change::Create(text) => (&plan.path, text.as_bytes()),
+                Change::Delete => continue,
+            };
+            written.insert(path.clone(), Some(Sha256::digest(bytes).into()));
+        }
+    }
+
+    fn is_ours(&self, file: &str) -> bool {
+        let written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(expected) = written.get(file) else {
+            return false;
+        };
+        match std::fs::read(self.target.join(file)) {
+            Ok(bytes) => *expected == Some(Sha256::digest(bytes).into()),
+            Err(e) => expected.is_none() && e.kind() == std::io::ErrorKind::NotFound,
         }
     }
 
@@ -86,9 +118,7 @@ impl WriteGate {
             return answer.clone();
         }
         let path = self.target.display().to_string();
-        let mut before = self.before.lock().unwrap_or_else(|e| e.into_inner());
-        let tree = before.get_or_insert_with(|| tree_state(&self.target));
-        let result = match tree.as_ref() {
+        let result = match tree_state(&self.target) {
             None
             | Some(Tree {
                 state: TreeState::Clean,
@@ -100,8 +130,14 @@ impl WriteGate {
             }) => Err(format!(
                 "Could not determine Git status for '{path}', and this step would change it; nothing was written. Fix the Git error or use --allow-dirty to proceed anyway."
             )),
-            Some(tree) => {
+            Some(mut tree) => {
                 let not_a_repository = tree.state == TreeState::NotARepository;
+                if files.is_none() && !not_a_repository {
+                    tree.dirty.retain(|file| !self.is_ours(file));
+                    if tree.dirty.is_empty() {
+                        return Ok(());
+                    }
+                }
                 // Only the step's own files: changes elsewhere are left as
                 // they are. Not remembered, since a later step may write
                 // one of them.
@@ -109,7 +145,7 @@ impl WriteGate {
                     Some(files) if !not_a_repository => files
                         .iter()
                         .copied()
-                        .filter(|file| tree.dirty.contains(*file))
+                        .filter(|file| tree.dirty.contains(*file) && !self.is_ours(file))
                         .collect(),
                     _ => Vec::new(),
                 };

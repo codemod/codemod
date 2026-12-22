@@ -256,7 +256,10 @@ pub(crate) fn commit(
                     .collect();
                 run.before_write(Some(&files))?;
             }
-            apply(target, &planned)?
+            apply(target, &planned)?;
+            if let Some(gate) = &run.write_gate {
+                gate.record(&planned);
+            }
         }
         None => {}
     }
