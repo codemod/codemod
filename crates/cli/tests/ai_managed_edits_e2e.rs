@@ -84,28 +84,41 @@ impl Sandbox {
     }
 
     fn update(&self, manifest_url: &str) -> Value {
-        self.ai(&[
+        self.update_with(manifest_url, &[])
+    }
+
+    fn update_with(&self, manifest_url: &str, extra: &[&str]) -> Value {
+        let mut args = vec![
             "update",
             "--harness",
             "cursor",
             "--allow-unsigned-manifest",
             "--update-source",
             manifest_url,
-        ])
+        ];
+        args.extend(extra);
+        self.ai(&args)
     }
 }
 
 /// Serves a manifest with one component at a newer version, and its payload.
 fn serve_update(runtime: &tokio::runtime::Runtime, id: &str, kind: &str, file: &str) -> String {
     let payload = if file.ends_with(".tar") {
-        // An archive with only the skill's SKILL.md.
+        // `skill.tar` has only the skill's SKILL.md, `full.tar` more files.
+        let files: &[&str] = if file == "full.tar" {
+            &["SKILL.md", "commands/sdk-migration.md", "notes.md"]
+        } else {
+            &["SKILL.md"]
+        };
         let mut archive = tar::Builder::new(Vec::new());
-        let mut header = tar::Header::new_gnu();
-        header.set_size(UPDATED.len() as u64);
-        header.set_mode(0o644);
-        archive
-            .append_data(&mut header, "SKILL.md", UPDATED.as_bytes())
-            .unwrap();
+        for path in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(UPDATED.len() as u64);
+            header.set_mode(0o644);
+            archive
+                .append_data(&mut header, path, UPDATED.as_bytes())
+                .unwrap();
+        }
         archive.into_inner().unwrap()
     } else {
         UPDATED.as_bytes().to_vec()
@@ -150,6 +163,23 @@ fn applied(output: &Value) -> u64 {
         .unwrap_or_else(|| panic!("no auto-safe result: {output:#}"))
 }
 
+/// The update was skipped, and the output names the component and the file.
+fn assert_skipped(output: &Value, id: &str, file: &str, reason: &str) {
+    let apply = &output["update_policy"]["auto_safe_apply"];
+    assert_eq!(apply["applied"], 0, "{output:#}");
+    assert_eq!(apply["skipped"], 1, "{output:#}");
+    assert_eq!(apply["failed"], 0, "{output:#}");
+    assert_eq!(apply["components"][0]["reason"], reason, "{output:#}");
+    let warnings = output["warnings"].as_array().unwrap();
+    assert!(
+        warnings.iter().any(|warning| {
+            let warning = warning.as_str().unwrap();
+            warning.contains(id) && warning.contains(file)
+        }),
+        "{output:#}"
+    );
+}
+
 fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
@@ -186,7 +216,7 @@ fn an_update_to_one_component_keeps_an_edit_to_another() {
 #[test]
 fn a_skill_archive_keeps_an_edit_to_a_file_it_did_not_write() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let manifest = serve_update(&runtime, "sdk-migration", "skill", "sdk-migration.tar");
+    let manifest = serve_update(&runtime, "sdk-migration", "skill", "skill.tar");
     let sandbox = Sandbox::new();
     sandbox.install("cursor");
     let skill = sandbox.repo(".cursor/skills/sdk-migration/SKILL.md");
@@ -233,4 +263,86 @@ fn antigravity_setup_keeps_the_openai_yaml_codex_uses() {
     sandbox.install("antigravity");
     assert!(yaml.is_file(), "Codex's file was deleted");
     assert_eq!(read(&yaml), shipped);
+}
+
+#[test]
+fn an_update_skips_a_component_that_was_edited() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let manifest = serve_update(&runtime, "command:codemod", "command", "codemod.md");
+    let sandbox = Sandbox::new();
+    sandbox.install("cursor");
+    let command = sandbox.repo(".cursor/commands/codemod.md");
+    let state = sandbox.repo(".cursor/codemod/managed-install-state.json");
+    let recorded = read(&state);
+    fs::write(&command, EDIT).unwrap();
+
+    // Again and again: a skipped edit is never recorded as Codemod's own.
+    // `ai update --force` is only for its setup fallback.
+    for extra in [&[][..], &[], &["--force"]] {
+        let output = sandbox.update_with(&manifest, extra);
+        assert_eq!(read(&command), EDIT);
+        assert_skipped(&output, "command:codemod", "codemod.md", "file_edited");
+        assert_eq!(read(&state), recorded);
+    }
+
+    // As the message says, `codemod ai --force` replaces the edit, and
+    // updates apply again.
+    sandbox.ai(&["--harness", "cursor", "--force", "--update-source", "local"]);
+    assert_eq!(applied(&sandbox.update(&manifest)), 1);
+    assert_eq!(read(&command), UPDATED);
+    // Its own earlier update is not an edit.
+    assert_eq!(applied(&sandbox.update(&manifest)), 1);
+}
+
+#[test]
+fn an_update_never_writes_part_of_a_skill_with_an_edited_file() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let manifest = serve_update(&runtime, "sdk-migration", "skill", "full.tar");
+    let names = ["SKILL.md", "commands/sdk-migration.md", "notes.md"];
+    // `notes.md` is not one of the files setup wrote: the user made it.
+    for (edited, reason) in [
+        ("commands/sdk-migration.md", "file_edited"),
+        ("notes.md", "file_not_recorded"),
+    ] {
+        let sandbox = Sandbox::new();
+        sandbox.install("cursor");
+        let root = sandbox.repo(".cursor/skills/sdk-migration");
+        fs::write(root.join(edited), EDIT).unwrap();
+        let before = names.map(|name| fs::read(root.join(name)).ok());
+
+        let output = sandbox.update(&manifest);
+        let after = names.map(|name| fs::read(root.join(name)).ok());
+        assert_eq!(after, before, "{edited}: part of the skill was updated");
+        assert_skipped(&output, "sdk-migration", edited, reason);
+    }
+
+    let sandbox = Sandbox::new();
+    sandbox.install("cursor");
+    let root = sandbox.repo(".cursor/skills/sdk-migration");
+    for _ in 0..2 {
+        assert_eq!(applied(&sandbox.update(&manifest)), 1);
+        for name in names {
+            assert_eq!(read(&root.join(name)), UPDATED, "{name}");
+        }
+    }
+}
+
+#[test]
+fn setup_still_applies_an_update_to_the_files_it_just_wrote() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let manifest = serve_update(&runtime, "command:codemod", "command", "codemod.md");
+    let sandbox = Sandbox::new();
+    // The second run rewrites the file first, so it no longer matches what
+    // the state recorded after the first.
+    for _ in 0..2 {
+        let output = sandbox.ai(&[
+            "--harness",
+            "cursor",
+            "--allow-unsigned-manifest",
+            "--update-source",
+            &manifest,
+        ]);
+        assert_eq!(applied(&output), 1, "{output:#}");
+        assert_eq!(read(&sandbox.repo(".cursor/commands/codemod.md")), UPDATED);
+    }
 }

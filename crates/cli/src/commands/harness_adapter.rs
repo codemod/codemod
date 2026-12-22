@@ -3364,7 +3364,7 @@ fn no_link_below(base: &Path, path: &Path) -> bool {
 }
 
 /// `path` with `.` and `..` resolved without touching the filesystem.
-fn normalize_lexically(path: &Path) -> PathBuf {
+pub(crate) fn normalize_lexically(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {
@@ -3466,11 +3466,55 @@ fn managed_component_kind_from_state(kind: &str) -> AdapterResult<ManagedCompone
     }
 }
 
-fn content_fingerprint(path: &Path) -> Option<String> {
+pub(crate) fn content_fingerprint(path: &Path) -> Option<String> {
     let bytes = fs::read(path).ok()?;
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
     Some(format!("{:x}", hasher.finalize()))
+}
+
+/// What Codemod last wrote to each skill and command file, by path: a file on
+/// disk with other content was edited since.
+pub type ManagedFileFingerprints = HashMap<PathBuf, String>;
+
+/// The fingerprints the managed install state recorded.
+pub fn recorded_file_fingerprints(
+    harness: Harness,
+    scope: InstallScope,
+) -> AdapterResult<ManagedFileFingerprints> {
+    let runtime_paths = RuntimePaths::current()?;
+    let state_path = managed_state_path_for_harness(harness, scope, &runtime_paths)?;
+    let root = state_paths_root(scope, &runtime_paths);
+    Ok(read_managed_install_state_if_present(&state_path)?
+        .map(|state| state.components)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|component| {
+            let path = normalize_lexically(&state_path_from_string(&component.path, root));
+            Some((path, component.fingerprint?))
+        })
+        .collect())
+}
+
+/// The fingerprints of the files setup has just written.
+pub fn current_file_fingerprints(
+    components: &[ManagedComponentSnapshot],
+) -> ManagedFileFingerprints {
+    components
+        .iter()
+        .filter(|component| {
+            matches!(
+                component.kind,
+                ManagedComponentKind::Skill | ManagedComponentKind::Command
+            )
+        })
+        .filter_map(|component| {
+            Some((
+                normalize_lexically(&component.path),
+                content_fingerprint(&component.path)?,
+            ))
+        })
+        .collect()
 }
 
 /// Files codemod ai wrote before that nobody changed since: their content still
