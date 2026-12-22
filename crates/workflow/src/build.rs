@@ -1018,6 +1018,7 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
     let mut callbacks = BTreeMap::new();
     let mut splices: Vec<(Span, String)> = Vec::new();
     let mut node_splices: Vec<(Span, String)> = Vec::new();
+    let mut needs_typed = false;
     for &(span, kind) in &outermost {
         let parts = analysis.callback_parts(span, kind)?;
         let callback_source = &source[span.start as usize..span.end as usize];
@@ -1089,6 +1090,20 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
         if matches!(kind, Isolated::ShardFunction | Isolated::ShardFilter) {
             node_splices.push((span, reference.clone()));
         }
+        // A Node.js host runs these in place, as the functions they are,
+        // and cannot tell from one what its module imports. Where that is
+        // `types` (through a helper too), the function is marked, around
+        // it: its text, which the host identifies it by, stays as written.
+        if matches!(kind, Isolated::Callback | Isolated::FunctionStep)
+            && crate::tasks::isolate::imported_analyses(&module).contains(&"types")
+        {
+            needs_typed = true;
+            node_splices.push((
+                Span::new(span.start, span.start),
+                format!("{}(", crate::imported::TYPED_REFERENCE),
+            ));
+            node_splices.push((Span::new(span.end, span.end), ")".to_string()));
+        }
         splices.push((span, reference));
         callbacks.insert(id, module);
     }
@@ -1158,6 +1173,12 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
             names.push(format!(
                 "__importedCallback as {}",
                 crate::imported::IMPORTED_REFERENCE
+            ));
+        }
+        if needs_typed {
+            names.push(format!(
+                "__typedCallback as {}",
+                crate::imported::TYPED_REFERENCE
             ));
         }
         // At the end, so every line stays where it was: imports are hoisted.

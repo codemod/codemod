@@ -6,7 +6,7 @@
 
 import { createHash } from "node:crypto";
 
-import { current } from "./context.mts";
+import { current, typedCallbacks } from "./context.mts";
 import { createTasks } from "./orchestrator.mts";
 import type { Callback, Duration, Json, Runtime } from "./orchestrator.mts";
 
@@ -34,6 +34,17 @@ export const {
   approval,
   choose,
 } = createTasks({ callbackId });
+
+/**
+ * Inserted by the Node.js host's build around an inline callback whose
+ * module imports `types` from `codemod/semantic`: notes that, and gives the
+ * function back unchanged.
+ * @internal
+ */
+export function __typedCallback<F extends Callback>(fn: F): F {
+  typedCallbacks.add(fn);
+  return fn;
+}
 
 /** Not on the Node.js host yet: run with the CLI (QuickJS) for commitChanges(). */
 export function commitChanges(_changes: readonly unknown[], _options?: unknown): never {

@@ -84,3 +84,12 @@ export function current(what: string): RunScope {
 export function stepScope(position: number, label: string, language?: string): StepScope {
   return { position, label, failure: undefined, language, syntaxErrors: new Set() };
 }
+
+/**
+ * Inline callbacks the build marked (`__typedCallback` of `codemod:workflow`):
+ * their modules import `types`, themselves or through a file they import, so
+ * their steps' analyses open with the TypeScript 7 checker, as with the CLI.
+ * Kept beside the functions, which stay as written: a step is still
+ * identified by its function's text.
+ */
+export const typedCallbacks = new WeakSet<object>();
