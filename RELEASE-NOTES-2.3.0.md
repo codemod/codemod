@@ -27,7 +27,7 @@ Full list: the 2.3.0 entry in the [CLI 2.0 changelog](https://docs.codemod.com/c
 - The `codemod` skill and the MCP server's instructions tell agents when a codemod is the right tool, including for small changes.
 - No more crash when a filename with multibyte characters is cut short in progress output.
 - As in 2.2.1, deleting a file in one `forEachFile` callback makes room for another callback to rename its file onto that path, at any `concurrency`. A rename cannot overwrite a file that stays.
-- The Node.js host (`runWorkflow`, `codemod/testing`) commits a step's file changes through the same checks as the CLI, so the clash above fails there too.
+- The Node.js host (`runWorkflow`, `codemod/testing`) commits a step's file changes through the same checks as the CLI, so clashes fail there too.
 - A run that finishes with failed files is recorded as such: its record keeps exit code `2`, and `workflow status` and `workflow list` show it as `partial`. Before, the process exited `2` while the saved run said `succeeded`.
 - After a file that is not text is moved, a dry run's later steps see it at its new path (`files.exists()`, `files.list()`), so a dry run takes the same branch as the real run.
 
