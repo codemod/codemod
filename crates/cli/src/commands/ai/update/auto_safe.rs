@@ -5,7 +5,11 @@ use super::types::{
     ReconcileDecisionStatus, StagedComponentUpdate, StagedFileWrite, UpdatePolicyContext,
     UpdatePolicyMode, MANAGED_UPDATE_MANIFEST_REQUEST_TIMEOUT_SECS,
 };
-use crate::commands::harness_adapter::{ManagedComponentKind, ManagedComponentSnapshot};
+use crate::commands::harness_adapter::{
+    content_fingerprint, normalize_lexically, ManagedComponentKind, ManagedComponentSnapshot,
+    ManagedFileFingerprints,
+};
+use crate::commands::output::format_output_path;
 use butterflow_core::utils::get_cache_dir;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -98,6 +102,7 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
     update_policy: &UpdatePolicyContext,
     component_decisions: &[ComponentReconcileDecision],
     managed_components: &[ManagedComponentSnapshot],
+    fingerprints: &ManagedFileFingerprints,
 ) -> AutoSafeApplyExecution {
     if update_policy.mode != UpdatePolicyMode::AutoSafe {
         return AutoSafeApplyExecution::default();
@@ -252,6 +257,31 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
         }
     }
 
+    // An update that would overwrite an edit is skipped whole, so a skill never
+    // ends up half updated.
+    staged_updates.retain(|update| {
+        let Some((path, reason)) = edited_file(update, fingerprints) else {
+            return true;
+        };
+        let file = format_output_path(path);
+        execution.warnings.push(match reason {
+            FILE_EDITED => format!(
+                "Didn't update `{}`: {file} was edited, so it stays as it is. To replace the edits with Codemod's version, run `npx codemod ai --force`.",
+                update.id
+            ),
+            _ => format!(
+                "Didn't update `{}`: {file} is already there and Codemod can't tell whether it was edited, so it stays as it is. Move it away to get the update.",
+                update.id
+            ),
+        });
+        results.push(AutoSafeComponentResult {
+            id: update.id.clone(),
+            path: path.to_path_buf(),
+            status: AutoSafeComponentStatus::Skipped,
+            reason: reason.to_string(),
+        });
+        false
+    });
     let staged_paths = staged_updates
         .iter()
         .map(|update| {
@@ -301,6 +331,29 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
         ));
     }
     execution
+}
+
+const FILE_EDITED: &str = "file_edited";
+const FILE_NOT_RECORDED: &str = "file_not_recorded";
+
+/// The first file `update` would replace that isn't what Codemod last wrote
+/// there, and why. A missing file, or one that already has the new content,
+/// has nothing to lose.
+fn edited_file<'a>(
+    update: &'a StagedComponentUpdate,
+    fingerprints: &ManagedFileFingerprints,
+) -> Option<(&'a Path, &'static str)> {
+    update.writes.iter().find_map(|write| {
+        let current = content_fingerprint(&write.path)?;
+        if current == sha256_hex(&write.bytes) {
+            return None;
+        }
+        match fingerprints.get(&normalize_lexically(&write.path)) {
+            Some(recorded) if *recorded == current => None,
+            Some(_) => Some((write.path.as_path(), FILE_EDITED)),
+            None => Some((write.path.as_path(), FILE_NOT_RECORDED)),
+        }
+    })
 }
 
 fn skipped_update_available_components(

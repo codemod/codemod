@@ -1,15 +1,15 @@
 use crate::commands::harness_adapter::{
-    install_next_steps, install_sdk_migration_skill, mcp_config_path, mcp_entry_left_out_by_user,
-    mcs_install_files_to_overwrite, persist_managed_install_state, read_managed_install_state,
-    remove_periodic_update_trigger, remove_sdk_migration_skill, resolve_adapter,
-    resolve_install_scope, runtime_paths_for_execution, sdk_migration_previously_installed,
-    skill_discovery_guide_paths, skill_discovery_guides_missing_section,
-    upsert_mcs_command_entrypoints_with_runtime, upsert_periodic_update_trigger,
-    upsert_skill_discovery_guides_with_command_status, Harness, HarnessAdapterError,
-    InstallRequest, InstallScope, InstalledSkill, ManagedComponentKind, ManagedComponentSnapshot,
-    OutputFormat, PeriodicUpdatePolicy, PeriodicUpdateTriggerUpsertResult, ResolvedAdapter,
-    SdkMigrationInstall, VerificationCheck, VerificationStatus, WrittenFiles,
-    CODEMOD_MCP_COMPONENT_ID, CODEMOD_REMOTE_MCP_URL,
+    current_file_fingerprints, install_next_steps, install_sdk_migration_skill, mcp_config_path,
+    mcp_entry_left_out_by_user, mcs_install_files_to_overwrite, persist_managed_install_state,
+    read_managed_install_state, recorded_file_fingerprints, remove_periodic_update_trigger,
+    remove_sdk_migration_skill, resolve_adapter, resolve_install_scope,
+    runtime_paths_for_execution, sdk_migration_previously_installed, skill_discovery_guide_paths,
+    skill_discovery_guides_missing_section, upsert_mcs_command_entrypoints_with_runtime,
+    upsert_periodic_update_trigger, upsert_skill_discovery_guides_with_command_status, Harness,
+    HarnessAdapterError, InstallRequest, InstallScope, InstalledSkill, ManagedComponentKind,
+    ManagedComponentSnapshot, OutputFormat, PeriodicUpdatePolicy,
+    PeriodicUpdateTriggerUpsertResult, ResolvedAdapter, SdkMigrationInstall, VerificationCheck,
+    VerificationStatus, WrittenFiles, CODEMOD_MCP_COMPONENT_ID, CODEMOD_REMOTE_MCP_URL,
 };
 use crate::commands::output::{
     exit_adapter_error, format_output_path, prompt_for_overwrite_confirmation, prompt_yes_no,
@@ -505,9 +505,20 @@ async fn handle_install_like_action(
         resolved_adapter.harness,
         &managed_components,
     );
-    let auto_safe_apply =
-        maybe_apply_auto_safe_updates(&update_policy, &component_decisions, &managed_components)
-            .await;
+    // Setup has just written the files, so the state's fingerprints are older.
+    let fingerprints = if setup_ran {
+        current_file_fingerprints(&managed_components)
+    } else {
+        recorded_file_fingerprints(resolved_adapter.harness, install_inputs.scope)
+            .unwrap_or_else(|error| exit_adapter_error(error, command.format))
+    };
+    let auto_safe_apply = maybe_apply_auto_safe_updates(
+        &update_policy,
+        &component_decisions,
+        &managed_components,
+        &fingerprints,
+    )
+    .await;
 
     warnings.extend(auto_safe_apply.warnings.iter().cloned());
     if command.update {

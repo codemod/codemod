@@ -24,8 +24,8 @@ use super::{
     PreviousFiles,
 };
 use crate::commands::harness_adapter::{
-    Harness, InstallScope, InstalledSkill, ManagedComponentKind, ManagedComponentSnapshot,
-    ManagedStateWriteResult, PeriodicUpdateTriggerUpsertResult,
+    current_file_fingerprints, Harness, InstallScope, InstalledSkill, ManagedComponentKind,
+    ManagedComponentSnapshot, ManagedStateWriteResult, PeriodicUpdateTriggerUpsertResult,
 };
 use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
@@ -1030,8 +1030,13 @@ fn remote_auto_safe_update_end_to_end_across_supported_harnesses() {
                 ReconcileDecisionStatus::UpdateAvailable
             );
 
-            let apply =
-                maybe_apply_auto_safe_updates(&context, &decisions, &local_components).await;
+            let apply = maybe_apply_auto_safe_updates(
+                &context,
+                &decisions,
+                &local_components,
+                &current_file_fingerprints(&local_components),
+            )
+            .await;
             let result = apply.result.expect("expected auto-safe result");
             assert_eq!(result.applied, 1);
             assert_eq!(result.failed, 0);
@@ -1144,7 +1149,13 @@ fn remote_auto_safe_update_checksum_mismatch_fails_without_writing_partial_conte
             ReconcileDecisionStatus::UpdateAvailable
         );
 
-        let apply = maybe_apply_auto_safe_updates(&context, &decisions, &local_components).await;
+        let apply = maybe_apply_auto_safe_updates(
+            &context,
+            &decisions,
+            &local_components,
+            &current_file_fingerprints(&local_components),
+        )
+        .await;
         let result = apply.result.expect("expected result");
         assert_eq!(result.applied, 0);
         assert!(result.failed >= 1);
@@ -1250,7 +1261,13 @@ fn remote_auto_safe_update_skips_incompatible_components() {
             build_component_reconcile_decisions(&context, Harness::Claude, &local_components);
         assert_eq!(decisions[0].status, ReconcileDecisionStatus::Incompatible);
 
-        let apply = maybe_apply_auto_safe_updates(&context, &decisions, &local_components).await;
+        let apply = maybe_apply_auto_safe_updates(
+            &context,
+            &decisions,
+            &local_components,
+            &current_file_fingerprints(&local_components),
+        )
+        .await;
         let result = apply.result.expect("expected result");
         assert_eq!(result.attempted, 0);
         assert_eq!(result.applied, 0);
@@ -1376,7 +1393,13 @@ fn remote_auto_safe_update_lock_contention_is_reported_deterministically() {
             ReconcileDecisionStatus::UpdateAvailable
         );
 
-        let apply = maybe_apply_auto_safe_updates(&context, &decisions, &local_components).await;
+        let apply = maybe_apply_auto_safe_updates(
+            &context,
+            &decisions,
+            &local_components,
+            &current_file_fingerprints(&local_components),
+        )
+        .await;
         let result = apply.result.expect("expected result");
         assert_eq!(result.applied, 0);
         assert_eq!(result.skipped, 1);
@@ -1572,7 +1595,7 @@ fn maybe_apply_auto_safe_updates_silently_skips_when_remote_manifest_is_unavaila
             warnings: Vec::new(),
         };
 
-        let apply = maybe_apply_auto_safe_updates(&context, &[], &[]).await;
+        let apply = maybe_apply_auto_safe_updates(&context, &[], &[], &HashMap::new()).await;
         assert!(apply.warnings.is_empty());
         assert!(apply.result.is_none());
     });
