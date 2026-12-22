@@ -5,7 +5,7 @@
 //! history. The engine only talks to the [`RunStore`] trait, so storage
 //! backends are interchangeable.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -184,6 +184,10 @@ pub struct RunSettings {
     /// check and the person has not approved dirty writes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub check_uncommitted: bool,
+    /// Paths that were dirty before the first write. `None` means no
+    /// snapshot was taken; an empty set is a saved, clean snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dirty_paths: Option<BTreeSet<String>>,
     /// The workflow is the person's own (a local file or directory they
     /// named), not a package from a registry: an unattended run does what
     /// its steps run and send without `--approve`. Recorded, so a resumed
@@ -450,20 +454,6 @@ impl StepRecord {
     }
 }
 
-/// Private evidence for the write gate, separate from reports and the
-/// replayable event journal. Both the path keys and file values are keyed
-/// fingerprints; a `None` value records a deletion.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WriteState {
-    pub fingerprints: BTreeMap<String, Option<String>>,
-    /// Persisted before touching the worktree, cleared only after a whole
-    /// batch and its evidence have been saved.
-    pub pending: bool,
-    /// The writer explicitly bypassed the check. Older run records used
-    /// the same settings value for permission and for a mere clean check.
-    pub allow_dirty: bool,
-}
-
 /// Storage for runs and their step history.
 pub trait RunStore: Send + Sync {
     /// Insert or replace a run's record.
@@ -481,15 +471,6 @@ pub trait RunStore: Send + Sync {
     fn put_step(&self, run_id: &str, step: &StepRecord) -> StoreResult<()>;
     /// Ordered by position.
     fn load_steps(&self, run_id: &str) -> StoreResult<Vec<StepRecord>>;
-
-    /// Only the executor holding the run lease writes this evidence. Stores
-    /// without write-state support cannot attest to writes across resumes.
-    fn put_write_state(&self, _run_id: &str, _state: &WriteState) -> StoreResult<()> {
-        Ok(())
-    }
-    fn get_write_state(&self, _run_id: &str) -> StoreResult<Option<WriteState>> {
-        Ok(None)
-    }
 
     /// Take the run for one executor until the lease is dropped. `None` when
     /// something else is executing it. A lease does not outlive its process,
@@ -666,7 +647,6 @@ struct MemoryRun {
     held: bool,
     events: Vec<(String, Value)>,
     journal: Vec<String>,
-    writes: Option<WriteState>,
 }
 
 type MemoryRuns = Arc<Mutex<BTreeMap<String, MemoryRun>>>;
@@ -737,19 +717,6 @@ impl Drop for MemoryLease {
 }
 
 impl RunStore for MemoryStore {
-    fn put_write_state(&self, run_id: &str, state: &WriteState) -> StoreResult<()> {
-        self.with_run(run_id, |run| run.writes = Some(state.clone()))
-    }
-
-    fn get_write_state(&self, run_id: &str) -> StoreResult<Option<WriteState>> {
-        Ok(self
-            .runs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(run_id)
-            .and_then(|run| run.writes.clone()))
-    }
-
     fn put_run(&self, run: &RunRecord) -> StoreResult<()> {
         self.with(|runs| runs.entry(run.id.clone()).or_default().record = Some(run.clone()));
         Ok(())
@@ -882,7 +849,7 @@ impl RunStore for MemoryStore {
 /// JSON files on disk: `<root>/<run_id>/run.json` and `steps.jsonl`, a
 /// `cancel` marker, a `lock` file its executor keeps locked, one file per
 /// undelivered event under `events/`, and the event journal,
-/// `journal.jsonl`. Write-gate evidence lives separately in `writes.json`.
+/// `journal.jsonl`.
 pub struct LocalStore {
     root: PathBuf,
     write_lock: Mutex<()>,
@@ -1239,18 +1206,6 @@ impl LocalStore {
 }
 
 impl RunStore for LocalStore {
-    fn put_write_state(&self, run_id: &str, state: &WriteState) -> StoreResult<()> {
-        let dir = self.run_dir(run_id)?;
-        if !dir.join("run.json").is_file() {
-            return Err(StoreError::NotFound(run_id.into()));
-        }
-        Self::write_json(&dir.join("writes.json"), state)
-    }
-
-    fn get_write_state(&self, run_id: &str) -> StoreResult<Option<WriteState>> {
-        Self::read_json(&self.run_dir(run_id)?.join("writes.json"))
-    }
-
     fn put_run(&self, run: &RunRecord) -> StoreResult<()> {
         let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         Self::write_json(&self.run_dir(&run.id)?.join("run.json"), run)

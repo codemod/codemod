@@ -399,7 +399,9 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
 </ResponseField>
 
 <ResponseField name="--allow-dirty" type="boolean">
-  Let the run change a target that has uncommitted changes, is not in a git repository, or whose Git status can't be determined. Without it, the run checks before each step changes the target: before a step writes, renames or deletes a file, and before a `shell` or `agent` step, a `workflow.yaml` `install-skill` step, or a git step with `--managed-git`. A step that writes, renames or deletes files only checks those files: uncommitted changes elsewhere, such as the untracked `package-lock.json` an `npm install` leaves, don't stop it. A `shell` or `agent` step may change any file, so it checks all changes Git reports in the target. Codemod recognizes the exact file changes its earlier file steps made, including on [resume](#workflow-resume). If you edit one of those files, it checks your changes too. An interactive run asks; an unattended one fails that step, names the changed files, and writes nothing. File steps check each nested repository or linked worktree separately. Untracked files need approval. A new run can regenerate ignored files without approval on an otherwise clean Git tree. This exception does not apply after changes to `.gitignore` or on resume. If Git is missing or can't determine the changed files, the run refuses to write unless you pass `--allow-dirty`. A run that only reads (a check or a report) is never stopped by uncommitted changes. Dry runs are not checked.
+  Let the run overwrite uncommitted work or change a target Git cannot check. Otherwise, before the first write, Codemod saves the paths Git reports as dirty, including changes inside dirty submodules and nested repositories. A file step only stops for paths it would write, rename, or delete. A shell, agent, `install-skill`, or managed Git step may change any file, so it stops for any path in that snapshot. An interactive run asks; an unattended run fails the step and names the blocking paths. A run that only reads, a dry run, or a run without Git installed skips the check.
+
+  The snapshot does not detect edits made after the first write check, including during a pause, or files Git hides with ignore rules, `assume-unchanged`, or `skip-worktree`.
 </ResponseField>
 
 <ResponseField name="--approve" type="boolean">
@@ -579,9 +581,7 @@ The run continues with what it was started with: `--managed-git` and `--agent` c
 
 Each run records the codemod version that ran it (`codemodVersion` in `workflow status --format json`). Function and `forEachFile` steps are matched by a hash of the code the CLI builds from them, which another version may build differently. When you resume a run another version made and some finished steps no longer match, `workflow resume` refuses and names the version and the steps: resume it with that version (`npx codemod@<version> workflow resume --id <ID>`), or pass `--force` to run those steps again.
 
-When a resumed step would write to the target, Codemod checks for uncommitted work again unless you explicitly approved dirty writes or used `--allow-dirty`. Each committed file batch saves fingerprints, not file contents. A file still matches the run's own write only if its contents and executable bits match, or if the run deleted it and it is still absent. Changes made by commands such as `shell` are not recorded as file writes.
-
-Older runs may not have that evidence or a record of explicit dirty-write approval. If Codemod cannot verify the earlier writes, it checks Git and names the files that block the step. If the run stopped while applying or recording a file batch, that batch may have landed partially or completely. The next write stops rather than guessing. Review and save your work before resuming with `--allow-dirty`.
+On resume, Codemod keeps the dirty paths saved before the first write, dropping any you have committed or stashed. It does not add new paths. If the run paused or was refused before its first write, the next write takes a fresh snapshot instead. A previous approval to overwrite uncommitted work or a previous `--allow-dirty` still applies.
 
 ```bash
 npx codemod workflow resume --id <ID> [--approve [<QUESTION_ID>]] [--force] [--rerun-step <STEP_ID>] [--skip-step <STEP_ID>] [--param <KEY=VALUE>]
@@ -615,7 +615,7 @@ Use the step's numeric position from `workflow status`. Repeat the flags to make
 </ResponseField>
 
 <ResponseField name="--allow-dirty" type="boolean">
-  Resume even if the target has uncommitted changes. Without this flag, a previous clean write does not authorize overwriting uncommitted work.
+  Resume without checking the saved dirty paths.
 </ResponseField>
 
 <ResponseField name="--install-skill" type="boolean">

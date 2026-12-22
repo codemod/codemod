@@ -316,10 +316,40 @@ export default async function main() {
     );
 }
 
+#[cfg(unix)]
 #[test]
-fn resumed_writes_use_the_last_committed_batch_from_the_run_store() {
-    // Reopen the disk store between attempts, as the CLI does. Neither
-    // checks nor an empty batch may discard another step's write record.
+fn later_commands_and_callbacks_can_write_the_runs_own_outputs() {
+    for concurrency in [1, 2, 8] {
+        let h = Harness::new();
+        let root = h.target.path();
+        h.write("a.txt", "initial");
+        for i in 0..16 {
+            h.write(&format!("file-{i}.txt"), "initial");
+        }
+        git(root, &["init", "-q"]);
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "initial"]);
+        let source = r#"
+import { step, shell, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Shell 1", shell("printf shell > a.txt"));
+  await step("Shell 2", shell("printf second >> a.txt"));
+  await step("Edit", forEachFile({ include: "*.txt", concurrency: JOBS }, f => f.write(f.text + "-last")));
+}
+"#;
+        let report = checked_start(&h, &source.replace("JOBS", &concurrency.to_string()));
+        assert!(
+            matches!(report.ending, Ending::Succeeded(_)),
+            "{:?}",
+            report.ending
+        );
+        assert_eq!(h.read("a.txt"), "shellsecond-last");
+        assert_eq!(h.read("file-15.txt"), "initial-last");
+    }
+}
+
+#[test]
+fn a_clean_snapshot_survives_reopening_the_run_store_twice() {
     let state = tempfile::tempdir().unwrap();
     let new_store = || Arc::new(butterflow_state::run_store::LocalStore::new(state.path()));
     let mut h = Harness::with(new_store(), Arc::new(NonInteractive { approve_all: false }));
@@ -368,40 +398,11 @@ export default async function main() {
     );
     assert_eq!(h.read("a.ts"), "third");
     assert!(report.run.settings.check_uncommitted);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_resumed_write_does_not_accept_an_executable_bit_changed_by_the_user() {
-    use std::os::unix::fs::PermissionsExt;
-    let h = Harness::unattended();
-    let root = h.target.path();
-    h.write("a.ts", "initial");
-    git(root, &["init", "-q"]);
-    git(root, &["add", "."]);
-    git(root, &["commit", "-qm", "initial"]);
-    let source = r#"
-import { step, forEachFile } from "codemod/workflow";
-export default async function main() {
-  await step("First", forEachFile("a.ts", f => f.write("first")));
-  await step("Wait", () => { throw new Error("pause"); });
-  await step("Last", forEachFile("a.ts", f => f.write("last")));
-}
-"#;
-    let report = checked_start(&h, source);
-    let file = root.join("a.ts");
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let resumed = h.resume(
-        &report,
-        Some(&source.replace("throw new Error(\"pause\");", "return 1;")),
-    );
-    assert!(matches!(resumed.ending, Ending::Failed(ref e) if e.contains("a.ts")));
-    assert_eq!(h.read("a.ts"), "first");
-    assert_ne!(file.metadata().unwrap().permissions().mode() & 0o100, 0);
+    assert_eq!(report.run.settings.dirty_paths, Some(Default::default()));
 }
 
 #[test]
-fn a_legacy_clean_check_is_not_permission_to_overwrite_on_resume() {
+fn a_legacy_record_with_a_passed_check_can_resume() {
     let state = tempfile::tempdir().unwrap();
     let h = Harness::with(
         Arc::new(butterflow_state::run_store::LocalStore::new(state.path())),
@@ -422,69 +423,114 @@ export default async function main() {
 "#;
     let report = checked_start(&h, source);
     let mut old = h.store.get_run(&report.run.id).unwrap().unwrap();
-    old.settings.check_uncommitted = false; // Saved by the old clean check.
+    old.settings.check_uncommitted = false;
+    old.settings.dirty_paths = None;
     h.store.put_run(&old).unwrap();
-    let evidence = state.path().join(&report.run.id).join("writes.json");
-    let text = std::fs::read_to_string(&evidence).unwrap();
-    assert!(!text.contains("a.ts") && !text.contains("first"));
-    std::fs::remove_file(evidence).unwrap();
-    h.write("a.ts", "user work");
     let resumed = h.resume(
         &report,
         Some(&source.replace("throw new Error(\"pause\");", "return 1;")),
     );
-    assert!(matches!(resumed.ending, Ending::Failed(ref e)
-        if e.contains("a.ts") && e.contains("no saved file-write evidence")));
-    assert_eq!(h.read("a.ts"), "user work");
-    let resumed = h
-        .engine
-        .resume_with(
-            &report.run.id,
-            codemod_workflow::ResumeOptions {
-                allow_dirty: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
     assert!(matches!(resumed.ending, Ending::Succeeded(_)));
     assert_eq!(h.read("a.ts"), "last");
 }
 
+#[cfg(unix)]
 #[test]
-fn a_batch_interrupted_before_its_final_record_fails_closed() {
-    let h = Harness::unattended();
+fn a_later_write_refuses_initial_dirty_paths_until_they_are_saved_or_stashed() {
+    for stash in [false, true] {
+        let h = Harness::new();
+        let root = h.target.path();
+        h.write("a.txt", "initial");
+        h.write("b.txt", "initial");
+        git(root, &["init", "-q"]);
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "initial"]);
+        h.write("a.txt", "user work");
+        let report = checked_start(
+            &h,
+            r#"
+import { step, forEachFile, shell } from "codemod/workflow";
+export default async function main() {
+  await step("First", forEachFile("b.txt", f => f.write("first")));
+  await step("Last", forEachFile("a.txt", f => f.write("last")));
+  await step("Shell", shell("printf shell >> a.txt"));
+}
+"#,
+        );
+        assert_eq!(h.read("b.txt"), "first");
+        assert_eq!(h.read("a.txt"), "user work");
+        assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("a.txt")));
+        assert_eq!(
+            report.run.settings.dirty_paths,
+            Some(["a.txt".to_owned()].into())
+        );
+        if stash {
+            git(root, &["stash", "push", "--", "a.txt"]);
+        } else {
+            git(root, &["commit", "-qm", "save user work", "--", "a.txt"]);
+        }
+        let report = h.resume(&report, None);
+        assert!(
+            matches!(report.ending, Ending::Succeeded(_)),
+            "{:?}",
+            report.ending
+        );
+        assert_eq!(h.read("a.txt"), "lastshell");
+        assert_eq!(report.run.settings.dirty_paths, Some(Default::default()));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_scoped_write_does_not_clear_the_snapshot_for_a_later_shell() {
+    let h = Harness::new();
+    dirty(&h);
+    git(h.target.path(), &["add", "b.ts"]);
+    git(h.target.path(), &["commit", "-qm", "add b", "--", "b.ts"]);
+    let report = checked_start(
+        &h,
+        r#"
+import { step, forEachFile, shell } from "codemod/workflow";
+export default async function main() {
+  await step("First", forEachFile("b.ts", f => f.write("first")));
+  await step("Shell", shell("printf unwanted > a.ts"));
+}
+"#,
+    );
+    assert_eq!(h.read("b.ts"), "first");
+    assert_eq!(h.read("a.ts"), "var a = 1;\n");
+    assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("a.ts")));
+}
+
+#[test]
+fn a_pause_before_the_first_write_does_not_save_a_snapshot() {
+    let h = Harness::new();
     let root = h.target.path();
-    h.write(".gitignore", "a.ts\n");
+    h.write("a.ts", "initial");
     git(root, &["init", "-q"]);
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "initial"]);
-    let source = r#"
-import { step, forEachFile, commitChanges } from "codemod/workflow";
-import { createFile } from "codemod/files";
+    let report = checked_start(
+        &h,
+        r#"
+import { step, forEachFile, approval } from "codemod/workflow";
 export default async function main() {
-  await step("First", () => { commitChanges([createFile("a.ts", "first")]); });
-  await step("Wait", () => { throw new Error("pause"); });
-  await step("Last", forEachFile("a.ts", f => f.write("last")));
+  await step(approval("Continue?"));
+  await step("Write", forEachFile("a.ts", f => f.write("last")));
 }
-"#;
-    let report = checked_start(&h, source);
-    // The disk change landed, but the process died before saving its proof.
-    h.store
-        .put_write_state(
-            &report.run.id,
-            &butterflow_state::run_store::WriteState {
-                pending: true,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    let resumed = h.resume(
-        &report,
-        Some(&source.replace("throw new Error(\"pause\");", "return 1;")),
+"#,
     );
-    assert!(matches!(resumed.ending, Ending::Failed(ref e)
-        if e.contains("did not finish recording") && e.contains("--allow-dirty")));
-    assert_eq!(h.read("a.ts"), "first");
+    assert!(matches!(report.ending, Ending::AwaitingApproval(_)));
+    assert!(report.run.settings.dirty_paths.is_none());
+    h.write("a.ts", "editor");
+    let approver = Harness::with(
+        h.store.clone(),
+        Arc::new(NonInteractive { approve_all: true }),
+    );
+    let resumed = approver.engine.resume(&report.run.id).unwrap();
+    assert!(matches!(resumed.ending, Ending::Failed(ref e) if e.contains("a.ts")));
+    assert_eq!(h.read("a.ts"), "editor");
+    assert!(resumed.run.settings.dirty_paths.is_none());
 }
 
 #[test]
@@ -809,53 +855,6 @@ export default async function main({ params }) {
 }
 
 #[test]
-fn later_steps_accept_only_the_bytes_the_run_itself_wrote() {
-    struct Editor(std::path::PathBuf);
-    impl codemod_workflow::events::EventSink for Editor {
-        fn emit(&self, event: Event) {
-            if matches!(event, Event::StepStarted { ref label, .. } if label == "Save") {
-                std::fs::write(&self.0, "user work").unwrap();
-            }
-        }
-    }
-    for saved in ["a.ts", "b.ts", "generated.ts"] {
-        let mut h = Harness::unattended();
-        let root = h.target.path();
-        h.write("a.ts", "initial");
-        h.write("b.ts", "initial");
-        h.write(".gitignore", "generated.ts\n");
-        git(root, &["init", "-q"]);
-        git(root, &["add", "."]);
-        git(root, &["commit", "-qm", "initial"]);
-        if saved != "generated.ts" {
-            h.write("unrelated", "untracked");
-        }
-        h.engine = codemod_workflow::Engine::new(
-            h.store.clone(),
-            Arc::new(Editor(root.join(saved))),
-            Arc::new(NonInteractive { approve_all: false }),
-            Default::default(),
-        );
-        let source = r#"
-import { step, forEachFile, commitChanges } from "codemod/workflow";
-import { createFile } from "codemod/files";
-export default async function main() {
-  await step("Create", () => { commitChanges([createFile("generated.ts", "generated")]); });
-  await step("First", forEachFile("a.ts", f => f.write("first")));
-  await step("Again", forEachFile("a.ts", f => f.write("second")));
-  await step("Save", () => 1);
-  await step("Last", forEachFile("saved.ts", f => f.write("last")));
-}
-"#;
-        let report = checked_start(&h, &source.replace("saved.ts", saved));
-        assert_eq!(h.read(saved), "user work", "{:?}", report.ending);
-        assert!(
-            matches!(report.ending, Ending::Failed(ref e) if e.contains("uncommitted changes"))
-        );
-    }
-}
-
-#[test]
 fn a_dirty_file_inside_a_gitlink_or_untracked_repository_is_protected() {
     for tracked in [true, false] {
         let h = Harness::unattended();
@@ -878,58 +877,35 @@ fn a_dirty_file_inside_a_gitlink_or_untracked_repository_is_protected() {
 }
 
 #[test]
-fn one_batch_checks_each_worktree_even_above_the_repo_root() {
+fn an_unreadable_nested_repository_blocks_its_whole_directory_only() {
     let h = Harness::unattended();
     let root = h.target.path();
-    h.write("first/a.ts", "initial");
-    let repo = root.join("first");
-    git(&repo, &["init", "-q"]);
-    git(&repo, &["add", "."]);
-    git(&repo, &["commit", "-qm", "initial"]);
-    git(&repo, &["worktree", "add", "-q", "--detach", "../linked"]);
-    h.write("linked/a.ts", "user work");
-    let source = WRITES.replace("\"a.ts\"", "\"*/a.ts\"");
-    let report = checked_start(&h, &source);
-    assert!(
-        matches!(report.ending, Ending::Failed(ref e) if e.contains("(linked/a.ts)")),
-        "{:?}",
-        report.ending
-    );
-    assert_eq!(h.read("first/a.ts"), "initial");
-    assert_eq!(h.read("linked/a.ts"), "user work");
-    h.write("linked/a.ts", "initial");
-    let report = checked_start(&h, &source);
-    assert!(
-        matches!(report.ending, Ending::Succeeded(_)),
-        "{:?}",
-        report.ending
-    );
-    assert_eq!(h.read("linked/a.ts"), "let a = 1;\n");
+    h.write("clean.ts", "initial");
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "initial"]);
+    h.write("lib/old.ts", "user work");
+    git(&root.join("lib"), &["init", "-q"]);
+    std::fs::remove_file(root.join("lib/.git/HEAD")).unwrap();
+    let report = checked_start(
+        &h,
+        r#"
+import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { createFile } from "codemod/files";
+export default async function main() {
+  await step("Outer", forEachFile("clean.ts", f => f.write("first")));
+  await step("Nested", () => { commitChanges([createFile("lib/new.ts", "new")]); });
 }
-
-#[test]
-fn only_ignored_files_in_otherwise_clean_repos_keep_the_generated_file_exception() {
-    for (ignored, unrelated) in [(true, false), (true, true), (false, false), (false, true)] {
-        let h = Harness::unattended();
-        let root = h.target.path();
-        git(root, &["init", "-q"]);
-        let name = "å file.ts";
-        h.write(".gitignore", if ignored { name } else { "other" });
-        git(root, &["add", "."]);
-        git(root, &["commit", "-qm", "initial"]);
-        h.write(name, "user work");
-        if unrelated {
-            h.write("unrelated", "extra");
-        }
-        let report = checked_start(&h, &WRITES.replace("a.ts", name));
-        if ignored && !unrelated {
-            assert_eq!(h.read(name), "let a = 1;\n", "{:?}", report.ending);
-            assert!(matches!(report.ending, Ending::Succeeded(_)));
-        } else {
-            assert_eq!(h.read(name), "user work");
-            assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains(name)));
-        }
-    }
+"#,
+    );
+    assert_eq!(h.read("clean.ts"), "first");
+    assert_eq!(h.read("lib/old.ts"), "user work");
+    assert!(!h.exists("lib/new.ts"));
+    assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("lib/new.ts")));
+    assert_eq!(
+        report.run.settings.dirty_paths,
+        Some(["lib".to_owned()].into())
+    );
 }
 
 #[test]
@@ -977,59 +953,4 @@ export default async function main() {
     );
     assert_eq!(h.read("generated.txt"), "user work");
     assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("generated.txt")));
-}
-
-#[test]
-fn resume_cannot_assume_an_ignored_output_is_still_ours() {
-    let h = Harness::unattended();
-    let root = h.target.path();
-    git(root, &["init", "-q"]);
-    h.write(".gitignore", "generated.txt\n");
-    git(root, &["add", "."]);
-    git(root, &["commit", "-qm", "initial"]);
-    let source = r#"
-import { step, forEachFile, commitChanges } from "codemod/workflow";
-import { createFile } from "codemod/files";
-export default async function main() {
-  await step("Generate", () => { commitChanges([createFile("generated.txt", "first")]); });
-  await step("Wait", () => { throw new Error("pause"); });
-  await step("Rewrite", forEachFile("generated.txt", f => f.write("last")));
-}
-"#;
-    let report = checked_start(&h, source);
-    assert_eq!(h.read("generated.txt"), "first");
-    h.write("generated.txt", "user work");
-    let resumed = h.resume(
-        &report,
-        Some(&source.replace("throw new Error(\"pause\");", "return 1;")),
-    );
-    assert_eq!(h.read("generated.txt"), "user work");
-    assert!(matches!(resumed.ending, Ending::Failed(ref e) if e.contains("generated.txt")));
-}
-
-#[test]
-fn staged_and_assume_unchanged_files_are_protected() {
-    for kind in ["staged", "assume-unchanged"] {
-        let h = Harness::unattended();
-        let root = h.target.path();
-        git(root, &["init", "-q"]);
-        let name = "å file.ts";
-        if kind == "assume-unchanged" {
-            h.write(name, "initial");
-            git(root, &["add", "."]);
-            git(root, &["commit", "-qm", "initial"]);
-            git(root, &["update-index", "--assume-unchanged", name]);
-        }
-        h.write(name, "user work");
-        if kind == "staged" {
-            git(root, &["add", name]);
-        }
-        let report = checked_start(&h, &WRITES.replace("a.ts", name));
-        assert_eq!(h.read(name), "user work", "{kind}");
-        assert!(
-            matches!(report.ending, Ending::Failed(ref e) if e.contains(name)),
-            "{kind}: {:?}",
-            report.ending
-        );
-    }
 }

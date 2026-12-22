@@ -10,11 +10,6 @@ use butterflow_core::diff::{generate_unified_diff, DiffConfig, DiffMetadata, Fil
 use serde_json::{json, Value};
 
 use super::{parallel_map, TaskContext};
-use crate::write_gate::executable_bits;
-
-/// What this batch actually installed: relative path, bytes and executable
-/// bits, or `None` for a removed entry.
-pub(crate) type AppliedWrites<'a> = HashMap<&'a str, Option<(&'a [u8], u8)>>;
 
 /// What happens to one file.
 #[derive(Debug, Clone, PartialEq)]
@@ -269,14 +264,15 @@ pub(crate) fn commit(
     match overlay {
         Some(overlay) => overlay.apply(&planned, task.position, &task.label),
         None if !dry_run => {
-            if !planned.is_empty() {
-                let files: Vec<&str> = planned
-                    .iter()
-                    .flat_map(|plan| match &plan.change {
-                        Change::Move { to, .. } => vec![plan.path.as_str(), to.as_str()],
-                        _ => vec![plan.path.as_str()],
-                    })
-                    .collect();
+            let files: Vec<&str> = planned
+                .iter()
+                .filter(|plan| !matches!(&plan.change, Change::Edit(text) if text.as_bytes() == plan.original))
+                .flat_map(|plan| match &plan.change {
+                    Change::Move { to, .. } => vec![plan.path.as_str(), to.as_str()],
+                    _ => vec![plan.path.as_str()],
+                })
+                .collect();
+            if !files.is_empty() {
                 run.before_write(Some(&files))?;
                 if fs::canonicalize(target).as_ref().ok() != Some(&root) {
                     return Err(
@@ -284,11 +280,7 @@ pub(crate) fn commit(
                     );
                 }
             }
-            if let Some(gate) = &run.write_gate {
-                gate.commit(&planned, || apply(&root, &planned))?;
-            } else {
-                apply(&root, &planned)?;
-            }
+            apply(&root, &planned)?;
         }
         None => {}
     }
@@ -614,7 +606,7 @@ mod not_text_tests {
             change: Change::Delete,
         };
         assert!(!target.join("gone.txt").exists());
-        apply(target, &[plan, gone]).map(|_| ())
+        apply(target, &[plan, gone])
     }
 
     #[test]
@@ -753,7 +745,7 @@ fn change_existing(
     before: &[u8],
     after: Option<&[u8]>,
     mode: Option<fs::Permissions>,
-) -> Result<u8, String> {
+) -> Result<(), String> {
     use std::io::{Read, Seek, Write};
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let full = target.join(path);
@@ -786,7 +778,7 @@ fn change_existing(
         return Err(changed());
     }
     let Some(after) = after else {
-        return fs::remove_file(&full).map(|()| 0).map_err(io);
+        return fs::remove_file(&full).map_err(io);
     };
     let write = |file: &mut fs::File, bytes: &[u8]| -> std::io::Result<()> {
         file.rewind()?;
@@ -794,20 +786,15 @@ fn change_existing(
         file.set_len(bytes.len() as u64)
     };
     if let Err(e) = write(&mut file, after).and_then(|_| {
-        if let Some(mode) = mode
-            .as_ref()
-            .filter(|mode| opened.mode() & 0o777 != mode.mode() & 0o777)
-        {
-            file.set_permissions(mode.clone())?;
+        if let Some(mode) = mode.filter(|mode| opened.mode() & 0o777 != mode.mode() & 0o777) {
+            file.set_permissions(mode)?;
         }
         Ok(())
     }) {
         let _ = write(&mut file, before);
         return Err(io(e));
     }
-    Ok(executable_bits(
-        &mode.unwrap_or_else(|| opened.permissions()),
-    ))
+    Ok(())
 }
 
 /// Never truncate a path. A new destination must still be absent at
@@ -819,7 +806,7 @@ fn replace_entry(
     before: Option<&[u8]>,
     after: Option<&[u8]>,
     permissions: Option<fs::Permissions>,
-) -> Result<u8, String> {
+) -> Result<(), String> {
     use std::io::Write;
     let full = target.join(path);
     let io = |e: std::io::Error| format!("{}: {e}", full.display());
@@ -828,7 +815,7 @@ fn replace_entry(
     if let Some(before) = before {
         return change_existing(target, path, before, after, permissions);
     }
-    let (staged, mode) = if let Some(bytes) = after {
+    let staged = if let Some(bytes) = after {
         let parent = full
             .parent()
             .ok_or_else(|| format!("invalid path '{path}'"))?;
@@ -842,23 +829,12 @@ fn replace_entry(
         }
         let mut file = builder.tempfile_in(parent).map_err(io)?;
         file.write_all(bytes).map_err(io)?;
-        let mode = if let Some(permissions) = permissions {
-            let mode = executable_bits(&permissions);
+        if let Some(permissions) = permissions {
             file.as_file().set_permissions(permissions).map_err(io)?;
-            mode
-        } else {
-            #[cfg(unix)]
-            {
-                executable_bits(&file.as_file().metadata().map_err(io)?.permissions())
-            }
-            #[cfg(not(unix))]
-            {
-                0
-            }
-        };
-        (Some(file), mode)
+        }
+        Some(file)
     } else {
-        (None, 0)
+        None
     };
     check_containment(target, path)?;
     if let Some(expected) = before {
@@ -869,14 +845,14 @@ fn replace_entry(
     match staged {
         Some(file) if before.is_none() => file.persist_noclobber(&full).map_err(|e| io(e.error))?,
         Some(file) => file.persist(&full).map_err(|e| io(e.error))?,
-        None => return fs::remove_file(&full).map(|()| 0).map_err(io),
+        None => return fs::remove_file(&full).map_err(io),
     };
-    Ok(mode)
+    Ok(())
 }
 
 /// Write the plan to disk: new contents first, then the files that moved
 /// away or were deleted. If anything fails, what was done is undone.
-fn apply<'a>(target: &Path, planned: &'a [PlannedChange]) -> Result<AppliedWrites<'a>, String> {
+fn apply(target: &Path, planned: &[PlannedChange]) -> Result<(), String> {
     let mut undo = Vec::new();
     let result = apply_steps(target, planned, &mut undo);
     if result.is_err() {
@@ -904,8 +880,7 @@ fn apply_steps<'a>(
     target: &Path,
     planned: &'a [PlannedChange],
     undo: &mut Vec<Undo<'a>>,
-) -> Result<AppliedWrites<'a>, String> {
-    let mut writes = HashMap::new();
+) -> Result<(), String> {
     let originals: HashMap<&str, &[u8]> = planned
         .iter()
         .map(|p| (p.path.as_str(), p.original.as_slice()))
@@ -939,7 +914,6 @@ fn apply_steps<'a>(
             });
             // The old spelling is gone with the rename; nothing to remove.
             rewritten.insert(plan.path.as_str());
-            writes.insert(plan.path.as_str(), None);
         }
         // What the path held before: this file's own text after a case-only
         // rename, else the text of the planned file that is moving away.
@@ -952,8 +926,7 @@ fn apply_steps<'a>(
         };
         let permissions = before.map(|_| permissions(&full)).transpose()?;
         let mode = moved_modes.remove(to).or_else(|| permissions.clone());
-        let mode = replace_entry(target, to, before, Some(bytes), mode)?;
-        writes.insert(to, Some((bytes, mode)));
+        replace_entry(target, to, before, Some(bytes), mode)?;
         undo.push(Undo::Entry {
             path: to,
             before,
@@ -971,7 +944,6 @@ fn apply_steps<'a>(
         let full = target.join(&plan.path);
         let permissions = permissions(&full)?;
         replace_entry(target, &plan.path, Some(&plan.original), None, None)?;
-        writes.insert(plan.path.as_str(), None);
         undo.push(Undo::Entry {
             path: &plan.path,
             before: Some(&plan.original),
@@ -979,7 +951,7 @@ fn apply_steps<'a>(
             permissions: Some(permissions),
         });
     }
-    Ok(writes)
+    Ok(())
 }
 
 fn permissions(path: &Path) -> Result<fs::Permissions, String> {

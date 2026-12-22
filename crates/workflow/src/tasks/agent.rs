@@ -184,6 +184,7 @@ fn launch(
         ))
     })?;
     approve(task, agent.label(), request, autonomy, None)?;
+    run.before_write(None)?;
     let cwd = working_dir(&run.target);
     task.log(format!("running {}", agent.label()));
     let outcome = Run {
@@ -279,6 +280,7 @@ fn built_in(task: &TaskContext<'_>, request: &Request) -> TaskResult {
         Autonomy::Full,
         Some(&endpoint),
     )?;
+    task.run.before_write(None)?;
     let timeout = request.timeout_seconds.map(Duration::from_secs);
     let result = until_stopped(
         execute_ai_step(ExecuteAiStepConfig {

@@ -242,14 +242,6 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
     if let Some(api) = experimental {
         task.run.experimental(api);
     }
-    // Steps that change the target outside the file commits `before_write`
-    // already guards. Git steps only touch git with `--managed-git`.
-    let git_step = matches!(kind.as_str(), "branch" | "commit" | "pullRequest");
-    if matches!(kind.as_str(), "shell" | "agent" | "installSkill")
-        || (git_step && task.run.services.managed_git)
-    {
-        task.run.before_write(None).map_err(TaskError::Failed)?;
-    }
     let result = match kind.as_str() {
         "forEachFile" => for_each_file::run(task, content),
         "function" => function::run(task, content).map_err(TaskError::from),

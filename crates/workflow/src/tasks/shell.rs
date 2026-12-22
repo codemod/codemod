@@ -91,6 +91,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     let runner = DirectRunner::with_quiet(true)
         .with_cancel(Arc::clone(&task.cancel))
         .with_cwd(cwd);
+    run.before_write(None)?;
     let output = block_on(runner.run_command(&request.command, &env, Some(on_line))).map_err(
         |e| match e {
             butterflow_models::Error::Canceled => TaskError::Canceled,

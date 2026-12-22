@@ -18,7 +18,7 @@ use crate::run::{
     execute, CancelWatch, Ending, RunContext, RunError, RunHalt, StopReason, TestPlan,
 };
 use crate::Services;
-use butterflow_state::run_store::{NotResumable, WriteState};
+use butterflow_state::run_store::NotResumable;
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -34,8 +34,6 @@ pub enum EngineError {
     Compat(String),
     #[error(transparent)]
     Store(#[from] StoreError),
-    #[error("Could not read the run's file-write evidence: {0}. Review the worktree and fix the run store, or resume with --allow-dirty.")]
-    WriteState(StoreError),
     #[error(transparent)]
     Run(#[from] RunError),
     #[error("run '{0}' not found")]
@@ -467,13 +465,14 @@ impl Execution {
             }
             _ => {}
         }
-        // Still to check when the run never got past the check.
-        record.settings.check_uncommitted = context
-            .write_gate
-            .as_ref()
-            .is_some_and(|gate| !gate.passed());
         {
             let _state = context.store.lock_run_state(&record.id)?;
+            // The write gate saved the snapshot or approval before writing.
+            // Do not replace it with the record from before the run started.
+            if let Some(stored) = context.store.get_run(&record.id)? {
+                record.settings.check_uncommitted = stored.settings.check_uncommitted;
+                record.settings.dirty_paths = stored.settings.dirty_paths;
+            }
             context.store.put_run(&record)?;
         }
         // The report carries the record as stored.
@@ -664,26 +663,14 @@ impl Engine {
                 .acquire(&record.id)?
                 .ok_or_else(|| EngineError::Busy(record.id.clone()))?
         };
-        if !check_uncommitted && host == QUICKJS_HOST && !dry_run && test.is_none() {
-            self.store.put_write_state(
-                &record.id,
-                &WriteState {
-                    allow_dirty: true,
-                    ..WriteState::default()
-                },
-            )?;
-        }
-        let gate = if check_uncommitted {
-            Some(Arc::new(crate::write_gate::WriteGate::new(
+        let gate = check_uncommitted.then(|| {
+            Arc::new(crate::write_gate::WriteGate::new(
                 &record.target,
                 &record.id,
                 Arc::clone(&self.store),
-                false,
                 None,
-            )?))
-        } else {
-            None
-        };
+            ))
+        });
         let mut execution = self.begin(
             store, record, params, redactor, lease, callbacks, dry_run, test, false, gate,
         );
@@ -800,45 +787,10 @@ impl Engine {
         }
         // Steps recorded from here on are this version's.
         record.codemod_version = Some(CODEMOD_VERSION.to_string());
-        // Older CLI records could disable the check after a clean write,
-        // without asking. Only a recorded, explicit bypass survives resume.
-        let write_state = if options.allow_dirty {
-            self.store.put_write_state(
-                &record.id,
-                &WriteState {
-                    allow_dirty: true,
-                    ..WriteState::default()
-                },
-            )?;
-            None
-        } else if host == QUICKJS_HOST || record.settings.check_uncommitted {
-            self.store
-                .get_write_state(&record.id)
-                .map_err(EngineError::WriteState)?
-        } else {
-            None
-        };
         if options.allow_dirty {
             record.settings.check_uncommitted = false;
-        } else if host == QUICKJS_HOST
-            && !write_state.as_ref().is_some_and(|state| state.allow_dirty)
-        {
-            record.settings.check_uncommitted = true;
+            record.settings.dirty_paths = None;
         }
-        let gate = if record.settings.check_uncommitted {
-            Some(Arc::new(
-                crate::write_gate::WriteGate::new(
-                    &record.target,
-                    &record.id,
-                    Arc::clone(&self.store),
-                    true,
-                    write_state,
-                )
-                .map_err(EngineError::WriteState)?,
-            ))
-        } else {
-            None
-        };
         let store: Arc<dyn RunStore> = Arc::new(crate::redact::RedactingStore {
             inner: Arc::clone(&self.store),
             redactor: Arc::clone(&redactor),
@@ -847,6 +799,14 @@ impl Engine {
             let _state = store.lock_run_state(&record.id)?;
             store.put_run(&record)?;
         }
+        let gate = record.settings.check_uncommitted.then(|| {
+            Arc::new(crate::write_gate::WriteGate::new(
+                &record.target,
+                &record.id,
+                Arc::clone(&self.store),
+                record.settings.dirty_paths.clone(),
+            ))
+        });
         let mut execution = self.begin(
             store, record, params, redactor, lease, callbacks, false, None, true, gate,
         );
@@ -1144,6 +1104,7 @@ impl Engine {
             agent: self.services.agent.clone(),
             host: Some(host.to_string()),
             check_uncommitted: false,
+            dirty_paths: None,
             trusted: self.services.trusted,
         }
     }
