@@ -252,7 +252,22 @@ pub(in crate::commands::ai) async fn maybe_apply_auto_safe_updates(
         }
     }
 
+    let staged_paths = staged_updates
+        .iter()
+        .map(|update| {
+            let paths = update.writes.iter().map(|write| write.path.clone());
+            (update.id.clone(), paths.collect::<Vec<_>>())
+        })
+        .collect::<HashMap<_, _>>();
     let apply_result = apply_staged_component_updates(staged_updates);
+    execution.written_paths = apply_result
+        .components
+        .iter()
+        .filter(|component| component.status == AutoSafeComponentStatus::Applied)
+        .filter_map(|component| staged_paths.get(&component.id))
+        .flatten()
+        .cloned()
+        .collect();
     let mut merged_components = results;
     merged_components.extend(apply_result.components);
 
