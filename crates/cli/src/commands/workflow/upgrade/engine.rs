@@ -84,7 +84,7 @@ pub(super) async fn handler(args: &Command, telemetry: crate::TelemetrySenderMut
 /// The target to run on, and for a workflow file its path in it: the file's
 /// package (the nearest directory up with a codemod.yaml), else its directory.
 fn target_of(path: &Path) -> (PathBuf, Option<String>) {
-    if path.is_dir() {
+    if !path.is_symlink() && path.is_dir() {
         return (path.to_path_buf(), None);
     }
     let parent = path.parent().unwrap_or(Path::new("/"));
@@ -92,14 +92,8 @@ fn target_of(path: &Path) -> (PathBuf, Option<String>) {
         .ancestors()
         .find(|dir| dir.join("codemod.yaml").is_file())
         .unwrap_or(parent);
-    // A workflow.ts is upgraded as its package is: moved to the 2.2 API, not
-    // converted from YAML.
-    if matches!(
-        path.extension().and_then(|e| e.to_str()),
-        Some("ts" | "mts" | "js" | "mjs")
-    ) {
-        return (package.to_path_buf(), None);
-    }
+    // Give every named file to the planner, which refuses symlinks before
+    // deciding whether the file needs conversion.
     let relative = path
         .strip_prefix(package)
         .unwrap_or(path)

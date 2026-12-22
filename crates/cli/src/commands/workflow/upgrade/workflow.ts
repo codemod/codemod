@@ -108,16 +108,16 @@ export default async function upgrade({ params }: { params: Params }) {
     )
   ).outputs as { path: string; text: string; currentEngine: boolean }[];
   const packages = packageInfo(packageFiles);
+  // A named workflow can need changes to its own package's manifest and
+  // shared helpers, but packages nested in it were not selected.
+  const selected = params.file ? (plans[0]?.package ?? null) : null;
   const modules = await step(
     "Update codemod imports",
-    forEachFile({ include: SOURCES, exclude: SKIPPED }, (file) =>
-      moduleLayout(
-        file.path,
-        file.text,
-        (text) => file.write(text),
-        packageOf(packages, file.path),
-      ),
-    ),
+    forEachFile({ include: SOURCES, exclude: SKIPPED }, (file) => {
+      const info = packageOf(packages, file.path);
+      if (selected !== null && selected !== (info?.dir ?? ".")) return;
+      return moduleLayout(file.path, file.text, (text) => file.write(text), info);
+    }),
   );
   const changed = modules.outputs as ModuleLayoutChange[];
   const todos = [
@@ -132,6 +132,7 @@ export default async function upgrade({ params }: { params: Params }) {
     "Set engine",
     forEachFile({ include: ["**/codemod.yaml"], exclude: SKIPPED }, (file) => {
       const dir = file.path.split("/").slice(0, -1).join("/") || ".";
+      if (selected !== null && selected !== dir) return;
       const left = todos.filter((todo) => packageOf(packages, todo.split(": ")[0]!)?.dir === dir);
       if (left.length > 0) return { package: dir, compat: left.length };
       // A workflow.yaml always runs in compatibility mode.
@@ -151,7 +152,7 @@ export default async function upgrade({ params }: { params: Params }) {
   );
   // A workflow.ts with no codemod.yaml runs in compatibility mode too: one
   // with nothing left to do gets a codemod.yaml that says it is 2.2's.
-  const bare = packages.find((info) => info.bare);
+  const bare = packages.find((info) => info.bare && (selected === null || selected === info.dir));
   const bareTodos = bare
     ? todos.filter((todo) => packageOf(packages, todo.split(": ")[0]!) === bare)
     : [];

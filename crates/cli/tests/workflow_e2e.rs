@@ -2930,6 +2930,50 @@ export default async function workflow() {
     assert!(manifest.contains("engine: \"2.2\""), "{manifest}");
 }
 
+#[cfg(unix)]
+#[test]
+fn upgrade_refuses_a_typescript_symlink_without_converting_other_workflows() {
+    let fixture = Fixture::new();
+    fixture.package_file("workflow.yaml", YAML);
+    fixture.package_file("real.ts", "export default function workflow() {}\n");
+    let link = fixture.package.path().join("linked.ts");
+    std::os::unix::fs::symlink("real.ts", &link).unwrap();
+    let output = fixture.codemod(&["workflow", "upgrade", link.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(text(&output).contains("symbolic link"), "{}", text(&output));
+    assert_eq!(
+        fs::read_to_string(fixture.package.path().join("workflow.yaml")).unwrap(),
+        YAML
+    );
+    assert!(link.is_symlink());
+    assert!(!fixture.package.path().join("workflow.ts").exists());
+}
+
+#[test]
+fn upgrading_a_named_typescript_file_leaves_yaml_and_nested_packages_alone() {
+    let fixture = Fixture::new();
+    fixture.package_file("workflow.yaml", YAML);
+    fixture.package_file("selected.ts", "export default function workflow() {}\n");
+    let nested = format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\n");
+    fixture.package_file("nested/codemod.yaml", &nested);
+    fixture.package_file(
+        "nested/workflow.ts",
+        "export default function workflow() {}\n",
+    );
+    let file = fixture.package.path().join("selected.ts");
+    let output = fixture.codemod(&["workflow", "upgrade", file.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(
+        fs::read_to_string(fixture.package.path().join("workflow.yaml")).unwrap(),
+        YAML
+    );
+    assert!(!fixture.package.path().join("workflow.ts").exists());
+    assert_eq!(
+        fs::read_to_string(fixture.package.path().join("nested/codemod.yaml")).unwrap(),
+        nested
+    );
+}
+
 /// pqc-audit asks `definition()` about `security.ALGORITHM` after
 /// `from . import security`. 2.1 answered from the files the step had read:
 /// the module name stopped at its import here, and the attribute had none.

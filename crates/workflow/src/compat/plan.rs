@@ -187,6 +187,11 @@ fn locate(
             .ancestors()
             .take_while(|dir| dir.starts_with(root))
             .find(|dir| reader.is_file(&dir.join("codemod.yaml")));
+        // A named TypeScript/JavaScript workflow only needs module layout
+        // upgrades. Do not select another workflow in its place.
+        if crate::engine::is_typescript(path) {
+            return Ok((package.unwrap_or(parent).to_path_buf(), Vec::new()));
+        }
         if let Some(package_dir) = package {
             let entry = manifest_entries(reader, package_dir)?
                 .unwrap_or_default()
