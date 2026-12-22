@@ -421,9 +421,24 @@ impl HostedRun {
             // The step's code uses an analysis, or it would not ask.
             compat.workspace = true;
         }
-        let types = request.types
-            || std::fs::read_to_string(&self.context.workflow_path)
-                .is_ok_and(|module| crate::tasks::isolate::calls_types(&module, &request.callback));
+        let built = request
+            .callback_id
+            .as_deref()
+            .and_then(|id| self.context.callbacks.get(id));
+        let types = match built {
+            // A callback the build gave a module (one imported from its
+            // file): the checker follows what the module imports, helpers
+            // included, as it does when the engine runs the step. Decided
+            // here, before the first lookup, since a checker cannot join
+            // an analysis that has answered.
+            Some(module) => crate::tasks::isolate::imported_analyses(module).contains(&"types"),
+            None => {
+                request.types
+                    || std::fs::read_to_string(&self.context.workflow_path).is_ok_and(|module| {
+                        crate::tasks::isolate::calls_types(&module, &request.callback)
+                    })
+            }
+        };
         let walk = crate::tasks::isolate::semantic_walk(request.scope.as_deref())?;
         let mode = crate::tasks::isolate::with_walk(
             crate::tasks::isolate::workspace_mode(&task, types)?,
@@ -458,6 +473,11 @@ pub struct SemanticRequest {
     pub files: Option<Vec<String>>,
     /// The step's language: what `join()` matches in when it names none.
     pub language: Option<String>,
+    /// The id of the step's callback. When the build gave it a module (a
+    /// callback imported from its file), what that module imports decides
+    /// whether the TypeScript 7 checker runs, as for the engine's steps,
+    /// and `callback` and `types` are not read.
+    pub callback_id: Option<String>,
     /// The step's callback, as source: whether it calls `types` decides
     /// whether the TypeScript 7 checker runs, as an import of `types` does
     /// for the engine's steps.

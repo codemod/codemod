@@ -102,6 +102,11 @@ export interface SemanticOptions {
   /** A `forEachFile` step's files, relative to the target. */
   files?: string[];
   language?: string;
+  /**
+   * The step's callback's id. For a callback imported from its file, the
+   * build's module for it says whether the TypeScript 7 checker runs.
+   */
+  callbackId?: string;
   /** The step's function, as source. */
   callback: string;
   /** Turn the TypeScript 7 checker on whatever the callback reads like. */
