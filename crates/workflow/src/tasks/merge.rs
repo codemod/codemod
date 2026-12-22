@@ -16,6 +16,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
 use codemod_sandbox::commit::{apply_resolved, Committed, Resolved};
+use sha2::{Digest, Sha256};
 
 use super::changes::{Change, PlannedChange};
 use super::TaskContext;
@@ -127,6 +128,7 @@ pub(crate) fn step_start<'a>(
 pub(crate) fn own_file(plan: PlannedChange) -> Vec<Committed> {
     let whole = |path: &str, original: &[u8], text: String| Committed::Edits {
         path: path.to_string(),
+        base_hash: Sha256::digest(original).into(),
         edits: vec![Resolved {
             start: 0,
             end: original.len(),
@@ -163,6 +165,7 @@ pub(crate) fn own_file(plan: PlannedChange) -> Vec<Committed> {
 /// An edit and who made it.
 struct Placed<'a> {
     unit: usize,
+    base_hash: &'a [u8; 32],
     edit: &'a Resolved,
     check: bool,
     whole_file_write: bool,
@@ -195,11 +198,13 @@ fn attempt(
             match change {
                 Committed::Edits {
                     edits,
+                    base_hash,
                     check,
                     whole_file_write,
                     ..
                 } => file.edits.extend(edits.iter().map(|edit| Placed {
                     unit,
+                    base_hash,
                     edit,
                     check: *check,
                     whole_file_write: *whole_file_write,
@@ -342,6 +347,23 @@ fn attempt(
                 continue;
             }
         };
+        // `base` may be a live disk read. Never apply stale byte offsets
+        // (or even calculate their line numbers) on an editor's new text.
+        if !edits.is_empty() {
+            let now = bytes
+                .as_deref()
+                .map(|b| <[u8; 32]>::from(Sha256::digest(b)));
+            let mut stale = false;
+            for placed in &edits {
+                if Some(placed.base_hash) != now.as_ref() {
+                    broken.push((placed.unit, format!("{path}: changed on disk after the edit was queued; none of this callback's changes were written")));
+                    stale = true;
+                }
+            }
+            if stale {
+                continue;
+            }
+        }
         let text = bytes.as_deref().and_then(|b| std::str::from_utf8(b).ok());
         let line = |at: usize| {
             text.map_or(1, |text| {
@@ -545,6 +567,7 @@ mod tests {
     fn edit(path: &str, start: usize, end: usize, text: &str) -> Committed {
         Committed::Edits {
             path: path.into(),
+            base_hash: Sha256::digest(BASE.as_bytes()).into(),
             edits: vec![Resolved {
                 start,
                 end,
@@ -579,6 +602,15 @@ mod tests {
         } else {
             Err(std::io::ErrorKind::NotFound.into())
         }
+    }
+
+    #[test]
+    fn an_edit_queued_before_an_editor_save_is_never_rebased_onto_new_text() {
+        let units = [unit("rename", vec![edit("x.ts", 6, 7, "updated")])];
+        let saved = |_: &str| Ok(b"const newName = 2;\n".to_vec());
+        let merged = merge(&units, &saved);
+        assert!(merged.planned.is_empty(), "{:?}", merged.planned);
+        assert!(merged.failed[&0].contains("changed"));
     }
 
     #[test]

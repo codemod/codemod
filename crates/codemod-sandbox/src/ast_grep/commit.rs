@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rquickjs::{prelude::Opt, Array, Ctx, Exception, FromJs, Result, Value};
+use sha2::{Digest, Sha256};
 
 use super::splice::{apply_resolved, resolve, Overlaps, Resolved};
 use super::types::JsEdit;
@@ -19,6 +20,9 @@ use crate::sandbox::engine::execution_engine::{JssgFileChanges, TargetDirectory}
 pub enum Committed {
     Edits {
         path: String,
+        /// The bytes these offsets were resolved against, without retaining
+        /// a copy of the file in every callback that edited it.
+        base_hash: [u8; 32],
         edits: Vec<Resolved>,
         /// Whether the merged file must parse as well as before.
         check: bool,
@@ -372,6 +376,7 @@ impl Request {
             }
             committed.push(Committed::Edits {
                 path,
+                base_hash: Sha256::digest(base.as_bytes()).into(),
                 edits: resolved,
                 check,
                 whole_file_write: false,
