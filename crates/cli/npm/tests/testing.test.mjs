@@ -2636,6 +2636,53 @@ export default async function main() {
   },
 );
 
+// The Node.js host keeps mocks, breakpoints and coverage working, so only a
+// workflow that loads the dependency APIs moves to the CLI by default.
+for (const [what, line, host] of [
+  ["a comment", `// import { dependencies } from "codemod/deps"`, "node"],
+  ["a block comment", `/*\nimport { dependencies } from "codemod/deps";\n*/`, "node"],
+  ["a string", 'const example = `import { x } from "codemod/deps"`; void example;', "node"],
+  ["import type", `import type { DependencyGraph } from "codemod/deps";`, "node"],
+  ["only type names", `import { type DependencyGraph } from "codemod/deps";`, "node"],
+  ["a module imported for its types", `import type { Graph } from "./helper.ts";`, "node"],
+  ["an import", `import { semver } from "codemod/deps"; void semver;`, "quickjs"],
+  [
+    "a mixed import",
+    `import { type DependencyGraph, semver } from "codemod/deps"; void semver;`,
+    "quickjs",
+  ],
+  ["a local module", `import { helper } from "./helper.ts"; void helper;`, "quickjs"],
+]) {
+  test(
+    `codemod/deps in ${what} runs a workflow on ${host} by default`,
+    { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
+    async () => {
+      const dir = scratch({
+        "helper.ts": `
+import { semver } from "codemod/deps";
+export type Graph = { size: number };
+export const helper = semver;
+`,
+        "workflow.ts": `
+${line}
+import { step } from "codemod/workflow";
+export default async function main() {
+  return await step("Host", () => (globalThis as any).testProcess ?? "quickjs");
+}
+`,
+      });
+      globalThis.testProcess = "node";
+      try {
+        const result = await run(join(dir, "workflow.ts"), { target: {} });
+        assert.equal(result.status, "succeeded", result.error);
+        assert.equal(result.output, host);
+      } finally {
+        delete globalThis.testProcess;
+      }
+    },
+  );
+}
+
 test("runCallback fails the run when the callback fails on a file", HOSTS.quickjs, async () => {
   const dir = scratch({
     "boom.ts": `export default (file: any) => { if (file.path === "b.ts") throw new Error("boom"); file.write("ok\\n"); };`,

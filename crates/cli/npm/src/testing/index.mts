@@ -55,7 +55,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { EngineEvent } from "../runtime/addon.mts";
+import type { Addon, EngineEvent } from "../runtime/addon.mts";
 import type { WorkflowModule as HostWorkflowModule } from "../runtime/host.mts";
 
 const require = createRequire(import.meta.url);
@@ -471,7 +471,7 @@ async function inProcess(
   if (!/\.m?[jt]s$/.test(path)) return false;
   // So do workflows that use what only the engine has (dependency graphs),
   // unless Node was asked for.
-  if (options.host === undefined && needsTheEngine(path)) return false;
+  if (options.host === undefined && needsTheEngine(path, addon())) return false;
   return true;
 }
 
@@ -482,7 +482,7 @@ async function inProcess(
 const ENGINE_ONLY = /^codemod[/:]deps$/;
 
 /** Whether a workflow, or a local module it imports, imports an engine-only module. */
-function needsTheEngine(entry: string): boolean {
+function needsTheEngine(entry: string, native: Addon): boolean {
   const seen = new Set<string>();
   const queue = [resolve(entry)];
   while (queue.length && seen.size < 500) {
@@ -495,7 +495,10 @@ function needsTheEngine(entry: string): boolean {
     } catch {
       continue;
     }
-    for (const specifier of importsOf(text)) {
+    const language = native.languageFromPath(file);
+    if (!language) continue;
+    const parsed = native.parse(language, text) as { root(): ImportNode };
+    for (const specifier of importsOf(parsed.root())) {
       if (ENGINE_ONLY.test(specifier)) return true;
       if (!specifier.startsWith("./") && !specifier.startsWith("../")) continue;
       const local = localModule(resolve(dirname(file), specifier));
@@ -505,13 +508,61 @@ function needsTheEngine(entry: string): boolean {
   return false;
 }
 
-/** The specifiers of a module's static imports, dynamic imports and re-exports. */
-function importsOf(text: string): string[] {
+/** What {@link importsOf} reads of the addon's syntax nodes. */
+interface ImportNode {
+  kind(): string;
+  text(): string;
+  isNamed(): boolean;
+  children(): ImportNode[];
+  field(name: string): ImportNode | null;
+  findAll(matcher: unknown): ImportNode[];
+}
+
+const LOADS_A_MODULE = {
+  rule: {
+    any: ["import_statement", "import_require_clause", "export_statement", "call_expression"].map(
+      (kind) => ({ kind }),
+    ),
+  },
+};
+
+/**
+ * The specifiers of a module's static imports, dynamic imports and re-exports.
+ * Type-only ones are gone when the module runs, so they don't count.
+ */
+function importsOf(module: ImportNode): string[] {
   const found: string[] = [];
-  const pattern =
-    /(?:\bfrom\s*|\bimport\s*\(\s*|^\s*import\s+|\brequire\s*\(\s*)(["'])([^"'\n]+)\1/gm;
-  for (const match of text.matchAll(pattern)) found.push(match[2] as string);
+  for (const node of module.findAll(LOADS_A_MODULE)) {
+    const source = node.kind() === "call_expression" ? importedByCall(node) : node.field("source");
+    if (source && !isTypeOnly(node)) found.push(source.text().slice(1, -1));
+  }
   return found;
+}
+
+/** The string `import("...")` or `require("...")` is called with. */
+function importedByCall(call: ImportNode): ImportNode | undefined {
+  if (!/^(?:import|require)$/.test(call.field("function")?.text() ?? "")) return undefined;
+  const first = call
+    .field("arguments")
+    ?.children()
+    .find((child) => child.isNamed());
+  return first?.kind() === "string" ? first : undefined;
+}
+
+/** `import type`, `export type`, or a list with `type` before every name. */
+function isTypeOnly(node: ImportNode): boolean {
+  const marked = (item: ImportNode) => item.children().some((child) => child.kind() === "type");
+  if (marked(node)) return true;
+  const clause = node
+    .children()
+    .find((child) => child.kind() === "import_clause" || child.kind() === "export_clause");
+  const lists = clause?.kind() === "import_clause" ? clause.children() : clause ? [clause] : [];
+  if (
+    lists.some((list) => list.isNamed() && !/^(?:named_imports|export_clause)$/.test(list.kind()))
+  )
+    return false;
+  const names = lists.flatMap((list) => list.children().filter((child) => child.isNamed()));
+  return names.length > 0 && names.every(marked);
 }
 
 const MODULE_EXTENSIONS = [".ts", ".mts", ".cts", ".tsx", ".js", ".mjs", ".cjs", ".jsx"];
