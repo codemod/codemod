@@ -16,6 +16,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use butterflow_state::run_store::RunStore;
@@ -31,7 +32,7 @@ pub(crate) struct WriteGate {
     /// (`RunSettings::check_uncommitted`): the outermost one.
     run_id: String,
     store: Arc<dyn RunStore>,
-    resumed: bool,
+    allow_ignored: AtomicBool,
     answer: Mutex<Option<Result<(), String>>>,
     /// Only the exact contents we committed are ours. Never learn these by
     /// rereading disk after writing: an editor could have saved by then.
@@ -55,7 +56,7 @@ impl WriteGate {
             target: target.to_path_buf(),
             run_id: run_id.to_string(),
             store,
-            resumed,
+            allow_ignored: AtomicBool::new(!resumed),
             answer: Mutex::new(None),
             written: Mutex::default(),
         }
@@ -66,6 +67,13 @@ impl WriteGate {
     pub(crate) fn record(&self, planned: &[PlannedChange]) {
         let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
         for plan in planned {
+            // A newly generated ignore file may even ignore itself. Git
+            // status then has no record of the change in ignore rules.
+            if Path::new(&plan.path).ends_with(".gitignore")
+                || matches!(&plan.change, Change::Move { to, .. } if Path::new(to).ends_with(".gitignore"))
+            {
+                self.allow_ignored.store(false, Ordering::Relaxed);
+            }
             if matches!(plan.change, Change::Delete | Change::Move { .. }) {
                 written.insert(plan.path.clone(), None);
             }
@@ -135,7 +143,12 @@ impl WriteGate {
         });
         let path = self.target.display().to_string();
         let is_ours = |file: &str| self.matches_write(file) == Some(true);
-        let git = dirty_paths(&self.target, pending.as_deref(), &is_ours, !self.resumed);
+        let git = dirty_paths(
+            &self.target,
+            pending.as_deref(),
+            &is_ours,
+            self.allow_ignored.load(Ordering::Relaxed),
+        );
         let (not_a_repository, mut changes) = match git {
             Ok(paths) => (false, paths),
             Err(GitError::NotARepository) => (true, BTreeSet::new()),

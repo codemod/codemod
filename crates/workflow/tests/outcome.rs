@@ -785,6 +785,30 @@ export default async function main() {
 }
 
 #[test]
+fn creating_a_self_ignored_gitignore_cannot_hide_untracked_work() {
+    let h = Harness::unattended();
+    let root = h.target.path();
+    git(root, &["init", "-q"]);
+    h.write("tracked.txt", "initial");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "initial"]);
+    h.write("generated.txt", "user work");
+    let report = checked_start(
+        &h,
+        r#"
+import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { createFile } from "codemod/files";
+export default async function main() {
+  await step("Ignore", () => { commitChanges([createFile(".gitignore", ".gitignore\ngenerated.txt\n")]); });
+  await step("Rewrite", forEachFile("generated.txt", f => f.write("new")));
+}
+"#,
+    );
+    assert_eq!(h.read("generated.txt"), "user work");
+    assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("generated.txt")));
+}
+
+#[test]
 fn resume_cannot_assume_an_ignored_output_is_still_ours() {
     let h = Harness::unattended();
     let root = h.target.path();
