@@ -660,19 +660,25 @@ const LEAF_KINDS = new Set([
  * 2.1's first-wins changes nothing there: an array of at most one edit, or
  * `xs.findAll({ rule: { kind: <leaf> } }).map((x) => x.replace(...))`.
  */
-function cannotOverlap(edits: SgNode, root: SgNode): boolean {
-  // `const edits = <expression>`, never pushed to: that expression.
+function cannotOverlap(edits: SgNode, root: SgNode, bindings: () => Bindings): boolean {
+  // Follow a local constant only if the call (or the next alias in this
+  // chain) is its sole use. Passing it to a helper, capturing it elsewhere,
+  // or exporting it may let other code mutate the array.
   if (edits.kind() === "identifier") {
-    const name = edits.text();
+    const index = bindings();
+    const binding = bindingOf(index, edits);
+    if (binding?.length !== 2 || binding[0] === edits.range().start.index) return false;
     const declared = root
       .findAll({ rule: { kind: "variable_declarator" } })
-      .filter((d) => d.field("name")?.text() === name);
-    const value = declared.length === 1 ? declared[0]!.field("value") : null;
-    const constant = declared[0]?.parent()?.text().startsWith("const ");
-    const mutated = new RegExp(`\\b${name}\\s*\\.\\s*(push|unshift|splice)\\s*\\(`).test(
-      root.text(),
+      .find((declaration) => bindingOf(index, declaration.field("name")) === binding);
+    const statement = declared?.parent();
+    const value = declared?.field("value");
+    return (
+      !!value &&
+      !!statement?.children().some((child) => child.kind() === "const") &&
+      statement.parent()?.kind() !== "export_statement" &&
+      cannotOverlap(value, root, bindings)
     );
-    return !!value && !!constant && !mutated && cannotOverlap(value, root);
   }
   if (edits.kind() === "array") {
     // A spread (`[...edits]`) may hold any number of edits.
@@ -793,6 +799,7 @@ function moduleLayout(
   // mode, and a call's explicit options don't affect other calls.
   if (!info?.currentEngine) {
     const root = parse(language, current).root();
+    let bindings: Bindings | undefined;
     const edits = [];
     for (const call of root.findAll({ rule: { kind: "call_expression" } })) {
       const callee = call.field("function");
@@ -802,7 +809,7 @@ function moduleLayout(
       const args = call.field("arguments");
       const given = args?.children().filter((child) => child.isNamed()) ?? [];
       if (!args || given.length !== 1 || given[0]!.kind() === "spread_element") continue;
-      if (cannotOverlap(given[0]!, root)) continue;
+      if (cannotOverlap(given[0]!, root, () => (bindings ??= bindingsOf(path, current)))) continue;
       edits.push(args.replace(`(${given[0]!.text()}, { overlaps: "first-wins" })`));
     }
     if (edits.length > 0) {

@@ -3022,6 +3022,37 @@ export default async function workflow() {
     );
 }
 
+#[test]
+fn upgrade_keeps_first_wins_when_an_edit_array_escapes_to_a_helper() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\nengine: \"2.1\"\n"),
+    );
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+function extend(list: any[], edit: any) { list.push(edit); }
+export default async function workflow() {
+  await step("Rewrite", forEachFile("src/a.ts", (file) => {
+    const root = parse(file).root();
+    const outer = root.find({ rule: { pattern: "var a = 1" } })!;
+    const inner = root.find({ rule: { pattern: "a" } })!;
+    const edits = [outer.replace("let a = 2;")];
+    extend(edits, inner.replace("b"));
+    file.write(root.commitEdits(edits));
+  }));
+}
+"#,
+    );
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let output = fixture.run(&[]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(fixture.read("src/a.ts"), "let a = 2;\n");
+}
+
 /// pqc-audit asks `definition()` about `security.ALGORITHM` after
 /// `from . import security`. 2.1 answered from the files the step had read:
 /// the module name stopped at its import here, and the attribute had none.
