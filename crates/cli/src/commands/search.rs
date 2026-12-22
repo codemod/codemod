@@ -150,13 +150,7 @@ fn print_table(result: &RegistrySearchResponse, args: &Command) -> Result<()> {
         .packages
         .iter()
         .map(|package| {
-            let name =
-                table_package_name(package.scope.as_deref(), &package.name, |scope, name| {
-                    result.packages.iter().any(|other| {
-                        other.name == name
-                            && other.scope.as_deref().map(|s| s.trim_start_matches('@')) == scope
-                    })
-                });
+            let name = table_package_name(package.scope.as_deref(), &package.name);
 
             let downloads = format_number(package.download_count);
             let stars = format_number(package.star_count);
@@ -192,30 +186,21 @@ fn print_table(result: &RegistrySearchResponse, args: &Command) -> Result<()> {
 
 /// The table's name for a package, as you would type it to run that
 /// package: `pqc-audit` for `@codemod/pqc-audit` (what `codemod pqc-audit`
-/// runs). When the official and the unscoped package are both listed, the
-/// official one keeps its scope and the unscoped one is `@/pqc-audit`, since a
-/// bare `pqc-audit` runs the official one. `listed(scope, name)` says whether
-/// a package is in the results (scope without `@`). JSON and YAML output keep
-/// the registry's name.
-fn table_package_name(
-    scope: Option<&str>,
-    name: &str,
-    listed: impl Fn(Option<&str>, &str) -> bool,
-) -> String {
+/// runs), and always `@/pqc-audit` for the unscoped one: a bare name runs the
+/// official package, which may exist without being in these results (another
+/// page, or filtered out). JSON and YAML output keep the registry's name.
+fn table_package_name(scope: Option<&str>, name: &str) -> String {
     let official = butterflow_core::registry::OFFICIAL_SCOPE.trim_start_matches('@');
     match scope {
         Some(scope) => {
             let scope = scope.trim_start_matches('@');
-            if scope == official && !listed(None, name) {
+            if scope == official {
                 name.to_string()
             } else {
                 format!("@{scope}/{name}")
             }
         }
-        None if listed(Some(official), name) => {
-            format!("{}{name}", butterflow_core::registry::UNSCOPED_PREFIX)
-        }
-        None => name.to_string(),
+        None => format!("{}{name}", butterflow_core::registry::UNSCOPED_PREFIX),
     }
 }
 
@@ -325,40 +310,17 @@ mod tests {
     }
 
     #[test]
-    fn table_shows_official_packages_by_their_short_name() {
-        let none = |_: Option<&str>, _: &str| false;
-        assert_eq!(
-            super::table_package_name(Some("codemod"), "pqc-audit", none),
-            "pqc-audit"
-        );
-        assert_eq!(
-            super::table_package_name(Some("@codemod"), "pqc-audit", none),
-            "pqc-audit"
-        );
-        assert_eq!(
-            super::table_package_name(Some("acme"), "pqc-audit", none),
-            "@acme/pqc-audit"
-        );
-        assert_eq!(
-            super::table_package_name(None, "pqc-audit", none),
-            "pqc-audit"
-        );
-        // Both listed: each row shows a name that runs that row's package.
-        let both = |_: Option<&str>, name: &str| name == "pqc-audit";
-        assert_eq!(
-            super::table_package_name(Some("codemod"), "pqc-audit", both),
-            "@codemod/pqc-audit"
-        );
-        assert_eq!(
-            super::table_package_name(None, "pqc-audit", both),
-            "@/pqc-audit"
-        );
-        // Another scope's package of that name changes nothing for the unscoped row.
-        let acme = |scope: Option<&str>, _: &str| scope == Some("acme");
-        assert_eq!(
-            super::table_package_name(None, "pqc-audit", acme),
-            "pqc-audit"
-        );
+    fn table_names_run_the_package_of_their_row() {
+        for (scope, expected) in [
+            (Some("codemod"), "pqc-audit"),
+            (Some("@codemod"), "pqc-audit"),
+            (Some("acme"), "@acme/pqc-audit"),
+            // Never bare: that runs @codemod/pqc-audit when it exists, whether
+            // or not this page of results lists it.
+            (None, "@/pqc-audit"),
+        ] {
+            assert_eq!(super::table_package_name(scope, "pqc-audit"), expected);
+        }
     }
 
     use super::*;
