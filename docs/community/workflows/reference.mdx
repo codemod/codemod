@@ -1161,6 +1161,8 @@ A resume fills in only the values the run recorded replacing. Text your workflow
 
 Only those values are left out. A credential in a parameter that isn't marked secret, read from a file, or printed in another form (encoded, split up) is stored like any other output. Values shorter than 4 characters aren't searched for in output, nor shorter than 8 for environment variables known by their names and for values that aren't kept (`http()` header text, `set-cookie`, `apiKey`): a short one such as `test` would match ordinary text like `npm test` and keep that step from resuming. A value on several lines, such as a private key, is also searched for a line at a time, since output is reported line by line: each line of 8 characters or more is replaced by a marker for that part of it (`[redacted:param.key#2]`), and shorter lines aren't searched for. Runs recorded before this release keep what they stored, and nothing cleans them up: delete those you no longer need from the run store (`codemod/runs/<run-id>` in your data directory, such as `~/.local/share` on Linux or `~/Library/Application Support` on macOS), and rotate any credential you passed to them.
 
+The report's redaction is separate from stored run records. See [Share a run report](/community/cli/reference#share-a-run-report) for which encoded values the report checks.
+
 ## Approvals
 
 `await step(approval("Ship it?"))` asks before continuing.

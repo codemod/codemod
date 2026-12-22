@@ -1411,6 +1411,7 @@ dependencies = [
  "language-rust",
  "libc",
  "oxc 0.99.0",
+ "percent-encoding",
  "regex",
  "reqwest 0.12.23",
  "rquickjs",

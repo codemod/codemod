@@ -212,6 +212,8 @@ struct Secret {
     value: String,
     /// The value as it appears inside a JSON string.
     escaped: String,
+    /// Common percent-encoded spellings, for reports only.
+    url_encoded: Vec<String>,
     /// Searched for in text (long enough).
     searched: bool,
 }
@@ -246,23 +248,55 @@ struct Inner {
     key: Option<Vec<u8>>,
 }
 
+fn escaped_json_string(value: &str) -> String {
+    serde_json::to_string(value)
+        .map(|quoted| quoted[1..quoted.len() - 1].to_string())
+        .unwrap_or_else(|_| value.to_string())
+}
+
+fn url_spellings(value: &str) -> Vec<String> {
+    use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+    const URI: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'~');
+    const JS_URI: &AsciiSet = &URI
+        .remove(b'!')
+        .remove(b'\'')
+        .remove(b'(')
+        .remove(b')')
+        .remove(b'*');
+    const FORM: &AsciiSet = &URI.add(b'~').remove(b'*');
+    let mut spellings = Vec::new();
+    for (set, form) in [(URI, false), (JS_URI, false), (FORM, true)] {
+        if let Cow::Owned(encoded) = Cow::from(utf8_percent_encode(value, set)) {
+            let encoded = if form {
+                encoded.replace("%20", "+")
+            } else {
+                encoded
+            };
+            if !spellings.contains(&encoded) {
+                spellings.push(encoded);
+            }
+        }
+    }
+    spellings
+}
+
 impl Inner {
     fn add_report_leaves(&mut self, source: &str, value: &Value) {
         match value {
             Value::String(text) => {
                 if text.len() >= MIN_SECRET_LEN {
-                    self.report_leaves
-                        .entry(text.clone())
-                        .or_insert_with(|| source.to_string());
+                    self.add_report_leaf(source, text);
                 }
                 if text.contains('\n') {
                     for line in text
                         .lines()
                         .filter(|line| line.trim().len() >= MIN_FRAGMENT_LEN)
                     {
-                        self.report_leaves
-                            .entry(line.to_string())
-                            .or_insert_with(|| source.to_string());
+                        self.add_report_leaf(source, line);
                     }
                 }
             }
@@ -283,6 +317,17 @@ impl Inner {
         }
     }
 
+    fn add_report_leaf(&mut self, source: &str, value: &str) {
+        for spelling in [value.to_string(), escaped_json_string(value)]
+            .into_iter()
+            .chain(url_spellings(value))
+        {
+            self.report_leaves
+                .entry(spelling)
+                .or_insert_with(|| source.to_string());
+        }
+    }
+
     fn add(&mut self, source: &str, value: &str, min_len: usize) {
         if value.is_empty() {
             return;
@@ -300,14 +345,12 @@ impl Inner {
             secret.searched |= value.len() >= min_len;
             return;
         }
-        let escaped = serde_json::to_string(value)
-            .map(|quoted| quoted[1..quoted.len() - 1].to_string())
-            .unwrap_or_else(|_| value.to_string());
         self.secrets.push(Secret {
             source: source.to_string(),
             also: Vec::new(),
             value: value.to_string(),
-            escaped,
+            escaped: escaped_json_string(value),
+            url_encoded: url_spellings(value),
             searched: value.len() >= min_len,
         });
     }
@@ -443,14 +486,20 @@ impl Redactor {
     }
 
     /// A report is display only. Match both whole secrets and the strings
-    /// inside structured secret params without introducing restore markers.
+    /// inside structured secret params, including common encodings, without
+    /// introducing restore markers.
     pub fn report_text<'t>(&self, text: &'t str) -> Cow<'t, str> {
         let inner = self.read();
         let needles = inner
             .secrets
             .iter()
             .filter(|secret| secret.searched)
-            .map(|secret| (secret.value.as_str(), secret.source.as_str()))
+            .flat_map(|secret| {
+                std::iter::once(secret.value.as_str())
+                    .chain((secret.escaped != secret.value).then_some(secret.escaped.as_str()))
+                    .chain(secret.url_encoded.iter().map(String::as_str))
+                    .map(|form| (form, secret.source.as_str()))
+            })
             .chain(
                 inner
                     .report_leaves
@@ -1407,6 +1456,28 @@ pub(crate) fn missing_for_resume(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn report_spellings_are_only_for_display_and_keep_the_minimum_length() {
+        let redactor = Redactor::new();
+        let leaf = r#"fixture /"'\value+24680"#;
+        let short = "q/z";
+        redactor.add_params(
+            &["token".to_string()],
+            &serde_json::json!({ "token": { "leaves": [leaf, short] } }),
+        );
+        for form in [
+            leaf,
+            r#"fixture /\"'\\value+24680"#,
+            "fixture%20%2F%22%27%5Cvalue%2B24680",
+            "fixture%20%2F%22'%5Cvalue%2B24680",
+            "fixture+%2F%22%27%5Cvalue%2B24680",
+        ] {
+            assert_eq!(redactor.report_text(form), "[redacted:param.token]");
+            assert_eq!(redactor.text(form), form);
+        }
+        assert_eq!(redactor.report_text("q/z q%2Fz"), "q/z q%2Fz");
+    }
+
     use super::*;
 
     const SENTINEL: &str = "SENTINEL-not-a-real-token-1234";

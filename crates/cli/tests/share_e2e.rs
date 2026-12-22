@@ -343,6 +343,35 @@ export default async function main({ params }: { params: Params }) {
             .unwrap()
             .contains("fixture_structured_24680"));
 
+        write(root, "encoded-target/a.ts", "const a = 1;\n");
+        write(root, "encoded-wf/workflow.ts", r#"
+import { step, forEachFile } from "codemod/workflow";
+interface Params {
+  /** @secret */
+  token: string;
+}
+export default async function main({ params }: { params: Params }) {
+  const encoded = encodeURIComponent(params.token);
+  const escaped = JSON.stringify(params.token);
+  await step(`Use ${encoded}`, forEachFile("*.ts", (file) => {
+    file.write(file.text + `// encoded ${encoded}\n// escaped ${escaped}\n`);
+  }));
+}
+"#);
+        let encoded_param = r#"token=fixture /"'\value+24680"#;
+        cli(&[
+            "workflow", "run", "-w", "encoded-wf", "--target", "encoded-target",
+            "--allow-dirty", "--share", "--param", encoded_param,
+        ], 0);
+        let report = take_upload();
+        let diff = report["diffs"][0]["diffText"].as_str().unwrap();
+        assert!(diff.contains(r#"+// encoded [redacted:param.token]"#), "{diff}");
+        assert!(diff.contains(r#"+// escaped "[redacted:param.token]""#), "{diff}");
+        assert_eq!(report["diffGroups"][0]["stepName"], "Use [redacted:param.token]");
+        let real_file = fs::read_to_string(root.join("encoded-target/a.ts")).unwrap();
+        assert!(real_file.contains("fixture%20%2F%22'%5Cvalue%2B24680"), "{real_file}");
+        assert!(real_file.contains(r#"fixture /\"'\\value+24680"#), "{real_file}");
+
         // Keys written in the code are replaced by markers, with a note.
         let stripe = format!("sk_{}_{}", "live", "51HxAbCdEfGhIjKlMnOpQrSt");
         let aws = format!("{}{}", "AKIA", "IOSFODNN7EXAMPLE");
