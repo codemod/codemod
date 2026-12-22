@@ -75,11 +75,13 @@ pub fn resolves_modules_as_2_1(compat: bool, code: &str) -> bool {
 
 /// Whether `code` itself imports `codemod/semantic` (or `codemod:semantic`).
 pub fn imports_semantic(code: &str) -> bool {
-    static SEMANTIC: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r#"(?:\bfrom|\bimport)\s*\(?\s*["']codemod[/:]semantic["']"#)
-            .expect("a valid pattern")
-    });
-    SEMANTIC.is_match(code)
+    imports_semantic_at(Path::new("module.ts"), code)
+}
+
+fn imports_semantic_at(path: &Path, code: &str) -> bool {
+    crate::build::module_specifiers(path, code)
+        .iter()
+        .any(|specifier| crate::build::is_semantic_module(specifier))
 }
 
 /// Whether the module at `file` uses `codemod/semantic`: itself, or
@@ -94,7 +96,7 @@ pub fn reaches_semantic(file: &Path) -> bool {
 /// [`reaches_semantic`] for `code`, read from `importer` (which need not
 /// exist: its folder is where `code`'s imports resolve from).
 pub(crate) fn reaches_semantic_from(importer: &Path, code: &str) -> bool {
-    imports_semantic(code) || !semantic_helpers(importer, code).is_empty()
+    imports_semantic_at(importer, code) || !semantic_helpers(importer, code).is_empty()
 }
 
 /// The text of each file `code` imports, directly or not (a package's
@@ -118,10 +120,15 @@ pub(crate) fn semantic_helpers(importer: &Path, code: &str) -> Vec<String> {
     let mut visited = HashSet::new();
     let mut pending = vec![(importer.clone(), code.to_string())];
     while let Some((path, text)) = pending.pop() {
-        if path != importer && imports_semantic(&text) {
-            found.push(text.clone());
+        let specifiers = crate::build::module_specifiers(&path, &text);
+        if path != importer
+            && specifiers
+                .iter()
+                .any(|specifier| crate::build::is_semantic_module(specifier))
+        {
+            found.push(text);
         }
-        for specifier in crate::build::module_specifiers(&path, &text) {
+        for specifier in specifiers {
             let builtin = ["codemod/", "codemod:", "node:"]
                 .iter()
                 .any(|prefix| specifier.starts_with(prefix))
@@ -294,8 +301,10 @@ mod tests {
     fn code_that_uses_codemod_semantic_keeps_2_2_resolution() {
         let semantic = [
             "import { callGraph } from \"codemod/semantic\";",
-            "import * as semantic from 'codemod:semantic';",
+            "import * as semantic from /* semantic queries */ 'codemod:semantic';",
             "const { symbols } = await import(\"codemod/semantic\");",
+            "export { symbols } from 'codemod/semantic';",
+            "const { symbols } = require('codemod/semantic');",
         ];
         for code in semantic {
             assert!(!resolves_modules_as_2_1(true, code), "{code}");
@@ -303,6 +312,14 @@ mod tests {
         let older = "export default function transform(root) { return root.root().text(); }";
         assert!(resolves_modules_as_2_1(true, older));
         assert!(!resolves_modules_as_2_1(false, older));
+        for lookalike in [
+            "// import { symbols } from 'codemod/semantic';",
+            r#"const text = `import { symbols } from 'codemod/semantic';`;"#,
+            "import type { SymbolsOptions } from 'codemod/semantic';",
+            "import { type SymbolsOptions } from 'codemod/semantic';",
+        ] {
+            assert!(resolves_modules_as_2_1(true, lookalike), "{lookalike}");
+        }
     }
 
     #[test]

@@ -105,6 +105,60 @@ fn run_output(dir: &Path, workflow: &str, target: &Path) -> serde_json::Value {
 }
 
 #[test]
+fn jssg_semantic_import_with_a_comment_keeps_modern_module_resolution() {
+    let package = package();
+    let p = package.path();
+    let target = tempfile::tempdir().unwrap();
+    write(
+        &target.path().join("source/value.ts"),
+        "export function old() {}\n",
+    );
+    write(
+        &target.path().join("use.ts"),
+        "import { old } from './source/value.js';\nold();\n",
+    );
+    write(
+        &p.join("transform.ts"),
+        r#"import { symbols } from /* keep this comment */ "codemod/semantic";
+export default function transform(doc: any) {
+  const root = doc.root();
+  const call = root.find({ rule: { pattern: "old()" } });
+  if (!call) return null;
+  const callee = call.field("function");
+  const edges = symbols("typescript").definition.get(callee);
+  return edges?.some((edge) => edge.node.getRoot().filename().endsWith("value.ts"))
+    ? root.commitEdits([call.replace("next()")])
+    : null;
+}
+"#,
+    );
+    let t = target.path().to_str().unwrap();
+    let run = codemod(
+        p,
+        &[
+            "jssg",
+            "run",
+            "transform.ts",
+            "--language",
+            "typescript",
+            "--target",
+            t,
+            "--semantic-workspace",
+            t,
+            "--allow-dirty",
+            "--no-interactive",
+        ],
+    );
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let text = fs::read_to_string(target.path().join("use.ts")).unwrap();
+    assert!(text.contains("next();"), "{text}");
+}
+
+#[test]
 fn review_a_helper_package_that_imports_codemod_semantic_keeps_2_2_resolution() {
     let package = package();
     let p = package.path();

@@ -113,6 +113,10 @@ pub fn is_ast_grep_handler(source: &str, imported: Option<&str>) -> bool {
 /// `callGraph`, ...) and the node and file queries (`mutations`, ...).
 pub const SEMANTIC_MODULE: &str = "codemod/semantic";
 
+pub(crate) fn is_semantic_module(specifier: &str) -> bool {
+    codemod_module(specifier) == Some("semantic")
+}
+
 /// Exports that moved from `codemod/ast-grep` to `codemod/semantic` (in
 /// 2.1, before either was released there).
 const MOVED_TO_SEMANTIC: &[&str] = &[
@@ -2417,10 +2421,22 @@ pub(crate) fn module_specifiers(path: &Path, text: &str) -> Vec<String> {
             continue;
         };
         match declaration {
-            ModuleDeclaration::ImportDeclaration(import) if !import.import_kind.is_type() => {
+            ModuleDeclaration::ImportDeclaration(import)
+                if !import.import_kind.is_type()
+                    && !import.specifiers.as_ref().is_some_and(|specifiers| {
+                        !specifiers.is_empty()
+                            && specifiers.iter().all(|s| {
+                                matches!(s, ImportDeclarationSpecifier::ImportSpecifier(s) if s.import_kind.is_type())
+                            })
+                    }) =>
+            {
                 specifiers.push(import.source.value.to_string())
             }
-            ModuleDeclaration::ExportNamedDeclaration(export) if !export.export_kind.is_type() => {
+            ModuleDeclaration::ExportNamedDeclaration(export)
+                if !export.export_kind.is_type()
+                    && (export.specifiers.is_empty()
+                        || export.specifiers.iter().any(|s| !s.export_kind.is_type())) =>
+            {
                 if let Some(source) = &export.source {
                     specifiers.push(source.value.to_string());
                 }
