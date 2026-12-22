@@ -762,7 +762,14 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         ));
         report.metrics = report_metrics(&v1_metrics);
 
-        crate::utils::report_prompt::share_and_show(report, &args.share, show_report).await?;
+        use codemod_workflow::redact::{environment, Redactor};
+        crate::utils::report_prompt::share_and_show(
+            report,
+            std::sync::Arc::new(Redactor::with_env(environment())),
+            &args.share,
+            show_report,
+        )
+        .await?;
     }
     if !show_report && counted {
         print!("{}", v1_metrics_table(&v1_metrics));

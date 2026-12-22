@@ -60,11 +60,12 @@ impl ShareFlags {
 /// finished.
 pub async fn share_and_show(
     report: butterflow_core::report::ExecutionReport,
+    redactor: std::sync::Arc<codemod_workflow::redact::Redactor>,
     share: &ShareFlags,
     show: bool,
 ) -> anyhow::Result<()> {
     if share.share {
-        match crate::report_server::share_report(&report, share.include_code()).await {
+        match crate::report_server::share_report(&report, share.include_code(), &redactor).await {
             Ok(url) => eprintln!(
                 "Shared report{}: {url}",
                 if share.include_code() {
@@ -82,7 +83,7 @@ pub async fn share_and_show(
         }
     }
     if show {
-        crate::report_server::serve_report(report).await?;
+        crate::report_server::serve_report(report, redactor).await?;
     }
     Ok(())
 }

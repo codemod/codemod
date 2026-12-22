@@ -223,11 +223,21 @@ pub struct Redactor {
     inner: RwLock<Inner>,
 }
 
+impl std::fmt::Debug for Redactor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Redactor").finish_non_exhaustive()
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     /// Longest value first, so a secret containing another is replaced
     /// whole.
     secrets: Vec<Secret>,
+    /// Strings inside a structured secret parameter. These are only for
+    /// display, never for building markers that resume must fill in. In
+    /// stored parameters the marker still stands for the whole value.
+    report_leaves: BTreeMap<String, String>,
     /// Parameters the workflow marks secret: replaced in the run's
     /// recorded parameters by name, whatever their value.
     params: BTreeSet<String>,
@@ -237,6 +247,42 @@ struct Inner {
 }
 
 impl Inner {
+    fn add_report_leaves(&mut self, source: &str, value: &Value) {
+        match value {
+            Value::String(text) => {
+                if text.len() >= MIN_SECRET_LEN {
+                    self.report_leaves
+                        .entry(text.clone())
+                        .or_insert_with(|| source.to_string());
+                }
+                if text.contains('\n') {
+                    for line in text
+                        .lines()
+                        .filter(|line| line.trim().len() >= MIN_FRAGMENT_LEN)
+                    {
+                        self.report_leaves
+                            .entry(line.to_string())
+                            .or_insert_with(|| source.to_string());
+                    }
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    self.add_report_leaves(source, item);
+                }
+            }
+            Value::Object(fields) => {
+                for value in fields.values() {
+                    self.add_report_leaves(source, value);
+                }
+            }
+            // Keys and non-string leaves are often common schema terms
+            // or scalars, not standalone credentials. The whole structure
+            // still gets redacted as usual.
+            _ => {}
+        }
+    }
+
     fn add(&mut self, source: &str, value: &str, min_len: usize) {
         if value.is_empty() {
             return;
@@ -349,11 +395,7 @@ impl Redactor {
     pub fn add_params(&self, names: &[String], params: &Value) {
         for name in names {
             self.write().params.insert(name.clone());
-            match params.get(name) {
-                Some(Value::String(value)) => self.add(&format!("param.{name}"), value),
-                Some(Value::Null) | None => {}
-                Some(other) => self.add(&format!("param.{name}"), &other.to_string()),
-            }
+            self.add_param_value(&format!("param.{name}"), params.get(name));
         }
     }
 
@@ -365,11 +407,17 @@ impl Redactor {
     /// are and a resume does not ask for them.
     pub fn add_nested_params(&self, scope: &str, names: &[String], params: &Value) {
         for name in names {
-            let source = format!("nested.{scope}.param.{name}");
-            match params.get(name) {
-                Some(Value::String(value)) => self.add(&source, value),
-                Some(Value::Null) | None => {}
-                Some(other) => self.add(&source, &other.to_string()),
+            self.add_param_value(&format!("nested.{scope}.param.{name}"), params.get(name));
+        }
+    }
+
+    fn add_param_value(&self, source: &str, value: Option<&Value>) {
+        match value {
+            Some(Value::String(text)) => self.add(source, text),
+            Some(Value::Null) | None => {}
+            Some(value) => {
+                self.add(source, &value.to_string());
+                self.write().add_report_leaves(source, value);
             }
         }
     }
@@ -392,6 +440,42 @@ impl Redactor {
     /// `text` with every known secret replaced by its marker.
     pub fn text<'t>(&self, text: &'t str) -> Cow<'t, str> {
         self.replace(text, |secret| &secret.value)
+    }
+
+    /// A report is display only. Match both whole secrets and the strings
+    /// inside structured secret params without introducing restore markers.
+    pub fn report_text<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        let inner = self.read();
+        let needles = inner
+            .secrets
+            .iter()
+            .filter(|secret| secret.searched)
+            .map(|secret| (secret.value.as_str(), secret.source.as_str()))
+            .chain(
+                inner
+                    .report_leaves
+                    .iter()
+                    .map(|(value, source)| (value.as_str(), source.as_str())),
+            );
+        let mut rest = text;
+        let mut out = Cow::Borrowed(text);
+        while let Some((at, value, source)) = needles
+            .clone()
+            .filter_map(|(value, source)| Some((rest.find(value)?, value, source)))
+            .min_by_key(|(at, value, _)| (*at, std::cmp::Reverse(value.len())))
+        {
+            if matches!(out, Cow::Borrowed(_)) {
+                out = Cow::Owned(String::with_capacity(text.len()));
+            }
+            let out = out.to_mut();
+            out.push_str(&rest[..at]);
+            out.push_str(&marker(source));
+            rest = &rest[at + value.len()..];
+        }
+        if let Cow::Owned(out) = &mut out {
+            out.push_str(rest);
+        }
+        out
     }
 
     /// Like [`Self::text`], for JSON text (a step's key): secrets are

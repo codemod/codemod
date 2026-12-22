@@ -268,6 +268,9 @@ pub struct RunReport {
     pub ending: Ending,
     /// Every recorded step, ordered by position.
     pub steps: Vec<StepRecord>,
+    /// The live run's redactor, including secrets first learned during
+    /// execution. It is never part of a serialized report or run record.
+    pub redactor: Arc<crate::redact::Redactor>,
 }
 
 impl RunReport {
@@ -421,6 +424,7 @@ impl Execution {
             // What the CLI prints of it is output too.
             ending: self.context.redactor.ending(&ending),
             steps,
+            redactor: Arc::clone(&self.context.redactor),
         })
     }
 

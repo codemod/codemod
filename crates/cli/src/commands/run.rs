@@ -12,7 +12,7 @@ use crate::CLI_VERSION;
 use anyhow::{anyhow, Result};
 use butterflow_core::diff::{generate_unified_diff, DiffConfig, DiffMetadata};
 use butterflow_core::registry::{RegistryError, RegistryPackageMetadata};
-use butterflow_core::report::{convert_diffs, ExecutionReport};
+use butterflow_core::report::ExecutionReport;
 use butterflow_core::structured_log::OutputFormat;
 use butterflow_core::utils::generate_execution_id;
 use clap::Args;
@@ -546,7 +546,9 @@ pub async fn handler(
             files_modified,
             files_unmodified,
             files_with_errors,
-            convert_diffs(&outcome.summary.diffs(), &target_path.display().to_string()),
+            outcome
+                .summary
+                .report_diffs(&target_path.display().to_string()),
         )
         .with_registry_link_url(Some(
             crate::utils::registry_link::registry_link_url_for_resolved_package(
@@ -555,7 +557,13 @@ pub async fn handler(
             ),
         ));
 
-        crate::utils::report_prompt::share_and_show(report, &args.share, show_report).await?;
+        crate::utils::report_prompt::share_and_show(
+            report,
+            outcome.report.redactor.clone(),
+            &args.share,
+            show_report,
+        )
+        .await?;
     }
 
     // Some files failed: exit code 2, after the summary.

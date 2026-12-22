@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use butterflow_core::report::{convert_diffs, ExecutionReport};
+use butterflow_core::report::ExecutionReport;
 use butterflow_core::structured_log::OutputFormat;
 use butterflow_core::utils;
 use butterflow_core::utils::generate_execution_id;
@@ -228,14 +228,22 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             outcome.files_modified(),
             outcome.files_unmodified(),
             outcome.files_with_errors(),
-            convert_diffs(&outcome.summary.diffs(), &target_path.display().to_string()),
+            outcome
+                .summary
+                .report_diffs(&target_path.display().to_string()),
         )
         .with_registry_link_url(Some(
             crate::utils::registry_link::registry_link_url_for_local_run(
                 &registry.config.default_registry,
             ),
         ));
-        crate::utils::report_prompt::share_and_show(report, &args.share, show_report).await?;
+        crate::utils::report_prompt::share_and_show(
+            report,
+            outcome.report.redactor.clone(),
+            &args.share,
+            show_report,
+        )
+        .await?;
     }
 
     telemetry

@@ -21,6 +21,15 @@ fn write(root: &Path, path: &str, contents: &str) {
 }
 
 fn run(root: &Path, registry: &str, args: &[&str]) -> Output {
+    run_with_env(root, registry, args, [])
+}
+
+fn run_with_env<const N: usize>(
+    root: &Path,
+    registry: &str,
+    args: &[&str],
+    env: [(&str, &str); N],
+) -> Output {
     Command::new(env!("CARGO_BIN_EXE_codemod"))
         .args(args)
         .current_dir(root)
@@ -38,6 +47,7 @@ fn run(root: &Path, registry: &str, args: &[&str]) -> Output {
         .env_remove("CODEMOD_AUTH_TOKEN")
         .env_remove("CODEMOD_V1")
         .env_remove("RUST_LOG")
+        .envs(env)
         .stdin(Stdio::null())
         .output()
         .unwrap()
@@ -85,6 +95,12 @@ async fn share_uploads_the_changes_of_a_real_run() {
                                 let mut uploads = uploads.lock().unwrap();
                                 uploads.push(serde_json::from_slice(&bytes).unwrap());
                                 json!({ "url": format!("{}/reports/r{}", "http://share", uploads.len()) })
+                            }
+                            ("GET", "/credential", _) => {
+                                return Ok(Response::builder()
+                                    .header("set-cookie", "sid=fixture_late_cookie_24680")
+                                    .body(Body::from("ok"))
+                                    .unwrap());
                             }
                             _ => {
                                 return Ok::<_, Infallible>(
@@ -244,6 +260,88 @@ export default async function main({ params }: { params: Params }) {
             assert_eq!(group["stepId"], position.to_string(), "{report:#}");
             assert_eq!(group["diffs"][0]["stepId"], group["stepId"], "{report:#}");
         }
+
+        // Late secrets also cover the paths, labels and diff lines of earlier steps.
+        write(root, "late-child/codemod.yaml", "schema_version: \"1.0\"\nname: child\nversion: 1.0.0\ndescription: fixture\nauthor: fixture\nworkflow: workflow.ts\nengine: \"2.2\"\n");
+        write(root, "late-child/workflow.ts", r#"
+interface Params {
+  /** @secret */
+  token: string;
+}
+export default function main({ params }: { params: Params }) { return params.token.length; }
+"#);
+        for (secret, learn) in [
+            ("fixture_late_nested_24680", r#"codemod("../late-child", { params: { token: params.note } })"#.to_string()),
+            ("fixture_late_header_24680", format!(r#"http("{reg}/credential", {{ headers: {{ Authorization: params.note }} }})"#)),
+            ("fixture_late_env_24680", format!(r#"http("{reg}/credential", {{ headers: {{ "X-Key": {{ env: "GH_PAT" }} }} }})"#)),
+            ("sid=fixture_late_cookie_24680", format!(r#"http("{reg}/credential")"#)),
+        ] {
+            for share_code in ["--share-code", "--no-share-code"] {
+                // GH_PAT isn't caught by the CLI's general env-name heuristic.
+                let target = format!("late-target-{secret}-{share_code}");
+                write(root, &format!("{target}/a.ts"), "const a = 1;\n");
+                write(root, "late-wf/workflow.ts", &format!(r#"
+import {{ step, forEachFile, http, codemod }} from "codemod/workflow";
+interface Params {{ note: string; }}
+export default async function main({{ params }}: {{ params: Params }}) {{
+  await step(`Write ${{params.note}}`, forEachFile("*.ts", (file) => {{
+    file.write(file.text + "// " + params.note + "\n");
+    file.rename(`a-${{params.note}}.ts`);
+  }}));
+  await step("Learn the secret", {learn});
+}}
+"#));
+                let args = [
+                    "workflow", "run", "-w", "late-wf", "--target", &target,
+                    "--allow-dirty", "--share", share_code, "--param", &format!("note={secret}"),
+                ];
+                let result = run_with_env(root, &reg, &args, [("GH_PAT", "fixture_late_env_24680")]);
+                assert!(result.status.success(), "{}", text(&result));
+                let report = take_upload();
+                assert!(!report.to_string().contains(secret), "{report:#}");
+                assert_eq!(
+                    fs::read_to_string(root.join(format!("{target}/a-{secret}.ts"))).unwrap(),
+                    format!("const a = 1;\n// {secret}\n"),
+                );
+                assert!(report["diffs"][0]["path"].as_str().unwrap().contains("[redacted:"));
+                if share_code == "--share-code" {
+                    let diff = report["diffs"][0]["diffText"].as_str().unwrap();
+                    assert!(diff.contains("\n+// [redacted:") && diff.contains("\n@@ "), "{diff}");
+                    assert!(report["diffGroups"][0]["stepName"].as_str().unwrap().starts_with("Write [redacted:"));
+                }
+            }
+        }
+        let resume = cli(&["workflow", "resume", "--id", "fixture", "--share"], 1);
+        assert!(text(&resume).contains("some secrets are only known to the original process"));
+
+        // Strings inside structured @secret params are secret too. Short and
+        // common scalar values must not wipe out unrelated report text.
+        write(root, "structured-target/a.ts", "const a = 1;\n");
+        write(root, "structured-wf/workflow.ts", r#"
+import { step, forEachFile } from "codemod/workflow";
+interface Params {
+  /** @secret */
+  token: { publicKeyName: [ { value: string }, string ], count: number, enabled: boolean };
+}
+export default async function main({ params }: { params: Params }) {
+  const [first, second] = params.token.publicKeyName;
+  await step(`Use ${first.value}`, forEachFile("*.ts", (file) => {
+    file.write(file.text + `// ${first.value} ${second} publicKeyName 12345 true\n`);
+  }));
+}
+"#);
+        let structured = r#"token={"publicKeyName":[{"value":"fixture_structured_24680"},"q7z"],"count":12345,"enabled":true}"#;
+        cli(&[
+            "workflow", "run", "-w", "structured-wf", "--target", "structured-target",
+            "--allow-dirty", "--share", "--param", structured,
+        ], 0);
+        let report = take_upload();
+        assert!(!report.to_string().contains("fixture_structured_24680"), "{report:#}");
+        let diff = report["diffs"][0]["diffText"].as_str().unwrap();
+        assert!(diff.contains("+// [redacted:param.token] q7z publicKeyName 12345 true"), "{diff}");
+        assert!(fs::read_to_string(root.join("structured-target/a.ts"))
+            .unwrap()
+            .contains("fixture_structured_24680"));
 
         // Keys written in the code are replaced by markers, with a note.
         let stripe = format!("sk_{}_{}", "live", "51HxAbCdEfGhIjKlMnOpQrSt");

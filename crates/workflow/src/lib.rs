@@ -104,7 +104,9 @@ pub struct Services {
 /// What a run changed, for reports.
 #[derive(Default)]
 pub struct Summary {
-    diffs: Mutex<Vec<FileDiff>>,
+    // In-memory only. Keep the original paths and text until the report
+    // can use every secret the run learned, including in later steps.
+    diffs: Mutex<Vec<(FileDiff, Arc<redact::Redactor>)>>,
     /// Paths that hold what was in a file that may hold secrets: moved
     /// from `.env` (or from a path moved from one) in an earlier step. A
     /// diff of one is never shared, whichever step makes it.
@@ -134,14 +136,39 @@ impl Summary {
     }
 
     pub fn diffs(&self) -> Vec<FileDiff> {
-        self.diffs.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    pub(crate) fn add_diff(&self, diff: FileDiff) {
         self.diffs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push(diff);
+            .iter()
+            .map(|(diff, redactor)| {
+                let mut diff = diff.clone();
+                for text in [&mut diff.diff_text, &mut diff.path]
+                    .into_iter()
+                    .chain(&mut diff.step_name)
+                    .chain(&mut diff.parent_step_name)
+                {
+                    if let std::borrow::Cow::Owned(redacted) = redactor.report_text(text) {
+                        *text = redacted;
+                    }
+                }
+                diff
+            })
+            .collect()
+    }
+
+    /// Build the local/remote report's diff payload. The caller must redact
+    /// the resulting report with the run's redactor before showing or
+    /// sharing it. Path normalization and grouping use the real names.
+    pub fn report_diffs(&self, target: &str) -> butterflow_core::report::ReportDiffs {
+        let diffs = self.diffs.lock().unwrap_or_else(|e| e.into_inner());
+        butterflow_core::report::convert_diffs(diffs.iter().map(|(diff, _)| diff), target)
+    }
+
+    pub(crate) fn add_diff(&self, diff: FileDiff, redactor: Arc<redact::Redactor>) {
+        self.diffs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((diff, redactor));
     }
 
     pub(crate) fn add_modified(&self, count: usize) {

@@ -453,6 +453,7 @@ mod tests {
                 },
                 ending,
                 steps,
+                redactor: Default::default(),
             },
             summary: Default::default(),
             duration: std::time::Duration::ZERO,

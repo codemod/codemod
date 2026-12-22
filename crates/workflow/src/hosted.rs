@@ -142,6 +142,7 @@ impl HostedRun {
                 run: crate::redact::shown_run(&execution.record),
                 ending: self.context.redactor.ending(&ending),
                 steps,
+                redactor: Arc::clone(&self.context.redactor),
             }),
             Err(error) => {
                 *slot = Some(execution);

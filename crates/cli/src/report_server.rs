@@ -1,6 +1,7 @@
 use anyhow::Result;
 use butterflow_core::report::{ExecutionReport, ShareLevel, ShareOptions};
 use codemod_agents::{Adapter, AgentEvent, Autonomy, ReadOnly, Run, Stream, Task};
+use codemod_workflow::redact::Redactor;
 use hyper::header::{CONTENT_TYPE, HOST, ORIGIN};
 use hyper::service::{make_service_fn, service_fn};
 use hyper::{Body, HeaderMap, Method, Request, Response, Server, StatusCode};
@@ -451,9 +452,25 @@ async fn read_body(body: Body) -> Result<hyper::body::Bytes> {
 
 /// Everything one report server needs to answer requests.
 struct ReportServerContext {
-    report: Arc<ExecutionReport>,
+    report: ExecutionReport,
+    local_report: ExecutionReport,
+    redactor: Arc<Redactor>,
     state: Arc<ReportServerState>,
     auth: ReportServerAuth,
+}
+
+impl ReportServerContext {
+    fn new(report: ExecutionReport, redactor: Arc<Redactor>, port: u16) -> Self {
+        let local_report =
+            report.redacted_for_display(&|text| redactor.report_text(text).into_owned());
+        Self {
+            report,
+            local_report,
+            redactor,
+            state: Arc::new(ReportServerState::new()),
+            auth: ReportServerAuth::new(port),
+        }
+    }
 }
 
 /// Handle incoming HTTP requests
@@ -494,7 +511,7 @@ async fn dispatch(
 
         Route::Report => json_response(
             StatusCode::OK,
-            serde_json::to_string(&**report).unwrap_or_default(),
+            serde_json::to_string(&context.local_report).unwrap_or_default(),
         ),
 
         Route::AuthStatus => match handle_auth_status() {
@@ -507,7 +524,7 @@ async fn dispatch(
                 Ok(share_req) => share_req,
                 Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
             };
-            match handle_share(share_req, report).await {
+            match upload_report(report, &share_req.options(), &context.redactor).await {
                 Ok(body) => json_response(StatusCode::OK, body),
                 Err(e) => {
                     let status = if e.downcast_ref::<AuthError>().is_some() {
@@ -531,14 +548,28 @@ async fn dispatch(
         },
 
         Route::FeedbackAgentStream => {
-            match handle_feedback_agent_stream(req, report.clone(), state.clone()).await {
+            match handle_feedback_agent_stream(
+                req,
+                &context.local_report,
+                std::path::PathBuf::from(&report.target_path),
+                state.clone(),
+            )
+            .await
+            {
                 Ok(response) => response,
                 Err(e) => json_error(StatusCode::BAD_REQUEST, e),
             }
         }
 
         Route::FeedbackAgent => {
-            match handle_feedback_agent_submit(req, report, state.clone()).await {
+            match handle_feedback_agent_submit(
+                req,
+                &context.local_report,
+                std::path::PathBuf::from(&report.target_path),
+                state.clone(),
+            )
+            .await
+            {
                 Ok(body) => json_response(StatusCode::OK, body),
                 Err(e) => json_error(StatusCode::BAD_REQUEST, e),
             }
@@ -643,26 +674,16 @@ async fn parse_share_request(req: Request<Body>) -> Result<ShareRequest> {
         .map_err(|error| anyhow::anyhow!("Invalid share request JSON: {error}"))
 }
 
-/// Handle the share/upload proxy request
-async fn handle_share(share_req: ShareRequest, report: &ExecutionReport) -> Result<String> {
-    upload_report(report, &share_req.options()).await
-}
-
-/// The report as uploaded: see [`ExecutionReport::strip_for_sharing`]. Diff
-/// text is redacted of the credential-like environment variables a run
-/// redacts from its own records.
-fn shared_report(report: &ExecutionReport, options: &ShareOptions) -> ExecutionReport {
-    let redactor =
-        codemod_workflow::redact::Redactor::with_env(codemod_workflow::redact::environment());
-    shared_report_with(report, options, &redactor)
-}
-
-fn shared_report_with(
+/// Prepare the upload with every secret the live run knows. Both
+/// `--share` and the local browser use this same boundary.
+fn shared_report(
     report: &ExecutionReport,
     options: &ShareOptions,
-    redactor: &codemod_workflow::redact::Redactor,
+    redactor: &Redactor,
 ) -> ExecutionReport {
-    report.strip_for_sharing(options, &|text: &str| redactor.text(text).into_owned())
+    report.strip_for_sharing(options, &|text: &str| {
+        redactor.report_text(text).into_owned()
+    })
 }
 
 /// The share URL the registry returned for an upload.
@@ -674,12 +695,16 @@ struct ShareResponse {
 }
 
 /// Upload `report` for `codemod <run> --share` and return its URL.
-pub async fn share_report(report: &ExecutionReport, include_code: bool) -> Result<String> {
+pub async fn share_report(
+    report: &ExecutionReport,
+    include_code: bool,
+    redactor: &Redactor,
+) -> Result<String> {
     let options = ShareOptions {
         level: ShareLevel::WithFiles,
         include_code,
     };
-    share_url(&upload_report(report, &options).await?)
+    share_url(&upload_report(report, &options, redactor).await?)
 }
 
 /// The link in the registry's response to an upload.
@@ -694,8 +719,12 @@ fn share_url(body: &str) -> Result<String> {
 }
 
 /// Upload the shared form of `report`; the registry's response body.
-async fn upload_report(report: &ExecutionReport, options: &ShareOptions) -> Result<String> {
-    let stripped = shared_report(report, options);
+async fn upload_report(
+    report: &ExecutionReport,
+    options: &ShareOptions,
+    redactor: &Redactor,
+) -> Result<String> {
+    let stripped = shared_report(report, options, redactor);
 
     let storage = TokenStorage::new()?;
     let config = storage.load_config()?;
@@ -799,6 +828,7 @@ async fn handle_feedback_submit(req: Request<Body>) -> Result<String> {
 async fn handle_feedback_agent_submit(
     req: Request<Body>,
     report: &ExecutionReport,
+    target_path: std::path::PathBuf,
     state: Arc<ReportServerState>,
 ) -> Result<String> {
     let job = state.start_feedback_job();
@@ -809,7 +839,6 @@ async fn handle_feedback_agent_submit(
     let canonical = agent.id().to_string();
     let label = agent.label().to_string();
     let prompt = build_feedback_prompt(report);
-    let target_path = std::path::PathBuf::from(&report.target_path);
 
     let draft = run_feedback_agent(agent, executable, &prompt, &target_path, job).await?;
     let message = parse_agent_feedback_message(&draft, Some(&target_path))?;
@@ -831,7 +860,8 @@ async fn handle_feedback_agent_submit(
 
 async fn handle_feedback_agent_stream(
     req: Request<Body>,
-    report: Arc<ExecutionReport>,
+    report: &ExecutionReport,
+    target_path: std::path::PathBuf,
     state: Arc<ReportServerState>,
 ) -> Result<Response<Body>> {
     let agent_req = parse_feedback_agent_request(req).await?;
@@ -840,8 +870,7 @@ async fn handle_feedback_agent_stream(
         select_feedback_agent(&feedback_agents(), agent_req.agent.as_deref())?;
     let canonical = agent.id().to_string();
     let label = agent.label().to_string();
-    let prompt = build_feedback_prompt(&report);
-    let target_path = std::path::PathBuf::from(&report.target_path);
+    let prompt = build_feedback_prompt(report);
 
     let (mut sender, body) = Body::channel();
     let job = state.start_feedback_job();
@@ -1295,7 +1324,7 @@ fn run_server(
 }
 
 /// Serve the execution report on a local HTTP server and open the browser
-pub async fn serve_report(report: ExecutionReport) -> Result<()> {
+pub async fn serve_report(report: ExecutionReport, redactor: Arc<Redactor>) -> Result<()> {
     let listener = bind_loopback(REPORT_SERVER_PORTS).ok_or_else(|| {
         anyhow::anyhow!(
             "No available port found in range {}-{}",
@@ -1305,12 +1334,8 @@ pub async fn serve_report(report: ExecutionReport) -> Result<()> {
     })?;
     let port = listener.local_addr()?.port();
 
-    let server_state = Arc::new(ReportServerState::new());
-    let context = Arc::new(ReportServerContext {
-        report: Arc::new(report),
-        state: server_state.clone(),
-        auth: ReportServerAuth::new(port),
-    });
+    let context = Arc::new(ReportServerContext::new(report, redactor, port));
+    let server_state = context.state.clone();
     let launch_url = context.auth.launch_url();
 
     let idle_state = server_state.clone();
@@ -1904,7 +1929,7 @@ mod tests {
             level: ShareLevel::WithFiles,
             include_code: true,
         };
-        let shared = shared_report_with(&report, &options, &redactor);
+        let shared = shared_report(&report, &options, &redactor);
         let text = shared.diffs[0].diff_text.as_deref().unwrap();
         assert!(!text.contains("tok_value_123456"), "{text}");
         assert!(text.contains("[redacted:env.API_TOKEN]"), "{text}");
@@ -1948,11 +1973,11 @@ mod tests {
         let address = listener.local_addr().unwrap();
         assert!(address.ip().is_loopback());
         let port = address.port();
-        let context = Arc::new(ReportServerContext {
-            report: Arc::new(sample_report()),
-            state: Arc::new(ReportServerState::new()),
-            auth: ReportServerAuth::new(port),
-        });
+        let context = Arc::new(ReportServerContext::new(
+            sample_report(),
+            Arc::default(),
+            port,
+        ));
         let token = context.auth.token.clone();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let server = tokio::spawn(

@@ -307,7 +307,7 @@ impl ShareBudget<'_> {
     /// `text` redacted and cut, with its notes: at most
     /// [`SHARE_FILE_DIFF_LIMIT`] in all.
     fn prepare(&self, text: &str) -> String {
-        let (text, scrubbed) = scrub_secrets(&(self.redact)(text));
+        let (text, scrubbed) = scrub_secrets(&redact_diff_text(text, self.redact));
         // Room for the notes under the text.
         let (kept, cut) = cut_at_line(&text, SHARE_FILE_DIFF_LIMIT - 256);
         let mut notes = Vec::new();
@@ -338,10 +338,33 @@ fn share_text(text: &str, redact: &dyn Fn(&str) -> String) -> String {
     scrub_secrets(&redact(text)).0
 }
 
-/// `metrics` as shared, names, label keys and label values redacted. Names
+/// Redact displayed diff content without replacing syntax or joining lines.
+fn redact_diff_text(text: &str, redact: &dyn Fn(&str) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let (line, newline) = line
+            .strip_suffix('\n')
+            .map_or((line, ""), |line| (line, "\n"));
+        let prefix = ["--- [before] ", "+++ [after]  ", "Step: ", "+", "-", " "]
+            .into_iter()
+            .find(|prefix| line.starts_with(prefix))
+            .unwrap_or("");
+        out.push_str(prefix);
+        // Our hunk headers contain only line positions and counts.
+        if line.starts_with("@@ ") && line.ends_with(" @@") {
+            out.push_str(line);
+        } else {
+            out.push_str(&redact(&line[prefix.len()..]));
+        }
+        out.push_str(newline);
+    }
+    out
+}
+
+/// `metrics` with names, label keys and label values redacted. Names
 /// that become the same keep all their entries under it; label keys that
 /// become the same keep the value of the first key in sorted order.
-fn share_metrics(
+fn redact_metrics(
     metrics: &HashMap<String, Vec<ReportMetricEntry>>,
     redact: &dyn Fn(&str) -> String,
 ) -> HashMap<String, Vec<ReportMetricEntry>> {
@@ -355,18 +378,15 @@ fn share_metrics(
             let mut cardinality = HashMap::new();
             for (key, value) in labels {
                 cardinality
-                    .entry(share_text(key, redact))
-                    .or_insert_with(|| share_text(value, redact));
+                    .entry(redact(key))
+                    .or_insert_with(|| redact(value));
             }
             ReportMetricEntry {
                 cardinality,
                 count: entry.count,
             }
         });
-        shared
-            .entry(share_text(name, redact))
-            .or_default()
-            .extend(entries);
+        shared.entry(redact(name)).or_default().extend(entries);
     }
     shared
 }
@@ -481,6 +501,53 @@ impl ExecutionReport {
         self
     }
 
+    /// A display copy for the local browser, with the run's known secrets
+    /// removed. This does not apply the upload's path or code restrictions.
+    pub fn redacted_for_display(&self, redact: &dyn Fn(&str) -> String) -> Self {
+        let mut report = self.clone();
+        report.redact_details(redact);
+        for diff in report.all_diffs_mut() {
+            if let Some(text) = &mut diff.diff_text {
+                *text = redact_diff_text(text, redact);
+            }
+        }
+        report
+    }
+
+    fn all_diffs_mut(&mut self) -> impl Iterator<Item = &mut ReportFileDiff> {
+        self.diffs.iter_mut().chain(
+            self.diff_groups
+                .iter_mut()
+                .flat_map(|group| &mut group.diffs),
+        )
+    }
+
+    /// The human-provided text in this report (diff bodies are treated
+    /// separately so the upload can withhold or truncate them).
+    fn redact_details(&mut self, redact: &dyn Fn(&str) -> String) {
+        self.metrics = redact_metrics(&self.metrics, redact);
+        for text in [&mut self.codemod_name, &mut self.target_path]
+            .into_iter()
+            .chain(&mut self.codemod_version)
+            .chain(&mut self.registry_link_url)
+        {
+            *text = redact(text);
+        }
+        for group in &mut self.diff_groups {
+            for text in std::iter::once(&mut group.step_name).chain(&mut group.step_id) {
+                *text = redact(text);
+            }
+        }
+        for diff in self.all_diffs_mut() {
+            for text in std::iter::once(&mut diff.path)
+                .chain(&mut diff.step_id)
+                .chain(&mut diff.step_name)
+            {
+                *text = redact(text);
+            }
+        }
+    }
+
     /// Create a copy of this report stripped for sharing.
     ///
     /// - `MetricsOnly` removes the file list entirely.
@@ -503,12 +570,7 @@ impl ExecutionReport {
 
         // Never share local disk paths: not the target, nor a changed file's
         // absolute path (a `root.write()` outside the target).
-        for diff in stripped.diffs.iter_mut().chain(
-            stripped
-                .diff_groups
-                .iter_mut()
-                .flat_map(|group| &mut group.diffs),
-        ) {
+        for diff in stripped.all_diffs_mut() {
             if let Some(shared) = shared_diff_path(&diff.path, &self.target_path) {
                 diff.diff_text = diff
                     .diff_text
@@ -518,18 +580,12 @@ impl ExecutionReport {
             }
         }
         stripped.target_path = String::new();
-        // Metric names and labels can be strings a transform read (a 1.x
-        // `codemod:metrics` call), so they get the diffs' redaction at
-        // every level.
-        stripped.metrics = share_metrics(&stripped.metrics, redact);
         // Nor a registry's credentials: a report written by an older CLI
         // (or from a credential-bearing registry URL) may carry them.
         stripped.registry_link_url = stripped
             .registry_link_url
             .as_deref()
             .map(crate::registry::redact_url);
-        // Redacted first: a value with a `/` in it would be cut.
-        stripped.codemod_name = shared_codemod_name(&share_text(&stripped.codemod_name, redact));
         stripped.code_included = Some(false);
 
         match options.level {
@@ -552,12 +608,7 @@ impl ExecutionReport {
                     .filter(|diff| diff.sensitive)
                     .map(|diff| diff.path.clone())
                     .collect();
-                for diff in stripped.diffs.iter_mut().chain(
-                    stripped
-                        .diff_groups
-                        .iter_mut()
-                        .flat_map(|group| &mut group.diffs),
-                ) {
+                for diff in stripped.all_diffs_mut() {
                     diff.sensitive |= sensitive.contains(&diff.path);
                     diff.diff_text = budget.diff_text(diff);
                 }
@@ -583,32 +634,9 @@ impl ExecutionReport {
 
         // Step labels and file paths can hold a secret too. After the diff
         // text: whether a file is withheld is decided on the path it had.
-        let redact_all = |texts: &mut dyn Iterator<Item = &mut String>| {
-            for text in texts {
-                *text = share_text(text, redact);
-            }
-        };
-        redact_all(
-            &mut stripped
-                .codemod_version
-                .iter_mut()
-                .chain(&mut stripped.registry_link_url),
-        );
-        for group in &mut stripped.diff_groups {
-            redact_all(&mut std::iter::once(&mut group.step_name).chain(&mut group.step_id));
-        }
-        for diff in stripped.diffs.iter_mut().chain(
-            stripped
-                .diff_groups
-                .iter_mut()
-                .flat_map(|group| &mut group.diffs),
-        ) {
-            redact_all(
-                &mut std::iter::once(&mut diff.path)
-                    .chain(&mut diff.step_id)
-                    .chain(&mut diff.step_name),
-            );
-        }
+        stripped.redact_details(&|text| share_text(text, redact));
+        // Redacted first: a value with a `/` in it would be cut.
+        stripped.codemod_name = shared_codemod_name(&stripped.codemod_name);
 
         stripped
     }
@@ -618,7 +646,10 @@ impl ExecutionReport {
 ///
 /// Paths are made relative to `target_path` so absolute disk paths
 /// are never stored in the report.
-pub fn convert_diffs(diffs: &[crate::diff::FileDiff], target_path: &str) -> ReportDiffs {
+pub fn convert_diffs<'a>(
+    diffs: impl IntoIterator<Item = &'a crate::diff::FileDiff>,
+    target_path: &str,
+) -> ReportDiffs {
     let base = Path::new(target_path);
     let mut consolidated: Vec<ReportFileDiff> = Vec::new();
     let mut consolidated_index: HashMap<String, usize> = HashMap::new();

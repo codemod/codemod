@@ -16,6 +16,10 @@ pub struct Command {
     #[arg(short, long)]
     id: String,
 
+    /// Reports cannot be shared from saved runs.
+    #[arg(long, hide = true)]
+    share: bool,
+
     /// Give an approval: the one with this question id (e.g. approval:3, as `workflow status`
     /// shows it). Without an id, give the one the run is waiting for and every later one.
     /// Repeat it to give several
@@ -97,6 +101,11 @@ fn removed_flag(args: &Command) -> Option<String> {
 
 /// Resume a failed, paused or waiting workflow run
 pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<()> {
+    if args.share {
+        anyhow::bail!(
+            "Cannot share a stored or resumed workflow run: some secrets are only known to the original process. Start a new run with --share instead."
+        );
+    }
     if let Some(message) = removed_flag(args) {
         anyhow::bail!(message);
     }
