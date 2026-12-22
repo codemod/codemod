@@ -12,6 +12,7 @@ use oxc::allocator::Allocator;
 use oxc::parser::Parser;
 use oxc::semantic::SemanticBuilder;
 use oxc::span::{GetSpan, SourceType};
+use rquickjs::prelude::List;
 use rquickjs::{Ctx, Exception, Function, Object};
 
 use super::plan::plan_upgrade;
@@ -62,7 +63,9 @@ pub(crate) fn install(
 
 /// Each JS/TS local binding's declaration byte offset and the byte offsets
 /// of its references. Names cannot identify a binding across lexical scopes.
-fn binding_offsets(path: &Path, text: &str) -> Vec<Vec<u32>> {
+type BindingOffsets = List<(Vec<u32>, Vec<u32>)>;
+
+fn binding_offsets(path: &Path, text: &str) -> Vec<BindingOffsets> {
     let allocator = Allocator::default();
     let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
     let parsed = Parser::new(&allocator, text, source_type).parse();
@@ -79,14 +82,20 @@ fn binding_offsets(path: &Path, text: &str) -> Vec<Vec<u32>> {
     let scoping = semantic.scoping();
     scoping
         .symbol_ids()
+        // Multiple declarations (for example repeated `var` declarations)
+        // cannot be traced from a single initializer.
+        .filter(|symbol| scoping.symbol_redeclarations(*symbol).is_empty())
         .map(|symbol| {
-            std::iter::once(scoping.symbol_span(symbol).start)
-                .chain(
-                    scoping.get_resolved_references(symbol).map(|reference| {
-                        semantic.nodes().get_node(reference.node_id()).span().start
-                    }),
-                )
-                .collect()
+            let mut offsets = vec![scoping.symbol_span(symbol).start];
+            let mut writes = Vec::new();
+            for reference in scoping.get_resolved_references(symbol) {
+                let offset = semantic.nodes().get_node(reference.node_id()).span().start;
+                offsets.push(offset);
+                if reference.is_write() {
+                    writes.push(offset);
+                }
+            }
+            List((offsets, writes))
         })
         .collect()
 }

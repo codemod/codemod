@@ -3073,6 +3073,60 @@ export default async function workflow() {
 }
 
 #[test]
+fn upgrade_leaves_definition_receivers_with_mixed_origins_unchanged() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\nengine: \"2.1\"\n"),
+    );
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+const mine = { definition: () => "mine" };
+export default async function workflow() {
+  const { outputs } = await step("Check", forEachFile("src/a.ts", (file) => {
+    const root = parse("typescript", "x;").root();
+    function read(node = mine) {
+      if (file.path === "src/b.ts") node = root.find("x");
+      return node.definition();
+    }
+    let other = root.find("x");
+    ({ other } = { other: mine });
+    const match = [mine].find(() => true);
+    return [read(), other.definition(), match.definition()];
+  }));
+  return outputs;
+}
+"#,
+    );
+    let before = fixture.run(&["--format", "jsonl"]);
+    assert!(before.status.success(), "{}", text(&before));
+    let upgrade = upgrade(&fixture, &[]);
+    assert!(upgrade.status.success(), "{}", text(&upgrade));
+    let source = fs::read_to_string(fixture.package.path().join("workflow.ts")).unwrap();
+    for receiver in ["node", "other", "match"] {
+        let call = format!("{receiver}.definition()");
+        assert!(source.contains(&call), "{source}");
+        assert!(
+            text(&upgrade).contains(&format!("cannot tell if {call}")),
+            "{}",
+            text(&upgrade)
+        );
+    }
+    let after = fixture.run(&["--format", "jsonl"]);
+    assert!(after.status.success(), "{}", text(&after));
+    assert_eq!(
+        run_finished(&before)["output"],
+        serde_json::json!([["mine", "mine", "mine"]])
+    );
+    assert_eq!(
+        run_finished(&after)["output"],
+        run_finished(&before)["output"]
+    );
+}
+
+#[test]
 fn upgrade_keeps_first_wins_when_an_edit_array_escapes_to_a_helper() {
     let fixture = Fixture::new();
     fixture.package_file(

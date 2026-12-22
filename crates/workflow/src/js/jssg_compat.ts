@@ -313,11 +313,14 @@ export interface UpgradePlan {
 interface UpgradeHost {
   plan(path: string): string;
   manifestUsesCurrentEngine(text: string): boolean;
-  bindingOffsets(path: string, text: string): number[][];
+  bindingOffsets(path: string, text: string): [offsets: number[], writes: number[]][];
 }
 
-/** Internal: local JS/TS bindings as declaration and reference byte offsets. */
-export function upgradeBindingOffsets(path: string, text: string): number[][] {
+/** Internal: local JS/TS bindings; declaration and reference offsets, plus writes. */
+export function upgradeBindingOffsets(
+  path: string,
+  text: string,
+): [offsets: number[], writes: number[]][] {
   const host = (globalThis as { __codemodUpgradeHost?: UpgradeHost }).__codemodUpgradeHost;
   if (!host)
     throw new Error("upgradeBindingOffsets() runs only in a step or a forEachFile callback");
