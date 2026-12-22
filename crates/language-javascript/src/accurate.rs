@@ -4732,6 +4732,35 @@ console.log(x);
         );
     }
 
+    #[test]
+    fn references_do_not_treat_promises_as_module_namespaces() {
+        let dir = TempDir::new().unwrap();
+        let lib = dir.path().join("lib.mjs");
+        let source = "export function action() {}\n";
+        fs::write(&lib, source).unwrap();
+        for (filename, code) in [
+            (
+                "promise.mjs",
+                "const { action = () => {} } = import('./lib.mjs');\naction();",
+            ),
+            (
+                "helper-promise.mjs",
+                "const load = () => import('./lib.mjs');\nconst { action = () => {} } = load();\naction();",
+            ),
+            (
+                "awaited.mjs",
+                "const load = async function () { return await import('./lib.mjs'); };\nconst { action } = await load();\naction();",
+            ),
+        ] {
+            fs::write(dir.path().join(filename), code).unwrap();
+        }
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(
+            references_outside(&analyzer, &lib, source, "action"),
+            ["awaited.mjs:action", "awaited.mjs:action"]
+        );
+    }
+
     /// The `export:` entry points of every function, as `file:label`.
     fn export_entries(analyzer: &AccurateAnalyzer) -> Vec<String> {
         let mut found: Vec<String> = analyzer

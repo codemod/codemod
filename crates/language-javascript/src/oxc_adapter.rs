@@ -377,10 +377,12 @@ fn destructured_dynamic_imports(semantic: &oxc::semantic::Semantic) -> Vec<Impor
             continue;
         };
         let Some(init) = &decl.init else { continue };
-        let mut init = init.without_parentheses();
-        if let Expression::AwaitExpression(inner) = init {
-            init = inner.argument.without_parentheses();
-        }
+        // `import()` and the helpers above return promises. Destructuring a
+        // promise itself doesn't read from the module namespace.
+        let Expression::AwaitExpression(awaited) = init.without_parentheses() else {
+            continue;
+        };
+        let init = awaited.argument.without_parentheses();
         let module = match init {
             Expression::ImportExpression(_) => imported_module(init),
             Expression::CallExpression(call) if call.arguments.is_empty() => {
