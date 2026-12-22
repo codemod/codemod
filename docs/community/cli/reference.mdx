@@ -395,7 +395,7 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
 </ResponseField>
 
 <ResponseField name="--allow-dirty" type="boolean">
-  Let the run change a target that has uncommitted changes, is not in a git repository, or whose Git status can't be determined. Without it, the run checks just before it first changes the target: before a step writes, renames or deletes a file, and before a `shell` or `agent` step, a `workflow.yaml` `install-skill` step, or a git step with `--managed-git`. A step that writes, renames or deletes files only checks those files: uncommitted changes elsewhere, such as the untracked `package-lock.json` an `npm install` leaves, don't stop it. A `shell` or `agent` step may change any file, so any uncommitted change stops it. An interactive run asks; an unattended one fails that step, names the changed files, and writes nothing. If Git is installed but can't determine the changed files in the repository, the run refuses to write unless you pass `--allow-dirty`. A run that only reads (a check or a report) is never stopped by uncommitted changes. Dry runs are not checked. `workflow resume` checks only a run that stopped before it first wrote (the changes a run made itself don't count); `workflow resume --allow-dirty` skips that.
+  Let the run change a target that has uncommitted changes, is not in a git repository, or whose Git status can't be determined. Without it, the run checks just before it first changes the target: before a step writes, renames or deletes a file, and before a `shell` or `agent` step, a `workflow.yaml` `install-skill` step, or a git step with `--managed-git`. A step that writes, renames or deletes files only checks those files: uncommitted changes elsewhere, such as the untracked `package-lock.json` an `npm install` leaves, don't stop it. A `shell` or `agent` step may change any file, so any uncommitted change stops it. An interactive run asks; an unattended one fails that step, names the changed files, and writes nothing. If Git is installed but can't determine the changed files in the repository, the run refuses to write unless you pass `--allow-dirty`. A run that only reads (a check or a report) is never stopped by uncommitted changes. Dry runs are not checked. `workflow resume` checks again unless you already approved dirty writes or used `--allow-dirty`.
 </ResponseField>
 
 <ResponseField name="--approve" type="boolean">
@@ -604,7 +604,7 @@ Use the step's numeric position from `workflow status`. Repeat the flags to make
 </ResponseField>
 
 <ResponseField name="--allow-dirty" type="boolean">
-  For a run that stopped before it first wrote (for example at the check for uncommitted changes): write even if the target has uncommitted changes. A run that already wrote is not checked again.
+  Resume even if the target has uncommitted changes. Without this flag, a previous clean write does not authorize overwriting uncommitted work.
 </ResponseField>
 
 <ResponseField name="--install-skill" type="boolean">

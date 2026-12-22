@@ -6,7 +6,7 @@
 //! `forEachFile`, function, `dependencyGraph` or `astGrep` step that wrote,
 //! renamed or deleted something; nested codemods' steps too), a `shell`,
 //! `agent`, `installSkill` or git step, and any step whose code may use `fs`
-//! or `child_process`. Dry runs, tests and resumed runs are not checked.
+//! or `child_process`. Dry runs and tests are not checked.
 //!
 //! A step committing files is only stopped by uncommitted changes to the
 //! files it writes: an untracked `package-lock.json` from `npm install`
@@ -62,7 +62,7 @@ impl WriteGate {
         }
     }
 
-    /// Whether the run may write: it passed the check.
+    /// Whether the person approved writing over uncommitted changes.
     pub(crate) fn passed(&self) -> bool {
         matches!(
             *self.answer.lock().unwrap_or_else(|e| e.into_inner()),
@@ -93,7 +93,7 @@ impl WriteGate {
             | Some(Tree {
                 state: TreeState::Clean,
                 ..
-            }) => Ok(()),
+            }) => return Ok(()),
             Some(Tree {
                 state: TreeState::Unknown,
                 ..
@@ -114,7 +114,6 @@ impl WriteGate {
                     _ => Vec::new(),
                 };
                 if files.is_some() && !not_a_repository && touched.is_empty() {
-                    self.mark_passed();
                     return Ok(());
                 }
                 let approval = Approval::UncommittedChanges {
@@ -157,8 +156,8 @@ impl WriteGate {
             }
         };
         if result.is_ok() {
-            // Saved now, so a run killed after it writes is not checked
-            // again on resume (it made those changes itself).
+            // Persist only a real yes. A clean write authorizes neither
+            // another file nor a later resume.
             self.mark_passed();
         }
         *answer = Some(result.clone());

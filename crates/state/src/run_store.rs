@@ -180,9 +180,8 @@ pub struct RunSettings {
     /// way, so a run is resumed where it started.
     #[serde(default)]
     pub host: Option<String>,
-    /// The run still has to check for uncommitted changes before it first
-    /// changes its target: it was started with the check, and has not passed
-    /// it yet. A resume checks then.
+    /// Check for uncommitted changes on resume: the run started with the
+    /// check and the person has not approved dirty writes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub check_uncommitted: bool,
     /// The workflow is the person's own (a local file or directory they

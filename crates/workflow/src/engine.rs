@@ -248,8 +248,7 @@ pub struct StartRequest {
 /// How to resume a run.
 #[derive(Debug, Clone, Default)]
 pub struct ResumeOptions {
-    /// Skip the check for uncommitted changes that a run which has not
-    /// written yet makes before its first write (`--allow-dirty`).
+    /// Skip the check for uncommitted changes (`--allow-dirty`).
     pub allow_dirty: bool,
     /// Continue a run that was canceled or rejected, or one another codemod
     /// version made whose finished function steps would run again (`--force`).
@@ -557,8 +556,8 @@ impl Engine {
     }
 
     /// [`Self::resume`], with options. A run that was started with the
-    /// check for uncommitted changes and never passed it (it wrote nothing)
-    /// checks before its first write, unless `options.allow_dirty`. A run
+    /// check for uncommitted changes checks again unless the person
+    /// approved dirty writes or set `options.allow_dirty`. A run
     /// that was canceled or rejected is continued only with `options.force`.
     pub fn resume_with(
         &self,

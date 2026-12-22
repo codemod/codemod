@@ -65,8 +65,7 @@ pub struct Command {
     #[arg(long = "target", short = 't', hide = true)]
     target_path: Option<PathBuf>,
 
-    /// Write even if the target has uncommitted changes, for a run that stopped before it first
-    /// wrote (a run that already wrote is not checked again)
+    /// Write even if the target has uncommitted changes
     #[arg(long)]
     allow_dirty: bool,
 

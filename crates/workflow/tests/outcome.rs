@@ -251,6 +251,71 @@ export default async function main() {
 }
 "#;
 
+/// Observe the persisted record before save_ending, as a process killed after
+/// its first write would leave it. A normal failure rewrites that record.
+#[test]
+fn an_interrupted_clean_write_does_not_approve_a_dirty_file_on_resume() {
+    use codemod_workflow::{Engine, RunRecord, RunStore};
+    struct Snapshot {
+        store: Arc<dyn RunStore>,
+        record: Mutex<Option<RunRecord>>,
+    }
+    impl codemod_workflow::events::EventSink for Snapshot {
+        fn emit(&self, event: Event) {
+            if matches!(event, Event::StepStarted { ref label, .. } if label == "Wait") {
+                *self.record.lock().unwrap() = self.store.get_run("interrupted").unwrap();
+            }
+        }
+    }
+    let h = Harness::unattended();
+    h.write("clean.ts", "initial");
+    dirty(&h);
+    let events = Arc::new(Snapshot {
+        store: h.store.clone(),
+        record: Mutex::default(),
+    });
+    let engine = Engine::new(
+        h.store.clone(),
+        events.clone(),
+        Arc::new(NonInteractive { approve_all: false }),
+        Default::default(),
+    );
+    let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("First", forEachFile("clean.ts", file => file.write("first")));
+  await step("Wait", () => { throw new Error("interrupt"); });
+  await step("Last", forEachFile("a.ts", file => file.write("last")));
+}
+"#;
+    let report = engine
+        .start(StartRequest {
+            run_id: Some("interrupted".into()),
+            workflow: h.workflow(source),
+            target: h.target.path().into(),
+            params: Value::Null,
+            name: None,
+            dry_run: false,
+            test: None,
+            check_uncommitted: true,
+        })
+        .unwrap();
+    assert_eq!(h.read("clean.ts"), "first");
+    h.store
+        .put_run(&events.record.lock().unwrap().take().unwrap())
+        .unwrap();
+    let resumed = h.resume(
+        &report,
+        Some(&source.replace("throw new Error(\"interrupt\");", "return 1;")),
+    );
+    assert_eq!(h.read("a.ts"), "var a = 1;\n");
+    assert!(
+        matches!(resumed.ending, Ending::Failed(ref e) if e.contains("uncommitted changes")),
+        "{:?}",
+        resumed.ending
+    );
+}
+
 #[test]
 fn a_run_that_only_reads_never_asks_about_uncommitted_changes() {
     let answer = Arc::new(Answer {
@@ -421,7 +486,7 @@ fn a_resumed_run_that_never_wrote_checks_again() {
     assert_eq!(harness.read("a.ts"), "var a = 1;\n");
     assert_eq!(answer.asked.lock().unwrap().len(), 2);
 
-    // Committed: the resume writes, and the run no longer checks.
+    // Committed: this write is safe, but nobody approved future dirty writes.
     git(harness.target.path(), &["add", "."]);
     git(harness.target.path(), &["commit", "-qm", "b"]);
     let resumed = harness.resume(&report, None);
@@ -431,11 +496,11 @@ fn a_resumed_run_that_never_wrote_checks_again() {
         resumed.ending
     );
     assert_eq!(harness.read("a.ts"), "let a = 1;\n");
-    assert!(!resumed.run.settings.check_uncommitted);
+    assert!(resumed.run.settings.check_uncommitted);
 }
 
 #[test]
-fn a_resumed_run_that_already_wrote_is_not_checked_again() {
+fn a_resumed_run_with_explicit_approval_is_not_checked_again() {
     let answer = Arc::new(Answer {
         yes: true,
         asked: Mutex::default(),
