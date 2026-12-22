@@ -22,6 +22,9 @@ pub enum Committed {
         edits: Vec<Resolved>,
         /// Whether the merged file must parse as well as before.
         check: bool,
+        /// Whether the workflow host got this change from `file.write`,
+        /// not from AST edits submitted with `commitChanges`.
+        whole_file_write: bool,
     },
     Create {
         path: String,
@@ -371,6 +374,7 @@ impl Request {
                 path,
                 edits: resolved,
                 check,
+                whole_file_write: false,
             });
         }
         committed.extend(

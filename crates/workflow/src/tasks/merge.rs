@@ -135,6 +135,7 @@ pub(crate) fn own_file(plan: PlannedChange) -> Vec<Committed> {
         }],
         // `file.write` checked it already, unless told not to.
         check: false,
+        whole_file_write: true,
     };
     match plan.change {
         Change::Edit(text) => vec![whole(&plan.path, &plan.original, text)],
@@ -164,6 +165,7 @@ struct Placed<'a> {
     unit: usize,
     edit: &'a Resolved,
     check: bool,
+    whole_file_write: bool,
 }
 
 #[derive(Default)]
@@ -191,13 +193,17 @@ fn attempt(
             }
             let file = files.entry(path).or_default();
             match change {
-                Committed::Edits { edits, check, .. } => {
-                    file.edits.extend(edits.iter().map(|edit| Placed {
-                        unit,
-                        edit,
-                        check: *check,
-                    }))
-                }
+                Committed::Edits {
+                    edits,
+                    check,
+                    whole_file_write,
+                    ..
+                } => file.edits.extend(edits.iter().map(|edit| Placed {
+                    unit,
+                    edit,
+                    check: *check,
+                    whole_file_write: *whole_file_write,
+                })),
                 Committed::Create { text, .. } => file.creates.push((unit, text)),
                 Committed::Move { to, .. } => file.moves.push((unit, to)),
                 Committed::Delete { .. } => file.deletes.push(unit),
@@ -369,17 +375,13 @@ fn attempt(
                 }
             }
         }
-        let whole = |placed: &Placed<'_>| {
-            !placed.check
-                && placed.edit.start == 0
-                && placed.edit.end > 0
-                && text.as_ref().is_some_and(|t| placed.edit.end == t.len())
-        };
-        let whole_group = |group: &[&Placed<'_>]| group.iter().any(|placed| whole(placed));
+        const WRITE_CLASH: &str = "the whole file is written (file.write) and also edited";
+        let whole_group =
+            |group: &[&Placed<'_>]| group.iter().any(|placed| placed.whole_file_write);
         let clash_groups = |a: &[&Placed<'_>], b: &[&Placed<'_>]| {
             let (x, y) = (a[0].edit, b[0].edit);
             let what = if whole_group(a) || whole_group(b) {
-                "the whole file is written (file.write) and also edited".to_string()
+                WRITE_CLASH.to_string()
             } else {
                 format!("edits overlap at {} and {}", range(x), range(y))
             };
@@ -399,22 +401,24 @@ fn attempt(
                 clash_groups(a, b);
             }
         }
-        // A whole-file write also clashes with an insertion at either end
-        // of the file, which the search above never reaches: one at the
-        // start sorts before the write, one at the end starts at its end.
-        for (n, w) in groups.iter().enumerate() {
-            if !whole_group(w) {
+        // Unlike an AST replacement, file.write also clashes with
+        // insertions at either end of its span. Identical AST replacements
+        // grouped with the write aren't part of this clash.
+        for w in &groups {
+            let write = w[0].edit;
+            if write.start == write.end || !whole_group(w) {
                 continue;
             }
-            for (m, g) in groups.iter().enumerate() {
+            for g in &groups {
                 let edit = g[0].edit;
-                if edit.start != edit.end {
+                if edit.start != edit.end || (edit.start != write.start && edit.start != write.end)
+                {
                     continue;
                 }
-                if edit.start == 0 && m < n {
-                    clash_groups(g, w);
-                } else if edit.start == w[0].edit.end && m > n {
-                    clash_groups(w, g);
+                for writer in w.iter().filter(|placed| placed.whole_file_write) {
+                    for inserted in g {
+                        clash(writer.unit, inserted.unit, path, WRITE_CLASH);
+                    }
                 }
             }
         }
@@ -548,6 +552,7 @@ mod tests {
                 origins: Vec::new(),
             }],
             check: true,
+            whole_file_write: false,
         }
     }
 
@@ -939,16 +944,9 @@ mod tests {
     }
 
     fn whole_write(text: &str) -> Committed {
-        Committed::Edits {
-            path: "x.ts".into(),
-            edits: vec![Resolved {
-                start: 0,
-                end: BASE.len(),
-                text: text.into(),
-                origins: Vec::new(),
-            }],
-            check: false,
-        }
+        own_file(PlannedChange::edit("x.ts".into(), BASE.into(), text.into()))
+            .pop()
+            .unwrap()
     }
 
     #[test]
@@ -972,6 +970,29 @@ mod tests {
             unit("B", vec![whole_write("rewritten;\n")]),
         ];
         assert!(merge(&units, &base).failed.is_empty());
+    }
+
+    #[test]
+    fn a_boundary_insertion_clashes_with_the_write_but_not_an_identical_ast_replacement() {
+        for at in [0, BASE.len()] {
+            let replacement = "rewritten;\n";
+            let units = [
+                unit("writer", vec![whole_write(replacement)]),
+                unit("ast", vec![edit("x.ts", 0, BASE.len(), replacement)]),
+                unit("inserter", vec![edit("x.ts", at, at, "// comment\n")]),
+            ];
+            let merged = merge(&units, &base);
+            assert_eq!(
+                merged.failed.keys().copied().collect::<Vec<_>>(),
+                [0, 2],
+                "at {at}: {:?}",
+                merged.failed
+            );
+            assert_eq!(
+                texts(&merged),
+                [("x.ts".into(), Change::Edit(replacement.into()))]
+            );
+        }
     }
 
     #[test]

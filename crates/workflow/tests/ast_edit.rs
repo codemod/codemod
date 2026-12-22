@@ -300,6 +300,33 @@ fn check_false_writes_text_the_grammar_rejects() {
 }
 
 #[test]
+fn unchecked_root_replacement_composes_with_insertions_at_both_ends() {
+    let h = Harness::new();
+    h.write("a.ts", "const n = 1;\n");
+    let report = h.start(
+        r#"
+import { step, commitChanges } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { files } from "codemod/files";
+import { insertBefore, insertAfter } from "codemod/ast-edit";
+export default async function main() {
+  await step("Modify", () => {
+    const root = parse({ path: "a.ts", text: files.read("a.ts") }).root();
+    commitChanges([
+      insertBefore(root, "// license"),
+      root.replace("export const n = 2;"),
+      insertAfter(root, "// end"),
+    ], { check: false });
+  });
+}
+"#,
+        Value::Null,
+    );
+    output(&report).unwrap();
+    assert_eq!(h.read("a.ts"), "// license\nexport const n = 2;\n// end");
+}
+
+#[test]
 fn edits_that_overlap_fail_the_file_unless_the_first_may_win() {
     let nested = r#"const calls = root.findAll("moment($X)").map((call) => call.replace(`dayjs(${call.getMatch("X").text()})`));"#;
     let source = [("src/a.js", "moment(moment(x));\n")];
