@@ -897,8 +897,15 @@ fn run_install_flow(
                 skill,
                 command_paths,
                 other_files,
+                kept_openai_yaml,
             }) => {
                 installed.push(skill);
+                if let Some(path) = kept_openai_yaml {
+                    messages.push(format!(
+                        "Kept {}: only Codex uses it, but it was edited. Delete it if you don't need it.",
+                        format_output_path(&path)
+                    ));
+                }
                 sdk_migration_command_paths = command_paths;
                 sdk_migration_other_files = other_files;
             }

@@ -52,6 +52,10 @@ const SDK_MIGRATION_COMMAND_MD: &str =
     include_str!("../../../../skills/sdk-migration/commands/sdk-migration.md");
 const SDK_MIGRATION_OPENAI_YAML: &str =
     include_str!("../../../../skills/sdk-migration/agents/openai.yaml");
+/// SHA-256 of the `agents/openai.yaml` that codemod 2.1.0 to 2.2.1 copied into
+/// every agent's `sdk-migration` folder.
+const SDK_MIGRATION_RELEASED_OPENAI_YAML_SHA256: &str =
+    "09ee5cdb13085de5108b7aa7194c35a0cad9396655ef53b0841e3ff11b2f9feb";
 const SKILL_DISCOVERY_SECTION_BEGIN: &str = "<!-- codemod-skill-discovery:begin -->";
 const SKILL_DISCOVERY_SECTION_END: &str = "<!-- codemod-skill-discovery:end -->";
 const AGENTS_GUIDE_FILE_NAME: &str = "AGENTS.md";
@@ -3737,6 +3741,9 @@ pub enum SdkMigrationInstall {
         /// The skill's other files, recorded so an edit to one of them is
         /// noticed on its own.
         other_files: Vec<PathBuf>,
+        /// Codex's `agents/openai.yaml` in another agent's folder, left there
+        /// because it was edited.
+        kept_openai_yaml: Option<PathBuf>,
     },
     /// A skill with that name is already there and codemod ai didn't install
     /// it, so it was left alone.
@@ -3980,6 +3987,55 @@ fn sdk_migration_skill_files(harness: Harness, skill_root: &Path) -> Vec<(PathBu
     files
 }
 
+/// Earlier installs copied Codex's `agents/openai.yaml` into every agent's
+/// folder. Removes that copy from another agent's folder when nobody changed
+/// it, and returns its path when it was edited and stays (`--force` included:
+/// it is not a file this agent's setup writes).
+fn remove_stale_openai_yaml(
+    harness: Harness,
+    scope: InstallScope,
+    skill_root: &Path,
+    pristine: &HashSet<PathBuf>,
+    runtime_paths: &RuntimePaths,
+) -> AdapterResult<Option<PathBuf>> {
+    let path = skill_root.join(SDK_MIGRATION_OPENAI_YAML_RELATIVE_PATH);
+    if harness == Harness::Codex || !path.is_file() {
+        return Ok(None);
+    }
+    // Codex and Antigravity share a project's `.agents/skills`: with Codex set
+    // up there too, the file is Codex's own.
+    let codex_root = skills_root_for_harness(Harness::Codex, scope, runtime_paths)?
+        .join(SDK_MIGRATION_SKILL_DIR_NAME);
+    if codex_root == skill_root
+        && managed_state_has_component(
+            Harness::Codex,
+            scope,
+            runtime_paths,
+            SDK_MIGRATION_SKILL_COMPONENT_ID,
+        )
+    {
+        return Ok(None);
+    }
+
+    let shipped = fs::read(&path).is_ok_and(|bytes| bytes == SDK_MIGRATION_OPENAI_YAML.as_bytes())
+        || content_fingerprint(&path).as_deref() == Some(SDK_MIGRATION_RELEASED_OPENAI_YAML_SHA256);
+    if !shipped && !pristine.contains(&path) {
+        return Ok(Some(path));
+    }
+    // Nothing is removed through a link: the folder may be another agent's.
+    let base = match scope {
+        InstallScope::Project => Some(&runtime_paths.cwd),
+        InstallScope::User => runtime_paths.home_dir.as_ref(),
+    };
+    if base.is_some_and(|base| no_link_below(base, &path)) {
+        let _ = fs::remove_file(&path);
+        if let Some(agents_dir) = path.parent() {
+            let _ = fs::remove_dir(agents_dir);
+        }
+    }
+    Ok(None)
+}
+
 fn install_sdk_migration_skill_with_runtime(
     harness: Harness,
     request: &InstallRequest,
@@ -4013,19 +4069,13 @@ fn install_sdk_migration_skill_with_runtime(
         .filter(|path| path != &paths.skill_md)
         .collect::<Vec<_>>();
 
-    // Earlier installs copied Codex's `agents/openai.yaml` into every agent's
-    // folder. Drop that copy from the other agents.
-    if harness != Harness::Codex {
-        let stale_openai_yaml = paths
-            .skill_root
-            .join(SDK_MIGRATION_OPENAI_YAML_RELATIVE_PATH);
-        if stale_openai_yaml.is_file() {
-            let _ = fs::remove_file(&stale_openai_yaml);
-            if let Some(agents_dir) = stale_openai_yaml.parent() {
-                let _ = fs::remove_dir(agents_dir);
-            }
-        }
-    }
+    let kept_openai_yaml = remove_stale_openai_yaml(
+        harness,
+        request.scope,
+        &paths.skill_root,
+        &pristine,
+        runtime_paths,
+    )?;
 
     let mut command_paths = Vec::new();
     if let Some(command_path) = mcs_command_entrypoint_path_for_harness(
@@ -4056,6 +4106,7 @@ fn install_sdk_migration_skill_with_runtime(
         },
         command_paths,
         other_files,
+        kept_openai_yaml,
     })
 }
 
@@ -8681,7 +8732,11 @@ codemod-skill-version: 0.1.0
         let skill_root = runtime_paths.cwd.join(".cursor/skills/sdk-migration");
         fs::create_dir_all(skill_root.join("agents")).unwrap();
         fs::write(skill_root.join(SKILL_FILE_NAME), SDK_MIGRATION_SKILL_MD).unwrap();
-        fs::write(skill_root.join("agents/openai.yaml"), "interface: {}\n").unwrap();
+        fs::write(
+            skill_root.join("agents/openai.yaml"),
+            SDK_MIGRATION_OPENAI_YAML,
+        )
+        .unwrap();
         let request = InstallRequest {
             scope: InstallScope::Project,
             force: false,
@@ -8691,6 +8746,60 @@ codemod-skill-version: 0.1.0
         install_sdk_migration_skill_with_runtime(Harness::Cursor, &request, &runtime_paths)
             .unwrap();
         assert!(!skill_root.join("agents").exists());
+    }
+
+    #[test]
+    fn sdk_migration_keeps_an_edited_codex_file_in_another_agents_folder() {
+        for force in [false, true] {
+            let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+            let skill_root = runtime_paths.cwd.join(".cursor/skills/sdk-migration");
+            let openai_yaml = skill_root.join("agents/openai.yaml");
+            fs::create_dir_all(skill_root.join("agents")).unwrap();
+            fs::write(skill_root.join(SKILL_FILE_NAME), SDK_MIGRATION_SKILL_MD).unwrap();
+            fs::write(&openai_yaml, "interface: {}\n").unwrap();
+            let request = InstallRequest {
+                scope: InstallScope::Project,
+                force,
+                replace_mcp_entry: force,
+                unattended: false,
+            };
+            let result =
+                install_sdk_migration_skill_with_runtime(Harness::Cursor, &request, &runtime_paths)
+                    .unwrap();
+            let SdkMigrationInstall::Installed {
+                kept_openai_yaml, ..
+            } = result
+            else {
+                panic!("expected an install");
+            };
+            assert_eq!(kept_openai_yaml.as_ref(), Some(&openai_yaml));
+            assert_eq!(fs::read_to_string(&openai_yaml).unwrap(), "interface: {}\n");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sdk_migration_does_not_drop_the_codex_file_through_a_link() {
+        let (runtime_paths, _temp_dir) = runtime_paths_with_temp_roots();
+        let request = InstallRequest {
+            scope: InstallScope::Project,
+            force: false,
+            replace_mcp_entry: false,
+            unattended: false,
+        };
+        install_sdk_migration_skill_with_runtime(Harness::Codex, &request, &runtime_paths).unwrap();
+        fs::create_dir_all(runtime_paths.cwd.join(".cursor")).unwrap();
+        std::os::unix::fs::symlink(
+            runtime_paths.cwd.join(".agents/skills"),
+            runtime_paths.cwd.join(".cursor/skills"),
+        )
+        .unwrap();
+        install_sdk_migration_skill_with_runtime(Harness::Cursor, &request, &runtime_paths)
+            .unwrap();
+        assert!(runtime_paths
+            .cwd
+            .join(".agents/skills/sdk-migration/agents/openai.yaml")
+            .is_file());
     }
 
     #[test]
@@ -10850,6 +10959,7 @@ codemod-skill-version: 0.1.0
             skill,
             command_paths,
             other_files,
+            ..
         } = install_sdk_migration_skill_with_runtime(harness, &request, &runtime_paths).unwrap()
         else {
             panic!("sdk-migration should install");
@@ -10928,6 +11038,7 @@ codemod-skill-version: 0.1.0
             skill,
             command_paths,
             other_files,
+            ..
         } = install_sdk_migration_skill_with_runtime(harness, &request, runtime_paths).unwrap()
         else {
             panic!("sdk-migration should install");

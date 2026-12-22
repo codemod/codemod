@@ -15,6 +15,12 @@ use sha2::{Digest, Sha256};
 
 const EDIT: &str = "my team's edits\n";
 const UPDATED: &str = "from the update manifest\n";
+/// `agents/openai.yaml` as codemod 2.1.0 to 2.2.1 wrote it for every agent.
+const RELEASED_OPENAI_YAML: &str = r#"interface:
+  display_name: "SDK Migration Codemods"
+  short_description: "Plan, build, test, and publish SDK version-migration codemods"
+  default_prompt: "Use $sdk-migration to plan, build, test, and publish public Codemod packages for an SDK upgrade. I already ran npx codemod login. Source version, target version, and changelog/migration guide: $ARGUMENTS"
+"#;
 
 struct Sandbox {
     temp: tempfile::TempDir,
@@ -194,4 +200,37 @@ fn a_skill_archive_keeps_an_edit_to_a_file_it_did_not_write() {
     assert!(!skill.exists(), "the updated file is Codemod's own");
     assert!(edited.is_file(), "the edit was deleted");
     assert_eq!(read(&edited), EDIT);
+}
+
+#[test]
+fn setup_keeps_an_edited_openai_yaml_and_says_so() {
+    let sandbox = Sandbox::new();
+    sandbox.install("cursor");
+    let yaml = sandbox.repo(".cursor/skills/sdk-migration/agents/openai.yaml");
+    fs::create_dir_all(yaml.parent().unwrap()).unwrap();
+    let edited = format!("{RELEASED_OPENAI_YAML}policy:\n  allow_implicit_invocation: false\n");
+    fs::write(&yaml, &edited).unwrap();
+
+    let output = sandbox.install("cursor");
+    assert!(yaml.is_file(), "the edited file was deleted");
+    assert_eq!(read(&yaml), edited);
+    let notes = output["notes"].to_string();
+    assert!(notes.contains("openai.yaml"), "{output:#}");
+
+    // An untouched copy from an earlier release goes, without a note.
+    fs::write(&yaml, RELEASED_OPENAI_YAML).unwrap();
+    let output = sandbox.install("cursor");
+    assert!(!yaml.parent().unwrap().exists());
+    assert!(!output["notes"].to_string().contains("openai.yaml"));
+}
+
+#[test]
+fn antigravity_setup_keeps_the_openai_yaml_codex_uses() {
+    let sandbox = Sandbox::new();
+    sandbox.install("codex");
+    let yaml = sandbox.repo(".agents/skills/sdk-migration/agents/openai.yaml");
+    let shipped = read(&yaml);
+    sandbox.install("antigravity");
+    assert!(yaml.is_file(), "Codex's file was deleted");
+    assert_eq!(read(&yaml), shipped);
 }
