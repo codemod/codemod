@@ -2,11 +2,12 @@
 //! methods, matchers and languages as the engine's QuickJS binding
 //! (`codemod-sandbox`'s `sg_node.rs`).
 //!
-//! `codemod/semantic` answers for nodes of these roots by their keys, through
+//! `codemod/semantic` answers for nodes of these roots by their keys and source, through
 //! the step's analysis (`Run.semantic` in `run.rs`, and
 //! `crates/cli/npm/src/runtime/semantic.mts`).
 
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use ast_grep_core::tree_sitter::{LanguageExt, StrDoc};
@@ -23,6 +24,15 @@ struct RootInner {
     grep: AstGrep<Doc>,
     filename: Option<String>,
     relative_filename: Option<String>,
+    source_id: u32,
+}
+
+// Private to the semantic wire protocol. Unlike `key()`, this distinguishes
+// separate parses and is shared by every node and wrapper of the same root.
+fn next_source_id() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .expect("too many parsed roots")
 }
 
 #[napi(object)]
@@ -68,6 +78,7 @@ pub fn parse(
             grep: AstGrep::new(source, lang),
             filename,
             relative_filename,
+            source_id: next_source_id(),
         }),
     })
 }
@@ -159,6 +170,11 @@ impl SgRoot {
     #[napi]
     pub fn source(&self) -> String {
         self.inner.grep.source().to_string()
+    }
+
+    #[napi(js_name = "_semanticSourceId")]
+    pub fn semantic_source_id(&self) -> u32 {
+        self.inner.source_id
     }
 
     /// The root's language, for `root.builder` (`crates/cli/npm/src/runtime/ast-grep.mts`).
@@ -440,6 +456,7 @@ impl SgNode {
             grep: AstGrep::new(text, lang),
             filename: self.root.filename.clone(),
             relative_filename: self.root.relative_filename.clone(),
+            source_id: next_source_id(),
         });
         let root = inner.grep.root().into();
         Ok(SgNode::new(&inner, root))
@@ -507,6 +524,11 @@ impl SgNode {
         SgRoot {
             inner: Arc::clone(&self.root),
         }
+    }
+
+    #[napi(js_name = "_semanticSourceId")]
+    pub fn semantic_source_id(&self) -> u32 {
+        self.root.source_id
     }
 
     /// A string naming this node across roots: its file, range and kind.

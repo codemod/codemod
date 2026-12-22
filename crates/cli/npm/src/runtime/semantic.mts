@@ -2,7 +2,7 @@
 // engine's semantic analysis for that step (`run.semantic()`, opened at the
 // first call): the same provider and the same `codemod/semantic` the CLI's
 // steps use, answering in a runtime of its own in the addon
-// (`SemanticBridge` in codemod-sandbox). Nodes go there as their keys and
+// (`SemanticBridge` in codemod-sandbox). Nodes go there as their keys and source ID and
 // come back as nodes of roots parsed here from the text the analysis read;
 // lookups and functions stay there, as handles.
 
@@ -27,12 +27,15 @@ interface RootEntry {
 
 interface NodeLike {
   key(): string;
-  getRoot(): unknown;
+  getRoot(): RootLike;
+  _semanticSourceId(): number;
 }
 
 interface RootLike {
   root(): NodeLike;
   filename(): string;
+  source(): string;
+  _semanticSourceId(): number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -100,6 +103,7 @@ export function stepSemantic(
 class Session {
   #native: NativeSemantic;
   #roots = new Map<string, unknown>();
+  #sentSources = new Set<number>();
   #released: number[] = [];
   #registry = new FinalizationRegistry<number>((id) => this.#released.push(id));
   #closed = false;
@@ -116,12 +120,12 @@ class Session {
 
   /** A function of `codemod/semantic`. */
   call(name: string, args: unknown[]): unknown {
-    return this.#request({ call: name, args: this.#encodeArgs(args) });
+    return this.#request({ call: name }, args);
   }
 
   /** A method of a handle (`"call"` for a function). */
   method(handle: number, name: string, args: unknown[]): unknown {
-    return this.#request({ handle, method: name, args: this.#encodeArgs(args) });
+    return this.#request({ handle, method: name }, args);
   }
 
   property(handle: number, name: string): unknown {
@@ -133,13 +137,17 @@ class Session {
     this.#registry.register(holder, handle);
   }
 
-  #request(request: Record<string, Wire>): unknown {
+  #request(request: Record<string, Wire>, args?: unknown[]): unknown {
+    const sources = new Map<number, string>();
+    if (args) request.args = args.map((arg) => this.#encode(arg, 0, sources));
+    if (sources.size) request.sources = Array.from(sources, ([id, text]) => ({ id, text }));
     if (this.#released.length) request.release = this.#released.splice(0);
     const answer = JSON.parse(this.#native.call(JSON.stringify(request))) as {
       ok?: Wire;
       roots?: RootEntry[];
       error?: { name: string; message: string };
     };
+    for (const id of sources.keys()) this.#sentSources.add(id);
     if (answer.error) throw errorOf(answer.error);
     const roots = (answer.roots ?? []).map((entry) => this.#root(entry));
     return this.#decode(answer.ok ?? null, roots);
@@ -163,11 +171,7 @@ class Session {
     return root;
   }
 
-  #encodeArgs(args: unknown[]): Wire[] {
-    return args.map((arg) => this.#encode(arg, 0));
-  }
-
-  #encode(value: unknown, depth: number): Wire {
+  #encode(value: unknown, depth: number, sources: Map<number, string>): Wire {
     if (depth > 64) throw new RangeError("codemod/semantic: an argument nests too deep");
     if (value === undefined) return { $undefined: true };
     if ((typeof value === "object" || typeof value === "function") && value !== null) {
@@ -182,15 +186,33 @@ class Session {
       if (typeof value === "bigint") return Number(value);
       return value as Wire;
     }
-    if (isNode(value)) return { $node: fromTarget(value.key()) };
-    if (isRoot(value)) return { $rootOf: fromTarget(value.root().key()) };
-    if (Array.isArray(value)) return value.map((item) => this.#encode(item, depth + 1));
+    if (isNode(value)) {
+      const id = value._semanticSourceId();
+      if (!this.#sentSources.has(id) && !sources.has(id)) {
+        sources.set(id, value.getRoot().source());
+      }
+      return {
+        $node: fromTarget(value.key()),
+        source: id,
+      };
+    }
+    if (isRoot(value)) {
+      const id = value._semanticSourceId();
+      if (!this.#sentSources.has(id) && !sources.has(id)) sources.set(id, value.source());
+      return {
+        $rootOf: fromTarget(value.root().key()),
+        source: id,
+      };
+    }
+    if (Array.isArray(value)) return value.map((item) => this.#encode(item, depth + 1, sources));
     if (typeof (value as Iterable<unknown>)[Symbol.iterator] === "function") {
-      return Array.from(value as Iterable<unknown>, (item) => this.#encode(item, depth + 1));
+      return Array.from(value as Iterable<unknown>, (item) =>
+        this.#encode(item, depth + 1, sources),
+      );
     }
     const fields: Record<string, Wire> = {};
     for (const [name, field] of Object.entries(value))
-      fields[name] = this.#encode(field, depth + 1);
+      fields[name] = this.#encode(field, depth + 1, sources);
     return fields;
   }
 

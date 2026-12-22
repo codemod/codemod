@@ -842,6 +842,17 @@ impl Nodes {
         key: &str,
         what: &str,
     ) -> Result<SgNodeRjs<'js>> {
+        self.resolve_with(ctx, key, what, Ok)
+    }
+
+    /// A host may supply the text that a key's node was parsed from.
+    pub(crate) fn resolve_with<'js>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        key: &str,
+        what: &str,
+        source: impl FnOnce(Arc<SgRootInner>) -> Result<Arc<SgRootInner>>,
+    ) -> Result<SgNodeRjs<'js>> {
         let Some((file, start, end, kind)) = parse_node_key(key) else {
             return Err(not_a_key(ctx, key, what));
         };
@@ -876,6 +887,7 @@ impl Nodes {
             )
         };
         let root = root.ok_or_else(|| gone("the file can't be read"))?;
+        let root = source(root)?;
         SgNodeRjs::node_with(&root, start, end, kind)
             .ok_or_else(|| gone("the file changed after the step that made the key"))
     }
