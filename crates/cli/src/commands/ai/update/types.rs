@@ -139,6 +139,8 @@ pub(in crate::commands::ai) struct ComponentBackup {
 #[derive(Clone, Debug, Default)]
 pub(in crate::commands::ai) struct AutoSafeApplyExecution {
     pub(in crate::commands::ai) result: Option<AutoSafeApplyResult>,
+    /// The files the applied updates wrote (none of a failed or rolled back one).
+    pub(in crate::commands::ai) written_paths: Vec<PathBuf>,
     pub(in crate::commands::ai) warnings: Vec<String>,
 }
 

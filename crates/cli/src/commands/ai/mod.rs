@@ -8,8 +8,8 @@ use crate::commands::harness_adapter::{
     upsert_skill_discovery_guides_with_command_status, Harness, HarnessAdapterError,
     InstallRequest, InstallScope, InstalledSkill, ManagedComponentKind, ManagedComponentSnapshot,
     OutputFormat, PeriodicUpdatePolicy, PeriodicUpdateTriggerUpsertResult, ResolvedAdapter,
-    SdkMigrationInstall, VerificationCheck, VerificationStatus, CODEMOD_MCP_COMPONENT_ID,
-    CODEMOD_REMOTE_MCP_URL,
+    SdkMigrationInstall, VerificationCheck, VerificationStatus, WrittenFiles,
+    CODEMOD_MCP_COMPONENT_ID, CODEMOD_REMOTE_MCP_URL,
 };
 use crate::commands::output::{
     exit_adapter_error, format_output_path, prompt_for_overwrite_confirmation, prompt_yes_no,
@@ -444,8 +444,9 @@ async fn handle_install_like_action(
     } else {
         PreviousFiles::capture(resolved_adapter.harness, install_inputs.scope)
     };
-    // `codemod ai update` with managed state writes no files itself.
-    let mut files_written = true;
+    // `codemod ai update` with managed state writes no files itself: only the
+    // updates applied below do.
+    let mut setup_ran = true;
     let (installed, managed_components) = if command.update {
         let mut managed_state =
             read_managed_install_state(resolved_adapter.harness, install_inputs.scope)
@@ -473,7 +474,7 @@ async fn handle_install_like_action(
                 "Loaded managed state from: {}",
                 format_output_path(&managed_state.path)
             ));
-            files_written = false;
+            setup_ran = false;
             (Vec::new(), managed_state.components)
         } else {
             messages.push(
@@ -513,16 +514,16 @@ async fn handle_install_like_action(
         messages
             .push("Executed managed update reconciliation for existing components.".to_string());
     }
-    let files_written = files_written
-        || auto_safe_apply
-            .result
-            .as_ref()
-            .is_some_and(|result| result.applied > 0);
+    let written = if setup_ran {
+        WrittenFiles::All
+    } else {
+        WrittenFiles::Only(&auto_safe_apply.written_paths)
+    };
     let managed_state = match persist_managed_install_state(
         resolved_adapter.harness,
         install_inputs.scope,
         &managed_components,
-        files_written,
+        written,
     ) {
         Ok(state_write) => Some(state_write),
         Err(error) => {

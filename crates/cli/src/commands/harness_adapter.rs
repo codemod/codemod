@@ -2859,25 +2859,27 @@ fn upsert_managed_block(
     updated
 }
 
-/// Records the components `codemod ai` manages. `files_written` says whether
-/// this run wrote them: only then does a component get the fingerprint of
-/// what is on disk now. Otherwise (`codemod ai update` writes nothing) the
-/// recorded fingerprint is kept, so a hand edit made since isn't recorded as
-/// Codemod's and later replaced without asking.
+/// The managed files this run wrote.
+#[derive(Clone, Copy, Debug)]
+pub enum WrittenFiles<'a> {
+    /// Setup ran: it wrote (or checked) every component.
+    All,
+    /// `codemod ai update` wrote only these.
+    Only(&'a [PathBuf]),
+}
+
+/// Records the components `codemod ai` manages. Only a file this run wrote
+/// gets the fingerprint of what is on disk now. Any other keeps its recorded
+/// fingerprint, so a hand edit made since isn't recorded as Codemod's and
+/// later replaced or removed without asking.
 pub fn persist_managed_install_state(
     harness: Harness,
     scope: InstallScope,
     components: &[ManagedComponentSnapshot],
-    files_written: bool,
+    written: WrittenFiles<'_>,
 ) -> AdapterResult<ManagedStateWriteResult> {
     let runtime_paths = RuntimePaths::current()?;
-    persist_managed_install_state_with_options(
-        harness,
-        scope,
-        components,
-        files_written,
-        &runtime_paths,
-    )
+    persist_managed_install_state_with_options(harness, scope, components, written, &runtime_paths)
 }
 
 pub fn read_managed_install_state(
@@ -2895,14 +2897,20 @@ fn persist_managed_install_state_with_runtime(
     components: &[ManagedComponentSnapshot],
     runtime_paths: &RuntimePaths,
 ) -> AdapterResult<ManagedStateWriteResult> {
-    persist_managed_install_state_with_options(harness, scope, components, true, runtime_paths)
+    persist_managed_install_state_with_options(
+        harness,
+        scope,
+        components,
+        WrittenFiles::All,
+        runtime_paths,
+    )
 }
 
 fn persist_managed_install_state_with_options(
     harness: Harness,
     scope: InstallScope,
     components: &[ManagedComponentSnapshot],
-    files_written: bool,
+    written: WrittenFiles<'_>,
     runtime_paths: &RuntimePaths,
 ) -> AdapterResult<ManagedStateWriteResult> {
     let state_path = managed_state_path_for_harness(harness, scope, runtime_paths)?;
@@ -2919,8 +2927,12 @@ fn persist_managed_install_state_with_options(
     if let Some(previous) = &previous {
         expected_state.removed = previous.removed.clone();
     }
-    if !files_written {
+    if let WrittenFiles::Only(written) = written {
         if let Some(previous) = previous {
+            let written = written
+                .iter()
+                .map(|path| normalize_lexically(path))
+                .collect::<HashSet<_>>();
             // Match by the file the entry names, not its spelling: a state
             // written before 2.3.0 records an absolute path where the new one
             // is relative. Matching only on equal strings would fingerprint
@@ -2928,6 +2940,9 @@ fn persist_managed_install_state_with_options(
             let root = state_paths_root(scope, runtime_paths);
             for component in &mut expected_state.components {
                 let path = normalize_lexically(&state_path_from_string(&component.path, root));
+                if written.contains(&path) {
+                    continue;
+                }
                 if let Some(recorded) = previous.components.iter().find(|recorded| {
                     recorded.id == component.id
                         && normalize_lexically(&state_path_from_string(&recorded.path, root))
@@ -6904,7 +6919,7 @@ mod tests {
             Harness::Cursor,
             InstallScope::Project,
             &loaded.components,
-            false,
+            WrittenFiles::Only(&[]),
             &runtime_paths,
         )
         .unwrap();
@@ -6943,7 +6958,7 @@ mod tests {
             harness,
             scope,
             &loaded.components,
-            false,
+            WrittenFiles::Only(&[]),
             &runtime_paths,
         )
         .unwrap();
