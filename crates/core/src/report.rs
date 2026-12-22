@@ -1579,6 +1579,13 @@ mod tests {
             "Deploy [redacted:env.API_TOKEN] [redacted:github-token]"
         );
         assert_eq!(shared.diffs[0].path, "src/[redacted:env.API_TOKEN].ts");
+        // A group and its diffs keep the same id.
+        let group = &shared.diff_groups[0];
+        assert_eq!(
+            group.step_id.as_deref(),
+            Some("id [redacted:env.API_TOKEN]")
+        );
+        assert_eq!(group.diffs[0].step_id, group.step_id);
     }
 
     #[test]

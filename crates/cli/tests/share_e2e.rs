@@ -238,6 +238,12 @@ export default async function main({ params }: { params: Params }) {
         for diff in report["diffs"].as_array().unwrap() {
             assert_eq!(diff["path"], "d-[redacted:param.token].ts", "{report:#}");
         }
+        // Step ids are positions, never the label: a group and its diffs
+        // stay linked by them.
+        for (position, group) in report["diffGroups"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(group["stepId"], position.to_string(), "{report:#}");
+            assert_eq!(group["diffs"][0]["stepId"], group["stepId"], "{report:#}");
+        }
 
         // Keys written in the code are replaced by markers, with a note.
         let stripe = format!("sk_{}_{}", "live", "51HxAbCdEfGhIjKlMnOpQrSt");
