@@ -553,11 +553,15 @@ async fn dispatch(
                 &context.local_report,
                 std::path::PathBuf::from(&report.target_path),
                 state.clone(),
+                context.redactor.clone(),
             )
             .await
             {
                 Ok(response) => response,
-                Err(e) => json_error(StatusCode::BAD_REQUEST, e),
+                Err(e) => json_error(
+                    StatusCode::BAD_REQUEST,
+                    context.redactor.report_text(&e.to_string()),
+                ),
             }
         }
 
@@ -567,11 +571,15 @@ async fn dispatch(
                 &context.local_report,
                 std::path::PathBuf::from(&report.target_path),
                 state.clone(),
+                &context.redactor,
             )
             .await
             {
                 Ok(body) => json_response(StatusCode::OK, body),
-                Err(e) => json_error(StatusCode::BAD_REQUEST, e),
+                Err(e) => json_error(
+                    StatusCode::BAD_REQUEST,
+                    context.redactor.report_text(&e.to_string()),
+                ),
             }
         }
 
@@ -830,6 +838,7 @@ async fn handle_feedback_agent_submit(
     report: &ExecutionReport,
     target_path: std::path::PathBuf,
     state: Arc<ReportServerState>,
+    redactor: &Redactor,
 ) -> Result<String> {
     let job = state.start_feedback_job();
     let agent_req = parse_feedback_agent_request(req).await?;
@@ -841,7 +850,7 @@ async fn handle_feedback_agent_submit(
     let prompt = build_feedback_prompt(report);
 
     let draft = run_feedback_agent(agent, executable, &prompt, &target_path, job).await?;
-    let message = parse_agent_feedback_message(&draft, Some(&target_path))?;
+    let message = parse_agent_feedback_message(&draft, Some(&target_path), redactor)?;
     let body = submit_report_feedback(FEEDBACK_CATEGORY.to_string(), message.clone()).await?;
     let message = format!(
         "Codemod name: {}\nCodemod version: {}\n\n{}",
@@ -863,6 +872,7 @@ async fn handle_feedback_agent_stream(
     report: &ExecutionReport,
     target_path: std::path::PathBuf,
     state: Arc<ReportServerState>,
+    redactor: Arc<Redactor>,
 ) -> Result<Response<Body>> {
     let agent_req = parse_feedback_agent_request(req).await?;
 
@@ -888,29 +898,38 @@ async fn handle_feedback_agent_stream(
         )
         .await;
 
-        let draft =
-            run_feedback_agent_stream(agent, executable, &prompt, &target_path, job, &mut sender)
-                .await;
+        let draft = run_feedback_agent_stream(
+            agent,
+            executable,
+            &prompt,
+            &target_path,
+            job,
+            &mut sender,
+            &redactor,
+        )
+        .await;
 
         match draft {
-            Ok(draft) => match parse_agent_feedback_message(&draft, Some(&target_path)) {
-                Ok(message) => {
-                    let _ = send_stream_event(
-                        &mut sender,
-                        serde_json::json!({
-                            "type": "done",
-                            "message": message,
-                            "agent": agent_value,
-                        }),
-                    )
-                    .await;
+            Ok(draft) => {
+                match parse_agent_feedback_message(&draft, Some(&target_path), &redactor) {
+                    Ok(message) => {
+                        let _ = send_stream_event(
+                            &mut sender,
+                            serde_json::json!({
+                                "type": "done",
+                                "message": message,
+                                "agent": agent_value,
+                            }),
+                        )
+                        .await;
+                    }
+                    Err(error) => {
+                        let _ = send_stream_error(&mut sender, error, &redactor).await;
+                    }
                 }
-                Err(error) => {
-                    let _ = send_stream_error(&mut sender, error).await;
-                }
-            },
+            }
             Err(error) => {
-                let _ = send_stream_error(&mut sender, error).await;
+                let _ = send_stream_error(&mut sender, error, &redactor).await;
             }
         }
     });
@@ -1089,6 +1108,7 @@ async fn run_feedback_agent_stream(
     working_dir: &std::path::Path,
     job: FeedbackJob,
     sender: &mut hyper::body::Sender,
+    redactor: &Redactor,
 ) -> Result<String> {
     let prompt = prompt.to_string();
     let cwd = resolve_feedback_agent_working_dir(working_dir);
@@ -1100,7 +1120,7 @@ async fn run_feedback_agent_stream(
         })
     });
     while let Some(event) = received.recv().await {
-        if let Some(event) = feedback_stream_event(agent, &event) {
+        if let Some(event) = feedback_stream_event(agent, &event, redactor) {
             if send_stream_event(sender, event).await.is_err() {
                 cancel.store(true, Ordering::SeqCst);
             }
@@ -1139,30 +1159,43 @@ fn draft_with_agent(
 }
 
 /// What the report UI shows for one thing the agent did.
-fn feedback_stream_event(agent: FeedbackAgent, event: &AgentEvent) -> Option<serde_json::Value> {
-    let status = |message: String| serde_json::json!({ "type": "status", "message": message });
+fn feedback_stream_event(
+    agent: FeedbackAgent,
+    event: &AgentEvent,
+    redactor: &Redactor,
+) -> Option<serde_json::Value> {
+    let status = |message: String| {
+        let message = redactor.report_text(&message);
+        serde_json::json!({ "type": "status", "message": message })
+    };
     match event {
         AgentEvent::Started { model, .. } => Some(status(match model {
             Some(model) => format!("{} started ({model}).", agent.label()),
             None => format!("{} started.", agent.label()),
         })),
         AgentEvent::ToolCall { name, .. } => Some(status(format!("Using {name}."))),
-        AgentEvent::Text { text, .. } if !text.trim().is_empty() => Some(serde_json::json!({
-            "type": "output",
-            "stream": "stdout",
-            "text": text.trim(),
-        })),
+        // A delta may be only part of a secret. Wait for complete text or
+        // the final answer instead of showing the partial draft.
+        AgentEvent::Text { text, delta: false } if !text.trim().is_empty() => {
+            Some(serde_json::json!({
+                "type": "output",
+                "stream": "stdout",
+                "text": redactor.report_text(text.trim()),
+            }))
+        }
         AgentEvent::Warning { message } | AgentEvent::Error { message } => {
             Some(status(message.clone()))
         }
-        AgentEvent::Output { stream, line } => Some(status(format!(
+        AgentEvent::Output { stream, line } => Some(serde_json::json!({
+            "type": "status",
+            "message": format!(
             "[{}] {}",
             match stream {
                 Stream::Stdout => "stdout",
                 Stream::Stderr => "stderr",
             },
-            truncate_feedback_stream_line(line, 240)
-        ))),
+            truncate_feedback_stream_line(&redactor.report_text(line), 240)
+        )})),
         _ => None,
     }
 }
@@ -1178,12 +1211,16 @@ async fn send_stream_event(
         .map_err(|error| anyhow::anyhow!("Failed to stream feedback event: {error}"))
 }
 
-async fn send_stream_error(sender: &mut hyper::body::Sender, error: anyhow::Error) -> Result<()> {
+async fn send_stream_error(
+    sender: &mut hyper::body::Sender,
+    error: anyhow::Error,
+    redactor: &Redactor,
+) -> Result<()> {
     send_stream_event(
         sender,
         serde_json::json!({
             "type": "error",
-            "error": error.to_string(),
+            "error": redactor.report_text(&error.to_string()),
         }),
     )
     .await
@@ -1222,6 +1259,7 @@ fn resolve_feedback_agent_working_dir(working_dir: &std::path::Path) -> std::pat
 fn parse_agent_feedback_message(
     answer: &str,
     target_path: Option<&std::path::Path>,
+    redactor: &Redactor,
 ) -> Result<String> {
     let answer = answer.trim();
     let message = [Some(answer), extract_json_object(answer)]
@@ -1231,16 +1269,17 @@ fn parse_agent_feedback_message(
             let value: serde_json::Value = serde_json::from_str(json).ok()?;
             Some(value.get("message")?.as_str()?.to_string())
         });
-    sanitize_agent_feedback_message(message.as_deref().unwrap_or(answer), target_path)
+    sanitize_agent_feedback_message(message.as_deref().unwrap_or(answer), target_path, redactor)
 }
 
 fn sanitize_agent_feedback_message(
     message: &str,
     target_path: Option<&std::path::Path>,
+    redactor: &Redactor,
 ) -> Result<String> {
-    let without_code_blocks = strip_markdown_code_blocks(message);
+    let without_code_blocks = strip_markdown_code_blocks(&console::strip_ansi_codes(message));
     let redacted = redact_feedback_paths(&without_code_blocks, target_path);
-    sanitize_feedback_message(&redacted)
+    sanitize_feedback_message(&redactor.report_text(&redacted))
 }
 
 fn strip_markdown_code_blocks(message: &str) -> String {
@@ -1507,9 +1546,33 @@ mod tests {
             "Here is the feedback:\n{\"message\":\"Changed one file and surfaced missing coverage.\"}\n",
             "Changed one file and surfaced missing coverage.",
         ] {
-            let message = parse_agent_feedback_message(answer, None).expect("parsed message");
+            let message =
+                parse_agent_feedback_message(answer, None, &Redactor::new()).expect("parsed message");
             assert_eq!(message, expected, "{answer}");
         }
+    }
+
+    #[test]
+    fn feedback_hides_known_secrets_in_drafts_and_stream_events() {
+        let redactor = Redactor::new();
+        redactor.add("param.api_key", "fixture_feedback_24680");
+        let draft = r#"{"message":"It wrote fixture_feedback_24680 to a file."}"#;
+        assert_eq!(
+            parse_agent_feedback_message(draft, None, &redactor).unwrap(),
+            "It wrote [redacted:param.api_key] to a file."
+        );
+        let agent = agent("claude-code", true).0;
+        let complete = AgentEvent::Text {
+            text: draft.to_string(),
+            delta: false,
+        };
+        let output = feedback_stream_event(agent, &complete, &redactor).unwrap();
+        assert!(!output.to_string().contains("fixture_feedback_24680"));
+        let partial = AgentEvent::Text {
+            text: "fixture_feed".to_string(),
+            delta: true,
+        };
+        assert!(feedback_stream_event(agent, &partial, &redactor).is_none());
     }
 
     #[tokio::test]
@@ -1602,6 +1665,7 @@ mod tests {
         let message = sanitize_agent_feedback_message(
             "Changed files under /Users/me/private/project.\n```ts\nconst secret = true;\n```\nNeeds better error reporting.",
             Some(std::path::Path::new("/Users/me/private/project")),
+            &Redactor::new(),
         )
         .expect("sanitized message");
 

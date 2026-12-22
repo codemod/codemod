@@ -236,10 +236,9 @@ struct Inner {
     /// Longest value first, so a secret containing another is replaced
     /// whole.
     secrets: Vec<Secret>,
-    /// Strings inside a structured secret parameter. These are only for
-    /// display, never for building markers that resume must fill in. In
-    /// stored parameters the marker still stands for the whole value.
-    report_leaves: BTreeMap<String, String>,
+    /// Extra spellings and fragments searched only in reports, never for
+    /// building markers that resume needs to fill in.
+    report_values: BTreeMap<String, String>,
     /// Parameters the workflow marks secret: replaced in the run's
     /// recorded parameters by name, whatever their value.
     params: BTreeSet<String>,
@@ -289,14 +288,15 @@ impl Inner {
         match value {
             Value::String(text) => {
                 if text.len() >= MIN_SECRET_LEN {
-                    self.add_report_leaf(source, text);
+                    self.add_report_value(source, text);
+                    self.add_report_line(source, text);
                 }
                 if text.contains('\n') {
                     for line in text
                         .lines()
                         .filter(|line| line.trim().len() >= MIN_FRAGMENT_LEN)
                     {
-                        self.add_report_leaf(source, line);
+                        self.add_report_value(source, line);
                     }
                 }
             }
@@ -317,14 +317,24 @@ impl Inner {
         }
     }
 
-    fn add_report_leaf(&mut self, source: &str, value: &str) {
+    fn add_report_value(&mut self, source: &str, value: &str) {
         for spelling in [value.to_string(), escaped_json_string(value)]
             .into_iter()
             .chain(url_spellings(value))
         {
-            self.report_leaves
+            self.report_values
                 .entry(spelling)
                 .or_insert_with(|| source.to_string());
+        }
+    }
+
+    /// A diff includes the line ending as syntax, not as part of its
+    /// searchable content. A single line with a trailing newline counts as
+    /// a whole secret, not a fragment of a multi-line secret.
+    fn add_report_line(&mut self, source: &str, value: &str) {
+        let line = value.trim_end_matches(['\r', '\n']);
+        if line != value && line.len() >= min_len(source) && !line.contains(['\r', '\n']) {
+            self.add_report_value(source, line);
         }
     }
 
@@ -402,6 +412,7 @@ impl Redactor {
     pub fn add(&self, source: &str, value: &str) {
         let mut inner = self.write();
         inner.add(source, value, min_len(source));
+        inner.add_report_line(source, value);
         if value.contains('\n') {
             for (index, line) in value.split('\n').enumerate() {
                 let line = line.strip_suffix('\r').unwrap_or(line);
@@ -413,6 +424,13 @@ impl Redactor {
         inner
             .secrets
             .sort_by_key(|secret| std::cmp::Reverse(secret.value.len()));
+    }
+
+    /// Know a credential fragment for report and feedback copies only.
+    pub(crate) fn add_report_secret(&self, source: &str, value: &str) {
+        if value.len() >= min_len(source) {
+            self.write().add_report_value(source, value);
+        }
     }
 
     /// Know the values of the environment variables `sources` name
@@ -502,29 +520,39 @@ impl Redactor {
             })
             .chain(
                 inner
-                    .report_leaves
+                    .report_values
                     .iter()
                     .map(|(value, source)| (value.as_str(), source.as_str())),
             );
-        let mut rest = text;
-        let mut out = Cow::Borrowed(text);
-        while let Some((at, value, source)) = needles
-            .clone()
-            .filter_map(|(value, source)| Some((rest.find(value)?, value, source)))
-            .min_by_key(|(at, value, _)| (*at, std::cmp::Reverse(value.len())))
-        {
-            if matches!(out, Cow::Borrowed(_)) {
-                out = Cow::Owned(String::with_capacity(text.len()));
+        let mut matches = Vec::new();
+        for (value, source) in needles {
+            let advance = value.chars().next().map_or(1, char::len_utf8);
+            let mut from = 0;
+            while let Some(at) = text[from..].find(value) {
+                let start = from + at;
+                matches.push((start, start + value.len(), source));
+                // Search for overlaps even when the same value repeats.
+                from = start + advance;
             }
-            let out = out.to_mut();
-            out.push_str(&rest[..at]);
+        }
+        if matches.is_empty() {
+            return Cow::Borrowed(text);
+        }
+        matches.sort_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
+        let mut out = String::with_capacity(text.len());
+        let mut copied = 0;
+        let mut matches = matches.into_iter().peekable();
+        while let Some((start, mut end, source)) = matches.next() {
+            while let Some(&(_, next_end, _)) = matches.peek().filter(|&&(next, _, _)| next < end) {
+                end = end.max(next_end);
+                matches.next();
+            }
+            out.push_str(&text[copied..start]);
             out.push_str(&marker(source));
-            rest = &rest[at + value.len()..];
+            copied = end;
         }
-        if let Cow::Owned(out) = &mut out {
-            out.push_str(rest);
-        }
-        out
+        out.push_str(&text[copied..]);
+        Cow::Owned(out)
     }
 
     /// Like [`Self::text`], for JSON text (a step's key): secrets are
@@ -1456,6 +1484,29 @@ pub(crate) fn missing_for_resume(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn report_covers_overlapping_matches_and_keeps_line_endings_out_of_markers() {
+        let redactor = Redactor::new();
+        redactor.add("env.API_TOKEN", "prefix-KEYQ");
+        redactor.add("param.token", "KEYQ-long-rest-9931");
+        redactor.add("param.repeat", "abab");
+        redactor.add("param.line", "pw12345\r\n");
+        redactor.add("param.short", "q/z\n");
+        assert_eq!(
+            redactor.report_text("prefix-KEYQ-long-rest-9931! ababab"),
+            "[redacted:env.API_TOKEN]! [redacted:param.repeat]"
+        );
+        assert_eq!(
+            redactor.report_text("// pw12345"),
+            "// [redacted:param.line]"
+        );
+        assert_eq!(redactor.report_text("// q/z"), "// q/z");
+        assert_eq!(
+            redactor.value_of("param.line").as_deref(),
+            Some("pw12345\r\n")
+        );
+    }
+
     #[test]
     fn report_spellings_are_only_for_display_and_keep_the_minimum_length() {
         let redactor = Redactor::new();

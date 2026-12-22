@@ -68,6 +68,19 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     if task.run.dry_run
         && (task.run.services.skip_shard_steps || request.dry_run.as_deref() != Some("perform"))
     {
+        // A preview never sends the request, but its report may show the
+        // same credential from another step. Do not require absent env
+        // vars or validate headers for a request we won't send.
+        for (name, value) in &request.headers {
+            match value {
+                HeaderValue::Text(text) => learn_header_secret(task, name, None, text),
+                HeaderValue::Env { env } => {
+                    if let Ok(text) = std::env::var(env) {
+                        learn_header_secret(task, name, Some(env), &text);
+                    }
+                }
+            }
+        }
         task.log(format!(
             "skipped: would request {method} {} (http steps do not run in a dry run unless they set dryRun: \"perform\")",
             request.url
@@ -116,22 +129,17 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     let mut headers = reqwest::header::HeaderMap::new();
     for (name, value) in &request.headers {
         let value = match value {
-            HeaderValue::Text(text) if !is_credential_header(name) => text.clone(),
             HeaderValue::Env { env } => {
                 let value = std::env::var(env).map_err(|_| {
                     TaskError::Failed(format!(
                         "header '{name}' reads the environment variable {env}, which is not set"
                     ))
                 })?;
-                // Kept out of what the run records, should the server echo it.
-                task.run.redactor.add(&format!("env.{env}"), &value);
+                learn_header_secret(task, name, Some(env), &value);
                 value
             }
             HeaderValue::Text(text) => {
-                // One built from a secret parameter keeps that marker.
-                if task.run.redactor.text(text) == text.as_str() {
-                    task.run.redactor.add("http.header", text);
-                }
+                learn_header_secret(task, name, None, text);
                 text.clone()
             }
         };
@@ -226,6 +234,30 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
         )));
     }
     Ok(TaskOutcome::new(response.result))
+}
+
+fn learn_header_secret(task: &TaskContext<'_>, name: &str, env: Option<&str>, text: &str) {
+    let redactor = &task.run.redactor;
+    if let Some(env) = env {
+        // Kept out of what the run records, should the server echo it.
+        redactor.add(&format!("env.{env}"), text);
+    } else if is_credential_header(name) && redactor.text(text) == text {
+        // One built from a secret parameter keeps that marker.
+        redactor.add("http.header", text);
+    }
+
+    if name.eq_ignore_ascii_case("authorization")
+        || name.eq_ignore_ascii_case("proxy-authorization")
+    {
+        // Bearer credentials may also appear without the scheme. The
+        // fragment is for reports only, not a second resume marker
+        // that claims to stand for the whole header value.
+        if let Some((scheme, token)) = text.trim().split_once(' ') {
+            if scheme.eq_ignore_ascii_case("bearer") {
+                redactor.add_report_secret("http.header", token.trim_start());
+            }
+        }
+    }
 }
 
 /// Whether a request header carries a credential: its value is kept out of

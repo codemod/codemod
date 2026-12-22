@@ -1139,7 +1139,7 @@ export default async function main({ params }: { params: { team?: string } }) {
 
 ### Secret parameters
 
-Mark a parameter that holds a credential with `@secret` in its doc comment (in workflow.yaml, `secret: true` on a string parameter). The workflow gets the value as usual, but the run doesn't store it: the run's record, step records, events (`--format jsonl`, the journal `workflow attach` reads), the questions it asks and the diffs in its report (local or shared) show `[redacted:param.token]` in its place.
+Mark a parameter that holds a credential with `@secret` in its doc comment (in workflow.yaml, `secret: true` on a string parameter). The workflow gets the real value, but the saved parameter is `[redacted:param.token]`. When that value appears in other text, such as a step name, the run searches for it only if it is at least 4 bytes long. The minimum is 8 bytes for credentials recognized from environment variable names, literal HTTP credential headers, response cookies, and agent API keys. Encoded forms aren't searched for in ordinary output or stored text; [report redaction](/community/cli/reference#share-a-run-report) has different limits.
 
 ```ts
 interface Params {

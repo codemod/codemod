@@ -272,7 +272,7 @@ export default function main({ params }: { params: Params }) { return params.tok
 "#);
         for (secret, learn) in [
             ("fixture_late_nested_24680", r#"codemod("../late-child", { params: { token: params.note } })"#.to_string()),
-            ("fixture_late_header_24680", format!(r#"http("{reg}/credential", {{ headers: {{ Authorization: params.note }} }})"#)),
+            ("fixture_late_header_24680", format!(r#"http("{reg}/credential", {{ headers: {{ Authorization: "Bearer " + params.note }} }})"#)),
             ("fixture_late_env_24680", format!(r#"http("{reg}/credential", {{ headers: {{ "X-Key": {{ env: "GH_PAT" }} }} }})"#)),
             ("sid=fixture_late_cookie_24680", format!(r#"http("{reg}/credential")"#)),
         ] {
@@ -310,6 +310,28 @@ export default async function main({{ params }}: {{ params: Params }}) {{
                     assert!(report["diffGroups"][0]["stepName"].as_str().unwrap().starts_with("Write [redacted:"));
                 }
             }
+        }
+        for (secret, headers, env) in [
+            ("fixture_dry_header_24680", "{ Authorization: params.note }", ""),
+            ("fixture_dry_env_24680", r#"{ "X-Key": { env: "GH_PAT" } }"#, "fixture_dry_env_24680"),
+        ] {
+            write(root, "preview-target/a.ts", "const a = 1;\n");
+            write(root, "preview-wf/workflow.ts", &format!(r#"
+import {{ step, forEachFile, http }} from "codemod/workflow";
+interface Params {{ note: string; }}
+export default async function main({{ params }}: {{ params: Params }}) {{
+  await step(`Write ${{params.note}}`, forEachFile("*.ts", (file) => file.write(file.text + "// " + params.note + "\n")));
+  await step("Learn", http("{reg}/credential", {{ headers: {headers} }}));
+}}
+"#));
+            let result = run_with_env(root, &reg, &[
+                "workflow", "run", "-w", "preview-wf", "--target", "preview-target",
+                "--allow-dirty", "--dry-run", "--share", "--param", &format!("note={secret}"),
+            ], [("GH_PAT", env)]);
+            assert!(result.status.success(), "{}", text(&result));
+            let report = take_upload();
+            assert!(!report.to_string().contains(secret), "{report:#}");
+            assert_eq!(fs::read_to_string(root.join("preview-target/a.ts")).unwrap(), "const a = 1;\n");
         }
         let resume = cli(&["workflow", "resume", "--id", "fixture", "--share"], 1);
         assert!(text(&resume).contains("some secrets are only known to the original process"));
