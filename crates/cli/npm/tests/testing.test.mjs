@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -2130,6 +2131,151 @@ export default async function main() {
     assert.match(outputs.quickjs.changed, /a\.ts changed in this step/);
     assert.match(outputs.quickjs.otherEdit, /a\.ts changed in this step/);
     assert.deepEqual(outputs.node, outputs.quickjs);
+  },
+);
+
+/**
+ * Callbacks imported from their files, each asking `symbols` before anything
+ * else. `typed.ts` reaches `types` only through a helper that imports it
+ * under another name; `first.ts` asks `types` first; `plain.ts` never does.
+ */
+const IMPORTED_SEMANTIC = {
+  "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import typed from "./typed.ts";
+import first from "./first.ts";
+import plain from "./plain.ts";
+export default async function main({ params }: { params: { only?: string } }) {
+  const each = { include: "a.ts", language: "typescript" };
+  const out: Record<string, unknown> = {};
+  if (!params.only || params.only === "plain") out.plain = (await step("Plain", forEachFile(each, plain))).outputs[0];
+  if (!params.only || params.only === "typed") out.typed = (await step("Typed", forEachFile(each, typed))).outputs[0];
+  if (!params.only || params.only === "first") out.first = (await step("First", forEachFile(each, first))).outputs[0];
+  return out;
+}
+`,
+  "use.ts": `
+import { parse } from "codemod/ast-grep";
+export const use = (file: any) =>
+  parse(file).root().find({ rule: { pattern: "console.log($X)" } })!.getMatch("X")!;
+`,
+  "helper.ts": `
+import { types as checked } from "codemod/semantic";
+export const typeOf = (node: any) => checked("typescript").typeOf.get(node) ?? null;
+`,
+  "typed.ts": `
+import { symbols } from "codemod/semantic";
+import { use } from "./use.ts";
+import { typeOf } from "./helper.ts";
+export default (file: any) => {
+  const { definition } = symbols("typescript");
+  const name = definition.get(use(file))?.[0]?.nameNode.text();
+  return [name, typeOf(use(file)), definition.get(use(file))?.[0]?.nameNode.text()];
+};
+`,
+  "first.ts": `
+import * as semantic from "codemod/semantic";
+import { use } from "./use.ts";
+export default (file: any) => {
+  const type = semantic.types("typescript").typeOf.get(use(file)) ?? null;
+  const name = semantic.symbols("typescript").definition.get(use(file))?.[0]?.nameNode.text();
+  return [name, type, name];
+};
+`,
+  "plain.ts": `
+import { symbols } from "codemod/semantic";
+import { use } from "./use.ts";
+export default (file: any) => symbols("typescript").definition.get(use(file))?.[0]?.nameNode.text();
+`,
+};
+
+/** Run `IMPORTED_SEMANTIC` on both hosts with `CODEMOD_TS_API` as given (`undefined`: as it is). */
+async function importedSemantic(checker, params = {}) {
+  const dir = scratch(IMPORTED_SEMANTIC);
+  const before = process.env.CODEMOD_TS_API;
+  if (checker !== undefined) process.env.CODEMOD_TS_API = checker;
+  const results = {};
+  try {
+    for (const host of ["quickjs", "node"]) {
+      results[host] = await run(join(dir, "workflow.ts"), {
+        target: { "a.ts": 'const a: string = "hi";\nconsole.log(a);\n' },
+        params,
+        host,
+      });
+    }
+  } finally {
+    if (before === undefined) delete process.env.CODEMOD_TS_API;
+    else process.env.CODEMOD_TS_API = before;
+  }
+  return results;
+}
+
+test(
+  "an imported callback gets the checker when a file it imports uses types, whatever it asks first",
+  { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
+  async (t) => {
+    await t.test("with types off, typeOf answers nothing on both hosts", async () => {
+      const { quickjs, node } = await importedSemantic("off");
+      assert.equal(quickjs.status, "succeeded", `quickjs: ${quickjs.error}`);
+      assert.equal(node.status, "succeeded", `node: ${node.error}`);
+      assert.deepEqual(quickjs.output, {
+        plain: "a",
+        typed: ["a", null, "a"],
+        first: ["a", null, "a"],
+      });
+      assert.deepEqual(node.output, quickjs.output);
+    });
+
+    await t.test("with no checker to find, the steps that need one say so", async () => {
+      const missing = join(tmpdir(), "codemod-testing-no-such-tsc");
+      for (const only of ["typed", "first"]) {
+        const { quickjs, node } = await importedSemantic(missing, { only });
+        for (const [host, result] of Object.entries({ quickjs, node })) {
+          assert.equal(result.status, "failed", `${host}, ${only}`);
+          assert.match(result.error ?? "", /no TypeScript 7 checker/, `${host}, ${only}`);
+        }
+      }
+      // A step whose files never import `types` does not look for one.
+      const { quickjs, node } = await importedSemantic(missing, { only: "plain" });
+      assert.equal(quickjs.status, "succeeded", `quickjs: ${quickjs.error}`);
+      assert.deepEqual(quickjs.output, { plain: "a" });
+      assert.equal(node.status, "succeeded", `node: ${node.error}`);
+      assert.deepEqual(node.output, quickjs.output);
+    });
+
+    const real = process.env.CODEMOD_TS_API;
+    await t.test(
+      "with a checker, the type is the same on both hosts",
+      { skip: real && real !== "off" ? false : "needs CODEMOD_TS_API" },
+      async () => {
+        // The checker, noting each time it is started.
+        const dir = mkdtempSync(join(tmpdir(), "codemod-testing-tsc-"));
+        const started = join(dir, "started");
+        const noting = join(dir, "tsc");
+        writeFileSync(
+          noting,
+          `#!/bin/sh\necho started >> ${JSON.stringify(started)}\nexec ${JSON.stringify(real)} "$@"\n`,
+          { mode: 0o755 },
+        );
+        const starts = () => (existsSync(started) ? readFileSync(started, "utf8") : "");
+
+        const plain = await importedSemantic(noting, { only: "plain" });
+        assert.deepEqual(plain.quickjs.output, { plain: "a" }, plain.quickjs.error);
+        assert.deepEqual(plain.node.output, { plain: "a" }, plain.node.error);
+        assert.equal(starts(), "", "a step that does not use types started the checker");
+
+        const { quickjs, node } = await importedSemantic(noting);
+        assert.equal(quickjs.status, "succeeded", `quickjs: ${quickjs.error}`);
+        assert.equal(node.status, "succeeded", `node: ${node.error}`);
+        assert.deepEqual(quickjs.output, {
+          plain: "a",
+          typed: ["a", "string", "a"],
+          first: ["a", "string", "a"],
+        });
+        assert.deepEqual(node.output, quickjs.output);
+        assert.notEqual(starts(), "");
+      },
+    );
   },
 );
 

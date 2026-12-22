@@ -649,6 +649,7 @@ async function forEachFile(
     files.map(([path]) => path),
     String(fn),
     selector.semanticScope,
+    typeof task.task.callback === "string" ? task.task.callback : undefined,
   );
   try {
     return await forEachFileIn(run, outer, task, fn, limit, step, files);

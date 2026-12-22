@@ -24,6 +24,9 @@ pub struct SemanticOptions {
     pub files: Option<Vec<String>>,
     /// The step's language, for `join()` without one.
     pub language: Option<String>,
+    /// The step's callback's id: for a callback imported from its file,
+    /// what its module imports decides whether the checker runs.
+    pub callback_id: Option<String>,
     /// The step's callback, as source: calling `types` turns the
     /// TypeScript 7 checker on.
     pub callback: String,
@@ -395,6 +398,7 @@ impl Run {
                 label: options.label,
                 files: options.files,
                 language: options.language,
+                callback_id: options.callback_id,
                 callback: options.callback,
                 types: options.types.unwrap_or(false),
                 scope: options.scope,
