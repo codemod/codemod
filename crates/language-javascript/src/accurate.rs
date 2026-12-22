@@ -4761,6 +4761,32 @@ console.log(x);
         );
     }
 
+    #[test]
+    fn references_do_not_follow_dynamic_imports_returned_by_generators() {
+        let dir = TempDir::new().unwrap();
+        let lib = dir.path().join("lib.mjs");
+        let source = "export function action() {}\n";
+        fs::write(&lib, source).unwrap();
+        for (filename, generator) in [
+            (
+                "generator.mjs",
+                "function* load() { return import('./lib.mjs'); }",
+            ),
+            (
+                "async-generator.mjs",
+                "const load = async function* () { return await import('./lib.mjs'); };",
+            ),
+        ] {
+            fs::write(
+                dir.path().join(filename),
+                format!("{generator}\nconst {{ action = () => {{}} }} = await load();\naction();"),
+            )
+            .unwrap();
+        }
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert!(references_outside(&analyzer, &lib, source, "action").is_empty());
+    }
+
     /// The `export:` entry points of every function, as `file:label`.
     fn export_entries(analyzer: &AccurateAnalyzer) -> Vec<String> {
         let mut found: Vec<String> = analyzer

@@ -315,15 +315,18 @@ fn destructured_dynamic_imports(semantic: &oxc::semantic::Semantic) -> Vec<Impor
                     Some(Expression::ArrowFunctionExpression(arrow)) => {
                         returned_import(&arrow.body, arrow.expression)
                     }
-                    Some(Expression::FunctionExpression(function)) => function
-                        .body
-                        .as_ref()
-                        .and_then(|body| returned_import(body, false)),
+                    Some(Expression::FunctionExpression(function)) if !function.generator => {
+                        function
+                            .body
+                            .as_ref()
+                            .and_then(|body| returned_import(body, false))
+                    }
                     _ => None,
                 };
                 (&**id, module)
             }
-            AstKind::Function(function) => {
+            // Calling a generator returns an iterator, not its return value.
+            AstKind::Function(function) if !function.generator => {
                 let Some(id) = &function.id else { continue };
                 let module = function
                     .body
