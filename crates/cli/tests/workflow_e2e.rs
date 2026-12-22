@@ -578,13 +578,18 @@ function makeStore() {
     let output = fixture.codemod(&["workflow", "validate", "-w", package]);
     assert!(output.status.success(), "{}", text(&output));
 
-    // Upgraded once, there is nothing left to move.
+    // Upgraded once, there is nothing left to move, but the uncertain
+    // receiver still needs a decision before switching engines.
     let output = upgrade(&fixture, &[]);
     assert!(output.status.success(), "{}", text(&output));
     assert!(
-        text(&output).contains("Nothing to upgrade"),
+        text(&output).contains("left store.mutations() as it is"),
         "{}",
         text(&output)
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.package.path().join("workflow.ts")).unwrap(),
+        upgraded
     );
 }
 
@@ -2971,6 +2976,49 @@ fn upgrading_a_named_typescript_file_leaves_yaml_and_nested_packages_alone() {
     assert_eq!(
         fs::read_to_string(fixture.package.path().join("nested/codemod.yaml")).unwrap(),
         nested
+    );
+}
+
+#[test]
+fn upgrade_does_not_rewrite_a_shadowing_definition_method() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "codemod.yaml",
+        &format!("{YAML_PACKAGE_MANIFEST}workflow: workflow.ts\nengine: \"2.1\"\n"),
+    );
+    fixture.package_file(
+        "workflow.ts",
+        r#"import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+interface Mapping { definition(): string }
+function read(node: Mapping) { return node.definition(); }
+export default async function workflow() {
+  const { outputs } = await step("Check", forEachFile("src/a.ts", (file) => {
+    const root = parse("typescript", file.text).root();
+    for (const node of root.findAll({ rule: { kind: "identifier" } })) {
+      node.definition();
+    }
+    return read({ definition: () => "original" });
+  }));
+  return outputs;
+}
+"#,
+    );
+    let output = upgrade(&fixture, &[]);
+    assert!(output.status.success(), "{}", text(&output));
+    let source = fs::read_to_string(fixture.package.path().join("workflow.ts")).unwrap();
+    assert!(source.contains("return node.definition();"), "{source}");
+    assert!(source.contains("definitionByNode(node,"), "{source}");
+    assert!(
+        text(&output).contains("cannot tell if node.definition() is an ast-grep call"),
+        "{}",
+        text(&output)
+    );
+    let result = fixture.run(&["--format", "jsonl"]);
+    assert!(result.status.success(), "{}", text(&result));
+    assert_eq!(
+        run_finished(&result)["output"],
+        serde_json::json!(["original"])
     );
 }
 

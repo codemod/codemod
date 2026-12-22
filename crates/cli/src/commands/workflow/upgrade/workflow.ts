@@ -21,7 +21,7 @@ import { commitChanges, fail, forEachFile, step } from "codemod/workflow";
 import { createFile } from "codemod/files";
 import { parse } from "codemod/ast-grep";
 import type { SgNode } from "codemod/ast-grep";
-import { manifestUsesCurrentEngine, planUpgrade } from "codemod/compat";
+import { manifestUsesCurrentEngine, planUpgrade, upgradeBindingOffsets } from "codemod/compat";
 
 interface Params {
   /** Keep the YAML workflow files next to the new workflow.ts files. */
@@ -548,16 +548,31 @@ const DEFINITION_CALL = /\.definition\s*\(|\.definition\.get\s*\(/;
 /** Array methods whose callback gets the array's elements first. */
 const ITERATORS = ["map", "flatMap", "forEach", "filter", "find", "some", "every", "findLast"];
 
-/** What `name` is declared or assigned with, anywhere in the file. */
-function valuesOf(root: SgNode, name: string): SgNode[] {
+type Bindings = Map<number, number[]>;
+
+/** Index declaration and reference offsets by the binding they refer to. */
+function bindingsOf(path: string, text: string): Bindings {
+  const bindings: Bindings = new Map();
+  for (const group of upgradeBindingOffsets(path, text)) {
+    for (const offset of group) bindings.set(offset, group);
+  }
+  return bindings;
+}
+
+function bindingOf(bindings: Bindings, node: SgNode | null | undefined): number[] | undefined {
+  return node?.kind() === "identifier" ? bindings.get(node.range().start.index) : undefined;
+}
+
+/** What this binding is declared or assigned with. */
+function valuesOf(root: SgNode, binding: number[], bindings: Bindings): SgNode[] {
   const values: SgNode[] = [];
   for (const declarator of root.findAll({ rule: { kind: "variable_declarator" } })) {
-    if (declarator.field("name")?.text() !== name) continue;
+    if (bindingOf(bindings, declarator.field("name")) !== binding) continue;
     const value = declarator.field("value");
     if (value) values.push(value);
   }
   for (const assignment of root.findAll({ rule: { kind: "assignment_expression" } })) {
-    if (assignment.field("left")?.text() !== name) continue;
+    if (bindingOf(bindings, assignment.field("left")) !== binding) continue;
     const value = assignment.field("right");
     if (value) values.push(value);
   }
@@ -569,26 +584,27 @@ function valuesOf(root: SgNode, name: string): SgNode[] {
  * expression that makes or walks nodes, a variable initialised with one, or a
  * parameter typed `SgNode` or `SgRoot`.
  */
-function codemodNode(root: SgNode, object: SgNode): boolean {
+function codemodNode(root: SgNode, object: SgNode, bindings: Bindings): boolean {
   if (NODE_CALL.test(object.text())) return true;
   // `def.node` / `def.nameNode` of a definition: `const def = x.definition()`.
   if (object.kind() === "member_expression") {
     const property = object.field("property")?.text();
     const base = object.field("object");
-    if ((property === "node" || property === "nameNode") && base?.kind() === "identifier") {
-      return valuesOf(root, base.text()).some((value) => DEFINITION_CALL.test(value.text()));
+    const binding = bindingOf(bindings, base);
+    if ((property === "node" || property === "nameNode") && binding) {
+      const values = valuesOf(root, binding, bindings);
+      return values.length > 0 && values.every((value) => DEFINITION_CALL.test(value.text()));
     }
     return false;
   }
-  if (object.kind() !== "identifier") return false;
-  const name = object.text();
-  if (valuesOf(root, name).some((value) => NODE_CALL.test(value.text()))) return true;
+  const binding = bindingOf(bindings, object);
+  if (!binding) return false;
+  const values = valuesOf(root, binding, bindings);
+  if (values.length > 0) return values.every((value) => NODE_CALL.test(value.text()));
   // `for (const id of node.findAll(...))`.
   for (const loop of root.findAll({ rule: { kind: "for_in_statement" } })) {
     const left = loop.field("left");
-    const bound =
-      left?.kind() === "identifier" ? left : left?.find({ rule: { kind: "identifier" } });
-    if (bound?.text() !== name) continue;
+    if (bindingOf(bindings, left) !== binding) continue;
     if (NODE_CALL.test(loop.field("right")?.text() ?? "")) return true;
   }
   // `node.findAll(...).map((id) => ...)` and the like.
@@ -601,9 +617,8 @@ function codemodNode(root: SgNode, object: SgNode): boolean {
           ?.children()
           .filter((child) => child.isNamed()) ?? []);
     const first = params[0];
-    const firstName =
-      first?.kind() === "identifier" ? first.text() : first?.field("pattern")?.text();
-    if (firstName !== name) continue;
+    const parameter = first?.kind() === "identifier" ? first : first?.field("pattern");
+    if (bindingOf(bindings, parameter) !== binding) continue;
     const call = arrow.parent()?.parent();
     const callee = call?.kind() === "call_expression" ? call.field("function") : null;
     const method = callee?.field("property")?.text() ?? "";
@@ -612,7 +627,7 @@ function codemodNode(root: SgNode, object: SgNode): boolean {
   }
   for (const kind of ["required_parameter", "optional_parameter"]) {
     for (const parameter of root.findAll({ rule: { kind } })) {
-      if (parameter.field("pattern")?.text() !== name) continue;
+      if (bindingOf(bindings, parameter.field("pattern")) !== binding) continue;
       if (/\bSg(?:Node|Root)\b/.test(parameter.field("type")?.text() ?? "")) return true;
     }
   }
@@ -834,6 +849,7 @@ function moduleLayout(
   const ambiguous = new Set<string>();
   for (let pass = 0; pass < 20; pass++) {
     const root = parse(language, current).root();
+    let bindings: Bindings | undefined;
     const edits = [];
     for (const call of root.findAll({ rule: { kind: "call_expression" } })) {
       const callee = call.field("function");
@@ -843,7 +859,10 @@ function moduleLayout(
       const args = call.field("arguments");
       if (!object || !args || object.kind() === "this") continue;
       const inner = args.text().slice(1, -1).trim();
-      if (NODE_QUERIES.includes(property) && !codemodNode(root, object)) {
+      if (
+        NODE_QUERIES.includes(property) &&
+        !codemodNode(root, object, (bindings ??= bindingsOf(path, current)))
+      ) {
         ambiguous.add(
           `${path}: left ${object.text()}.${property}() as it is: if ${object.text()} is a Codemod node or root, write ${property}(${object.text()}${inner ? ", ..." : ""}) with ${property} from codemod/semantic`,
         );
@@ -1101,6 +1120,7 @@ function symbolQueries(
   const typed = language !== "javascript";
   const lang = analysedLanguage(text, info);
   const root = parse(language, text).root();
+  let bindings: Bindings | undefined;
   const edits = [];
   const commented = new Set<number>();
   let used = false;
@@ -1115,7 +1135,7 @@ function symbolQueries(
     if (!object || !args || (property !== "definition" && property !== "references")) continue;
     if (object.kind() === "this") continue;
     const node = object.text();
-    const known = v1Types || codemodNode(root, object);
+    const known = v1Types || codemodNode(root, object, (bindings ??= bindingsOf(path, text)));
     if (lang && known) {
       used = true;
       if (property === "definition" && typed) {
@@ -1137,7 +1157,10 @@ function symbolQueries(
       }
       continue;
     }
-    const note = `${node}.${property}() was removed in 2.2: use symbols(${lang ? JSON.stringify(lang) : "lang"}).${property}.get(${node}) from codemod/semantic`;
+    const why = known
+      ? `${node}.${property}() was removed in 2.2`
+      : `cannot tell if ${node}.${property}() is an ast-grep call; check before migrating it`;
+    const note = `${why}: use symbols(${lang ? JSON.stringify(lang) : "lang"}).${property}.get(${node}) from codemod/semantic for ast-grep nodes`;
     todos.push(`${path}: ${note}`);
     let statement = call;
     for (const ancestor of call.ancestors()) {

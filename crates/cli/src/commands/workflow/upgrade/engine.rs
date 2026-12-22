@@ -128,9 +128,9 @@ fn print_outcome(ending: &Ending, target: &Path, dry_run: bool) {
             let engine_set = output["engine"]
                 .as_array()
                 .is_some_and(|set| set.iter().any(|p| p["engine"].is_string()));
-            let changed = modules
-                .iter()
-                .any(|file| file["changes"].as_array().is_some_and(|c| !c.is_empty()));
+            let changed = modules.iter().any(|file| {
+                !strings(&file["changes"]).is_empty() || !strings(&file["todos"]).is_empty()
+            });
             if upgraded.is_empty() && !changed && !engine_set {
                 println!(
                     "Nothing to upgrade: no workflow.yaml, and no imports of codemod modules that moved, in {}",
