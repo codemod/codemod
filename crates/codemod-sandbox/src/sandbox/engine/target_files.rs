@@ -385,8 +385,8 @@ impl TargetFiles {
 
     /// Whether the walk in [`Self::list_with`] would leave out `full`, a
     /// file not on disk yet: in `.git`, in a skipped folder the glob doesn't
-    /// name (with `include_ignored`), or matched by an ignore file of its
-    /// folders (without), the deepest rule deciding.
+    /// name (with `include_ignored`), or matched by the walk's ignore files
+    /// (without), the deepest rule deciding.
     fn walk_skips(
         &self,
         full: &Path,
@@ -411,6 +411,9 @@ impl TargetFiles {
                 .any(|name| SKIPPED_DIRS.contains(&name.as_str()) && !named.contains(name));
         }
         // The target's parents' ignore files count too, as in the walk.
+        // `.git/info/exclude` can be at the worktree root, above a
+        // subdirectory target, and git's global ignore file is somewhere
+        // outside the target entirely; both are read by the walk.
         let mut dirs: Vec<PathBuf> = self.root.ancestors().map(Path::to_path_buf).collect();
         dirs.reverse();
         let mut dir = self.root.clone();
@@ -418,7 +421,8 @@ impl TargetFiles {
             dir.push(name);
             dirs.push(dir.clone());
         }
-        let mut matchers = Vec::new();
+        let mut ignore_files = Vec::new();
+        let mut excludes = Vec::new();
         for dir in &dirs {
             let mut builder = ignore::gitignore::GitignoreBuilder::new(dir);
             for name in [".gitignore", ".ignore"] {
@@ -427,23 +431,44 @@ impl TargetFiles {
                     builder.add(file);
                 }
             }
-            if dir == &self.root {
-                let exclude = dir.join(".git/info/exclude");
-                if exclude.is_file() {
-                    builder.add(exclude);
-                }
+            if let Ok(matcher) = builder.build() {
+                ignore_files.push(matcher);
+            }
+            let mut builder = ignore::gitignore::GitignoreBuilder::new(dir);
+            let exclude = dir.join(".git/info/exclude");
+            if exclude.is_file() {
+                builder.add(exclude);
             }
             if let Ok(matcher) = builder.build() {
-                matchers.push(matcher);
+                excludes.push(matcher);
             }
         }
-        for matcher in matchers.iter().rev() {
-            let found = matcher.matched_path_or_any_parents(full, false);
+        // The walk's precedence: `.gitignore`/`.ignore` files, then the
+        // worktree's exclude file, then git's global ignore file; within a
+        // source, the deepest rule decides.
+        for source in [&ignore_files, &excludes] {
+            for matcher in source.iter().rev() {
+                let found = matcher.matched_path_or_any_parents(full, false);
+                if found.is_ignore() {
+                    return true;
+                }
+                if found.is_whitelist() {
+                    return false;
+                }
+            }
+        }
+        // The global file has no directory to be relative to: the walk
+        // matches it against the file and each folder it descends into,
+        // never against folders above the target, with `matched`.
+        let (global, _) = ignore::gitignore::Gitignore::global();
+        let levels: Vec<&Path> = full
+            .ancestors()
+            .take_while(|level| *level != self.root.as_path())
+            .collect();
+        for (index, level) in levels.iter().rev().enumerate() {
+            let found = global.matched(level, index + 1 < levels.len());
             if found.is_ignore() {
                 return true;
-            }
-            if found.is_whitelist() {
-                return false;
             }
         }
         false
@@ -996,5 +1021,235 @@ mod tests {
             .list("../*.txt")
             .unwrap_err()
             .contains("inside the target"));
+    }
+
+    /// Run one ignored test in a child process with an isolated HOME: git's
+    /// global ignore config is process-global, so it can't be set in a test
+    /// that shares the test binary with other tests.
+    #[cfg(unix)]
+    fn isolated_home_child(test: &str, home: &Path, target: &Path, ignored: &str) {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--ignored", test])
+            .env("HOME", home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("CODEMOD_TEST_TARGET", target)
+            .env("CODEMOD_TEST_IGNORED", ignored)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{test}:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// A pending file must be listed as it will be once written: any ignore
+    /// source the disk walk reads has to decide its fate too.
+    #[cfg(unix)]
+    fn pending_and_disk_lists_match() {
+        let ignored = std::env::var("CODEMOD_TEST_IGNORED").unwrap();
+        let ignored = ignored.as_str();
+        let target = PathBuf::from(std::env::var_os("CODEMOD_TEST_TARGET").unwrap());
+        std::fs::write(target.join("keep.ts"), "x").unwrap();
+        let pending = PendingFiles::default();
+        let files = TargetFiles::new(target.clone(), pending.clone());
+        let transaction = pending.begin();
+        files.create(ignored, String::new()).unwrap();
+        let before = files.list("**/*").unwrap();
+        transaction.finish(true);
+        for (path, _) in files.created() {
+            let file = target.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        let disk = TargetFiles::new(target, PendingFiles::default());
+        let after = disk.list("**/*").unwrap();
+        assert!(
+            !after.iter().any(|path| path == ignored),
+            "the disk walk must leave out {ignored}, got {after:?}"
+        );
+        assert_eq!(before, after, "pending and disk lists differ for {ignored}");
+    }
+
+    /// `.git/info/exclude` in the worktree root, with a target below it.
+    #[cfg(unix)]
+    #[test]
+    fn a_created_file_honors_repo_excludes_from_the_worktree_root() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo.path())
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(repo.path().join(".git/info/exclude"), "*.codemod-exclude\n").unwrap();
+        let target = repo.path().join("sub");
+        std::fs::create_dir_all(&target).unwrap();
+        isolated_home_child(
+            "sandbox::engine::target_files::tests::repo_exclude_child",
+            home.path(),
+            &target,
+            "ignored.codemod-exclude",
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "run by a_created_file_honors_repo_excludes_from_the_worktree_root"]
+    fn repo_exclude_child() {
+        pending_and_disk_lists_match();
+    }
+
+    /// Git's global ignore file, both at its default XDG path and through
+    /// `core.excludesFile` in an isolated HOME's `.gitconfig`.
+    #[cfg(unix)]
+    #[test]
+    fn a_created_file_honors_global_git_ignores() {
+        let target = tempfile::tempdir().unwrap();
+        let default_home = tempfile::tempdir().unwrap();
+        let config = default_home.path().join(".config/git");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("ignore"), "*.codemod-global\nignored-dir/\n").unwrap();
+        isolated_home_child(
+            "sandbox::engine::target_files::tests::global_ignore_child",
+            default_home.path(),
+            target.path(),
+            "ignored.codemod-global",
+        );
+        // A rule for a folder leaves out a pending file below it too.
+        isolated_home_child(
+            "sandbox::engine::target_files::tests::global_ignore_child",
+            default_home.path(),
+            target.path(),
+            "ignored-dir/a.ts",
+        );
+
+        let config_home = tempfile::tempdir().unwrap();
+        let custom = config_home.path().join("custom-ignore");
+        std::fs::write(&custom, "*.codemod-custom\n").unwrap();
+        std::fs::write(
+            config_home.path().join(".gitconfig"),
+            format!("[core]\n\texcludesFile = {}\n", custom.display()),
+        )
+        .unwrap();
+        isolated_home_child(
+            "sandbox::engine::target_files::tests::global_ignore_child",
+            config_home.path(),
+            target.path(),
+            "ignored.codemod-custom",
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "run by a_created_file_honors_global_git_ignores"]
+    fn global_ignore_child() {
+        pending_and_disk_lists_match();
+    }
+
+    /// The walk's precedence between ignore files, repo excludes and global
+    /// ignores, `includeIgnored` and the sorted order all survive the fix.
+    #[cfg(unix)]
+    #[test]
+    fn a_created_file_keeps_the_walks_ignore_precedence() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join(".config/git");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("ignore"), "*.codemod-global\n").unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::fs::write(
+            repo.path().join(".git/info/exclude"),
+            "*.codemod-exclude\n!keep.codemod-global\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.path().join(".gitignore"),
+            "!keep.codemod-exclude\ndist/\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(repo.path().join("src")).unwrap();
+        std::fs::write(
+            repo.path().join("src/.gitignore"),
+            "!keep-src.codemod-global\n",
+        )
+        .unwrap();
+        isolated_home_child(
+            "sandbox::engine::target_files::tests::precedence_child",
+            home.path(),
+            repo.path(),
+            "",
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "run by a_created_file_keeps_the_walks_ignore_precedence"]
+    fn precedence_child() {
+        let target = PathBuf::from(std::env::var_os("CODEMOD_TEST_TARGET").unwrap());
+        let pending = PendingFiles::default();
+        let files = TargetFiles::new(target.clone(), pending.clone());
+        let transaction = pending.begin();
+        for path in [
+            "ignored.codemod-global",
+            "keep.codemod-global",
+            "ignored.codemod-exclude",
+            "keep.codemod-exclude",
+            "src/ignored.codemod-global",
+            "src/keep-src.codemod-global",
+            "dist/c.ts",
+            "normal.ts",
+        ] {
+            files.create(path, String::new()).unwrap();
+        }
+        let lists = |files: &TargetFiles| {
+            (
+                files.list("**/*").unwrap(),
+                files.list_with("**/*", true).unwrap(),
+                files.list_with("dist/*", true).unwrap(),
+            )
+        };
+        let before = lists(&files);
+        transaction.finish(true);
+        for (path, _) in files.created() {
+            let file = target.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        let disk = TargetFiles::new(target, PendingFiles::default());
+        assert_eq!(lists(&disk), before);
+        let (default, all, named) = &before;
+        for path in [
+            "keep.codemod-exclude",
+            "keep.codemod-global",
+            "src/keep-src.codemod-global",
+        ] {
+            assert!(default.contains(&path.to_string()), "{path} whitelist lost");
+        }
+        for path in [
+            "ignored.codemod-global",
+            "ignored.codemod-exclude",
+            "src/ignored.codemod-global",
+            "dist/c.ts",
+        ] {
+            assert!(!default.contains(&path.to_string()), "{path} not ignored");
+        }
+        assert!(default.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert!(all.contains(&"ignored.codemod-global".to_string()));
+        assert!(!all.contains(&"dist/c.ts".to_string()));
+        assert_eq!(named, &["dist/c.ts"]);
     }
 }
