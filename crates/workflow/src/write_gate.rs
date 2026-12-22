@@ -19,13 +19,13 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use butterflow_state::run_store::RunStore;
+use butterflow_state::run_store::{RunStore, StoreResult, WriteState};
 use sha2::{Digest, Sha256};
 
 use crate::interaction::{Approval, Ask, Decision, Interaction};
-use crate::tasks::changes::{Change, PlannedChange};
+use crate::tasks::changes::{AppliedWrites, Change, PlannedChange};
 
-/// Asks once per run; every later write gets the same answer.
+/// Checks each write until the person explicitly approves dirty writes.
 pub(crate) struct WriteGate {
     target: PathBuf,
     /// The run whose record says whether the check is still to come
@@ -34,9 +34,9 @@ pub(crate) struct WriteGate {
     store: Arc<dyn RunStore>,
     allow_ignored: AtomicBool,
     answer: Mutex<Option<Result<(), String>>>,
-    /// Only the exact contents we committed are ours. Never learn these by
-    /// rereading disk after writing: an editor could have saved by then.
-    written: Mutex<HashMap<String, Option<[u8; 32]>>>,
+    key: String,
+    resumed_without_evidence: bool,
+    writes: Mutex<WriteState>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -51,52 +51,91 @@ impl WriteGate {
         run_id: &str,
         store: Arc<dyn RunStore>,
         resumed: bool,
-    ) -> Self {
-        Self {
+        saved: Option<WriteState>,
+    ) -> StoreResult<Self> {
+        let key = crate::redact::fingerprint(&store.local_key()?, &format!("writes:v1:{run_id}"));
+        Ok(Self {
             target: target.to_path_buf(),
             run_id: run_id.to_string(),
             store,
             allow_ignored: AtomicBool::new(!resumed),
             answer: Mutex::new(None),
-            written: Mutex::default(),
-        }
+            key,
+            resumed_without_evidence: resumed && saved.is_none(),
+            writes: Mutex::new(saved.unwrap_or_default()),
+        })
     }
 
-    /// Called under the commit lock after a successful disk commit. Moves
-    /// can form chains or cycles, so destinations win over removals.
-    pub(crate) fn record(&self, planned: &[PlannedChange]) {
-        let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
-        for plan in planned {
-            // A newly generated ignore file may even ignore itself. Git
-            // status then has no record of the change in ignore rules.
-            if Path::new(&plan.path).ends_with(".gitignore")
+    fn path_key(&self, path: &str) -> String {
+        crate::redact::fingerprint(self.key.as_bytes(), &format!("path:{path}"))
+    }
+
+    fn content_key(&self, bytes: &[u8], executable_bits: u8) -> String {
+        let content = Sha256::new()
+            .chain_update([executable_bits])
+            .chain_update(bytes);
+        crate::redact::fingerprint(
+            self.key.as_bytes(),
+            &format!("file:{:x}", content.finalize()),
+        )
+    }
+
+    /// Called under the commit lock. Only the actual operations are ours.
+    /// Never learn the expected bytes or mode by inspecting the installed
+    /// path: an editor could have saved by then.
+    pub(crate) fn commit<'a>(
+        &self,
+        planned: &[PlannedChange],
+        apply: impl FnOnce() -> Result<AppliedWrites<'a>, String>,
+    ) -> Result<(), String> {
+        if self.passed() || planned.is_empty() {
+            return apply().map(|_| ());
+        }
+        let mut state = self.writes.lock().unwrap_or_else(|e| e.into_inner());
+        state.pending = true;
+        self.store.put_write_state(&self.run_id, &state).map_err(|e| {
+            format!("Could not save the pending file batch: {e}; nothing was written. Fix the run store or use --allow-dirty to proceed without the write check.")
+        })?;
+        // A newly generated ignore file may even ignore itself. Git status
+        // then has no record of the change in ignore rules.
+        if planned.iter().any(|plan| {
+            Path::new(&plan.path).ends_with(".gitignore")
                 || matches!(&plan.change, Change::Move { to, .. } if Path::new(to).ends_with(".gitignore"))
-            {
-                self.allow_ignored.store(false, Ordering::Relaxed);
-            }
-            if matches!(plan.change, Change::Delete | Change::Move { .. }) {
-                written.insert(plan.path.clone(), None);
-            }
+        }) {
+            self.allow_ignored.store(false, Ordering::Relaxed);
         }
-        for plan in planned {
-            let (path, bytes) = match &plan.change {
-                Change::Move { to, bytes } => (to, bytes.as_slice()),
-                Change::Edit(text) | Change::Create(text) => (&plan.path, text.as_bytes()),
-                Change::Delete => continue,
-            };
-            written.insert(path.clone(), Some(Sha256::digest(bytes).into()));
+        // On an error, rollback can be incomplete. Leave the pending bit
+        // and do not trust even the previous snapshot for this resume.
+        for (path, value) in apply()? {
+            state.fingerprints.insert(
+                self.path_key(path),
+                value.map(|(bytes, mode)| self.content_key(bytes, mode)),
+            );
         }
+        state.pending = false;
+        if let Err(e) = self.store.put_write_state(&self.run_id, &state) {
+            state.pending = true;
+            return Err(format!(
+                "Applied the file batch but could not save its write evidence: {e}. Review the worktree before resuming with --allow-dirty."
+            ));
+        }
+        Ok(())
     }
 
     /// None if the run never wrote this path.
-    fn matches_write(&self, file: &str) -> Option<bool> {
-        let expected = *self
-            .written
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(file)?;
-        Some(match std::fs::read(self.target.join(file)) {
-            Ok(bytes) => expected == Some(Sha256::digest(bytes).into()),
+    fn matches_write(&self, state: &WriteState, file: &str) -> Option<bool> {
+        if state.fingerprints.is_empty() {
+            return None;
+        }
+        let expected = state.fingerprints.get(&self.path_key(file))?;
+        let path = self.target.join(file);
+        Some(match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() => expected.as_ref().is_some_and(|expected| {
+                std::fs::read(path).is_ok_and(|bytes| {
+                    self.content_key(&bytes, executable_bits(&metadata.permissions())) == *expected
+                })
+            }),
+            Ok(_) => false,
             Err(e) => expected.is_none() && e.kind() == std::io::ErrorKind::NotFound,
         })
     }
@@ -124,14 +163,21 @@ impl WriteGate {
         if let Some(answer) = answer.as_ref() {
             return answer.clone();
         }
-        // A second edit to our own output only needs a byte comparison.
+        let state = self.writes.lock().unwrap_or_else(|e| e.into_inner());
+        if state.pending {
+            return Err(format!(
+                "A previous file batch in '{}' did not finish recording its writes. Nothing was written by this step. Review and save your work before resuming with --allow-dirty.",
+                self.target.display()
+            ));
+        }
+        // A second edit to our own output only needs a fingerprint comparison.
         // Git may not even see an ignored output. Don't scan an entire
         // repository again to verify a file we know exactly.
         let mut dirty = BTreeSet::new();
         let pending = files.map(|files| {
             let mut pending = Vec::new();
             for &file in files {
-                match self.matches_write(file) {
+                match self.matches_write(&state, file) {
                     None => pending.push(file),
                     Some(false) => {
                         dirty.insert(file.to_owned());
@@ -142,7 +188,7 @@ impl WriteGate {
             pending
         });
         let path = self.target.display().to_string();
-        let is_ours = |file: &str| self.matches_write(file) == Some(true);
+        let is_ours = |file: &str| self.matches_write(&state, file) == Some(true);
         let git = dirty_paths(
             &self.target,
             pending.as_deref(),
@@ -156,9 +202,7 @@ impl WriteGate {
                 "Could not determine Git status for '{path}', and this step would change it; nothing was written. Fix the Git error or use --allow-dirty to proceed anyway."
             )),
         };
-        if files.is_none() {
-            changes.retain(|file| !is_ours(file));
-        }
+        drop(state);
         dirty.append(&mut changes);
         if !not_a_repository && dirty.is_empty() {
             return Ok(());
@@ -186,17 +230,22 @@ impl WriteGate {
             }
             text
         };
+        let why = if self.resumed_without_evidence {
+            " This run has no saved file-write evidence, so Codemod cannot tell its earlier writes from your changes."
+        } else {
+            ""
+        };
         let result = match interaction.ask(&ask, &approval) {
             Decision::Approved => Ok(()),
             Decision::Denied | Decision::Deferred if not_a_repository => Err(format!(
                 "The target path '{path}' is not tracked by Git, and this step would change it; nothing was written. Use --allow-dirty to proceed anyway."
             )),
             Decision::Denied | Decision::Deferred if files.is_some() => Err(format!(
-                "You have uncommitted changes in {path} to files this step would change ({}); nothing was written. Commit or stash them, or use --allow-dirty to proceed anyway.",
+                "You have uncommitted changes in {path} to files this step would change ({}); nothing was written.{why} Commit or stash them, or use --allow-dirty to proceed anyway.",
                 named()
             )),
             Decision::Denied | Decision::Deferred => Err(format!(
-                "You have uncommitted changes in {path} ({}), and this step may change any file there; nothing was written. Commit or stash them, or use --allow-dirty to proceed anyway.",
+                "You have uncommitted changes in {path} ({}), and this step may change any file there; nothing was written.{why} Commit or stash them, or use --allow-dirty to proceed anyway.",
                 named()
             )),
         };
@@ -215,10 +264,30 @@ impl WriteGate {
         };
         if let Ok(Some(mut record)) = self.store.get_run(&self.run_id) {
             if record.settings.check_uncommitted {
+                let mut state = self.writes.lock().unwrap_or_else(|e| e.into_inner());
+                state.allow_dirty = true;
+                if self.store.put_write_state(&self.run_id, &state).is_err() {
+                    // Permission is still good for this invocation, but
+                    // don't store an ambiguous bypass for the next one.
+                    return;
+                }
                 record.settings.check_uncommitted = false;
                 let _ = self.store.put_run(&record);
             }
         }
+    }
+}
+
+pub(crate) fn executable_bits(permissions: &std::fs::Permissions) -> u8 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        (permissions.mode() & 0o111) as u8
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = permissions;
+        0
     }
 }
 
@@ -313,8 +382,10 @@ fn status(
     if !out.status.success() {
         return Err(GitError::Unknown);
     }
-    let dirty = changed_paths(&out.stdout, prefix);
-    let Some(files) = files else { return Ok(dirty) };
+    let Some(files) = files else {
+        return Ok(changed_paths(&out.stdout, prefix, is_ours));
+    };
+    let dirty = changed_paths(&out.stdout, prefix, &|_| false);
 
     // Silence from status is not evidence of a clean file: ignored files,
     // assume-unchanged and skip-worktree entries can all be invisible. For
@@ -355,8 +426,8 @@ fn status(
     // 2.2.1 allowed regenerating ignored files on an otherwise clean tree.
     // Require Git to identify them explicitly: absence from status alone
     // could also mean a hidden tracked change or an uninspected repository.
-    // Never extend the exception to a resume: we no longer have hashes
-    // for generated outputs which may have been edited in the meantime.
+    // Never extend the exception to a resume. A file without matching
+    // write evidence may have been edited in the meantime.
     if allow_ignored && !unknown.is_empty() {
         let out = if scope.is_some() {
             let all = git(&status_args)?;
@@ -370,12 +441,12 @@ fn status(
         // Even our own change to an ignore rule could have hidden a
         // previously untracked file. Check the whole tree, including
         // ignore files higher up than the target.
-        for path in changed_paths(&out.stdout, "") {
-            if Path::new(&path).ends_with(".gitignore")
-                || !path.strip_prefix(prefix).is_some_and(is_ours)
-            {
-                return Ok(touched);
-            }
+        let remaining = changed_paths(&out.stdout, "", &|path| {
+            !Path::new(path).ends_with(".gitignore")
+                && path.strip_prefix(prefix).is_some_and(is_ours)
+        });
+        if !remaining.is_empty() {
+            return Ok(touched);
         }
         for batch in unknown.chunks(64) {
             let mut args = vec![
@@ -405,7 +476,11 @@ fn status(
 /// The paths in `git status --porcelain -z` output, from the directory
 /// `prefix` names (`"packages/app/"`; `""` for the root). A rename lists
 /// both names.
-fn changed_paths(porcelain: &[u8], prefix: &str) -> BTreeSet<String> {
+fn changed_paths(
+    porcelain: &[u8],
+    prefix: &str,
+    is_ours: &dyn Fn(&str) -> bool,
+) -> BTreeSet<String> {
     let mut paths = BTreeSet::new();
     let mut entries = porcelain.split(|byte| *byte == 0);
     while let Some(entry) = entries.next() {
@@ -422,7 +497,12 @@ fn changed_paths(porcelain: &[u8], prefix: &str) -> BTreeSet<String> {
         }
         for name in names {
             if let Some(relative) = name.strip_prefix(prefix) {
-                paths.insert(relative.trim_end_matches('/').to_string());
+                let relative = relative.trim_end_matches('/');
+                // A working-tree fingerprint says nothing about a staged
+                // edit, a merge conflict, or an uninspected submodule.
+                if !(status[0] == b' ' || status == b"??") || !is_ours(relative) {
+                    paths.insert(relative.to_string());
+                }
             }
         }
     }
@@ -436,10 +516,20 @@ mod tests {
     #[test]
     fn porcelain_paths_are_from_the_target() {
         let out = b" M packages/app/src/a.ts\0?? packages/app/package-lock.json\0R  packages/app/new.ts\0packages/app/old.ts\0?? other/x.ts\0";
-        let paths = changed_paths(out, "packages/app/");
+        let paths = changed_paths(out, "packages/app/", &|_| false);
         assert_eq!(
             paths.into_iter().collect::<Vec<_>>(),
             ["new.ts", "old.ts", "package-lock.json", "src/a.ts"]
+        );
+    }
+
+    #[test]
+    fn matching_worktree_bytes_do_not_authorize_changes_to_the_index() {
+        let out = b" M ours.ts\0?? ours-new.ts\0M  staged.ts\0MM both.ts\0UU conflict.ts\0";
+        let paths = changed_paths(out, "", &|_| true);
+        assert_eq!(
+            paths.into_iter().collect::<Vec<_>>(),
+            ["both.ts", "conflict.ts", "staged.ts"]
         );
     }
 }

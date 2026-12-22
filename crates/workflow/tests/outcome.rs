@@ -317,6 +317,177 @@ export default async function main() {
 }
 
 #[test]
+fn resumed_writes_use_the_last_committed_batch_from_the_run_store() {
+    // Reopen the disk store between attempts, as the CLI does. Neither
+    // checks nor an empty batch may discard another step's write record.
+    let state = tempfile::tempdir().unwrap();
+    let new_store = || Arc::new(butterflow_state::run_store::LocalStore::new(state.path()));
+    let mut h = Harness::with(new_store(), Arc::new(NonInteractive { approve_all: false }));
+    let root = h.target.path();
+    h.write("a.ts", "initial");
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "initial"]);
+    let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("First", forEachFile("a.ts", f => f.write("first")));
+  await step("Wait 1", () => { throw new Error("pause 1"); });
+  await step("Second", forEachFile("a.ts", f => f.write("second")));
+  await step("Wait 2", () => { throw new Error("pause 2"); });
+  await step("Third", forEachFile("a.ts", f => f.write("third")));
+}
+"#;
+    let report = checked_start(&h, source);
+    assert!(matches!(report.ending, Ending::Failed(ref e) if e.contains("pause 1")));
+    assert_eq!(h.read("a.ts"), "first");
+    let reopen = || {
+        codemod_workflow::Engine::new(
+            new_store(),
+            Arc::new(codemod_workflow::events::CollectEvents::default()),
+            Arc::new(NonInteractive { approve_all: false }),
+            Default::default(),
+        )
+    };
+    h.engine = reopen();
+    let first_resume = source.replace("throw new Error(\"pause 1\");", "return 1;");
+    let report = h.resume(&report, Some(&first_resume));
+    assert!(
+        matches!(report.ending, Ending::Failed(ref e) if e.contains("pause 2")),
+        "{:?}",
+        report.ending
+    );
+    assert_eq!(h.read("a.ts"), "second");
+    h.engine = reopen();
+    let second_resume = first_resume.replace("throw new Error(\"pause 2\");", "return 2;");
+    let report = h.resume(&report, Some(&second_resume));
+    assert!(
+        matches!(report.ending, Ending::Succeeded(_)),
+        "{:?}",
+        report.ending
+    );
+    assert_eq!(h.read("a.ts"), "third");
+    assert!(report.run.settings.check_uncommitted);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_resumed_write_does_not_accept_an_executable_bit_changed_by_the_user() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Harness::unattended();
+    let root = h.target.path();
+    h.write("a.ts", "initial");
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "initial"]);
+    let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("First", forEachFile("a.ts", f => f.write("first")));
+  await step("Wait", () => { throw new Error("pause"); });
+  await step("Last", forEachFile("a.ts", f => f.write("last")));
+}
+"#;
+    let report = checked_start(&h, source);
+    let file = root.join("a.ts");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let resumed = h.resume(
+        &report,
+        Some(&source.replace("throw new Error(\"pause\");", "return 1;")),
+    );
+    assert!(matches!(resumed.ending, Ending::Failed(ref e) if e.contains("a.ts")));
+    assert_eq!(h.read("a.ts"), "first");
+    assert_ne!(file.metadata().unwrap().permissions().mode() & 0o100, 0);
+}
+
+#[test]
+fn a_legacy_clean_check_is_not_permission_to_overwrite_on_resume() {
+    let state = tempfile::tempdir().unwrap();
+    let h = Harness::with(
+        Arc::new(butterflow_state::run_store::LocalStore::new(state.path())),
+        Arc::new(NonInteractive { approve_all: false }),
+    );
+    let root = h.target.path();
+    h.write("a.ts", "initial");
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "initial"]);
+    let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("First", forEachFile("a.ts", f => f.write("first")));
+  await step("Wait", () => { throw new Error("pause"); });
+  await step("Last", forEachFile("a.ts", f => f.write("last")));
+}
+"#;
+    let report = checked_start(&h, source);
+    let mut old = h.store.get_run(&report.run.id).unwrap().unwrap();
+    old.settings.check_uncommitted = false; // Saved by the old clean check.
+    h.store.put_run(&old).unwrap();
+    let evidence = state.path().join(&report.run.id).join("writes.json");
+    let text = std::fs::read_to_string(&evidence).unwrap();
+    assert!(!text.contains("a.ts") && !text.contains("first"));
+    std::fs::remove_file(evidence).unwrap();
+    h.write("a.ts", "user work");
+    let resumed = h.resume(
+        &report,
+        Some(&source.replace("throw new Error(\"pause\");", "return 1;")),
+    );
+    assert!(matches!(resumed.ending, Ending::Failed(ref e)
+        if e.contains("a.ts") && e.contains("no saved file-write evidence")));
+    assert_eq!(h.read("a.ts"), "user work");
+    let resumed = h
+        .engine
+        .resume_with(
+            &report.run.id,
+            codemod_workflow::ResumeOptions {
+                allow_dirty: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(matches!(resumed.ending, Ending::Succeeded(_)));
+    assert_eq!(h.read("a.ts"), "last");
+}
+
+#[test]
+fn a_batch_interrupted_before_its_final_record_fails_closed() {
+    let h = Harness::unattended();
+    let root = h.target.path();
+    h.write(".gitignore", "a.ts\n");
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "initial"]);
+    let source = r#"
+import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { createFile } from "codemod/files";
+export default async function main() {
+  await step("First", () => { commitChanges([createFile("a.ts", "first")]); });
+  await step("Wait", () => { throw new Error("pause"); });
+  await step("Last", forEachFile("a.ts", f => f.write("last")));
+}
+"#;
+    let report = checked_start(&h, source);
+    // The disk change landed, but the process died before saving its proof.
+    h.store
+        .put_write_state(
+            &report.run.id,
+            &butterflow_state::run_store::WriteState {
+                pending: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let resumed = h.resume(
+        &report,
+        Some(&source.replace("throw new Error(\"pause\");", "return 1;")),
+    );
+    assert!(matches!(resumed.ending, Ending::Failed(ref e)
+        if e.contains("did not finish recording") && e.contains("--allow-dirty")));
+    assert_eq!(h.read("a.ts"), "first");
+}
+
+#[test]
 fn a_run_that_only_reads_never_asks_about_uncommitted_changes() {
     let answer = Arc::new(Answer {
         yes: false,
