@@ -667,6 +667,24 @@ mod partial_write_tests {
     use super::*;
 
     #[test]
+    fn an_edit_keeps_the_inode_and_respects_write_permissions() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file");
+        fs::write(&path, "before").unwrap();
+        let original = path.metadata().unwrap();
+        let edit = PlannedChange::edit("file".into(), "before".into(), "after".into());
+        apply(dir.path(), &[edit]).unwrap();
+        assert_eq!(path.metadata().unwrap().ino(), original.ino());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+        if fs::OpenOptions::new().write(true).open(&path).is_err() {
+            let edit = PlannedChange::edit("file".into(), "after".into(), "changed".into());
+            assert!(apply(dir.path(), &[edit]).is_err());
+            assert_eq!(fs::read(&path).unwrap(), b"after");
+        }
+    }
+
+    #[test]
     fn a_write_that_fails_partway_is_rolled_back() {
         if std::env::var_os("PARTIAL_WRITE_CHILD").is_none() {
             // Run again in a process that cannot write past 1 KiB, with
@@ -721,9 +739,71 @@ enum Undo<'a> {
     Rename { from: PathBuf, to: PathBuf },
 }
 
-/// Never truncate a path. Stage the complete file next to its destination,
-/// then check the entry again (an approval can take minutes) and replace
-/// the entry itself. A new destination must still be absent at installation.
+/// Keep the inode (including ownership, ACLs, xattrs and open handles) on
+/// Unix. Open without truncating and verify the *open file* is the single
+/// regular entry we checked. Never reopen the path to write or roll back.
+#[cfg(unix)]
+fn change_existing(
+    target: &Path,
+    path: &str,
+    before: &[u8],
+    after: Option<&[u8]>,
+    mode: Option<fs::Permissions>,
+) -> Result<(), String> {
+    use std::io::{Read, Seek, Write};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let full = target.join(path);
+    let io = |e: std::io::Error| format!("{}: {e}", full.display());
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(after.is_some())
+        .open(&full)
+        .map_err(io)?;
+    let original = file.metadata().map_err(io)?;
+    let changed = || format!("'{path}' changed on disk while this step ran");
+    if !original.is_file() || original.len() != before.len() as u64 {
+        return Err(changed());
+    }
+    let mut buffer = [0; 16384];
+    for chunk in before.chunks(buffer.len()) {
+        file.read_exact(&mut buffer[..chunk.len()]).map_err(io)?;
+        if &buffer[..chunk.len()] != chunk {
+            return Err(changed());
+        }
+    }
+    check_containment(target, path)?;
+    let entry = fs::symlink_metadata(&full).map_err(io)?;
+    let opened = file.metadata().map_err(io)?;
+    if opened.len() != original.len()
+        || (opened.ctime(), opened.ctime_nsec()) != (original.ctime(), original.ctime_nsec())
+        || opened.nlink() != 1
+        || (entry.dev(), entry.ino()) != (opened.dev(), opened.ino())
+    {
+        return Err(changed());
+    }
+    let Some(after) = after else {
+        return fs::remove_file(&full).map_err(io);
+    };
+    let write = |file: &mut fs::File, bytes: &[u8]| -> std::io::Result<()> {
+        file.rewind()?;
+        file.write_all(bytes)?;
+        file.set_len(bytes.len() as u64)
+    };
+    if let Err(e) = write(&mut file, after).and_then(|_| {
+        if let Some(mode) = mode.filter(|mode| opened.mode() & 0o777 != mode.mode() & 0o777) {
+            file.set_permissions(mode)?;
+        }
+        Ok(())
+    }) {
+        let _ = write(&mut file, before);
+        return Err(io(e));
+    }
+    Ok(())
+}
+
+/// Never truncate a path. A new destination must still be absent at
+/// installation. On platforms without a stable link-count check, replace
+/// the directory entry itself instead of following a possible hard link.
 fn replace_entry(
     target: &Path,
     path: &str,
@@ -735,6 +815,10 @@ fn replace_entry(
     let full = target.join(path);
     let io = |e: std::io::Error| format!("{}: {e}", full.display());
     check_containment(target, path)?;
+    #[cfg(unix)]
+    if let Some(before) = before {
+        return change_existing(target, path, before, after, permissions);
+    }
     let staged = if let Some(bytes) = after {
         let parent = full
             .parent()
