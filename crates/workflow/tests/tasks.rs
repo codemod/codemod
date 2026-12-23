@@ -2700,8 +2700,7 @@ export default async function main() {{
     );
 }
 
-/// Importing `types` turns on the TypeScript 7 checker for `typeOf`. The
-/// checked answer needs a checker (`CODEMOD_TS_API`, set in CI).
+/// Importing `types` turns on the TypeScript 7 checker for `typeOf`.
 #[test]
 fn importing_types_turns_on_the_checker() {
     let h = Harness::new();
@@ -2724,13 +2723,7 @@ export default async function main() {
 "#,
         Value::Null,
     );
-    let checker = std::env::var("CODEMOD_TS_API").is_ok_and(|v| !v.is_empty() && v != "off");
-    let checked = if checker {
-        json!(["number"])
-    } else {
-        json!([null])
-    };
-    assert_eq!(output(&report).unwrap(), checked);
+    assert_eq!(output(&report).unwrap(), json!(["number"]));
 }
 
 /// Semantic analysis reads only the target: `symbols(lang, { root })`

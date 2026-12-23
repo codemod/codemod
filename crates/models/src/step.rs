@@ -198,7 +198,7 @@ pub struct SemanticAnalysisDetailed {
     #[ts(optional, as = "Option<String>")]
     pub root: Option<String>,
     /// Where types come from (only with mode "workspace"). `ts7`: the
-    /// TypeScript 7 checker installed in the target. Off by default.
+    /// built-in TypeScript 7 checker. Off by default.
     /// Experimental.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, as = "Option<SemanticAnalysisTypes>")]
@@ -209,7 +209,7 @@ pub struct SemanticAnalysisDetailed {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum SemanticAnalysisTypes {
-    /// The TypeScript 7 checker (`tsc --api`).
+    /// The TypeScript 7 checker.
     Ts7,
     /// No types.
     None,

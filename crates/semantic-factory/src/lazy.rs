@@ -401,6 +401,11 @@ impl SemanticProvider for LazySemanticProvider {
             .snapshot_content(file_path)
     }
 
+    fn library_text(&self, path: &Path) -> Option<&'static str> {
+        self.get_or_init(Self::detect_language(path))?
+            .library_text(path)
+    }
+
     fn supports_language(&self, lang: &str) -> bool {
         SemanticFactory::supports_language(lang)
     }

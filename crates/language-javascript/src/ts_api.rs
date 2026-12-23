@@ -1,65 +1,60 @@
-//! Types from the TypeScript 7 checker (`tsc --api`, the Go port), driven as
-//! a side process. Opt-in: code that imports `types` from `codemod/ast-grep`.
+//! Types from the TypeScript checker, run in this process: `tsrs`, the Rust
+//! port of TypeScript 7. Opt-in: code that imports `types` from
+//! `codemod/semantic`.
 //!
-//! The wire protocol is TypeScript's sync API (`typescript/unstable/sync`):
-//! MessagePack tuples `[type, method, payload]` over the child's stdin and
-//! stdout, with JSON payloads. It is unversioned, so the checker must be the
-//! pinned TypeScript minor ([`PINNED_VERSION`]); another version is not
-//! used. Positions on the wire are UTF-16 offsets. Declarations come back as
-//! node handles (`index.kind.path`), an index into the file's binary AST
-//! (`getSourceFile`), where each node is a fixed 28-byte record with its
-//! `pos` and `end`.
+//! We ask through [`tsrs_api::Session`], TypeScript's own programmatic API
+//! (`typescript/unstable/sync`) without the pipe: a method name and JSON
+//! parameters. It changes between TypeScript minors, so the `tsrs` crates are
+//! pinned to one version in the workspace's `Cargo.toml`. Positions are UTF-16
+//! offsets. Declarations come back as node handles
+//! (`index.kind.#file.path`), an index into the file's binary AST
+//! (`getSourceFile`), where each node is a fixed-size record with its `pos`
+//! and `end`.
 //!
-//! With types on, the checker is `CODEMOD_TS_API` (path to the binary, e.g.
-//! one baked into a runner image; `off` disables types even when a
-//! workflow asks for them), else the workspace's own install of TypeScript 7
-//! (`node_modules/@typescript/typescript-<os>-<arch>/lib/tsc`). The variable
-//! only says where the checker is: it does not turn types on. Nothing is
-//! spawned until the first question, and a checker that fails to start or
-//! answer is not tried again: questions then get no answer.
+//! Nothing is loaded until the first question. A checker that fails to start
+//! is not tried again: questions then get no answer. A panic in the checker
+//! costs the question that hit it. `CODEMOD_TS_API=off` keeps types off even
+//! when a workflow asks for them.
 //!
 //! Answers describe the step's start, like every semantic answer: the
-//! checker reads each file once per step. It reads them through us
-//! (`--callbacks readFile,fileExists`): a file the run told the provider
-//! about (an earlier step's edit, which a dry run keeps in memory) comes from
-//! [`FileTexts`], anything else from the disk.
+//! checker reads each file once per step. It reads them through [`StepFs`]: a
+//! file the run told the provider about (an earlier step's edit, which a dry
+//! run keeps in memory) comes from [`FileTexts`], anything else from the
+//! disk. The checker never writes.
 
 use language_core::ByteRange;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-
-/// The TypeScript minor this client speaks. `tsc --version` must start
-/// with `Version <PINNED_VERSION>.`.
-pub(crate) const PINNED_VERSION: &str = "7.0";
+use std::time::SystemTime;
+use tsrs_api::{Handler, Response, SessionOptions};
+use tsrs_api_codec::format::{
+    HEADER_OFFSET_NODES, HEADER_OFFSET_SOURCE_FILE_ID, NODE_OFFSET_END, NODE_OFFSET_KIND,
+    NODE_OFFSET_PARENT, NODE_OFFSET_POS, NODE_SIZE, SYNTAX_KIND_NODE_LIST,
+};
+use tsrs_ast::Kind;
+use tsrs_vfs::{bundled, osvfs, Entries, FileInfo, FS};
 
 /// Most members an interface or property signature may resolve to. Past
 /// that the call is left unresolved (with the signature as its declaration):
 /// a member that many objects write is not worth one edge per object.
 pub(crate) const MAX_IMPLEMENTATIONS: usize = 16;
 
-const MSG_REQUEST: u8 = 1;
-const MSG_CALL_RESPONSE: u8 = 2;
-const MSG_CALL_ERROR: u8 = 3;
-const MSG_RESPONSE: u8 = 4;
-const MSG_ERROR: u8 = 5;
-const MSG_CALL: u8 = 6;
+/// The checker recurses deeply on nested types; TypeScript's own threads get
+/// as much. Only the pages used cost memory.
+const CHECKER_STACK_SIZE: usize = 512 << 20;
 
-const HEADER_OFFSET_NODES: usize = 40;
-const NODE_LEN: usize = 28;
-const KIND_NODE_LIST: u32 = 0xFFFF_FFFF;
-
-/// TypeScript 7.0 `SyntaxKind`s of nodes that write a member: PropertyDeclaration,
-/// MethodDeclaration, GetAccessor, PropertyAssignment, ShorthandPropertyAssignment.
-/// The numbers are not a stable contract (see the module docs).
-const MEMBER_WRITE_KINDS: [u32; 5] = [173, 175, 178, 303, 304];
-const KIND_IDENTIFIER: u32 = 79;
-const KIND_PRIVATE_IDENTIFIER: u32 = 80;
+/// Nodes that write a member.
+const MEMBER_WRITE_KINDS: [u32; 5] = [
+    Kind::PropertyDeclaration as u32,
+    Kind::MethodDeclaration as u32,
+    Kind::GetAccessor as u32,
+    Kind::PropertyAssignment as u32,
+    Kind::ShorthandPropertyAssignment as u32,
+];
 
 /// A declaration the checker pointed at.
 #[derive(Debug, Clone)]
@@ -72,16 +67,14 @@ pub(crate) struct TsDecl {
     /// In a library: `node_modules` or a `.d.ts` file.
     pub library: bool,
     /// The checker's node handle, for follow-up questions.
-    handle: String,
+    handle: NodeHandle,
 }
 
 impl TsDecl {
     /// The declaration's syntax kind number (TypeScript 7's `SyntaxKind`).
     #[cfg(test)]
     pub fn kind(&self) -> u32 {
-        parse_handle(&self.handle)
-            .map(|(_, kind, _)| kind)
-            .unwrap_or(0)
+        self.handle.kind
     }
 }
 
@@ -92,34 +85,135 @@ pub(crate) struct Related {
     pub decls: Vec<TsDecl>,
 }
 
+/// A node, as the checker names it: `index.kind.#file.path`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct NodeHandle {
+    index: u32,
+    kind: u32,
+    /// The parsed file (one text parsed with one set of options).
+    file: u64,
+    /// The file's path, lowercase on a case-insensitive file system.
+    path: String,
+}
+
+impl NodeHandle {
+    fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.splitn(4, '.');
+        Some(Self {
+            index: parts.next()?.parse().ok()?,
+            kind: parts.next()?.parse().ok()?,
+            file: parts.next()?.strip_prefix('#')?.parse().ok()?,
+            path: parts.next()?.to_string(),
+        })
+    }
+
+    /// The form questions take.
+    fn request(&self) -> String {
+        format!("{}.#{}", self.index, self.file)
+    }
+
+    fn library(&self) -> bool {
+        self.path.contains("/node_modules/") || self.path.ends_with(".d.ts")
+    }
+}
+
 /// File texts the checker reads instead of the disk.
 #[derive(Debug, Default)]
-pub(crate) struct FileTexts(parking_lot::RwLock<HashMap<PathBuf, Arc<str>>>);
+pub(crate) struct FileTexts(parking_lot::RwLock<Texts>);
+
+#[derive(Debug, Default)]
+struct Texts {
+    exact: HashMap<PathBuf, Arc<str>>,
+    /// By lowercase path, for a case-insensitive file system.
+    folded: HashMap<String, Arc<str>>,
+}
 
 impl FileTexts {
     pub(crate) fn set(&self, path: &Path, text: &str) {
-        self.0.write().insert(path.to_path_buf(), text.into());
+        let text: Arc<str> = text.into();
+        let mut texts = self.0.write();
+        texts
+            .folded
+            .insert(slashes(path).to_lowercase(), Arc::clone(&text));
+        texts.exact.insert(path.to_path_buf(), text);
     }
 
     /// The text for a path the checker asked about, matching case only on a
     /// case-sensitive file system.
     fn get(&self, path: &str, case_sensitive: bool) -> Option<Arc<str>> {
         let texts = self.0.read();
-        if let Some(text) = texts.get(Path::new(path)) {
-            return Some(Arc::clone(text));
+        let found = texts.exact.get(Path::new(path));
+        if found.is_some() || case_sensitive {
+            return found.cloned();
         }
-        if case_sensitive {
-            return None;
-        }
-        texts
-            .iter()
-            .find(|(known, _)| known.to_string_lossy().eq_ignore_ascii_case(path))
-            .map(|(_, text)| Arc::clone(text))
+        texts.folded.get(&path.to_lowercase()).cloned()
     }
 }
 
+/// The disk and the checker's own library files, with [`FileTexts`] on top.
+/// Read-only.
+struct StepFs {
+    disk: Box<dyn FS>,
+    texts: Arc<FileTexts>,
+}
+
+impl StepFs {
+    fn text(&self, path: &str) -> Option<Arc<str>> {
+        self.texts
+            .get(path, self.disk.use_case_sensitive_file_names())
+    }
+}
+
+fn read_only<T>() -> Result<T, String> {
+    Err("the type checker does not write files".to_string())
+}
+
+impl FS for StepFs {
+    fn use_case_sensitive_file_names(&self) -> bool {
+        self.disk.use_case_sensitive_file_names()
+    }
+    fn file_exists(&self, path: &str) -> bool {
+        self.text(path).is_some() || self.disk.file_exists(path)
+    }
+    fn read_file(&self, path: &str) -> Option<String> {
+        match self.text(path) {
+            Some(text) => Some(text.to_string()),
+            None => self.disk.read_file(path),
+        }
+    }
+    fn write_file(&self, _: &str, _: &str) -> Result<(), String> {
+        read_only()
+    }
+    fn append_file(&self, _: &str, _: &str) -> Result<(), String> {
+        read_only()
+    }
+    fn remove(&self, _: &str) -> Result<(), String> {
+        read_only()
+    }
+    fn chtimes(&self, _: &str, _: SystemTime, _: SystemTime) -> Result<(), String> {
+        read_only()
+    }
+    fn directory_exists(&self, path: &str) -> bool {
+        self.disk.directory_exists(path)
+    }
+    fn get_accessible_entries(&self, path: &str) -> Entries {
+        self.disk.get_accessible_entries(path)
+    }
+    fn stat(&self, path: &str) -> Option<FileInfo> {
+        self.disk.stat(path)
+    }
+    fn realpath(&self, path: &str) -> String {
+        self.disk.realpath(path)
+    }
+}
+
+/// The text of a TypeScript library file (`lib.es5.d.ts`, ...). They are part
+/// of the checker, at `bundled:///libs/...` paths that are not on the disk.
+pub(crate) fn library_text(path: &Path) -> Option<&'static str> {
+    bundled::embedded_file(path.to_str()?)
+}
+
 pub(crate) struct TsTypes {
-    exe: PathBuf,
     cwd: PathBuf,
     texts: Arc<FileTexts>,
     session: Mutex<Option<Session>>,
@@ -128,44 +222,17 @@ pub(crate) struct TsTypes {
 
 impl std::fmt::Debug for TsTypes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "TsTypes({})", self.exe.display())
+        write!(f, "TsTypes({})", self.cwd.display())
     }
 }
 
-/// Why no checker is used.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum NoChecker {
-    /// Types are not turned on, or `CODEMOD_TS_API=off`.
-    Off,
-    /// Turned on, but no `tsc` binary was found.
-    NotFound,
-    /// The binary is not the pinned TypeScript minor.
-    WrongVersion { exe: PathBuf, version: String },
-}
-
 impl TsTypes {
-    /// The checker for a workspace with types turned on (`enabled`):
-    /// `CODEMOD_TS_API`, else the workspace's own TypeScript 7 install. Its
-    /// version must be [`PINNED_VERSION`].
-    pub(crate) fn discover(
-        workspace_root: &Path,
-        enabled: bool,
-        texts: Arc<FileTexts>,
-    ) -> Result<Self, NoChecker> {
-        if !enabled {
-            return Err(NoChecker::Off);
+    /// The checker for a workspace, unless `CODEMOD_TS_API=off`.
+    pub(crate) fn new(workspace_root: &Path, texts: Arc<FileTexts>) -> Option<Self> {
+        if std::env::var_os("CODEMOD_TS_API").is_some_and(|value| value == "off") {
+            return None;
         }
-        let exe = match std::env::var("CODEMOD_TS_API") {
-            Ok(value) if value == "off" => return Err(NoChecker::Off),
-            Ok(value) if !value.is_empty() => PathBuf::from(value),
-            _ => installed_checker(workspace_root).ok_or(NoChecker::NotFound)?,
-        };
-        let version = checker_version(&exe).ok_or(NoChecker::NotFound)?;
-        if !version_is_pinned(&version) {
-            return Err(NoChecker::WrongVersion { exe, version });
-        }
-        Ok(Self {
-            exe,
+        Some(Self {
             cwd: workspace_root.to_path_buf(),
             texts,
             session: Mutex::new(None),
@@ -179,7 +246,7 @@ impl TsTypes {
         }
         let mut guard = self.session.lock();
         if guard.is_none() {
-            match Session::start(&self.exe, &self.cwd, Arc::clone(&self.texts)) {
+            match Session::start(&self.cwd, Arc::clone(&self.texts)) {
                 Ok(session) => *guard = Some(session),
                 Err(error) => {
                     log::warn!("TypeScript checker did not start: {error}");
@@ -193,20 +260,15 @@ impl TsTypes {
             Ok(value) => value,
             Err(error) => {
                 log::debug!("TypeScript checker: {error}");
-                if session.broken {
-                    log::warn!("TypeScript checker stopped answering: {error}");
-                    *guard = None;
-                    self.dead.store(true, Ordering::Relaxed);
-                }
                 T::default()
             }
         }
     }
 
-    /// Open, in one round trip, those of `files` no loaded project lists
-    /// (a crawl's next level), before they are asked about one at a time.
-    /// Each open otherwise rebuilds the inferred project, which grows with
-    /// every library file a crawl walks into. Answers are the same.
+    /// Open together those of `files` no loaded project lists (a crawl's next
+    /// level), before they are asked about one at a time. Each open otherwise
+    /// rebuilds the inferred project, which grows with every library file a
+    /// crawl walks into. Answers are the same.
     pub(crate) fn open_ahead(&self, files: &[PathBuf]) {
         self.with_session(|s| {
             let new: Vec<&Path> = files
@@ -214,7 +276,6 @@ impl TsTypes {
                 .map(PathBuf::as_path)
                 .filter(|file| {
                     !s.file_project.contains_key(*file)
-                        && !s.opened_ahead.contains(*file)
                         && !s.root_owner.contains_key(&s.server_path(file))
                 })
                 .collect();
@@ -222,14 +283,11 @@ impl TsTypes {
             if new.len() < 2 {
                 return Ok(());
             }
-            s.open(&new)?;
-            s.opened_ahead
-                .extend(new.into_iter().map(Path::to_path_buf));
-            Ok(())
+            s.open(&new)
         })
     }
 
-    /// Round trips and time spent per method so far.
+    /// Questions and time spent per method so far.
     #[cfg(test)]
     pub(crate) fn stats(&self) -> Vec<(String, u32, std::time::Duration)> {
         let guard = self.session.lock();
@@ -242,7 +300,7 @@ impl TsTypes {
         out
     }
 
-    /// Ask, in one round trip, for the symbols at every byte offset in
+    /// Ask, in one question, for the symbols at every byte offset in
     /// `offsets` (the property names of a file's method calls). Later
     /// [`Self::declarations_at`] questions about them are answered from
     /// memory. A file is asked about once.
@@ -257,7 +315,7 @@ impl TsTypes {
             let positions: Vec<u32> = offsets.iter().map(|o| utf16_of(content, *o)).collect();
             let symbols = s.request_json(
                 "getSymbolsAtPositions",
-                &json!({ "snapshot": s.snapshot, "project": project, "file": file, "positions": positions }),
+                &json!({ "snapshot": s.snapshot, "project": project, "file": slashes(file), "positions": positions }),
             )?;
             for (offset, symbol) in offsets.iter().zip(symbols.as_array().into_iter().flatten()) {
                 s.symbols
@@ -282,14 +340,14 @@ impl TsTypes {
                     let position = utf16_of(content, offset);
                     let symbol = s.request_json(
                         "getSymbolAtPosition",
-                        &json!({ "snapshot": s.snapshot, "project": project, "file": file, "position": position }),
+                        &json!({ "snapshot": s.snapshot, "project": project, "file": slashes(file), "position": position }),
                     )?;
                     let handles = declaration_handles(&symbol);
                     s.symbols.insert(key, handles.clone());
                     handles
                 }
             };
-            s.decls(&project, handles)
+            s.decls(project, handles)
         })
     }
 
@@ -308,12 +366,12 @@ impl TsTypes {
             };
             // The checker answers for the declaration's name, not the
             // declaration node.
-            let Some(name) = s.name_of(&project, &decl.handle)? else {
+            let Some(name) = s.name_of(project, &decl.handle)? else {
                 return Ok(Related::default());
             };
             let entries = s.request_json(
                 "getReferencedSymbolsForNode",
-                &json!({ "snapshot": s.snapshot, "project": project, "node": name, "position": 0 }),
+                &json!({ "snapshot": s.snapshot, "project": project, "node": name.request(), "position": 0 }),
             )?;
             // Other definitions (a class method implementing an interface
             // method), and references that write the member: `{ m }`,
@@ -322,9 +380,9 @@ impl TsTypes {
             // checker lists them under the declaration's own entry.
             let mut handles = Vec::new();
             for entry in entries.as_array().into_iter().flatten() {
-                if let Some(definition) = entry.get("definition").and_then(Value::as_str) {
+                if let Some(definition) = entry.get("definition").and_then(node_handle) {
                     if definition != decl.handle {
-                        handles.push(definition.to_string());
+                        handles.push(definition);
                     }
                 }
                 for reference in entry
@@ -332,9 +390,9 @@ impl TsTypes {
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
-                    .filter_map(Value::as_str)
+                    .filter_map(node_handle)
                 {
-                    if let Some(parent) = s.member_write_parent(&project, reference)? {
+                    if let Some(parent) = s.member_write_parent(project, &reference)? {
                         if parent != decl.handle {
                             handles.push(parent);
                         }
@@ -344,7 +402,7 @@ impl TsTypes {
             handles.sort();
             handles.dedup();
             let decls: Vec<TsDecl> = s
-                .decls(&project, handles)?
+                .decls(project, handles)?
                 .into_iter()
                 .filter(|d| !d.library)
                 .collect();
@@ -367,13 +425,13 @@ impl TsTypes {
             let Some(project) = s.project_for(file)? else {
                 return Ok(None);
             };
-            let Some(ast) = s.source_file(&project, &file.to_string_lossy())? else {
+            let Some(ast) = s.source_file(project, &slashes(file))? else {
                 return Ok(None);
             };
-            let Some((index, kind)) = ast.node_with_range(content, range) else {
+            let Some(index) = ast.node_with_range(content, range) else {
                 return Ok(None);
             };
-            let handle = format!("{index}.{kind}.{}", s.server_path(file));
+            let handle = format!("{index}.#{}", ast.file_id());
             let ty = s.request_json(
                 "getTypeAtLocation",
                 &json!({ "snapshot": s.snapshot, "project": project, "location": handle }),
@@ -391,84 +449,140 @@ impl TsTypes {
 }
 
 struct Session {
-    child: Child,
-    texts: Arc<FileTexts>,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    checker: Checker,
     case_sensitive: bool,
     snapshot: u64,
     /// File -> its project's id (None: no project).
     file_project: HashMap<PathBuf, Option<String>>,
     /// Server path of a project's root file -> the project's id.
     root_owner: HashMap<String, String>,
+    /// Project id -> the handle questions name it by. An inferred project
+    /// gets a new one when it is rebuilt.
+    project_handles: HashMap<String, u64>,
     /// Server path -> the path as the workspace spells it.
     real_paths: HashMap<String, PathBuf>,
-    /// Binary ASTs by server path. Files are not edited during a session.
-    asts: HashMap<String, Arc<BinaryAst>>,
-    related: HashMap<String, Related>,
+    /// Binary ASTs by [`NodeHandle::file`]. Files are not edited during a
+    /// session.
+    asts: HashMap<u64, Arc<BinaryAst>>,
+    /// (project handle, server path) -> the file's key in `asts`.
+    project_files: HashMap<(u64, String), u64>,
+    related: HashMap<NodeHandle, Related>,
     /// Declaration handles of the symbol at (file, byte offset).
-    symbols: HashMap<(PathBuf, u32), Vec<String>>,
+    symbols: HashMap<(PathBuf, u32), Vec<NodeHandle>>,
     /// Files whose method calls were asked about in one batch.
     prefetched: HashSet<PathBuf>,
-    /// Files [`TsTypes::open_ahead`] opened before anyone asked about them.
-    opened_ahead: HashSet<PathBuf>,
-    /// Round trips and time spent, by method (for the corpus metric).
+    /// Questions and time spent, by method (for the corpus metric).
     stats: HashMap<String, (u32, std::time::Duration)>,
-    broken: bool,
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+/// The checker and the thread it runs on.
+struct Checker {
+    api: Arc<tsrs_api::Session>,
+    /// One thread with [`CHECKER_STACK_SIZE`]. A pool, because the checker
+    /// starts rayon jobs of its own: from a plain thread they would go to the
+    /// global pool, whose workers may all be waiting for this answer.
+    pool: rayon::ThreadPool,
+}
+
+impl Checker {
+    fn start(cwd: &Path, texts: Arc<FileTexts>) -> Result<Self, String> {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .stack_size(CHECKER_STACK_SIZE)
+            .thread_name(|_| CHECKER_THREAD.to_string())
+            .build()
+            .map_err(|error| error.to_string())?;
+        quiet_checker_panics();
+        let cwd = slashes(cwd);
+        let api = run_on(&pool, move || {
+            let disk = Box::new(bundled::wrap_fs(osvfs::fs()));
+            tsrs_api::Session::new(SessionOptions::new(
+                cwd,
+                bundled::lib_path(),
+                Arc::new(StepFs { disk, texts }),
+                true,
+            ))
+        })?;
+        Ok(Self { api, pool })
     }
+
+    fn ask(&self, method: &str, params: &Value) -> Result<Vec<u8>, String> {
+        let api = Arc::clone(&self.api);
+        let (name, params) = (method.to_string(), params.to_string());
+        run_on(&self.pool, move || {
+            match api.handle_request(&name, params.as_bytes()) {
+                Ok(Response::Json(text)) => Ok(text.into_bytes()),
+                Ok(Response::Binary(bytes)) => Ok(bytes),
+                Err(error) => Err(format!("{name}: {error}")),
+            }
+        })?
+    }
+}
+
+impl Drop for Checker {
+    fn drop(&mut self) {
+        // Frees the programs, on the checker's thread. Nobody waits for it.
+        let api = Arc::clone(&self.api);
+        self.pool.spawn(move || {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| api.close()));
+        });
+    }
+}
+
+/// Run `work` on `pool` and only wait for it: a rayon worker that called
+/// `install` would run other jobs of its own pool meanwhile, and one of those
+/// could be waiting for the session we hold.
+fn run_on<T: Send + 'static>(
+    pool: &rayon::ThreadPool,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let (answer, answered) = std::sync::mpsc::sync_channel(1);
+    pool.spawn(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+        let _ = answer.send(result.map_err(|_| "panicked".to_string()));
+    });
+    answered
+        .recv()
+        .unwrap_or_else(|_| Err("no answer".to_string()))
+}
+
+const CHECKER_THREAD: &str = "codemod-ts-types";
+
+/// The CLI owns the terminal: a panic the checker recovers from is a question
+/// without an answer, not a report on stderr.
+fn quiet_checker_panics() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if std::thread::current().name() != Some(CHECKER_THREAD) {
+                previous(info);
+            }
+        }));
+    });
 }
 
 impl Session {
-    fn start(exe: &Path, cwd: &Path, texts: Arc<FileTexts>) -> Result<Self, String> {
-        let mut child = Command::new(exe)
-            .arg("--api")
-            .arg("--cwd")
-            .arg(cwd)
-            .arg("--callbacks")
-            .arg("readFile,fileExists")
-            .current_dir(cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            // The CLI owns the terminal: nothing from the checker reaches it.
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("spawn {}: {e}", exe.display()))?;
-        let stdin = child.stdin.take().ok_or("no stdin")?;
-        let stdout = BufReader::with_capacity(1 << 16, child.stdout.take().ok_or("no stdout")?);
-        let mut session = Self {
-            child,
-            texts,
-            stdin,
-            stdout,
-            case_sensitive: true,
+    fn start(cwd: &Path, texts: Arc<FileTexts>) -> Result<Self, String> {
+        Ok(Self {
+            checker: Checker::start(cwd, texts)?,
+            case_sensitive: osvfs::fs().use_case_sensitive_file_names(),
             snapshot: 0,
             file_project: HashMap::new(),
             root_owner: HashMap::new(),
+            project_handles: HashMap::new(),
             real_paths: HashMap::new(),
             asts: HashMap::new(),
+            project_files: HashMap::new(),
             related: HashMap::new(),
             symbols: HashMap::new(),
             prefetched: HashSet::new(),
-            opened_ahead: HashSet::new(),
             stats: HashMap::new(),
-            broken: false,
-        };
-        let init = session.request_json("initialize", &Value::Null)?;
-        session.case_sensitive = init
-            .get("useCaseSensitiveFileNames")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        Ok(session)
+        })
     }
 
     fn server_path(&self, path: &Path) -> String {
-        let text = path.to_string_lossy().replace('\\', "/");
+        let text = slashes(path);
         if self.case_sensitive {
             text
         } else {
@@ -480,7 +594,7 @@ impl Session {
         if let Some(real) = self.real_paths.get(server_path) {
             return real.clone();
         }
-        let real = if self.case_sensitive {
+        let real = if self.case_sensitive || bundled::is_bundled(server_path) {
             PathBuf::from(server_path)
         } else {
             recover_case(Path::new(server_path))
@@ -490,37 +604,40 @@ impl Session {
         real
     }
 
-    /// Open `files` in a new snapshot, in one round trip, and note which
-    /// project lists which root file. A file outside every project lands in
-    /// the inferred project, and opens persist, so opening files together
-    /// leaves the checker as opening them one by one would, without
+    /// Open `files` in a new snapshot, and note the project of each and
+    /// which project lists which root file. A file outside every project
+    /// lands in the inferred project, and opens persist, so opening files
+    /// together leaves the checker as opening them one by one would, without
     /// rebuilding the inferred project once per file.
     fn open(&mut self, files: &[&Path]) -> Result<(), String> {
+        let names: Vec<String> = files.iter().map(|file| slashes(file)).collect();
         let previous = self.snapshot;
-        let snapshot = self.request_json("updateSnapshot", &json!({ "openFiles": files }))?;
-        self.snapshot = snapshot
+        let response = if previous == 0 {
+            self.request_json("createSnapshot", &json!({ "openFiles": names }))?
+        } else {
+            self.request_json(
+                "updateSnapshot",
+                &json!({ "snapshot": previous, "changes": { "openFiles": names } }),
+            )?
+        };
+        self.snapshot = response
             .get("snapshot")
             .and_then(Value::as_u64)
-            .ok_or("updateSnapshot: no snapshot")?;
-        if previous != 0 {
+            .ok_or("no snapshot")?;
+        if previous != 0 && previous != self.snapshot {
             let _ = self.request_json("release", &json!({ "snapshot": previous }));
         }
-        for project in snapshot
-            .get("projects")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let Some(id) = project.get("id").and_then(Value::as_str) else {
+        // The projects this snapshot added or changed.
+        for project in array(&response, "projects") {
+            let (Some(id), Some(handle)) = (
+                project.get("id").and_then(Value::as_str),
+                project.get("handle").and_then(Value::as_u64),
+            ) else {
                 continue;
             };
-            for root in project
-                .get("rootFiles")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
+            self.project_handles.insert(id.to_string(), handle);
+            let config = project.get("parsedCommandLine").unwrap_or(&Value::Null);
+            for root in array(config, "fileNames").filter_map(Value::as_str) {
                 let server = self.server_path(Path::new(root));
                 self.real_paths.insert(server.clone(), PathBuf::from(root));
                 self.root_owner
@@ -528,133 +645,127 @@ impl Session {
                     .or_insert_with(|| id.to_string());
             }
         }
+        let operation = response.get("operation").unwrap_or(&Value::Null);
+        for (file, opened) in files.iter().zip(array(operation, "openedFiles")) {
+            let project = opened.get("project").and_then(Value::as_str);
+            self.real_paths
+                .insert(self.server_path(file), file.to_path_buf());
+            self.file_project
+                .insert(file.to_path_buf(), project.map(str::to_string));
+        }
         Ok(())
     }
 
-    /// The project a file belongs to: a project already loaded that lists
-    /// it, else the one the checker opens for it (nearest tsconfig, or an
-    /// inferred project).
-    fn project_for(&mut self, file: &Path) -> Result<Option<String>, String> {
-        if let Some(project) = self.file_project.get(file) {
-            return Ok(project.clone());
-        }
-        let key = self.server_path(file);
-        // Opened ahead: already open, but its project is what the checker
-        // says, as for a file opened now.
-        if !self.opened_ahead.contains(file) {
-            if let Some(project) = self.root_owner.get(&key) {
-                let project = Some(project.clone());
-                self.file_project
-                    .insert(file.to_path_buf(), project.clone());
-                return Ok(project);
+    /// The handle of the project a file belongs to: a project already loaded
+    /// that lists it, else the one the checker opens for it (nearest
+    /// tsconfig, or an inferred project).
+    fn project_for(&mut self, file: &Path) -> Result<Option<u64>, String> {
+        if !self.file_project.contains_key(file) {
+            match self.root_owner.get(&self.server_path(file)).cloned() {
+                Some(project) => {
+                    self.file_project.insert(file.to_path_buf(), Some(project));
+                }
+                None => self.open(&[file])?,
             }
-            self.open(&[file])?;
         }
-        let default = self.request_json(
-            "getDefaultProjectForFile",
-            &json!({ "snapshot": self.snapshot, "file": file }),
-        )?;
-        let project = default
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        self.real_paths.insert(key, file.to_path_buf());
-        self.file_project
-            .insert(file.to_path_buf(), project.clone());
-        Ok(project)
+        Ok(self
+            .file_project
+            .get(file)
+            .and_then(Option::as_ref)
+            .and_then(|id| self.project_handles.get(id))
+            .copied())
     }
 
-    fn source_file(&mut self, project: &str, path: &str) -> Result<Option<Arc<BinaryAst>>, String> {
-        let key = if self.case_sensitive {
-            path.to_string()
-        } else {
-            path.to_lowercase()
-        };
-        if let Some(ast) = self.asts.get(&key) {
+    /// A project's AST of a file.
+    fn source_file(&mut self, project: u64, path: &str) -> Result<Option<Arc<BinaryAst>>, String> {
+        let key = (project, self.server_path(Path::new(path)));
+        if let Some(ast) = self
+            .project_files
+            .get(&key)
+            .and_then(|id| self.asts.get(id))
+        {
             return Ok(Some(Arc::clone(ast)));
         }
         let data = self.request(
             "getSourceFile",
-            json!({ "snapshot": self.snapshot, "project": project, "file": path }).to_string(),
+            &json!({ "snapshot": self.snapshot, "project": project, "file": path }),
         )?;
-        if data.len() < HEADER_OFFSET_NODES + 4 {
+        let Some(ast) = BinaryAst::new(data) else {
             return Ok(None);
-        }
-        let ast = Arc::new(BinaryAst { data });
-        self.asts.insert(key, Arc::clone(&ast));
+        };
+        let ast = Arc::new(ast);
+        self.project_files.insert(key, ast.file_id());
+        self.asts.insert(ast.file_id(), Arc::clone(&ast));
         Ok(Some(ast))
     }
 
-    /// (index, pos16, end16) of a handle's node.
-    fn node(&mut self, project: &str, handle: &str) -> Result<Option<(u32, u32, u32)>, String> {
-        let Some((index, _, path)) = parse_handle(handle) else {
-            return Ok(None);
-        };
-        let real = self.real_path(path).to_string_lossy().to_string();
-        let Some(ast) = self.source_file(project, &real)? else {
-            return Ok(None);
-        };
-        Ok(ast.pos_end(index).map(|(pos, end)| (index, pos, end)))
+    /// The AST a handle's index points into.
+    fn ast_of(
+        &mut self,
+        project: u64,
+        handle: &NodeHandle,
+    ) -> Result<Option<Arc<BinaryAst>>, String> {
+        if let Some(ast) = self.asts.get(&handle.file) {
+            return Ok(Some(Arc::clone(ast)));
+        }
+        let real = slashes(&self.real_path(&handle.path));
+        self.source_file(project, &real)
     }
 
     /// The handle of a declaration's name identifier.
-    fn name_of(&mut self, project: &str, handle: &str) -> Result<Option<String>, String> {
-        let Some((index, _, path)) = parse_handle(handle) else {
-            return Ok(None);
-        };
-        let real = self.real_path(path).to_string_lossy().to_string();
-        let Some(ast) = self.source_file(project, &real)? else {
+    fn name_of(&mut self, project: u64, handle: &NodeHandle) -> Result<Option<NodeHandle>, String> {
+        let Some(ast) = self.ast_of(project, handle)? else {
             return Ok(None);
         };
         Ok(ast
-            .name_child(index)
-            .map(|(child, kind)| format!("{child}.{kind}.{path}")))
+            .name_child(handle.index)
+            .map(|(index, kind)| NodeHandle {
+                index,
+                kind,
+                ..handle.clone()
+            }))
     }
 
     /// The handle of a reference's parent when the parent writes a member:
     /// a property assignment (`m: v`, `{ m }`), method, field or accessor.
     fn member_write_parent(
         &mut self,
-        project: &str,
-        reference: &str,
-    ) -> Result<Option<String>, String> {
-        let Some((index, _, path)) = parse_handle(reference) else {
-            return Ok(None);
-        };
-        if path.contains("/node_modules/") || path.ends_with(".d.ts") {
+        project: u64,
+        reference: &NodeHandle,
+    ) -> Result<Option<NodeHandle>, String> {
+        if reference.library() {
             return Ok(None);
         }
-        let real = self.real_path(path).to_string_lossy().to_string();
-        let Some(ast) = self.source_file(project, &real)? else {
+        let Some(ast) = self.ast_of(project, reference)? else {
             return Ok(None);
         };
-        let Some(parent) = ast.parent(index) else {
+        let Some(index) = ast.parent(reference.index) else {
             return Ok(None);
         };
-        let Some((kind, _, _)) = ast.record(parent as usize) else {
+        let Some((kind, _, _)) = ast.record(index as usize) else {
             return Ok(None);
         };
-        Ok(MEMBER_WRITE_KINDS
-            .contains(&kind)
-            .then(|| format!("{parent}.{kind}.{path}")))
+        Ok(MEMBER_WRITE_KINDS.contains(&kind).then(|| NodeHandle {
+            index,
+            kind,
+            ..reference.clone()
+        }))
     }
 
     /// Declarations for node handles, with library ones (`node_modules`,
     /// `.d.ts`) marked.
-    fn decls(&mut self, project: &str, handles: Vec<String>) -> Result<Vec<TsDecl>, String> {
+    fn decls(&mut self, project: u64, handles: Vec<NodeHandle>) -> Result<Vec<TsDecl>, String> {
         let mut out = Vec::new();
         for handle in handles {
-            let Some((_, _, path)) = parse_handle(&handle) else {
+            let Some(ast) = self.ast_of(project, &handle)? else {
                 continue;
             };
-            let library = path.contains("/node_modules/") || path.ends_with(".d.ts");
-            let real = self.real_path(path);
-            if let Some((_, pos16, end16)) = self.node(project, &handle)? {
+            if let Some((_, pos16, end16)) = ast.record(handle.index as usize) {
                 out.push(TsDecl {
-                    path: real,
+                    path: self.real_path(&handle.path),
                     pos16,
                     end16,
-                    library,
+                    library: handle.library(),
                     handle,
                 });
             }
@@ -663,90 +774,41 @@ impl Session {
     }
 
     fn request_json(&mut self, method: &str, params: &Value) -> Result<Value, String> {
-        let bytes = self.request(method, params.to_string())?;
-        if bytes.is_empty() {
-            return Ok(Value::Null);
-        }
+        let bytes = self.request(method, params)?;
         serde_json::from_slice(&bytes).map_err(|e| format!("{method}: {e}"))
     }
 
-    fn request(&mut self, method: &str, payload: String) -> Result<Vec<u8>, String> {
+    fn request(&mut self, method: &str, params: &Value) -> Result<Vec<u8>, String> {
         let started = std::time::Instant::now();
-        let result = self.exchange(method, payload.as_bytes());
+        let result = self.checker.ask(method, params);
         let stat = self.stats.entry(method.to_string()).or_default();
         stat.0 += 1;
         stat.1 += started.elapsed();
-        if let Err(error) = &result {
-            if error.starts_with("io:") {
-                self.broken = true;
-            }
-        }
         result
-    }
-
-    fn exchange(&mut self, method: &str, payload: &[u8]) -> Result<Vec<u8>, String> {
-        let io = |e: std::io::Error| format!("io: {e}");
-        let mut message = Vec::with_capacity(payload.len() + method.len() + 12);
-        message.push(0x93);
-        message.push(MSG_REQUEST);
-        write_bin(&mut message, method.as_bytes());
-        write_bin(&mut message, payload);
-        self.stdin.write_all(&message).map_err(io)?;
-        self.stdin.flush().map_err(io)?;
-        loop {
-            let mut head = [0u8; 2];
-            self.stdout.read_exact(&mut head).map_err(io)?;
-            if head[0] != 0x93 {
-                return Err(format!("io: bad frame 0x{:x}", head[0]));
-            }
-            let kind = if head[1] == 0xcc {
-                let mut b = [0u8; 1];
-                self.stdout.read_exact(&mut b).map_err(io)?;
-                b[0]
-            } else {
-                head[1]
-            };
-            let name = read_bin(&mut self.stdout).map_err(io)?;
-            let body = read_bin(&mut self.stdout).map_err(io)?;
-            match kind {
-                MSG_RESPONSE if name == method.as_bytes() => return Ok(body),
-                MSG_ERROR => {
-                    return Err(format!("{method}: {}", String::from_utf8_lossy(&body)));
-                }
-                MSG_CALL => {
-                    let reply = self.answer_call(&name, &body);
-                    self.stdin.write_all(&reply).map_err(io)?;
-                    self.stdin.flush().map_err(io)?;
-                }
-                _ => return Err(format!("io: unexpected message {kind} for {method}")),
-            }
-        }
     }
 }
 
-impl Session {
-    /// The checker asks for a file: its text from [`FileTexts`], or `null`,
-    /// which tells the checker to read the disk itself.
-    fn answer_call(&self, name: &[u8], body: &[u8]) -> Vec<u8> {
-        let text = serde_json::from_slice::<String>(body)
-            .ok()
-            .and_then(|path| self.texts.get(&path, self.case_sensitive));
-        let answer = match (name, text) {
-            (b"readFile", Some(text)) => json!({ "content": &*text }),
-            (b"fileExists", Some(_)) => json!(true),
-            (b"readFile" | b"fileExists", None) => Value::Null,
-            _ => {
-                let mut reply = vec![0x93, MSG_CALL_ERROR];
-                write_bin(&mut reply, name);
-                write_bin(&mut reply, b"unknown callback");
-                return reply;
-            }
-        };
-        let mut reply = vec![0x93, MSG_CALL_RESPONSE];
-        write_bin(&mut reply, name);
-        write_bin(&mut reply, answer.to_string().as_bytes());
-        reply
-    }
+/// A path as the checker spells it.
+fn slashes(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+fn array<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+fn node_handle(value: &Value) -> Option<NodeHandle> {
+    NodeHandle::parse(value.as_str()?)
+}
+
+fn declaration_handles(symbol: &Value) -> Vec<NodeHandle> {
+    array(symbol, "declarations")
+        .filter_map(node_handle)
+        .collect()
 }
 
 /// The checker lowercases paths on a case-insensitive file system. The
@@ -775,81 +837,39 @@ fn recover_case(path: &Path) -> PathBuf {
     out
 }
 
-fn write_bin(out: &mut Vec<u8>, bytes: &[u8]) {
-    let len = bytes.len();
-    if len < 256 {
-        out.extend_from_slice(&[0xc4, len as u8]);
-    } else if len < 65536 {
-        out.push(0xc5);
-        out.extend_from_slice(&(len as u16).to_be_bytes());
-    } else {
-        out.push(0xc6);
-        out.extend_from_slice(&(len as u32).to_be_bytes());
-    }
-    out.extend_from_slice(bytes);
-}
-
-fn read_bin(input: &mut impl Read) -> std::io::Result<Vec<u8>> {
-    let mut marker = [0u8; 1];
-    input.read_exact(&mut marker)?;
-    let len = match marker[0] {
-        0xc4 => {
-            let mut b = [0u8; 1];
-            input.read_exact(&mut b)?;
-            b[0] as usize
-        }
-        0xc5 => {
-            let mut b = [0u8; 2];
-            input.read_exact(&mut b)?;
-            u16::from_be_bytes(b) as usize
-        }
-        0xc6 => {
-            let mut b = [0u8; 4];
-            input.read_exact(&mut b)?;
-            u32::from_be_bytes(b) as usize
-        }
-        other => {
-            return Err(std::io::Error::other(format!("bad bin marker 0x{other:x}")));
-        }
-    };
-    let mut body = vec![0u8; len];
-    input.read_exact(&mut body)?;
-    Ok(body)
-}
-
-/// `index.kind.path`.
-fn parse_handle(handle: &str) -> Option<(u32, u32, &str)> {
-    let (index, rest) = handle.split_once('.')?;
-    let (kind, path) = rest.split_once('.')?;
-    Some((index.parse().ok()?, kind.parse().ok()?, path))
-}
-
-/// A file's AST as the checker sends it: a flat array of 28-byte nodes in
-/// pre-order (`kind`, `pos`, `end`, `next`, `parent`, `data`, `flags`).
+/// A file's AST as the checker encodes it: a flat array of fixed-size nodes
+/// in pre-order (`kind`, `pos`, `end`, `next`, `parent`, `data`, `flags`).
 struct BinaryAst {
     data: Vec<u8>,
+    nodes: usize,
+    file: u64,
 }
 
 impl BinaryAst {
-    fn u32_at(&self, offset: usize) -> Option<u32> {
-        let bytes = self.data.get(offset..offset + 4)?;
-        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    /// `None` for the empty answer about a file the project does not have.
+    fn new(data: Vec<u8>) -> Option<Self> {
+        let nodes = u32_at(&data, HEADER_OFFSET_NODES)? as usize;
+        let id = data.get(HEADER_OFFSET_SOURCE_FILE_ID..HEADER_OFFSET_SOURCE_FILE_ID + 8)?;
+        let file = u64::from_le_bytes(id.try_into().ok()?);
+        Some(Self { data, nodes, file })
     }
 
-    fn nodes_offset(&self) -> usize {
-        self.u32_at(HEADER_OFFSET_NODES).unwrap_or(0) as usize
+    /// The [`NodeHandle::file`] of its nodes.
+    fn file_id(&self) -> u64 {
+        self.file
     }
 
     fn node_count(&self) -> usize {
-        self.data.len().saturating_sub(self.nodes_offset()) / NODE_LEN
+        self.data.len().saturating_sub(self.nodes) / NODE_SIZE
     }
 
+    /// A node's kind, `pos` and `end`.
     fn record(&self, index: usize) -> Option<(u32, u32, u32)> {
-        let base = self.nodes_offset() + index * NODE_LEN;
+        let base = self.nodes + index * NODE_SIZE;
         Some((
-            self.u32_at(base)?,
-            self.u32_at(base + 4)?,
-            self.u32_at(base + 8)?,
+            u32_at(&self.data, base + NODE_OFFSET_KIND)?,
+            u32_at(&self.data, base + NODE_OFFSET_POS)?,
+            u32_at(&self.data, base + NODE_OFFSET_END)?,
         ))
     }
 
@@ -858,10 +878,10 @@ impl BinaryAst {
         let (_, _, end) = self.record(index as usize)?;
         for child in index as usize + 1..self.node_count() {
             let (kind, pos, _) = self.record(child)?;
-            if kind != KIND_NODE_LIST && pos >= end {
+            if kind != SYNTAX_KIND_NODE_LIST && pos >= end {
                 return None;
             }
-            if (kind == KIND_IDENTIFIER || kind == KIND_PRIVATE_IDENTIFIER)
+            if (kind == Kind::Identifier as u32 || kind == Kind::PrivateIdentifier as u32)
                 && self.parent(child as u32) == Some(index)
             {
                 return Some((child as u32, kind));
@@ -871,22 +891,21 @@ impl BinaryAst {
     }
 
     fn parent(&self, index: u32) -> Option<u32> {
-        let mut parent = self.u32_at(self.nodes_offset() + index as usize * NODE_LEN + 16)?;
+        let parent_of = |index: u32| {
+            let base = self.nodes + index as usize * NODE_SIZE;
+            u32_at(&self.data, base + NODE_OFFSET_PARENT)
+        };
+        let mut parent = parent_of(index)?;
         // Lists sit between a node and its children.
-        while self.record(parent as usize)?.0 == KIND_NODE_LIST {
-            parent = self.u32_at(self.nodes_offset() + parent as usize * NODE_LEN + 16)?;
+        while self.record(parent as usize)?.0 == SYNTAX_KIND_NODE_LIST {
+            parent = parent_of(parent)?;
         }
         Some(parent)
     }
 
-    fn pos_end(&self, index: u32) -> Option<(u32, u32)> {
-        let (_, pos, end) = self.record(index as usize)?;
-        Some((pos, end))
-    }
-
     /// The deepest node whose range, without leading trivia, is exactly
     /// range (bytes of content).
-    fn node_with_range(&self, content: &str, range: ByteRange) -> Option<(usize, u32)> {
+    fn node_with_range(&self, content: &str, range: ByteRange) -> Option<usize> {
         let start16 = utf16_of(content, range.start);
         let end16 = utf16_of(content, range.end);
         let mut found = None;
@@ -894,16 +913,20 @@ impl BinaryAst {
             let Some((kind, pos, end)) = self.record(index) else {
                 break;
             };
-            if kind == KIND_NODE_LIST || end != end16 || pos > start16 {
+            if kind == SYNTAX_KIND_NODE_LIST || end != end16 || pos > start16 {
                 continue;
             }
-            let start = skip_trivia(content, byte_of(content, pos));
-            if start == range.start {
-                found = Some((index, kind));
+            if skip_trivia(content, byte_of(content, pos)) == range.start {
+                found = Some(index);
             }
         }
         found
     }
+}
+
+fn u32_at(data: &[u8], offset: usize) -> Option<u32> {
+    let bytes = data.get(offset..offset + 4)?;
+    Some(u32::from_le_bytes(bytes.try_into().ok()?))
 }
 
 /// UTF-16 offset of a byte offset.
@@ -959,68 +982,29 @@ pub(crate) fn skip_trivia(content: &str, from: u32) -> u32 {
     i.min(bytes.len()) as u32
 }
 
-fn declaration_handles(symbol: &Value) -> Vec<String> {
-    symbol
-        .get("declarations")
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|h| h.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The workspace's own TypeScript 7 binary, if installed.
-fn installed_checker(workspace_root: &Path) -> Option<PathBuf> {
-    let platform = format!("{}-{}", node_os(), node_arch());
-    [
-        format!("node_modules/@typescript/typescript-{platform}/lib/tsc"),
-        format!("node_modules/@typescript/native-preview-{platform}/lib/tsgo"),
-    ]
-    .iter()
-    .map(|candidate| workspace_root.join(candidate))
-    .find(|path| path.is_file())
-}
-
-/// `tsc --version`: `Version 7.0.2` -> `7.0.2`.
-fn checker_version(exe: &Path) -> Option<String> {
-    let output = Command::new(exe)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let version = text.trim().strip_prefix("Version ")?.trim();
-    Some(version.to_string())
-}
-
-fn version_is_pinned(version: &str) -> bool {
-    version
-        .strip_prefix(PINNED_VERSION)
-        .is_some_and(|rest| rest.starts_with('.'))
-}
-
-fn node_os() -> &'static str {
-    match std::env::consts::OS {
-        "macos" => "darwin",
-        "windows" => "win32",
-        other => other,
-    }
-}
-
-fn node_arch() -> &'static str {
-    match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        other => other,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn types(root: &Path) -> TsTypes {
+        TsTypes {
+            cwd: root.to_path_buf(),
+            texts: Default::default(),
+            session: Mutex::new(None),
+            dead: AtomicBool::new(false),
+        }
+    }
+
+    fn workspace(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for (name, text) in files {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        (dir, root)
+    }
 
     #[test]
     fn offsets_round_trip_through_utf16() {
@@ -1038,27 +1022,10 @@ mod tests {
     }
 
     #[test]
-    fn only_the_pinned_minor_is_used() {
-        assert!(version_is_pinned("7.0.2"));
-        assert!(version_is_pinned("7.0.10-dev.1"));
-        assert!(!version_is_pinned("7.1.0"));
-        assert!(!version_is_pinned("7.00.1"));
-        assert!(!version_is_pinned("6.0.3"));
-    }
-
-    /// Protocol smoke test against a real checker (CI sets CODEMOD_TS_API
-    /// to the pinned TypeScript): types, declarations, and the batch.
-    #[test]
-    fn protocol_smoke_test() {
-        if std::env::var_os("CODEMOD_TS_API").is_none() {
-            return;
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        let file = root.join("a.ts");
+    fn the_checker_answers_types_and_declarations() {
         let content = "// é\nclass C { m() {} }\nconst c: C = new C();\nc.m();\n";
-        std::fs::write(&file, content).unwrap();
-        let types = TsTypes::discover(&root, true, Default::default()).expect("the pinned checker");
+        let (_dir, root) = workspace(&[("a.ts", content)]);
+        let (types, file) = (types(&root), root.join("a.ts"));
         let c = content.rfind("c.m").unwrap() as u32;
         assert_eq!(
             types
@@ -1072,14 +1039,78 @@ mod tests {
         let start = skip_trivia(content, byte_of(content, decls[0].pos16)) as usize;
         let end = byte_of(content, decls[0].end16) as usize;
         assert_eq!(&content[start..end], "m() {}");
+        assert_eq!(decls[0].path, file);
         assert!(!decls[0].library);
     }
 
     #[test]
-    fn handles_parse() {
+    fn a_library_declaration_has_its_text() {
+        let content = "[1].map(String);\n";
+        let (_dir, root) = workspace(&[("a.ts", content)]);
+        let map = content.find("map").unwrap() as u32;
+        let decls = types(&root).declarations_at(&root.join("a.ts"), content, map);
+        assert!(decls[0].library);
+        let text = library_text(&decls[0].path).expect("a library file");
+        let start = skip_trivia(text, byte_of(text, decls[0].pos16)) as usize;
+        assert!(text[start..].starts_with("map<U>("), "{:?}", decls[0]);
+    }
+
+    /// The checker reads what the run told the provider, not the disk.
+    #[test]
+    fn texts_of_the_step_win_over_the_disk() {
+        let content = "import { v } from \"./b\";\nv;\n";
+        let (_dir, root) =
+            workspace(&[("a.ts", content), ("b.ts", "export const v = 1 as number;")]);
+        let types = types(&root);
+        types
+            .texts
+            .set(&root.join("b.ts"), "export const v = \"s\" as string;");
+        let v = content.rfind('v').unwrap() as u32;
         assert_eq!(
-            parse_handle("12.175./users/x/a.ts"),
-            Some((12, 175, "/users/x/a.ts"))
+            types
+                .type_at(&root.join("a.ts"), content, ByteRange::new(v, v + 1))
+                .as_deref(),
+            Some("string")
         );
+    }
+
+    /// Every worker of rayon's global pool waits for an answer at once. The
+    /// checker's own rayon jobs (it lists a project's folders in parallel when
+    /// there are many) must not need one of them.
+    #[test]
+    fn answers_while_the_global_pool_waits() {
+        use rayon::prelude::*;
+        let content = "const c = { m: 1 };\nc;\n";
+        let names: Vec<String> = (0..256).map(|i| format!("d{i}/f.ts")).collect();
+        let mut files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), content)).collect();
+        files.push(("tsconfig.json", "{ \"include\": [\"**/*.ts\"] }"));
+        let (_dir, root) = workspace(&files);
+        let types = types(&root);
+        let c = content.rfind('c').unwrap() as u32;
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let answers: Vec<Option<String>> = names
+                .par_iter()
+                .map(|n| types.type_at(&root.join(n), content, ByteRange::new(c, c + 1)))
+                .collect();
+            let _ = done.send(answers);
+        });
+        let answers = finished
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("deadlock");
+        assert!(
+            answers
+                .iter()
+                .all(|a| a.as_deref() == Some("{ m: number; }")),
+            "{answers:?}"
+        );
+    }
+
+    #[test]
+    fn handles_parse() {
+        let handle = NodeHandle::parse("12.175.#7./users/x/a.b.ts").unwrap();
+        assert_eq!((handle.index, handle.kind, handle.file), (12, 175, 7));
+        assert_eq!(handle.path, "/users/x/a.b.ts");
+        assert_eq!(handle.request(), "12.#7");
     }
 }

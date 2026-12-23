@@ -273,6 +273,11 @@ impl SemanticProvider for ConfinedProvider {
         self.inner.snapshot_content(file_path)
     }
 
+    /// Not a file: the checker's own text, the same for every target.
+    fn library_text(&self, path: &Path) -> Option<&'static str> {
+        self.inner.library_text(path)
+    }
+
     fn supports_language(&self, lang: &str) -> bool {
         self.inner.supports_language(lang)
     }

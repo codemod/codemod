@@ -147,12 +147,9 @@ export default async function main() {
 
 /// Step 1 changes a declared type; step 2 asks the checker for it. In a dry
 /// run step 1's edit is only in memory, so the checker has to get it from
-/// the run, not the disk. Needs a checker (`CODEMOD_TS_API`, set in CI).
+/// the run, not the disk.
 #[test]
 fn types_see_the_previous_steps_edits_in_a_dry_run() {
-    if !std::env::var("CODEMOD_TS_API").is_ok_and(|v| !v.is_empty() && v != "off") {
-        return;
-    }
     let h = harness();
     h.write(
         "src/c.ts",

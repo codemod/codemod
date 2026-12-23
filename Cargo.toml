@@ -75,6 +75,13 @@ ty_ide = { git = "https://github.com/astral-sh/ruff.git", tag = "0.14.0" }
 ty_project = { git = "https://github.com/astral-sh/ruff.git", tag = "0.14.0", features = ["testing"] }
 ty_python_semantic = { git = "https://github.com/astral-sh/ruff.git", tag = "0.14.0" }
 
+# The TypeScript 7 checker. Its API changes between releases: bump together,
+# and check `language-javascript`'s `ts_api.rs`.
+tsrs_api = "=7.1.0"
+tsrs_api_codec = "=7.1.0"
+tsrs_ast = "=7.1.0"
+tsrs_vfs = "=7.1.0"
+
 anyhow = "1.0"
 ast-grep-core = "0.45.1"
 ast-grep-config = "0.45.1"

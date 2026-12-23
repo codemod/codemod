@@ -184,9 +184,9 @@ pub struct AccurateAnalyzer {
     import_targets: RwLock<HashMap<ImportKey, Option<(PathBuf, ByteRange)>>>,
     /// `resolve_module` answers by (importing directory, specifier).
     module_paths: RwLock<HashMap<(PathBuf, String), Option<PathBuf>>>,
-    /// The TypeScript checker, found on first use (spike: `ts_api`).
+    /// The TypeScript checker, set up on first use.
     types: std::sync::OnceLock<Option<TsTypes>>,
-    /// Types were turned on (`types: "ts7"`).
+    /// Types were turned on.
     types_enabled: AtomicBool,
     /// Texts the run told this analyzer about, for the TypeScript checker.
     type_texts: Arc<ts_api::FileTexts>,
@@ -1768,8 +1768,8 @@ impl AccurateAnalyzer {
     }
 
     /// The type of the expression or declaration name at exactly this
-    /// range, printed by the TypeScript checker. None without a checker,
-    /// or when no expression has this range.
+    /// range, printed by the TypeScript checker. None with types off, or
+    /// when no expression has this range.
     pub fn get_type(
         &self,
         file_path: &Path,
@@ -1793,26 +1793,10 @@ impl AccurateAnalyzer {
         self.types
             .get_or_init(|| {
                 let enabled = self.types_enabled.load(Ordering::Relaxed);
-                match TsTypes::discover(&self.workspace_root, enabled, Arc::clone(&self.type_texts)) {
-                    Ok(types) => Some(types),
-                    Err(ts_api::NoChecker::Off) => None,
-                    Err(ts_api::NoChecker::NotFound) => {
-                        log::warn!(
-                            "types: \"ts7\" is on but no TypeScript 7 checker was found: install \
-                             typescript@{}.x in the workspace or set CODEMOD_TS_API",
-                            ts_api::PINNED_VERSION
-                        );
-                        None
-                    }
-                    Err(ts_api::NoChecker::WrongVersion { exe, version }) => {
-                        log::warn!(
-                            "types: {} is TypeScript {version}, this codemod speaks {}.x; types are off",
-                            exe.display(),
-                            ts_api::PINNED_VERSION
-                        );
-                        None
-                    }
+                if !enabled {
+                    return None;
                 }
+                TsTypes::new(&self.workspace_root, Arc::clone(&self.type_texts))
             })
             .as_ref()
     }
@@ -1834,8 +1818,8 @@ impl AccurateAnalyzer {
         }
     }
 
-    /// The declarations the checker gives for a member call, asking for
-    /// every member call of the file in one round trip the first time.
+    /// The declarations the checker gives for a member call, asking about
+    /// every member call of the file at once the first time.
     fn typed_declarations(&self, path: &Path, flow: &FileFlow, call: &CallFact) -> Vec<TsDecl> {
         if call.is_jsx {
             return Vec::new();
@@ -2301,7 +2285,9 @@ impl FlowHost for AccurateAnalyzer {
             .typed_declarations(path, flow, call)
             .into_iter()
             .next()?;
-        let content: Arc<str> = if decl.library {
+        let content: Arc<str> = if let Some(text) = ts_api::library_text(&decl.path) {
+            text.into()
+        } else if decl.library {
             Arc::from(std::fs::read_to_string(&decl.path).ok()?)
         } else {
             self.cache.content(&self.canonical_path(&decl.path))?
@@ -3075,27 +3061,21 @@ console.log(x);
     #[test]
     fn test_accurate_get_type() {
         let workspace = create_test_workspace();
-        let analyzer = AccurateAnalyzer::new(workspace.path().to_path_buf());
-
         let file_path = workspace.path().join("utils.ts");
         let content = fs::read_to_string(&file_path).unwrap();
+        let pi = content.find("PI").unwrap() as u32;
+        let type_of_pi = |types: bool| {
+            let analyzer = AccurateAnalyzer::new(workspace.path().to_path_buf());
+            if types {
+                analyzer.enable_types();
+            }
+            analyzer
+                .get_type(&file_path, &content, ByteRange::new(pi, pi + 2))
+                .unwrap()
+        };
 
-        // Get type of 'PI' constant
-        let pi_pos = content.find("PI").unwrap();
-        let result = analyzer.get_type(
-            &file_path,
-            &content,
-            ByteRange::new(pi_pos as u32, (pi_pos + 2) as u32),
-        );
-
-        // Types come from the TypeScript 7 checker when one is configured
-        // (CODEMOD_TS_API); without it there is no answer.
-        let result = result.unwrap();
-        if analyzer.types().is_some() {
-            assert!(result.is_some(), "the checker answers for PI");
-        } else {
-            assert!(result.is_none());
-        }
+        assert_eq!(type_of_pi(true).as_deref(), Some("3.14159"));
+        assert_eq!(type_of_pi(false), None, "types are off by default");
     }
 
     #[test]
