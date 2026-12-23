@@ -1327,7 +1327,6 @@ dependencies = [
  "ast-grep-language",
  "bytes",
  "codemod-llrt-capabilities",
- "dashmap 6.2.1",
  "dunce",
  "globset",
  "ignore",

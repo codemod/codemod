@@ -102,7 +102,7 @@ pub async fn extract_selector_from_source(
     .await
 }
 
-/// Synchronous wrapper for hosts such as PostgreSQL extensions.
+/// Synchronous wrapper for hosts that work on blocking threads.
 pub fn extract_selector_from_source_sync(
     options: InMemorySelectorEngineOptions<'_>,
 ) -> Result<Option<Box<RuleConfig<CodemodLang>>>, ExecutionError> {

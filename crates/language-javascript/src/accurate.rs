@@ -37,8 +37,8 @@ use vfs::{VfsFileType, VfsPath};
 ///   directories are skipped — the sensible default for on-disk codemod
 ///   runs.
 /// - Use [`WorkspaceWalker::Vfs`] when the fs_root is a virtual
-///   filesystem (e.g. pg_ast_grep's `MemoryFS` seeded from a database
-///   manifest). `ignore::WalkBuilder` can't see entries that only exist
+///   filesystem (e.g. Grepkon's `MemoryFS` seeded from a repository
+///   snapshot). `ignore::WalkBuilder` can't see entries that only exist
 ///   in memory, so we recurse through `VfsPath::read_dir` instead.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WorkspaceWalker {
@@ -52,8 +52,8 @@ pub enum WorkspaceWalker {
 /// variant wires a [`VfsFileSystem`] into [`oxc_resolver::ResolverGeneric`]
 /// so tsconfig discovery, `extends` chains, path aliases, and target
 /// existence checks all observe the virtual filesystem instead of the
-/// real disk. Needed for pg_ast_grep, which runs the analyzer against a
-/// `MemoryFS` seeded from a database snapshot at a specific commit.
+/// real disk. Needed for Grepkon, which runs the analyzer against a
+/// `MemoryFS` seeded from a repository snapshot.
 ///
 /// `nearest` discovers the tsconfig closest to the importing file. It is
 /// consulted for bare specifiers the primary (root-tsconfig) resolver
@@ -367,7 +367,7 @@ impl AccurateAnalyzer {
     ///   PhysicalFS ends up reading `<root>/<root>/src/foo.ts`.
     ///
     /// * [`WorkspaceWalker::Vfs`] pairs with an in-memory VFS seeded
-    ///   by pg_ast_grep at absolute sandboxed paths (e.g.
+    ///   by the host at absolute sandboxed paths (e.g.
     ///   `/app/src/foo.ts`). Here the absolute form IS the storage
     ///   key; stripping `workspace_root` would cause every cross-file
     ///   `ensure_indexed` to miss, silently losing barrel re-export
@@ -3183,7 +3183,7 @@ console.log(x);
     fn test_vfs_resolver_respects_tsconfig_paths() {
         use vfs::MemoryFS;
 
-        // Stand up a MemoryFS snapshot of what pg_ast_grep would seed:
+        // Stand up a MemoryFS snapshot of what a host would seed:
         // a single tsconfig at /app/tsconfig.json declaring a `~/*` alias
         // onto `./src/*`, plus the target file the alias should resolve to.
         // All paths are absolute under /app to mimic SANDBOX_ROOT usage.
@@ -3240,7 +3240,7 @@ console.log(x);
     fn test_vfs_walker_resolves_import_through_barrel() {
         use vfs::MemoryFS;
 
-        // Mirrors pg_ast_grep's layout: `/app` is the workspace root
+        // Mirrors Grepkon's layout: `/app` is the workspace root
         // and all files are stored at their absolute sandboxed paths in
         // a MemoryFS. A consumer imports via a relative barrel
         // (`./utils`), the barrel re-exports from a sibling module

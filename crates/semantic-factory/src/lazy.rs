@@ -67,7 +67,7 @@ impl LazySemanticProvider {
     ///
     /// This is useful for:
     /// - Testing with in-memory filesystems
-    /// - Running in environments without real filesystem access (e.g., pg_ast_grep)
+    /// - Running in environments without real filesystem access (e.g., Grepkon)
     ///
     /// # Arguments
     ///
