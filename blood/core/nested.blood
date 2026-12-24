@@ -1,0 +1,159 @@
+/// The codemods that a workflow.yaml runs, and those that they run in turn.
+namespace core
+
+/// A codemod on the way from a workflow to one it runs.
+priv struct Link {
+    source: str
+    /// What `source` is: the directory of a local one, since the same path is
+    /// another package at each level, and otherwise `source` itself.
+    identity: str
+}
+
+/// A codemod ready to run, with the way to it.
+struct NestedCodemod {
+    package: ResolvedPackage
+    workflow: models.Workflow
+    chain: Vec<Link>
+}
+
+/// Get every codemod that `workflow`, of the package in `dir`, runs, at any
+/// depth. This only prepares the cache: what goes wrong is logged.
+pub fn prepare_codemods(mut registry: Registry, workflow: models.Workflow, dir: Option<str>)
+    needs { std.sys.Fs, std.sys.Random, std.Log, std.tasks.Tasks, web.Web, Credentials } {
+    // The workflow itself is no codemod, so there is no cycle at this level.
+    prepare(mut registry, workflow, dir, []) ?? ()
+}
+
+priv fn prepare(mut registry: Registry, workflow: models.Workflow, dir: Option<str>, chain: Vec<Link>)
+    needs { std.sys.Fs, std.sys.Random, std.Log, std.tasks.Tasks, web.Web, Credentials } fails { models.Error } {
+    let sources = codemods_of(workflow)
+    for source in sources {
+        check_cycle(source, dir, chain, "Codemod dependency cycle detected!", "This would cause infinite recursion during execution.")?
+    }
+    for loaded in load_all(mut registry, sources, dir, chain, true) {
+        let why: Option<models.Error> = match loaded.codemod {
+            .Ok(codemod) => (try prepare(mut registry, codemod.workflow, .Some(codemod.package.dir.clone()), codemod.chain)).err()
+            .Err(error) => .Some(error.clone())
+        }
+        if why is .Some(error) { std.Log.warn("Failed to validate codemod dependency ${loaded.source}: ${error.message()}") }
+    }
+}
+
+/// The first codemod that `workflow`, of the package in `dir`, runs at any
+/// depth and that may only be tried, not applied. One that cannot be loaded is
+/// passed over.
+pub fn dry_run_only_codemod(mut registry: Registry, workflow: models.Workflow, dir: Option<str>) -> Option<str>
+    needs { std.sys.Fs, std.sys.Random, std.Log, std.tasks.Tasks, web.Web, Credentials } {
+    find_dry_run_only(mut registry, workflow, dir, [])
+}
+
+priv fn find_dry_run_only(mut registry: Registry, workflow: models.Workflow, dir: Option<str>, chain: Vec<Link>) -> Option<str>
+    needs { std.sys.Fs, std.sys.Random, std.Log, std.tasks.Tasks, web.Web, Credentials } {
+    for loaded in load_all(mut registry, codemods_of(workflow), dir, chain, false) {
+        match loaded.codemod {
+            .Ok(codemod) => {
+                if codemod.package.dry_run_only { return .Some(loaded.source.clone()) }
+                let deeper = find_dry_run_only(mut registry, codemod.workflow, .Some(codemod.package.dir.clone()), codemod.chain)
+                if deeper.is_some() { return deeper }
+            }
+            .Err(why) => std.Log.warn("Failed to inspect codemod dependency ${loaded.source} for dry-run-only status: ${why.message()}")
+        }
+    }
+    .None
+}
+
+struct Loaded {
+    source: str
+    codemod: std.Result<NestedCodemod, models.Error>
+    /// What the registry told meanwhile.
+    known: Map<str, PackageInfo>
+}
+
+/// How many packages are downloaded at once.
+priv const AT_ONCE: u64 = 4
+
+/// Load `sources` of the package in `dir`, several at once. Two names of one
+/// package, as `a` and `a@latest`, are one place in the cache: they go one
+/// after the other.
+priv fn load_all(mut registry: Registry, sources: Vec<str>, dir: Option<str>, chain: Vec<Link>, ahead: bool) -> Vec<Loaded>
+    needs { std.sys.Fs, std.sys.Random, std.Log, std.tasks.Tasks, web.Web, Credentials } {
+    let out: Vec<Loaded> = []
+    let from: u64 = 0
+    while from < sources.len() {
+        let names: Vec<str> = []
+        while from + names.len() < sources.len() && names.len() < AT_ONCE && !names.contains(package_name(sources[from + names.len()])) {
+            names.push(package_name(sources[from + names.len()]))
+        }
+        let batch: Vec<str> = sources[from..from + names.len()].to_vec()
+        from += names.len()
+        let known = registry.clone()
+        for loaded in std.tasks.par_map(batch.view_of(), { source => load_with(known, source, dir, chain, ahead) }) {
+            registry.learn(loaded.known)
+            out.push(loaded.clone())
+        }
+    }
+    out
+}
+
+priv fn package_name(source: str) -> str {
+    if (try parse_package_spec(source)).ok() is .Some(spec) { spec.path() } else { source.clone() }
+}
+
+priv fn load_with(registry: Registry, source: str, dir: Option<str>, chain: Vec<Link>, ahead: bool) -> Loaded
+    needs { std.sys.Fs, std.sys.Random, std.Log, web.Web, Credentials } {
+    let own = registry.clone()
+    let codemod = try load_codemod(mut own, source, dir, chain, ahead)
+    Loaded { source: source.clone(), codemod, known: own.known }
+}
+
+/// The codemod `source` of the package in `dir`; `chain` led to that package.
+/// Without a `dir`, a local source is below the current directory. `ahead` says
+/// that it is not needed yet; it only changes the error.
+fn load_codemod(mut registry: Registry, source: str, dir: Option<str>, chain: Vec<Link>, ahead: bool = false) -> NestedCodemod
+    needs { std.sys.Fs, std.sys.Random, std.Log, web.Web, Credentials } fails { models.Error } {
+    check_cycle(source, dir, chain, "Runtime codemod dependency cycle detected!", "This cycle was not caught during validation, indicating a dynamic dependency.")?
+    let package = try {
+        if dir is .Some(base) && (source.starts_with("./") || source.starts_with("../")) {
+            local_package(paths.join(base, source))?
+        } else { registry.resolve(source, .None, false, { _, _ => })? }
+    } catch { why => fail models.Error.Other("Failed to resolve ${if ahead { "codemod ${source}" } else { "package" }}: ${why.message()}") }
+    let file = locate_workflow(package.dir, .None) catch { Problem { message } => fail models.Error.Other(message.clone()) }
+    let text = read_text(file) catch { Unreadable { why, .. } => fail models.Error.Other("Failed to read workflow file: ${why}") }
+    let workflow = models.parse_yaml(text) catch { why => fail models.Error.Other("Failed to parse workflow YAML: ${why.text()}") }
+    let longer = chain.clone()
+    longer.push(Link { source: source.clone(), identity: identity_of(source, dir) })
+    NestedCodemod { package, workflow, chain: longer }
+}
+
+/// The codemods that the steps of `workflow` run, each once.
+priv fn codemods_of(workflow: models.Workflow) -> Vec<str> {
+    let sources: Vec<str> = []
+    for node in workflow.nodes {
+        for step in node.steps {
+            if step.action is .Codemod(codemod) && !sources.contains(codemod.source) { sources.push(codemod.source.clone()) }
+        }
+    }
+    sources
+}
+
+priv fn identity_of(source: str, dir: Option<str>) -> str needs { std.sys.Fs } {
+    if !is_local_source(source) { return source.clone() }
+    let path = paths.join(dir ?? "", source)
+    resolved(path) ?? path
+}
+
+/// Fails when `source` is one of the codemods that led to it. The message names
+/// no other package of the chain, which may be private.
+fn check_cycle(source: str, dir: Option<str>, chain: Vec<Link>, what: str, why: str) needs { std.sys.Fs } fails { models.Error } {
+    let identity = identity_of(source, dir)
+    for link in chain {
+        if link.identity == identity {
+            fail models.Error.Other("""
+                ${what}
+                Cycle detected while resolving codemod dependency "${link.source}".
+                ${why}
+                This bundle cannot be executed because one of its nested codemod dependencies forms a cycle. Contact the package owner or try a different bundle version.
+                """)
+        }
+    }
+}

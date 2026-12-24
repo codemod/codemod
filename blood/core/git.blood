@@ -1,0 +1,219 @@
+/// The git steps of a workflow: a branch, a commit, a pull request.
+namespace core
+
+priv fn failed(move why: str) -> models.Error { models.Error.Runtime(why) }
+
+/// Switch to `branch`, new or reset to where the checkout in `dir` stands, so
+/// that a second attempt does the same.
+pub fn checkout_branch(branch: str, dir: str) needs { std.Log, std.sys.Process, std.sys.Env, std.sys.Fs } fails { models.Error } {
+    std.Log.info("Checking out branch: ${branch}")
+    let _ = git_step(["checkout", "-B", branch.clone()], dir, "checkout -B", "checkout -B ${branch}")?
+}
+
+/// Commit `paths`, or everything when there are none. Returns whether there was
+/// something to commit; if not, that is an error unless `allow_empty`.
+pub fn commit(message: str, paths: Vec<str>, allow_empty: bool, dir: str) -> bool needs { std.Log, std.sys.Process, std.sys.Env, std.sys.Fs } fails { models.Error } {
+    let add: Vec<str> = ["add"]
+    if paths.is_empty() { add.push(".") }
+    for path in paths { add.push(path.clone()) }
+    let _ = git_step(add, dir, "add", "add")?
+    let staged = run_tool("git", ["diff", "--cached", "--quiet"], dir) catch {
+        std.sys.IoError { kind, .. } => fail failed("git diff --cached failed: ${wire.io_text(kind)}")
+    }
+    if staged.ok() {
+        if !allow_empty { fail failed("No changes staged for commit") }
+        std.Log.debug("No changes staged, skipping commit (allow_empty=true)")
+        return false
+    }
+    let _ = git_step(["commit", "--no-verify", "-m", message.clone()], dir, "commit", "commit")?
+    std.Log.info("Created commit: ${message}")
+    true
+}
+
+/// Run git; an error says that `starting` could not start or that `command`
+/// failed.
+priv fn git_step(args: Vec<str>, dir: str, starting: str, command: str) -> Ran needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { models.Error } {
+    let ran = run_tool("git", args, dir) catch {
+        std.sys.IoError { kind, .. } => fail failed("git ${starting} failed: ${wire.io_text(kind)}")
+    }
+    if !ran.ok() { fail failed("git ${command} failed: ${ran.stderr}") }
+    ran
+}
+
+priv const ATTEMPTS: u64 = 3
+
+/// Push `branch` to origin, replacing what is there. It is tried again after a
+/// failure, and a failure is none if origin has the branch.
+pub fn push_branch(branch: str, dir: str) needs { std.Log, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { models.Error } {
+    let push: Vec<str> = ["-c", "http.version=HTTP/1.1", "-c", "http.postBuffer=524288000", "push", "--verbose", "origin", branch.clone(), "--force"]
+    let why = ""
+    for attempt in 1..=ATTEMPTS {
+        let ran = run_alone("git", push, dir, []) catch {
+            std.sys.IoError { kind, .. } => fail failed("git push failed: ${wire.io_text(kind)}")
+        }
+        let printed = without_credentials(ran.stderr)
+        std.Log.debug("Push stdout: ${without_credentials(ran.stdout)}")
+        std.Log.debug("Push stderr: ${printed}")
+        if ran.ok() {
+            std.Log.info("Pushed branch to origin: ${branch}")
+            return
+        }
+        why = push_problem(printed)
+        std.Log.warn("Push attempt ${attempt}/${ATTEMPTS} failed (${ran.exit_text()}): ${why}")
+        if attempt < ATTEMPTS {
+            std.Log.info("Retrying in ${attempt * 2}s...")
+            std.sys.Clock.sleep(std.time.seconds((attempt * 2).to_i64()))
+        }
+    }
+
+    let there = run_alone("git", ["-c", "http.version=HTTP/1.1", "ls-remote", "--exit-code", "origin", "refs/heads/${branch}"], dir, []) catch {
+        std.sys.IoError { kind, .. } => fail failed("git ls-remote failed: ${wire.io_text(kind)}")
+    }
+    if !there.ok() { fail failed("Failed to push branch '${branch}' to ${origin(dir)}: ${why}") }
+    std.Log.info("Push reported failure but branch exists on remote — continuing.")
+    std.Log.info("Pushed branch to origin: ${branch}")
+}
+
+/// The address of origin.
+priv fn origin(dir: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let ran = run_tool("git", ["remote", "get-url", "origin"], dir) catch { std.sys.IoError { .. } => return "origin" }
+    let url = without_credentials(layout.trimmed(ran.stdout))
+    if ran.ok() && !url.is_empty() { url } else { "origin" }
+}
+
+pub struct PullRequest {
+    pub title: str
+    pub body: Option<str> = .None
+    pub draft: bool = false
+    /// The branch it asks to merge.
+    pub head: str
+    /// Where it asks to merge it; the main branch of origin if not given.
+    pub base: Option<str> = .None
+    /// The step it is for.
+    pub task_id: str
+}
+
+/// Create a pull request, through Codemod's API in a cloud run and with
+/// GitHub's CLI elsewhere. Returns its address, if that is told.
+pub fn create_pull_request(request: PullRequest, dir: str) -> Option<str>
+    needs { std.Log, std.sys.Process, std.sys.Env, std.sys.Fs, web.Web } fails { models.Error } {
+    let given = request.base ?? ""
+    let base = if given.is_empty() { main_branch(dir) } else { given.clone() }
+    let endpoint = std.sys.Env.var("BUTTERFLOW_API_ENDPOINT")
+    let token = std.sys.Env.var("BUTTERFLOW_API_AUTH_TOKEN")
+    let url = match (endpoint, token) {
+        (.Some(at), .Some(secret)) => request.through_api(at, secret, base)?
+        (.None, .None) => request.through_gh(base, dir)?
+        _ => fail failed("BUTTERFLOW_API_ENDPOINT and BUTTERFLOW_API_AUTH_TOKEN must either both be set or both be unset")
+    }
+    std.Log.info(if url is .Some(at) { "Pull request created: ${at}" } else { "Pull request created successfully!" })
+    url
+}
+
+priv fn PullRequest.through_api(r: PullRequest, endpoint: str, token: str, base: str) -> Option<str> needs { std.Log, web.Web } fails { models.Error } {
+    let body = std.json.object()
+    body.push("title", wire.text_value(r.title))
+    body.push("head", wire.text_value(r.head))
+    body.push("base", wire.text_value(base))
+    body.push("body", wire.text_value(r.body ?? ""))
+    if r.draft { body.push("draft", .Bool(true)) }
+    let url = "${endpoint}/api/butterflow/v1/tasks/${r.task_id}/pull-request"
+    std.Log.info("Creating pull request ${r.title} from ${r.head} into ${base} at ${url}")
+    let response = web.Web.send(web.Request {
+        method: "POST"
+        url
+        headers: [("authorization", "Bearer ${token}"), ("content-type", "application/json")]
+        body: std.bytes.of_str(wire.compact(body.finish()))
+    }) catch { web.Unreachable { reason, .. } => fail failed("Failed to create pull request: ${reason}") }
+    if !response.ok() { fail failed("Failed to create pull request: HTTP ${web.status_text(response.status)} - ${response.text()}") }
+    let answer = wire.parse(response.body.clone(), { mut r => r.value()? }) catch { wire.BadJson { .. } => return .None }
+    if (try answer.get("url")).ok() is .Some(.Str(at)) { .Some(at.clone()) } else { .None }
+}
+
+priv fn PullRequest.through_gh(r: PullRequest, base: str, dir: str) -> Option<str> needs { std.Log, std.sys.Process, std.sys.Env, std.sys.Fs } fails { models.Error } {
+    std.Log.info("Creating pull request via gh CLI...")
+    let args: Vec<str> = ["pr", "create", "--head", r.head.clone(), "--base", base.clone(), "--title", r.title.clone(), "--body", (r.body ?? "").clone()]
+    if r.draft { args.push("--draft") }
+    let ran = run_alone("gh", args, dir, [("GH_PROMPT_DISABLED", "1"), ("GH_NO_UPDATE_NOTIFIER", "1")]) catch {
+        std.sys.IoError { kind, .. } => fail failed("gh pr create failed to start: ${wire.io_text(kind)}")
+    }
+    if !ran.ok() { fail failed("gh pr create failed: ${gh_problem(ran.stderr, ran.stdout)}") }
+    let url: Option<str> = .None
+    for line in text_lines(ran.stdout) { if layout.trimmed(line).starts_with("http") { url = .Some(layout.trimmed(line)) } }
+    url
+}
+
+/// The branch that pull requests go to: what CODEMOD_BASE_BRANCH says, else
+/// what origin's HEAD is, else `main` or `master`, whichever origin has.
+priv fn main_branch(dir: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty("CODEMOD_BASE_BRANCH") is .Some(branch) { return branch }
+    if answer(["symbolic-ref", "refs/remotes/origin/HEAD", "--short"], dir) is .Some(head) {
+        let branch = layout.trimmed(head)
+        while branch.starts_with("origin/") { branch = branch[7..].clone() }
+        if !branch.is_empty() { return branch }
+    }
+    for branch in ["main", "master"] {
+        if answer(["ls-remote", "--exit-code", "origin", "refs/heads/${branch}"], dir).is_some() { return branch.clone() }
+    }
+    "main"
+}
+
+/// What git prints, when it succeeds.
+priv fn answer(args: Vec<str>, dir: str) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let ran = run_alone("git", args, dir, []) catch { std.sys.IoError { .. } => return .None }
+    if ran.ok() { .Some(ran.stdout) } else { .None }
+}
+
+/// The user names, passwords and tokens in the URLs of `text` left out.
+priv fn without_credentials(text: str) -> str {
+    let out = ""
+    let rest = text.clone()
+    while (try rest.find("://")).ok() is .Some(scheme) {
+        let from = scheme + 3
+        let to = rest.len()
+        for (at, c) in rest[from..].char_indices() {
+            if std.text.is_whitespace(c) || c is '\'' | '"' | '<' | '>' {
+                to = from + at
+                break
+            }
+        }
+        out.push(rest[..from])
+        let url = rest[from..to].clone()
+        if (try url.rfind("@")).ok() is .Some(at) {
+            out.push("<redacted>@")
+            out.push(url[at + 1..])
+        } else { out.push(url) }
+        rest = rest[to..].clone()
+    }
+    out.push(rest)
+    out
+}
+
+priv const LOGIN_SIGNS: [str; 10] = [
+    "username for 'https://github.com'", "password for 'https://", "could not read username", "could not read password",
+    "terminal prompts disabled", "authentication failed", "could not authenticate", "requires authentication",
+    "gh auth login", "not logged into any github hosts",
+]
+
+/// `message`, or how to log in when that is what it asks for.
+priv fn or_how_to_log_in(message: str, action: str) -> str {
+    let lower = std.text.ascii_lower_str(message)
+    for sign in LOGIN_SIGNS {
+        if lower.contains(sign) {
+            return "GitHub authentication is required to ${action}. Log in first with `gh auth login`, or configure git credentials for `origin`, then retry."
+        }
+    }
+    message.clone()
+}
+
+/// Why a push failed, from what it printed: its last line.
+priv fn push_problem(printed: str) -> str {
+    let last = "git push failed"
+    for line in text_lines(printed) { if !layout.trimmed(line).is_empty() { last = line.clone() } }
+    or_how_to_log_in(last, "push the branch")
+}
+
+priv fn gh_problem(stderr: str, stdout: str) -> str {
+    let said = layout.trimmed(stderr)
+    or_how_to_log_in(if said.is_empty() { layout.trimmed(stdout) } else { said }, "create the pull request")
+}

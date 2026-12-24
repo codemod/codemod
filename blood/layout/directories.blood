@@ -1,0 +1,38 @@
+/// The directories an environment names. With `None`, or where it says
+/// nothing, it is this process's.
+namespace layout
+
+/// A variable of `environment` that says something.
+priv fn setting(environment: Option<Map<str, str>>, name: str) -> Option<str> {
+    let .Some(vars) = environment else { return .None }
+    let value = trimmed(vars.lookup(name) ?? "")
+    if value.is_empty() { .None } else { .Some(value) }
+}
+
+pub fn home_dir(environment: Option<Map<str, str>>) -> Option<str> needs { std.sys.Env } {
+    for name in ["HOME", "USERPROFILE"] { if setting(environment, name) is .Some(path) { return .Some(path.clone()) } }
+    if setting(environment, "HOMEDRIVE") is .Some(drive) {
+        if setting(environment, "HOMEPATH") is .Some(path) { return .Some("${drive}${path}") }
+    }
+    std.sys.Env.var_non_empty(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" })
+}
+
+/// Codex's config directory: `CODEX_HOME` when set, else `~/.codex`.
+pub fn codex_home(environment: Option<Map<str, str>>) -> Option<str> needs { std.sys.Env } {
+    let set = if environment.is_some() { setting(environment, "CODEX_HOME") } else {
+        let value = trimmed(std.sys.Env.var("CODEX_HOME") ?? "")
+        if value.is_empty() { Option<str>.None } else { Option<str>.Some(value) }
+    }
+    if set.is_some() { return set }
+    let .Some(home) = home_dir(environment) else { return .None }
+    .Some(join(home, ".codex"))
+}
+
+/// Where programs keep their data.
+pub fn data_dir(environment: Option<Map<str, str>>) -> Option<str> needs { std.sys.Env } {
+    for name in ["XDG_DATA_HOME", "LOCALAPPDATA", "APPDATA"] {
+        if setting(environment, name) is .Some(path) { return .Some(path.clone()) }
+    }
+    let .Some(home) = home_dir(environment) else { return .None }
+    .Some(join(home, ".local/share"))
+}

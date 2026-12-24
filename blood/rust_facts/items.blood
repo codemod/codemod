@@ -1,0 +1,124 @@
+/// Functions, constants and the items around them.
+namespace rust_facts
+
+/// The items right below an element.
+fn Builder.items(mut b: Builder, parent: u32) {
+    let children = b.file.tree.children(parent, { kind => is_item(kind) })
+    for item in children { b.item(item) }
+}
+
+fn is_item(kind: engines.ra.Kind) -> bool { kind is .Fn | .Impl | .Trait | .Module | .Const | .Static }
+
+fn Builder.item(mut b: Builder, at: u32) {
+    match b.file.tree.kind(at) {
+        .Fn => b.function_item(at)
+        .Const | .Static => b.global(at)
+        .Impl | .Trait => {
+            let list = b.file.tree.child(at, .AssocItemList) ?? return
+            for item in b.file.tree.children(list, { kind => kind is .Fn | .Const }) { b.item(item) }
+        }
+        .Module => if b.file.tree.child(at, .ItemList) is .Some(list) { b.items(list) }
+        _ => ()
+    }
+}
+
+/// A `const` or `static`: a binding at its name, with its value.
+priv fn Builder.global(mut b: Builder, at: u32) {
+    let name = b.file.tree.name(at) ?? return
+    let range = b.file.tree.range(name)
+    let text = b.name_of(.Some(name))
+    let binding = b.describe(range, .Variable, text)
+    b.bind(binding, range)
+    b.declare_type(binding, at)
+    if b.file.tree.expression(at) is .Some(body) {
+        let value = b.expression(body)
+        b.edge(value, binding, .Assign)
+    }
+}
+
+/// Note the type that is written right below an element.
+fn Builder.declare_type(mut b: Builder, node: u32, parent: u32) {
+    if b.file.tree.type_in(parent) is .Some(declared) { b.facts.declared_types.insert(node, b.written(declared)) }
+}
+
+priv fn Builder.function_item(mut b: Builder, at: u32) {
+    let name = b.file.tree.name(at)
+    let name_range: Option<language_core.ByteRange> = if name is .Some(name) { .Some(b.file.tree.range(name)) } else { .None }
+    let text = b.name_of(name)
+    let (function, node) = b.begin_function(b.code_range(at), text, name_range)
+    let attributes = [b.written(meta) for meta in b.metas(at)]
+    if !attributes.is_empty() { b.decorators.insert(function, attributes) }
+    if b.file.tree.meaning(at) is .Declared(number) { b.declared.push((function, number)) }
+    if b.file.tree.child(at, .RetType) is .Some(result) { b.declare_type(node, result) }
+    let outer = std.mem.replace(mut b.function, .Some(function))
+    if b.file.tree.child(at, .ParamList) is .Some(parameters) { b.parameters(parameters, true) }
+    if b.file.tree.child(at, .BlockExpr) is .Some(body) && b.block(body) is .Some(value) { b.edge(value, node, .Return) }
+    b.function = outer
+}
+
+/// The contents of the attributes of an item.
+priv fn Builder.metas(b: Builder, item: u32) -> Vec<u32> {
+    let found: Vec<u32> = []
+    for attribute in b.file.tree.children(item, { kind => kind is .Attr }) { if b.file.tree.meta(attribute) is .Some(meta) { found.push(meta) } }
+    found
+}
+
+/// The range of a function as tree-sitter has it: without the attributes and
+/// comments before it.
+priv fn Builder.code_range(b: Builder, function: u32) -> language_core.ByteRange {
+    let whole = b.file.tree.range(function)
+    let start = if b.file.tree.first(function, { kind => !(kind is .Attr | .Comment) }) is .Some(first) { b.file.tree.range(first).start } else { whole.start }
+    language_core.ByteRange { start, end: whole.end }
+}
+
+/// A new function, by its place in `facts.functions` and its node.
+priv fn Builder.begin_function(mut b: Builder, range: language_core.ByteRange, name: Option<flow.Name>, name_range: Option<language_core.ByteRange>) -> (u32, u32) {
+    let parent = b.function
+    let node = b.describe(range, .Function, name)
+    b.facts.nodes[node].kind = .Function
+    let function = b.facts.functions.len().to_u32()
+    b.facts.functions.push(flow.Function { range, node, name, name_range, parent, class_node: .None, accessor: .None })
+    b.facts.function_by_node.insert(node, function)
+    (function, node)
+}
+
+/// `has_types` is false for a closure, whose types are not noted.
+priv fn Builder.parameters(mut b: Builder, list: u32, has_types: bool) {
+    let position = 0u32
+    if has_types && b.file.tree.child(list, .SelfParam) is .Some(receiver) {
+        let range = b.file.tree.range(receiver)
+        let binding = b.describe(range, .Parameter, .Some(b.name("self")))
+        b.bind(binding, range)
+        b.facts.nodes[binding].index = .Some(0)
+        position = 1
+    }
+    for parameter in b.file.tree.children(list, { kind => kind is .Param }) {
+        if b.file.tree.pattern(parameter) is .Some(pattern) {
+            if b.file.tree.kind(pattern) is .IdentPat {
+                let binding = b.name_binding(pattern, .Parameter)
+                b.facts.nodes[binding].index = .Some(position)
+                if has_types { b.declare_type(binding, parameter) }
+            } else {
+                // The whole value is the parameter, and its parts are bound
+                // from it.
+                let whole = b.describe(b.file.tree.range(pattern), .Parameter, .None)
+                b.facts.nodes[whole].binding = true
+                b.facts.nodes[whole].index = .Some(position)
+                b.parts(pattern, whole)
+            }
+        }
+        position += 1
+    }
+}
+
+fn Builder.closure(mut b: Builder, at: u32) -> u32 {
+    let (function, node) = b.begin_function(b.file.tree.range(at), .None, .None)
+    let outer = std.mem.replace(mut b.function, .Some(function))
+    if b.file.tree.child(at, .ParamList) is .Some(parameters) { b.parameters(parameters, false) }
+    if b.file.tree.expression(at) is .Some(body) {
+        let value = b.expression(body)
+        b.edge(value, node, .Return)
+    }
+    b.function = outer
+    node
+}

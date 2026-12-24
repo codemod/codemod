@@ -1,0 +1,69 @@
+/// The forms in which the commands print.
+namespace ai_commands
+
+/// Prints the error in the form the command was asked for; its exit code.
+priv fn say_error(why: harness.HarnessError, format: harness.OutputFormat) -> u8 needs { std.sys.Stdio } {
+    let out = std.json.object()
+    out.push("ok", .Bool(false))
+    out.push("code", wire.text_value(why.code()))
+    out.push("exit_code", std.json.Value.from_u64(why.exit_code().to_u64()))
+    out.push("message", wire.text_value(why.message()))
+    out.push("hint", wire.text_value(why.hint()))
+    match format {
+        .Json => console.say(wire.pretty(out.finish()))
+        .Yaml => console.say(yaml_text(out.finish()))
+        .Logs | .Table => {
+            console.warn("Error [${why.code()}]: ${why.message()}")
+            console.warn("Hint: ${why.hint()}")
+        }
+    }
+    why.exit_code()
+}
+
+priv fn list_of(move values: Vec<std.json.Value>) -> std.json.Value {
+    let Vec { items } = values
+    std.json.Value.List(items)
+}
+
+priv fn yaml_text(value: std.json.Value) -> str { yaml_value.write(yaml_of(value)) }
+
+priv fn yaml_of(value: std.json.Value) -> yaml_value.Value {
+    match value {
+        .Null => .Null
+        .Bool { value: yes } => .Bool(yes)
+        .Number { .. } => .Number(value.encode())
+        .Str { value: text } => .Text(text.clone())
+        .List { items } => {
+            let all: Vec<yaml_value.Value> = []
+            for i in 0..items.len() { all.push(yaml_of(items[i])) }
+            .List(all)
+        }
+        .Object { keys, values } => {
+            let entries: Vec<yaml_value.Entry> = []
+            for i in 0..keys.len() { entries.push(yaml_value.entry(keys[i], yaml_of(values[i]))) }
+            .Map(entries)
+        }
+    }
+}
+
+/// A table with round corners.
+priv fn round_table(titles: Vec<str>, rows: Vec<Vec<str>>) -> str {
+    let widths = [std.text.str_width(title) for title in titles]
+    for row in rows { for i in 0..row.len() { widths[i] = std.num.max(widths[i], std.text.str_width(row[i])) } }
+    let lines: Vec<str> = [border(widths, "╭┬╮"), cells(titles, widths), border(widths, "├┼┤")]
+    for row in rows { lines.push(cells(row, widths)) }
+    lines.push(border(widths, "╰┴╯"))
+    std.text.join(lines, "\n")
+}
+
+/// `corners` are what is left, between the columns and right.
+priv fn border(widths: Vec<u64>, corners: str) -> str {
+    let parts = [std.text.from_scalar(c) for c in corners.chars()]
+    "${parts[0]}${std.text.join([std.text.repeat("─", width + 2) for width in widths], parts[1])}${parts[2]}"
+}
+
+priv fn cells(row: Vec<str>, widths: Vec<u64>) -> str {
+    let line = "│"
+    for i in 0..row.len() { line.push(" ${row[i]}${std.text.repeat(" ", widths[i] - std.text.str_width(row[i]))} │") }
+    line
+}

@@ -1,0 +1,72 @@
+/// What a run does to files.
+namespace jssg
+
+struct Change {
+    path: str
+    /// None for a new file.
+    original: Option<str>
+    content: str
+    rename_to: Option<str> = .None
+}
+
+/// Everything that a run left to write, in the order of the paths.
+fn changes(left: transforms.Left) -> Vec<Change> needs { std.sys.Fs } {
+    let out: Vec<Change> = []
+    let renamed: Map<str, transforms.RenamedFile> = Map.new()
+    for one in left.renamed { renamed.insert(one.path.clone(), one.clone()) }
+    for one in left.changed {
+        let change = Change { path: one.path.clone(), original: .Some(one.before.clone()), content: one.after.clone() }
+        if renamed.lookup(one.path) is .Some(rename) {
+            change.path = rename.given.clone()
+            change.rename_to = .Some(rename.to.clone())
+            let _ = renamed.remove(one.path)
+        }
+        out.push(move change)
+    }
+    for one in left.created { out.push(Change { path: one.path.clone(), original: .None, content: one.text.clone() }) }
+    // Files whose new text is written already, or that were only renamed.
+    for one in renamed.values() {
+        let .Some(text) = (try layout.read_text(one.given)).ok() else { continue }
+        out.push(Change { path: one.given.clone(), original: .Some(text.clone()), content: text, rename_to: .Some(one.to.clone()) })
+    }
+    out.sort_by { a, b => selection.path_order(a.path, b.path) }
+    out
+}
+
+/// Write a file that a transform changed.
+priv fn write_change(path: str, text: str) needs { std.sys.Fs } fails { console.Failure } {
+    layout.write_text(path, text) catch { why => fail console.failure(unwritten(path, wire.io_text(why.kind))) }
+}
+
+fn unwritten(path: str, why: str) -> str { "Failed to write modified file ${path}: ${why}" }
+
+fn Change.write(c: Change) needs { std.sys.Fs } fails { console.Failure } {
+    let path = c.rename_to ?? c.path.clone()
+    if c.original.is_none() { return create(path, c.content) catch { why => fail console.failure(unwritten(path, wire.io_text(why.kind))) } }
+    write_change(path, c.content)?
+    if path == c.path { return }
+    std.sys.Fs.remove(c.path) catch { why => fail console.failure("Failed to remove original file ${c.path}: ${wire.io_text(why.kind)}") }
+}
+
+/// Make a file where there is none.
+priv fn create(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if layout.directory_of(path) is .Some(directory) { layout.make_dirs(directory)? }
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o666)?
+    let done = try std.sys.Fs.write_all(file, text)
+    std.sys.close_quiet(move file)
+    done?
+}
+
+priv const RULE: str = "============================================================"
+
+/// Print what a dry run would do to the file; the diff for a report is
+/// returned.
+fn Change.show(c: Change, color: bool) -> core.FileDiff needs { std.sys.Stdio } {
+    if c.rename_to is .Some(to) { console.say("Rename: ${c.path} -> ${to}") }
+    let original = c.original ?? ""
+    let shown = core.unified_diff(c.path, original, c.content, core.DiffConfig { color })
+    console.say("\n${RULE}\nFile: ${shown.path}\n${RULE}\n${shown.text}+${shown.additions} additions, -${shown.deletions} deletions")
+    let plain = core.unified_diff(c.path, original, c.content, core.DiffConfig {})
+    plain.step = core.StepLabel { id: .Some("jssg"), name: .Some("JSSG") }
+    plain
+}

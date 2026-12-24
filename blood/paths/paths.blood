@@ -1,0 +1,98 @@
+/// Files and directories, by paths that are text, joined and compared the way Rust's `Path` does: a component
+/// at a time, so `/a//b/./c` and `/a/b/c` are one path.
+namespace paths
+
+/// `part` below `base`, or `part` itself when it is absolute.
+pub fn join(base: str, part: str) -> str {
+    if part.starts_with("/") || base.is_empty() { return part.clone() }
+    if base.ends_with("/") { "${base}${part}" } else { "${base}/${part}" }
+}
+
+/// The parts of `path` without `.` and empty ones; an absolute path starts
+/// with `/`.
+pub fn components(path: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    if path.starts_with("/") { parts.push("/") }
+    for part in path.split("/") {
+        if !part.is_empty() && part != "." { parts.push(part.clone()) }
+    }
+    parts
+}
+
+/// `path` relative to `base`, empty when they are the same; `None` when it is
+/// not below it. What is inside of the rest stays as it was written.
+pub fn below(path: str, base: str) -> Option<str> {
+    if base.is_empty() { return .Some(path.clone()) }
+    if path.starts_with("/") != base.starts_with("/") || starts_here(path) != starts_here(base) { return .None }
+    let at = next_part(path, 0)
+    for part in components(base) {
+        if part == "/" { continue }
+        let end = part_end(path, at)
+        if end == at || path[at..end] != part { return .None }
+        at = next_part(path, end)
+    }
+    let end = path.len()
+    while end > at && (path.byte(end - 1) == '/' || path[at..end].ends_with("/.")) { end -= 1 }
+    .Some(path[at..end].clone())
+}
+
+/// To Rust `./a` and `a` differ: a `.` counts when it comes first.
+priv fn starts_here(path: str) -> bool { path == "." || path.starts_with("./") }
+
+/// Where the next part starts that is not `.`.
+priv fn next_part(path: str, from: u64) -> u64 {
+    let at = from
+    loop {
+        while at < path.len() && path.byte(at) == '/' { at += 1 }
+        if part_end(path, at) - at != 1 || path.byte(at) != '.' { return at }
+        at += 1
+    }
+}
+
+priv fn part_end(path: str, from: u64) -> u64 {
+    let at = from
+    while at < path.len() && path.byte(at) != '/' { at += 1 }
+    at
+}
+
+/// The directory `path` is in; `None` for a root and for the empty path.
+pub fn directory_of(path: str) -> Option<str> {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    if end == 0 || path[..end] == "/" { return .None }
+    while end > 0 && path.byte(end - 1) != '/' { end -= 1 }
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    .Some(path[..end].clone())
+}
+
+pub fn followed(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok()
+}
+
+pub fn is_directory(path: str) -> bool needs { std.sys.Fs } {
+    if followed(path) is .Some(stat) { stat.kind is .Dir } else { false }
+}
+
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    if followed(path) is .Some(stat) { stat.kind is .File } else { false }
+}
+
+/// Whether something stands at `path`, links followed.
+pub fn is_there(path: str) -> bool needs { std.sys.Fs } { followed(path).is_some() }
+
+/// Replace what is in the file at `path`, or make it with the permissions that
+/// other programs give new files: `std.sys.Fs.write` makes them private.
+pub fn write(path: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 0o666)?
+    defer { std.sys.Fs.close_quiet(move file) }
+    std.sys.Fs.write_all(file, data)?
+}
+
+/// Make the file at `path` with these permissions, in place of what is there.
+pub fn write_new(path: str, data: [u8], mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if is_directory(path) { fail std.sys.IoError { kind: .IsDir, path: path.clone() } }
+    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)?
+    defer { std.sys.Fs.close_quiet(move file) }
+    std.sys.Fs.write_all(file, data)?
+}

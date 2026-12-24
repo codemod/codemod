@@ -1,0 +1,97 @@
+namespace harness
+
+priv const TEST_LOCK: LockPolicy = LockPolicy { timeout_ms: 40, retry_ms: 10, stale_seconds: 600 }
+
+/// Installs the skills and guides, and says what there is to record.
+priv fn install_all(harness: Harness, scope: Scope, runtime: Runtime) -> Vec<Component> needs { std.sys.Fs } fails { HarnessError } {
+    let components: Vec<Component> = []
+    for skill in install_skills(harness, scope, false, runtime)? {
+        let kind = if skill.name == "codemod-mcp" { ComponentKind.McpConfig } else { ComponentKind.Skill }
+        components.push(Component { id: skill.name.clone(), kind, path: skill.path.clone(), version: skill.version.clone() })
+    }
+    for path in install_discovery_guides(harness, scope, has_command(harness, scope), runtime)? {
+        components.push(Component { id: "discovery-guide:${std.path.file_name(path) ?? path}", kind: .DiscoveryGuide, path: path.clone(), version: .None })
+    }
+    components
+}
+
+test "the record is written once and changes with the files" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let components = install_all(.Claude, .Project, box.runtime)?
+        let first = save_install_state(.Claude, .Project, components, box.runtime)?
+        assert first.status == .Created
+        assert paths.is_there(first.path)
+        assert !paths.is_there("${first.path}.lock")
+        assert save_install_state(.Claude, .Project, components, box.runtime)?.status == .Unchanged
+        put_file("${box.runtime.cwd}/.claude/skills/codemod/SKILL.md", "${CODEMOD_SKILL}\n# updated\n")?
+        assert save_install_state(.Claude, .Project, components, box.runtime)?.status == .Updated
+    }
+}
+
+test "every agent has a record in both scopes" {
+    provide { std.sys.Host } {
+        let user_roots: Vec<(Harness, str, str)> = [
+            (.Claude, ".claude", ".claude"),
+            (.Goose, ".goose", ".config/goose"),
+            (.Opencode, ".opencode", ".opencode"),
+            (.Cursor, ".cursor", ".cursor"),
+            (.Codex, ".codex", ".codex"),
+            (.Antigravity, ".agents", ".gemini/antigravity"),
+        ]
+        for (harness, project, user) in user_roots {
+            for scope in [Scope.Project, Scope.User] {
+                let box = sandbox()?
+                defer { drop_folder(box.root) }
+                let saved = save_install_state(harness, scope, install_all(harness, scope, box.runtime)?, box.runtime)?
+                assert saved.status == .Created
+                let root = if scope == .Project { "${box.runtime.cwd}/${project}" } else { "${box.home}/${user}" }
+                assert saved.path == "${root}/codemod/managed-install-state.json"
+                let text = file_text(saved.path)
+                assert text.contains("\"schema_version\": \"1\"")
+                assert text.contains("\"harness\": \"${harness.as_str()}\"")
+                assert text.contains("\"scope\": \"${scope.as_str()}\"")
+            }
+        }
+    }
+}
+
+test "the record is read back" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        assert read_install_state(.Claude, .Project, box.runtime)?.is_none()
+        let components = install_all(.Claude, .Project, box.runtime)?
+        let saved = save_install_state(.Claude, .Project, components, box.runtime)?
+        let .Some(state) = read_install_state(.Claude, .Project, box.runtime)? else { fail HarnessError.Deferred("no record") }
+        assert state.path == saved.path
+        assert state.components.len() == components.len()
+        for id in ["codemod", "codemod-mcp", "discovery-guide:CLAUDE.md"] { assert state.components.any({ item => item.id == id }) }
+    }
+}
+
+test "a lock that was left behind is taken over" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let path = state_path(.Claude, .Project, box.runtime)?
+        put_file("${path}.lock", "{\"pid\":9999,\"acquired_at_epoch_secs\":${epoch_seconds() - 120}}")?
+        let lock = lock_state(path, LockPolicy { timeout_ms: 40, retry_ms: 10, stale_seconds: 1 })?
+        assert lock == "${path}.lock"
+        assert file_text(lock).contains("\"pid\":${std.sys.Process.pid()},")
+    }
+}
+
+test "waiting for a lock ends" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let path = state_path(.Claude, .Project, box.runtime)?
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")?
+        create_lock("${path}.lock")?
+        let refused = try lock_state(path, TEST_LOCK)
+        assert refused is .Err(.InstallFailed(_))
+        for part in ["timed out", "40ms", "10ms"] { assert failure(refused).contains(part) }
+    }
+}

@@ -1,0 +1,72 @@
+/// Methods and base classes, and the names of modules.
+namespace semantic_python
+
+/// Classes that inherit from more classes than this have only the first ones.
+priv const MAX_BASES: u64 = 64
+
+struct Method { name: str, def: Def }
+
+/// The methods of a class and of its bases in the workspace, the nearest of
+/// each name.
+fn EntrySearch.methods(mut search: EntrySearch, tree: Tree, class: Def) -> Vec<Method> needs { std.sys.Fs, engines.Python } {
+    let found: Vec<Method> = []
+    let seen: Set<Def> = Set.new()
+    let open: Vec<Def> = [class]
+    while (try open.pop()).ok() is .Some(class) {
+        if !seen.insert(class) || seen.len() > MAX_BASES { continue }
+        let def = search.def(class)
+        for at in def.methods {
+            let method = Def { file: class.file, at }
+            let name = search.def(method).name.clone()
+            if !found.any({ other => other.name == name }) { found.push(Method { name, def: method }) }
+        }
+        let scope = def.scope
+        let bases = def.bases.clone()
+        // The first base goes first, as in most of Python's method orders.
+        while (try bases.pop()).ok() is .Some(base) { if search.resolve(tree, class.file, scope, base) is .Def(base) { open.push(base) } }
+    }
+    found
+}
+
+fn EntrySearch.method(mut search: EntrySearch, tree: Tree, class: Def, name: str) -> Option<Def> needs { std.sys.Fs, engines.Python } {
+    for method in search.methods(tree, class) { if method.name == name { return .Some(method.def) } }
+    .None
+}
+
+/// The full names of what a class inherits from outside of the workspace.
+fn EntrySearch.external_bases(mut search: EntrySearch, tree: Tree, class: Def) -> Vec<str> needs { std.sys.Fs, engines.Python } {
+    let found: Vec<str> = []
+    let seen: Set<Def> = Set.new()
+    let open: Vec<Def> = [class]
+    while (try open.pop()).ok() is .Some(class) {
+        if !seen.insert(class) || seen.len() > MAX_BASES { continue }
+        let scope = search.def(class).scope
+        for base in search.def(class).bases.clone() {
+            match search.resolve(tree, class.file, scope, base) {
+                .External(name) => found.push(name)
+                .Def(base) => open.push(base)
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+/// Whether a class inherits from something whose full name starts with one
+/// of these.
+fn EntrySearch.inherits(mut search: EntrySearch, tree: Tree, class: Def, prefixes: Vec<str>) -> bool needs { std.sys.Fs, engines.Python } {
+    search.external_bases(tree, class).any({ name => prefixes.any({ prefix => name.starts_with(prefix) }) })
+}
+
+/// The name that a file is imported by: its packages and its own name.
+fn module_name(path: str) -> str needs { std.sys.Fs } {
+    let parts: Vec<str> = if is_package(path) { [] } else { [stem_of(path)] }
+    let above = layout.directory_of(path)
+    while above is .Some(directory) {
+        if !has_file(directory, "__init__.py") { break }
+        parts.push(layout.file_name(directory) ?? break)
+        above = layout.directory_of(directory)
+    }
+    parts.reverse()
+    std.text.join(parts, ".")
+}

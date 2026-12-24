@@ -1,0 +1,1 @@
+Package { name: "grammars", deps: [Dep { name: "web", source: .Path { path: "../web" } }] }

@@ -1,0 +1,215 @@
+/// `shard({ method, target, files, filter, previous })`: split files into
+/// shards, by directory, by team, or as a function says. `files` picks from
+/// those under `target`, and `filter`, a callback for each file, keeps the
+/// ones it returns `true` for. Given its previous result, a file keeps its
+/// shard.
+namespace workflow
+
+priv struct ShardOptions {
+    method: ShardMethod = .Unset
+    target: Option<str> = .None
+    files: Option<selection.Selector> = .None
+    filter: Option<Extracted> = .None
+    previous: Vec<std.json.Value> = []
+}
+
+priv enum ShardMethod {
+    Unset
+    Function(Extracted)
+    Builtin { by: models.ShardBy, max: std.json.Value, min: Option<std.json.Value> }
+}
+
+/// A function that the build took out of the workflow.
+priv struct Extracted { callback: str = "", captures: std.json.Value = .Null }
+
+priv fn Extracted.read(mut r: wire.Reader) -> Extracted fails { wire.BadJson } {
+    let out = Extracted {}
+    r.fields("Extracted", [wire.required("callback"), wire.optional("captures")], { mut r, field =>
+        if field == 0 { out.callback = r.text()? } else { out.captures = r.value()? }
+    })?
+    out
+}
+
+priv fn ShardMethod.read(mut r: wire.Reader) -> ShardMethod fails { wire.BadJson } {
+    let given = r.value()?
+    if method_of(given) is .Some(method) { return method }
+    fail wire.BadJson { message: "data did not match any variant of untagged enum Method" }
+}
+
+priv fn method_of(given: std.json.Value) -> Option<ShardMethod> {
+    if given.get_view("function") is .Some(function) {
+        if (try wire.parse(std.bytes.of_str(wire.compact(function)), { mut r => Extracted.read(mut r)? })) is .Ok(function) { return .Some(.Function(function.clone())) }
+    }
+    let by: models.ShardBy = match given.get_view("type")?.as_str()? {
+        "directory" => .Directory
+        "codeowner" => .Codeowner
+        _ => return .None
+    }
+    let min: Option<std.json.Value> = if given.get_view("minShardSize") is .Some(min) && !min.is_null() { .Some(min.to_owned()) } else { .None }
+    .Some(.Builtin { by, max: given.get_view("maxFilesPerShard")?.to_owned(), min })
+}
+
+priv fn shard_options(value: std.json.Value) -> ShardOptions fails { StepError } {
+    let out = ShardOptions {}
+    let keys = [wire.required("method"), wire.optional("target"), wire.optional("files"), wire.optional("filter"), wire.optional("previous")]
+    try {
+        wire.parse(std.bytes.of_str(wire.compact(value)), { mut r =>
+            r.fields("Request", keys, { mut r, field =>
+                match field {
+                    0 => out.method = ShardMethod.read(mut r)?
+                    1 => out.target = r.opt_text()?
+                    2 => if !r.null()? { out.files = .Some(shard_files_of(mut r)?) }
+                    3 => if !r.null()? { out.filter = .Some(Extracted.read(mut r)?) }
+                    _ => if !r.null()? { r.items({ mut r => out.previous.push(r.value()?) })? }
+                }
+            })?
+        })?
+    } catch {
+        wire.BadJson { message } => fail StepError.Failed("invalid shard options: ${without_place(message)}")
+    }
+    out
+}
+
+/// No globs mean the language's files.
+priv fn shard_files_of(mut r: wire.Reader) -> selection.Selector fails { wire.BadJson } {
+    let out = selection.Selector {}
+    r.fields("Files", [wire.optional("include"), wire.optional("exclude"), wire.optional("language")], { mut r, field =>
+        match field {
+            0 => {
+                let include = r.texts()?
+                if !include.is_empty() { out.include = .Some(include) }
+            }
+            1 => out.exclude = r.texts()?
+            _ => out.language = r.opt_text()?
+        }
+    })?
+    out
+}
+
+fn run_shard(run: Run, step: Step, options: Options) -> Outcome
+    needs { Coding } fails { StepError } {
+    if run.allowed.skip_shard_steps {
+        step.log("skipped: shard steps are disabled for this run")
+        return Outcome { result: list_value([]) }
+    }
+    let wanted = shard_options(options.value)?
+    let files = eligible(run, step, wanted)?
+    let shards: Vec<core.Shard> = match wanted.method {
+        .Function(function) => sharded_by(run, step, function, files, wanted.previous)?
+        .Builtin { by, max, min } => {
+            let plan = core.ShardPlan { by, max_files: positive(max, "maxFilesPerShard")?, target: wanted.target.clone() }
+            if min is .Some(min) { plan.min_files = positive(min, "minShardSize")? }
+            core.shard_files(plan, run.target, files, wanted.previous) catch { why => fail StepError.Failed(why.message) }
+        }
+        .Unset => []
+    }
+    step.log("${shards.len()} shards")
+    Outcome { result: list_value([shard.json() for shard in shards]) }
+}
+
+/// The shards that a function makes of `files`.
+priv fn sharded_by(run: Run, step: Step, function: Extracted, files: Vec<str>, previous: Vec<std.json.Value>) -> Vec<core.Shard>
+    needs { Coding } fails { StepError } {
+    let input = record([("files", wire.list_value(files)), ("targetDir", wire.text_value(run.target)), ("previousShards", list_value(previous.clone()))])
+    let given = try {
+        let work = session_of(run, .Call { args: .Some([input].to_vec()), ask: false }, callback(run, function.callback, function.captures)?)
+        work.earlier = earlier(run)
+        let done = run_code(run, step, work)?
+        if !done.committed.is_empty() { fail StepError.Failed(NO_COMMIT) }
+        returned(done)?
+    } catch {
+        StepError.Failed(why) => fail StepError.Failed("the shard function failed: ${why}")
+        _ => ?
+    }
+    let out: Vec<core.Shard> = []
+    try {
+        wire.parse(std.bytes.of_str(wire.compact(given)), { mut r => r.items({ mut r => out.push(core.shard_from_json(r.value()?)?) })? })?
+    } catch {
+        wire.BadJson { message } | core.Problem { message } => fail StepError.Failed("the shard function returned an invalid result: ${without_place(message)}")
+    }
+    out
+}
+
+/// A complaint about JSON without the place: it is one in a text made here,
+/// which nobody has seen.
+priv fn without_place(message: str) -> str { message[..(message.rfind(" at line ") ?? message.len())].clone() }
+
+priv fn positive(value: std.json.Value, name: str) -> u64 fails { StepError } {
+    let count: Option<u64> = match value {
+        .Str(text) => (try std.text.parse_u64(text.trim().strip_prefix("+") ?? text.trim())).ok()
+        _ => value.as_u64()
+    }
+    if count is .Some(count) && count > 0 { return count }
+    fail StepError.Failed("${name} must be a positive number, not ${wire.compact(value)}")
+}
+
+/// The files shards are made of, from the run's target: those that `files`
+/// picks under `target` (without it, the package's languages'), then those
+/// that `filter` keeps. When neither is given, every text file under `target`.
+priv fn eligible(run: Run, step: Step, wanted: ShardOptions) -> Vec<str>
+    needs { Coding } fails { StepError } {
+    let given = wanted.target ?? ""
+    let outside = StepError.Failed("shard `target` '${given}' must be relative and stay within the run's target")
+    if given.trim().starts_with("/") || given.trim().split("/").contains("..") { fail outside }
+    let everything = wanted.files.is_none() && wanted.filter.is_none()
+    if everything && wanted.method is .Function(_) {
+        fail StepError.Failed("a shard function needs files to choose from: give shard `files` (a glob or a selector), or a `filter`")
+    }
+    let dir = given.clone()
+    while dir.starts_with("./") { dir = dir[2..].clone() }
+    while dir.starts_with("/") { dir = dir[1..].clone() }
+    while dir.ends_with("/") { dir = dir[..dir.len() - 1].clone() }
+    if dir == "." { dir = "" }
+    let selector = wanted.files ?? selection.Selector {}
+    if everything { selector.include = .Some(["**/*"]) }
+    if selector.include.is_none() && selector.language.is_none() {
+        let languages = selection.package_languages(run.package) catch { why => fail no_selection(why) }
+        if languages.is_empty() {
+            fail StepError.Failed("shard needs to know which files to choose from: give it `files` (a glob or { include, language }), or list the package's languages under `targets.languages` in codemod.yaml")
+        }
+    }
+    let globs = selector.globs(run.package) catch { why => fail no_selection(why) }
+    // Through links too, what is walked must be inside the run's target.
+    if !target.is_inside(dir) { fail outside }
+    let files = target.Target.select(dir, globs ?? selection.Globs {}) catch { why => fail no_selection(why) }
+    // The ones a `forEachFile` callback would get.
+    let .Some(filter) = wanted.filter else { return target.text_paths(files) }
+    filtered(run, step, filter, selector.language, files)?
+}
+
+/// The files that a filter keeps. It changes nothing: what its code changed
+/// is dropped.
+priv fn filtered(run: Run, step: Step, filter: Extracted, language: Option<str>, files: Vec<selection.Selected>) -> Vec<str>
+    needs { Coding } fails { StepError } {
+    let total = files.len()
+    let each = step_code.EachFile { files: [each_file.File { path: file.path.clone(), file: file.file.clone() } for file in files], language: language.clone() }
+    let work = session_of(run, .Files(each), callback(run, filter.callback, filter.captures)?)
+    work.earlier = earlier(run)
+    let (_done, _asked, outcomes) = each_done(run, step, work, total)?
+    let kept: Vec<str> = []
+    // What the filter of a translated workflow.yaml says about a file that its
+    // transform's selector matched but would not change: kept only when no
+    // file would change.
+    let matched: Vec<str> = []
+    let failures: Vec<(str, str)> = []
+    let read = 0u64
+    for i in 0..total {
+        let path = files[i].path.clone()
+        match outcomes[i] {
+            .Some(.Skipped | .NotText) => continue
+            .Some(.Ran { outcome, .. }) => match outcome.output {
+                .Some(.Bool(true)) => kept.push(path)
+                .Some(.Str(text)) if text == "matched" => matched.push(path)
+                _ => {}
+            }
+            .Some(.Failed(why)) => failures.push((path, why.clone()))
+            .None => failures.push((path, "the file was not processed"))
+        }
+        read += 1
+    }
+    step.log_failures(failures)
+    if !failures.is_empty() && failures.len() == read {
+        fail StepError.Failed("shard's filter failed on every file; first error: ${failures[0].0}: ${failures[0].1}")
+    }
+    if kept.is_empty() { matched } else { kept }
+}

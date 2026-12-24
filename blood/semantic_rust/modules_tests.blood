@@ -1,0 +1,48 @@
+/// A module path to its file, a file back to the path that reaches it, and who
+/// brings a module in.
+namespace semantic_rust
+
+fn billing() -> Vec<(str, str)> {
+    [
+        ("src/lib.rs", "pub mod billing;\nmod report;\n"),
+        ("src/billing/mod.rs", "pub mod invoice;\n"),
+        ("src/billing/invoice.rs", "pub fn issue() {}\n"),
+        ("src/report.rs", "use crate::billing::invoice;\npub fn run() { invoice::issue() }\n"),
+    ]
+}
+
+test "a crate path resolves to the module file" {
+    provide { Live } {
+        in_shop("", billing(), { shop =>
+            assert shop.provider.resolve_module(shop.path("src/report.rs"), "crate::billing::invoice")? == .Some(shop.path("src/billing/invoice.rs"))
+        })?
+    }
+}
+
+test "a super path resolves from the file s module" {
+    provide { Live } {
+        in_shop("", billing(), { shop =>
+            assert shop.provider.resolve_module(shop.path("src/billing/invoice.rs"), "super")? == .Some(shop.path("src/billing/mod.rs"))
+        })?
+    }
+}
+
+test "a file is reached by its crate path" {
+    provide { Live } {
+        in_shop("", billing(), { shop =>
+            let found = shop.provider.specifier_for(shop.path("src/report.rs"), shop.path("src/billing/invoice.rs"), language_core.SpecifierOptions {})?
+            assert found == .Some("crate::billing::invoice")
+        })?
+    }
+}
+
+test "importers are the mod declaration and the use items" {
+    provide { Live } {
+        in_shop("", billing(), { shop =>
+            let found = shop.provider.importers(shop.path("src/billing/invoice.rs"))?
+            let importers: Vec<str> = []
+            for one in found.files { for importer in one.importers { importers.push("${layout.below(one.file_path, shop.root) ?? ""}: ${importer.specifier}") } }
+            assert importers == ["src/billing/mod.rs: mod invoice", "src/report.rs: crate::billing::invoice"]
+        })?
+    }
+}

@@ -1,0 +1,150 @@
+namespace ai
+
+priv fn all_tools() -> Vec<str> {
+    let names: Vec<str> = []
+    for (name, _, _, _) in TOOLS { names.push(name.clone()) }
+    names
+}
+
+/// What a fresh toolbox answers to one call, given as JSON.
+priv fn use_tool(name: str, call: std.json.Value) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { ToolFailure } {
+    provide { std.sys.Env.Empty, Syntax.Lines } {
+        let tools = Toolbox.new()
+        defer Toolbox.close(move tools)
+        tools.call(name, call, { => false })?
+    }
+}
+
+priv fn call_json(text: str) -> std.json.Value { parse_json(text) ?? std.json.Value.Null }
+
+test "all tools are known" {
+    let all = all_tools()
+    for name in ["bash", "str_replace_based_edit_tool", "glob", "sequentialthinking", "task_done", "json_edit_tool", "ckg_tool", "mcp_tool"] {
+        assert all.contains(name)
+    }
+}
+
+test "the default tools are known" {
+    for name in default_tools() { assert all_tools().contains(name) }
+}
+
+test "the default tools and their order" {
+    assert default_tools() == ["bash", "str_replace_based_edit_tool", "glob", "sequentialthinking", "task_done", "json_edit_tool", "ckg_tool"]
+}
+
+test "the glob tool finds a file" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("glob", { folder =>
+            write_file(std.path.join(folder, "file.txt"), "hello")?
+            let answer = use_tool("glob", json_object([("pattern", json_text("*.txt")), ("base_path", json_text(folder)), ("files_only", json_bool(true))]))?
+            assert answer.contains("Found 1 files matching pattern")
+        })?
+    }
+}
+
+test "only known tools are offered" {
+    let names = [tool.name.clone() for tool in tool_specs(["glob", "task_done", "unknown_tool"])]
+    assert names.contains("glob")
+    assert names.contains("task_done")
+    assert !names.contains("unknown_tool")
+}
+
+test "an unknown tool alone offers none" {
+    assert tool_specs(["unknown_tool"]).is_empty()
+}
+
+test "every tool is offered under its name, and there" {
+    let names = [tool.name.clone() for tool in tool_specs(all_tools())]
+    assert names == all_tools()
+    provide { std.sys.Host } {
+        for name in names {
+            let outcome = try use_tool(name, json_object([]))
+            assert !(outcome is .Err(error) && error.message.contains("ToolNotFoundError"))
+        }
+    }
+}
+
+test "task_done without details" {
+    assert task_done(call_json(r#"{"summary":"done"}"#))? == "Summary: done"
+}
+
+test "task_done with empty details keeps their heading" {
+    assert task_done(call_json(r#"{"summary":"done","details":""}"#))? == "Summary: done\n\nDetails:\n"
+}
+
+test "how task_done is described" {
+    let tool = tool_specs(["task_done"])[0]
+    assert tool.name == "task_done"
+    assert tool.description == "Mark a task as completed. Use this when you have successfully completed the requested task and want to signal completion."
+    assert tool.parameters == call_json(r#"{"type":"object","properties":{"summary":{"type":"string","description":"Summary of what was accomplished"},"details":{"type":"string","description":"Optional detailed description of the work done"}},"required":["summary"]}"#)
+}
+
+test "stopping the shell stops what it started" {
+    provide { std.sys.Host } {
+        let shell = Shell.start()?
+        let started = try shell.run("sleep 300 & echo $$!", { => false })
+        let pid = if started is .Ok((_, output)) { std.text.parse_u64(output) ?? 0 } else { 0 }
+        let ran = pid > 0 && is_alive(pid)
+        shell.stop()
+        assert ran
+        let deadline = std.sys.Clock.now() + 5 * SECOND
+        while is_alive(pid) && std.sys.Clock.now() < deadline { std.sys.Clock.sleep(std.time.millis(50)) }
+        assert !is_alive(pid)
+    }
+}
+
+priv fn is_alive(pid: u64) -> bool needs { std.sys.Process } { (try std.sys.Process.kill(pid, 0)) is .Ok(_) }
+
+/// What the MCP tool answers.
+priv fn use_mcp(call: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { ToolFailure } {
+    use_tool("mcp_tool", call_json(call))?
+}
+
+test "no MCP servers at first" {
+    provide { std.sys.Host } {
+        assert use_mcp(r#"{"operation":"list_servers"}"#)?.contains("No MCP servers are currently running")
+    }
+}
+
+test "an MCP server needs a command" {
+    provide { std.sys.Host } {
+        let answer = use_mcp(r#"{"operation":"start_server","server_name":"test","command":[]}"#)?
+        assert answer.starts_with("Error: ") && answer.contains("Command cannot be empty")
+    }
+}
+
+test "an unknown MCP server cannot be stopped" {
+    provide { std.sys.Host } {
+        let answer = use_mcp(r#"{"operation":"stop_server","server_name":"missing"}"#)?
+        assert answer.starts_with("Error: ") && answer.contains("MCP server 'missing' not found")
+    }
+}
+
+test "an unknown MCP server lists no tools" {
+    provide { std.sys.Host } {
+        let answer = use_mcp(r#"{"operation":"list_tools","server_name":"missing"}"#)?
+        assert answer.starts_with("Error: ") && answer.contains("MCP server 'missing' not found")
+    }
+}
+
+test "an unknown MCP server runs no tool" {
+    provide { std.sys.Host } {
+        let answer = use_mcp(r#"{"operation":"call_tool","server_name":"missing","tool_name":"anything","tool_arguments":{}}"#)?
+        assert answer.starts_with("Error: ") && answer.contains("MCP server 'missing' not found")
+    }
+}
+
+test "the code graph keeps what a build found" {
+    provide { std.sys.Host, Syntax.Lines } {
+        std.r#test.with_temp_dir("graph", { folder =>
+            write_file(std.path.join(folder, "a.py"), "def one(): pass\n\ndef two(): pass\n")?
+            write_file(std.path.join(folder, "b.txt"), "def three(): pass\n")?
+            let db = open_graph(std.path.join(folder, "ckg.db"))?
+            defer bsqlite.Database.close(move db)
+            let built = use_graph(mut db, json_object([("operation", json_text("build")), ("path", json_text(folder))]))?
+            assert built == "Knowledge graph build completed!\nTotal files found: 1\nFiles processed: 1\nTotal symbols extracted: 2"
+            let found = use_graph(mut db, call_json(r#"{"operation":"query","query":"two"}"#))?
+            assert found == "Found 1 symbols matching query 'two':\n\n1. two (Python)\n   File: $folder/a.py:3:3\n   Type: function_definition\n\n"
+        })?
+    }
+}

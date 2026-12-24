@@ -1,0 +1,33 @@
+namespace deps
+
+/// A dependency as a manifest declares it.
+@derive(Eq)
+pub struct Declared {
+    pub name: str
+    /// As written.
+    pub range: str
+    pub kind: Kind
+}
+
+pub fn Declared.to_json(declared: Declared) -> std.json.Value {
+    let out = std.json.object()
+    out.push("name", json.text(declared.name))
+    out.push("range", json.text(declared.range))
+    out.push("kind", json.text(declared.kind.as_str()))
+    out.finish()
+}
+
+/// Sections of a package.json, in the order they are read, with their kinds.
+pub fn npm_section_names() -> Vec<(str, Kind)> {
+    [("dependencies", .Prod), ("devDependencies", .Dev), ("peerDependencies", .Peer), ("optionalDependencies", .Optional)]
+}
+
+/// The dependencies of a package.json-shaped object, in section order.
+pub fn npm_sections(object: std.json.Value) -> Vec<Declared> {
+    let out: Vec<Declared> = []
+    for (field, kind) in npm_section_names() {
+        let .Some(section) = object.get_view(field) else { continue }
+        for (name, range) in json.members(section) { out.push(Declared { name: name.clone(), range: range.as_str() ?? "", kind }) }
+    }
+    out
+}

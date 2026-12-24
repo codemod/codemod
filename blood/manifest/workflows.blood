@@ -1,0 +1,119 @@
+namespace manifest
+
+/// Whether a workflow's path stays in its package. Joining any other path to
+/// the package's would lead out of it.
+pub fn is_safe_path(path: str) -> bool {
+    let bare = layout.trimmed(path)
+    !bare.is_empty() && !layout.leaves_root(bare)
+}
+
+/// The package's workflows, of which one is the default. A manifest that says
+/// more than it should still has them: published packages have to run.
+/// `check_workflows` is strict.
+pub fn Manifest.resolved_workflows(m: Manifest) -> Vec<Workflow> {
+    let found: Vec<Workflow> = []
+    let names: Set<str> = Set.new()
+    let paths: Set<str> = Set.new()
+    let listed = if m.workflows is .Some(entries) { entries.clone() } else { [] }
+    for entry in listed {
+        let clean = entry.trimmed()
+        if clean.name.is_empty() || !is_safe_path(clean.path) || names.contains(clean.name) { continue }
+        names.insert(clean.name.clone())
+        if paths.contains(clean.path) { continue }
+        paths.insert(clean.path.clone())
+        if clean.default && found.any({ other => other.default }) { clean.default = false }
+        found.push(clean)
+    }
+    if found.is_empty() {
+        let path = if m.workflow is .Some(path) && listed.is_empty() { layout.trimmed(path) } else { "" }
+        return [Workflow { name: WORKFLOW_NAME, path: if is_safe_path(path) { path } else { WORKFLOW_FILE }, default: true }]
+    }
+    if !found.any({ entry => entry.default }) { found[0].default = true }
+    found
+}
+
+fn Workflow.trimmed(w: Workflow) -> Workflow {
+    let description = layout.trimmed(w.description.clone() ?? "")
+    Workflow {
+        name: layout.trimmed(w.name)
+        path: layout.trimmed(w.path)
+        description: if description.is_empty() { .None } else { .Some(description) }
+        default: w.default
+    }
+}
+
+/// The workflow with this name; the default one without a name.
+pub fn Manifest.find_workflow(m: Manifest, name: Option<str>) -> Workflow fails { Problem } {
+    let workflows = m.resolved_workflows()
+    for entry in workflows {
+        let wanted = if name is .Some(requested) { entry.name == requested } else { entry.default }
+        if wanted { return entry.clone() }
+    }
+    let names: Vec<str> = [entry.name.clone() for entry in workflows]
+    fail Problem { message: "Workflow `${name ?? ""}` not found in codemod.yaml. Available: ${std.text.join(names, ", ")}" }
+}
+
+/// What publishing asks of the workflows.
+pub fn Manifest.check_workflows(m: Manifest) fails { Problem } {
+    let listed = if m.workflows is .Some(entries) { entries.clone() } else { [] }
+    if m.workflow is .Some(workflow) {
+        if !listed.is_empty() { fail Problem { message: "codemod.yaml cannot set both `workflow` and `workflows`. Use one or the other." } }
+        let path = layout.trimmed(workflow)
+        if !path.is_empty() && !is_safe_path(path) { fail Problem { message: "Workflow path `${path}` is invalid. ${PACKAGE_RELATIVE}" } }
+    }
+    if m.workflows.is_some() && listed.is_empty() { fail Problem { message: "`workflows` must contain at least one entry" } }
+    let names: Set<str> = Set.new()
+    let paths: Set<str> = Set.new()
+    let defaults: u64 = 0
+    for entry in listed {
+        let Workflow { name, path, default, .. } = entry.trimmed()
+        if name.is_empty() { fail Problem { message: "Workflow entry has empty `name`." } }
+        if !is_name(name) {
+            fail Problem { message: "Workflow name `${name}` is invalid. Names must contain only ASCII letters, digits, `-`, or `_`." }
+        }
+        if names.contains(name) { fail Problem { message: "Duplicate workflow name `${name}` in codemod.yaml `workflows`." } }
+        if path.is_empty() { fail Problem { message: "Workflow `${name}` has empty `path`." } }
+        if !is_safe_path(path) { fail Problem { message: "Workflow `${name}` has invalid `path` `${path}`. ${PACKAGE_RELATIVE}" } }
+        if paths.contains(path) { fail Problem { message: "Duplicate workflow path `${path}` in codemod.yaml `workflows`." } }
+        names.insert(name)
+        paths.insert(path)
+        if default { defaults += 1 }
+    }
+    if defaults > 1 {
+        fail Problem { message: "Multiple workflows are marked `default: true` in codemod.yaml. Only one is allowed." }
+    }
+}
+
+priv const PACKAGE_RELATIVE: str = "Paths must be package-relative and may not contain `..` segments or absolute roots."
+
+/// Whether there are only ASCII letters, digits, `-` and `_`, and at least
+/// one.
+priv fn is_name(text: str) -> bool {
+    for i in 0..text.len() { if !is_name_byte(text.byte(i)) { return false } }
+    !text.is_empty()
+}
+
+priv fn is_name_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '-' || b == '_' }
+
+priv const MAX_NAME: u64 = 50
+priv const NAME_PATTERN: str = r"^(@[A-Za-z0-9\-_.]+/)?[A-Za-z0-9\-_]+$"
+
+/// Check a package's name the way the registry does.
+pub fn check_package_name(name: str) fails { Problem } {
+    let reasons: Vec<str> = []
+    if name.is_empty() { reasons.push("name cannot be empty") }
+    if name.len() > MAX_NAME { reasons.push("name is ${name.len()} characters long; maximum allowed is ${MAX_NAME}") }
+    if !is_package_name(name) {
+        reasons.push("name must match ${NAME_PATTERN} (optional @scope/ prefix, then letters, numbers, hyphens, or underscores)")
+    }
+    if !reasons.is_empty() { fail Problem { message: "Invalid package name: ${name}. ${std.text.join(reasons, "; ")}." } }
+}
+
+priv fn is_package_name(name: str) -> bool {
+    if !name.starts_with("@") { return is_name(name) }
+    let scoped = name[1..].clone()
+    let parts = scoped.split("/")
+    if parts.len() != 2 || parts[0].is_empty() { return false }
+    for i in 0..parts[0].len() { if !is_name_byte(parts[0].byte(i)) && parts[0].byte(i) != '.' { return false } }
+    is_name(parts[1])
+}

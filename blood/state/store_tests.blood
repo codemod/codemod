@@ -1,0 +1,338 @@
+/// The contract every store must meet, and what only the one on disk does.
+namespace state
+
+priv const TARGET: str = "/work/app"
+
+priv fn run_at(id: str, minutes: i64) -> RunRecord {
+    RunRecord { id: id.clone(), name: .Some("demo"), workflow_path: "workflow.ts", target: ".", status: .Running, started_at: std.time.Timestamp { ns: minutes * 60_000_000_000 } }
+}
+
+priv fn step(position: u64, status: StepStatus) -> StepRecord {
+    StepRecord { position: position, label: "step ${position}", key: "{}", status: status, result: .Some(number(position)) }
+}
+
+priv fn number(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
+
+priv fn is_not_found<T>(outcome: Result<T, StoreError>) -> bool { outcome is .Err(.NotFound { .. }) }
+
+/// Whether the run could be taken; it is given back at once.
+priv fn can_acquire(run_id: str) -> bool needs { RunStore } fails { StoreError } {
+    match move RunStore.acquire(run_id)? {
+        .Some(lease) => { RunStore.release(move lease); true }
+        .None => false
+    }
+}
+
+/// Who holds the target; `None` when it could be taken, and it is given back
+/// at once.
+priv fn target_holder(target: str, run_id: str) -> Option<TargetHolder> needs { RunStore } fails { StoreError } {
+    match move RunStore.lock_target(target, run_id)? {
+        .Ok(lease) => { RunStore.release(move lease); .None }
+        .Err(holder) => .Some(holder)
+    }
+}
+
+priv fn listed_ids(limit: u64) -> Vec<str> needs { RunStore } fails { StoreError } {
+    let ids: Vec<str> = [run.id.clone() for run in RunStore.list_runs(limit)?]
+    ids
+}
+
+/// The contract every adapter must meet.
+priv fn check_contract() needs { RunStore } fails { StoreError } {
+    assert RunStore.get_run("a")?.is_none()
+    RunStore.put_run(run_at("a", 1))?
+    RunStore.put_run(run_at("b", 2))?
+
+    let a = run_at("a", 1)
+    a.status = .Failed
+    RunStore.put_run(a)?
+    assert RunStore.get_run("a")? is .Some(run) && run.status == RunStatus.Failed
+
+    assert listed_ids(10)? == ["b", "a"]
+    assert RunStore.list_runs(1)?.len() == 1
+
+    RunStore.put_step("a", step(1, .Succeeded))?
+    RunStore.put_step("a", step(0, .Failed))?
+    RunStore.put_step("a", step(0, .Succeeded))?
+    let steps = RunStore.load_steps("a")?
+    assert steps.len() == 2 && steps[0].position == 0 && steps[1].position == 1
+    assert steps[0].status == StepStatus.Succeeded
+    assert RunStore.load_steps("b")?.is_empty()
+
+    assert !RunStore.cancel_requested("a")?
+    RunStore.request_cancel("a")?
+    assert RunStore.cancel_requested("a")?
+    assert is_not_found(try RunStore.request_cancel("missing"))
+    RunStore.clear_cancel("a")?
+    assert !RunStore.cancel_requested("a")?
+
+    assert RunStore.take_event("a", "ready")?.is_none()
+    RunStore.send_event("a", "ready", number(1))?
+    RunStore.send_event("a", "other", .Null)?
+    RunStore.send_event("a", "ready", number(2))?
+    assert RunStore.take_event("b", "ready")?.is_none()
+    assert RunStore.take_event("a", "ready")? == .Some(number(1))
+    assert RunStore.take_event("a", "ready")? == .Some(number(2))
+    assert RunStore.take_event("a", "ready")?.is_none()
+    assert RunStore.take_event("a", "other")? == .Some(std.json.Value.Null)
+    assert is_not_found(try RunStore.send_event("missing", "ready", .Null))
+
+    let empty = RunStore.read_journal("a", 0)?
+    assert empty.lines.is_empty()
+    RunStore.append_journal("a", r#"{"seq":0}"#)?
+    RunStore.append_journal("a", r#"{"seq":1}"#)?
+    let two = RunStore.read_journal("a", empty.cursor)?
+    assert two.lines == [r#"{"seq":0}"#, r#"{"seq":1}"#]
+    RunStore.append_journal("a", r#"{"seq":2}"#)?
+    assert RunStore.read_journal("a", two.cursor)?.lines == [r#"{"seq":2}"#]
+    assert RunStore.read_journal("b", 0)?.lines.is_empty()
+    assert is_not_found(try RunStore.append_journal("missing", "{}"))
+
+    assert !RunStore.is_held("a")?
+    let .Some(lease) = RunStore.acquire("a")? else { assert false; return }
+    let while_held = try { (RunStore.is_held("a")?, can_acquire("a")?, RunStore.is_held("b")?) }
+    RunStore.release(move lease)
+    assert while_held is .Ok((true, false, false))
+    assert !RunStore.is_held("a")?
+    assert can_acquire("a")?
+    assert is_not_found(try can_acquire("missing"))
+}
+
+test "the memory store meets the contract" {
+    provide { std.sys.Host, RunStore.At(.Memory) } { check_contract()? }
+}
+
+test "the local store meets the contract, with files only the user can read" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codemod-state")?
+        defer dir.close_quiet()
+        provide { RunStore.At(.Local { root: dir.path() }) } { check_contract()? }
+        for name in ["", "/run.json", "/steps.jsonl", "/journal.jsonl"] {
+            let mode = std.sys.Fs.stat("${dir.path()}/a${name}")?.mode
+            assert (mode & 0o077) == 0
+        }
+    }
+}
+
+test "a record follows its run" {
+    provide { std.sys.Host } {
+        let run = run_at("a", 1)
+        run.conclude(.AwaitingApproval { message: "ship?" })
+        assert run.status == RunStatus.AwaitingApproval
+        assert run.awaiting == .Some("ship?")
+        assert run.ended_at.is_none()
+
+        run.reopen(false)?
+        assert run.status == RunStatus.Running
+        assert run.awaiting.is_none()
+
+        run.conclude(.Failed { error: "boom" })
+        assert run.error == .Some("boom")
+        assert run.ended_at.is_some()
+
+        run.reopen(false)?
+        assert run.error.is_none() && run.ended_at.is_none()
+        run.conclude(.Paused)
+        assert run.status == RunStatus.Paused
+        assert run.ended_at.is_none()
+        run.reopen(false)?
+        run.conclude(.Succeeded { output: number(1) })
+        assert (try run.reopen(true)) is .Err(.AlreadySucceeded)
+    }
+}
+
+test "canceled and rejected runs are resumed only when forced" {
+    provide { std.sys.Host } {
+        let endings: Vec<(Outcome, RunStatus)> = [(.Canceled, .Canceled), (.Rejected { message: "ship?" }, .Rejected)]
+        for (outcome, status) in endings {
+            let run = run_at("a", 1)
+            run.conclude(outcome)
+            assert run.status == status
+            assert run.ended_at.is_some()
+            assert (try run.reopen(false)) is .Err(.Ended { status: ended }) && ended == status
+            assert run.status == status
+            run.reopen(true)?
+            assert run.status == RunStatus.Running
+        }
+        let run = run_at("a", 1)
+        run.conclude(.Rejected { message: "ship?" })
+        assert run.error == .Some("rejected: ship?")
+    }
+}
+
+/// A process that stops halfway through a record, and before publishing a new
+/// run.json, while it holds the run and its state. Not Blood: what the locks
+/// and the half-written files mean must not depend on who left them.
+priv const INTERRUPTED_WRITER: str = r#"
+use Fcntl ':flock';
+chdir $ARGV[0] or die;
+open(my $state, '>>', 'state.lock') or die; flock($state, LOCK_EX | LOCK_NB) or die;
+open(my $run, '>>', 'lock') or die; flock($run, LOCK_EX | LOCK_NB) or die;
+open(my $log, '>>', 'steps.jsonl') or die; syswrite($log, '{"position":1,"label":"unfinished');
+open(my $half, '>', 'run.123-0.tmp') or die; syswrite($half, '{"status":');
+open(my $ready, '>', 'writer-ready') or die;
+sleep 60;
+"#
+
+test "the local store recovers an interrupted write and keeps legacy steps" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codemod-state")?
+        defer dir.close_quiet()
+        let run_dir = "${dir.path()}/a"
+        let ready = "${run_dir}/writer-ready"
+        provide { RunStore.At(.Local { root: dir.path() }) } {
+            RunStore.put_run(run_at("a", 1))?
+            let legacy = "[${wire.compact(step(0, .Failed).to_json())},${wire.compact(step(2, .Partial).to_json())}]"
+            std.sys.Fs.write("${run_dir}/steps.json", std.bytes.of_str(legacy))?
+            RunStore.put_step("a", step(0, .Succeeded))?
+
+            let command = std.sys.command("/usr/bin/perl")
+            command.args = ["-e", INTERRUPTED_WRITER, run_dir]
+            let writer = std.sys.spawn_io(command, std.sys.SpawnOptions.piped())?
+            let deadline = std.sys.Clock.now() + 10_000_000_000
+            while !(std.sys.Fs.exists(ready) ?? false) && std.sys.Clock.now() < deadline { std.sys.Clock.sleep(std.time.Duration { ns: 10_000_000 }) }
+            let held = RunStore.is_held("a") ?? false
+            let killed = try std.sys.Process.kill(writer.pid().to_u64(), 9)
+            let exit = writer.wait()?
+            assert killed.is_ok() && exit is .Signal { .. }
+            assert std.sys.Fs.exists(ready)?
+            assert held
+        }
+        provide { RunStore.At(.Local { root: dir.path() }) } {
+            let state = RunStore.lock_run_state("a")?
+            defer RunStore.release(move state)
+            assert RunStore.get_run("a")? is .Some(run) && run.id == "a"
+            assert RunStore.load_steps("a")? == [step(0, .Succeeded), step(2, .Partial)]
+
+            RunStore.put_step("a", step(1, .Succeeded))?
+            assert RunStore.load_steps("a")? == [step(0, .Succeeded), step(1, .Succeeded), step(2, .Partial)]
+        }
+    }
+}
+
+test "listing skips what is not a run" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codemod-state")?
+        defer dir.close_quiet()
+        provide { RunStore.At(.Local { root: dir.path() }) } {
+            RunStore.put_run(run_at("a", 1))?
+            std.sys.Fs.write("${dir.path()}/.DS_Store", b"x")?
+            std.sys.Fs.create_dir("${dir.path()}/broken")?
+            std.sys.Fs.write("${dir.path()}/broken/run.json", b"{ not json")?
+            assert listed_ids(10)? == ["a"]
+            let unreadable = RunStore.list_unreadable()?
+            assert unreadable.len() == 1
+            assert unreadable[0].id == "broken"
+            assert unreadable[0].codemod_version.is_none()
+            assert unreadable[0].error == "${dir.path()}/broken/run.json: key must be a string at line 1 column 3"
+        }
+    }
+}
+
+test "a record a newer version wrote is listed as unreadable with its version" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codemod-state")?
+        defer dir.close_quiet()
+        std.sys.Fs.create_dir("${dir.path()}/new")?
+        std.sys.Fs.write("${dir.path()}/new/run.json", std.bytes.of_str(r#"{"id":"new","status":"teleported","codemodVersion":"9.0.0","startedAt":"2026-01-01T00:00:00Z"}"#))?
+        provide { RunStore.At(.Local { root: dir.path() }) } {
+            assert RunStore.list_runs(10)?.is_empty()
+            let unreadable = RunStore.list_unreadable()?
+            assert unreadable[0].id == "new"
+            assert unreadable[0].codemod_version == .Some("9.0.0")
+            assert unreadable[0].started_at.is_some()
+        }
+    }
+}
+
+priv fn check_targets() needs { RunStore, std.sys.Process } fails { StoreError } {
+    let .Ok(first) = RunStore.lock_target(TARGET, "a")? else { assert false; return }
+    let held = try target_holder(TARGET, "b")
+    // Another target is free.
+    let other = try target_holder("/work/lib", "b")
+    RunStore.release(move first)
+    assert held is .Ok(.Some(holder)) && holder.run_id == "a" && holder.pid == .Some(std.sys.Process.pid())
+    assert other is .Ok(.None)
+    assert target_holder(TARGET, "b")?.is_none()
+}
+
+test "the memory store locks targets" {
+    provide { std.sys.Host, RunStore.At(.Memory) } { check_targets()? }
+}
+
+test "the local store locks targets and takes over a killed run's lock" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codemod-state")?
+        defer dir.close_quiet()
+        provide { RunStore.At(.Local { root: dir.path() }) } {
+            check_targets()?
+            // A run that was killed left its lock file behind: unlocked, it
+            // is not a holder.
+            let target = "/work/killed"
+            let path = LocalStore { root: dir.path() }.target_lock_path(target)
+            std.sys.Fs.write(path, std.bytes.of_str(r#"{"runId":"gone","pid":999999,"target":"/work/killed"}"#))?
+            let .Ok(lease) = RunStore.lock_target(target, "c")? else { assert false; return }
+            // Another process sees the new holder (the locked file itself is
+            // unreadable to others on Windows).
+            let held = try target_holder(target, "d")
+            RunStore.release(move lease)
+            assert held is .Ok(.Some(holder)) && holder.run_id == "c"
+            assert !std.sys.Fs.exists(target_holder_path(path))?
+        }
+    }
+}
+
+priv fn holder_of(run_id: str, pid: u32) -> TargetHolder { TargetHolder { run_id: run_id.clone(), pid: .Some(pid), target: TARGET } }
+
+/// As `target_holder`, without file locks.
+priv fn holder_by_pid(path: str, run_id: str) -> Option<TargetHolder> needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { StoreError } {
+    match move lock_target_by_pid(path, holder_of(run_id, 1))? {
+        .Ok(lease) => { release_file(move lease); .None }
+        .Err(holder) => .Some(holder)
+    }
+}
+
+test "without file locks a target is held while its process lives" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codemod-state")?
+        defer dir.close_quiet()
+        let path = "${dir.path()}/t.lock"
+        // A process that is gone: its lock is cleared.
+        std.sys.Fs.write(path, std.bytes.of_str(wire.compact(holder_of("gone", 999_999).to_json())))?
+        let .Ok(lease) = lock_target_by_pid(path, holder_of("a", std.sys.Process.pid()))? else { assert false; return }
+        // One that lives: held.
+        let held = try holder_by_pid(path, "b")
+        release_file(move lease)
+        assert held is .Ok(.Some(holder)) && holder.run_id == "a"
+        assert !std.sys.Fs.exists(path)?
+    }
+}
+
+/// Try for the target when both runs are ready, and keep it until both have
+/// tried.
+priv fn race_for(path: str, run_id: str, both: std.sync.Barrier) -> bool needs { std.sys.Fs, std.sys.Random, std.sys.Process } {
+    let _ = both.wait()
+    let outcome = try lock_target_by_pid(path, holder_of(run_id, std.sys.Process.pid()))
+    let _ = both.wait()
+    match move outcome {
+        .Ok(taken) => match move taken {
+            .Ok(lease) => { release_file(move lease); true }
+            .Err(_) => false
+        }
+        .Err(_) => false
+    }
+}
+
+test "without file locks two runs never hold one target at once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("codemod-state")?
+        defer dir.close_quiet()
+        let path = "${dir.path()}/t.lock"
+        for _ in 0..200 {
+            let both = std.sync.Barrier.new(2)
+            let (a, b) = all { race_for(path, "a", both), race_for(path, "b", both) }
+            // Not both, and not neither.
+            assert a != b
+        }
+    }
+}

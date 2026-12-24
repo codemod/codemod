@@ -1,0 +1,120 @@
+/// `files` of `codemod/files` for a step's callbacks in Node.js. The object
+/// has what the step knows of its files as members of its own:
+///
+/// - `target`;
+/// - `earlier`: in a dry run, the texts that earlier steps left, by path from
+///   the target, and null for a file they removed;
+/// - `added`: the texts of the step's new files, by absolute path.
+namespace node_addon
+
+const FILES_METHODS: [str; 5] = ["read", "exists", "list", "create", "created"]
+
+/// `earlier` is an object or null.
+fn files_object(env: u64, target: str, earlier: u64) -> u64 needs { Napi } fails { Thrown } {
+    let out = [0u64]
+    if Napi.new(env, ours(env, c"NativeFiles")?, 0, [0u64], mut out) != 0 { fail Thrown { why: "" } }
+    let _ = Napi.set_member(env, out[0], c"target", text_value(env, target))
+    let _ = Napi.set_member(env, out[0], c"earlier", earlier)
+    let _ = Napi.set_member(env, out[0], c"added", object(env))
+    out[0]
+}
+
+fn call_files(call: Call, method: str) -> u64 needs { Napi, std.sys.Fs } fails { Thrown } {
+    let env = call.env
+    let target = read_text(env, member(env, call.this, c"target")?)?
+    let known = Known {
+        env
+        root: (try layout.canonical(target)).ok() ?? target.clone()
+        earlier: member(env, call.this, c"earlier")?
+        added: member(env, call.this, c"added")?
+    }
+    if method == "created" { return created(known)? }
+    provide { InObject(known) } {
+        let files = target_fs.Files.new(target, 0)
+        try {
+            match method {
+                "read" => text_value(env, files.read(call.text(0)?)?)
+                "exists" => flag(env, files.exists(call.text(0)?)?)
+                "list" => array(env, [text_value(env, path) for path in files.list(call.text(0)?)?])
+                _ => {
+                    files.create(call.text(0)?, call.text(1)?)?
+                    undefined(env)
+                }
+            }
+        } catch {
+            target_fs.Failed { why } => fail Thrown { why }
+            Thrown { why, code } => fail Thrown { why, code }
+        }
+    }
+}
+
+priv struct Known { env: u64, root: str, earlier: u64, added: u64 }
+
+/// `[path, text]` of each new file, in the order of their paths.
+priv fn created(known: Known) -> u64 needs { Napi } fails { Thrown } {
+    let env = known.env
+    let all = names(env, known.added)?
+    all.sort()
+    let out: Vec<u64> = []
+    for full in all {
+        let path = paths.below(full, known.root) ?? continue
+        out.push(array(env, [text_value(env, path.replace("\\", "/")), entry(env, known.added, full)?]))
+    }
+    array(env, out)
+}
+
+/// What the object has for a file: undefined when it does not know.
+priv fn Known.find(known: Known, path: str) -> u64 needs { Napi } {
+    let added = (try entry(known.env, known.added, path)).ok() ?? 0
+    if added != 0 && kind_of(known.env, added) == .Text { return added }
+    if kind_of(known.env, known.earlier) != .Object { return undefined(known.env) }
+    let inside = paths.below(path, known.root) ?? return undefined(known.env)
+    (try entry(known.env, known.earlier, inside.replace("\\", "/"))).ok() ?? undefined(known.env)
+}
+
+/// The step's files as the object has them. Paths are below the target, which
+/// has no links. A callback only reads and creates here: its other changes are
+/// the orchestrator's to keep.
+priv layer InObject(known: Known): staging.Staging needs { Napi, std.sys.Fs } {
+    fn read(_me: u64, path: str) -> str fails { staging.Unavailable } {
+        let found = known.find(path)
+        if kind_of(known.env, found) == .Text { return (try read_text(known.env, found)).ok() ?? "" }
+        if is_null(known.env, found) {
+            fail staging.Unavailable { why: "'${paths.below(path, known.root) ?? path}' was removed by an earlier step of this dry run", missing: true }
+        }
+        staging.text_on_disk(path)?
+    }
+    fn text_at_step_start(path: str) -> str fails { staging.Unavailable } { staging.text_on_disk(path)? }
+    fn presence(_me: u64, path: str) -> Option<bool> {
+        let found = known.find(path)
+        if kind_of(known.env, found) == .Text { .Some(true) } else if is_null(known.env, found) { .Some(false) } else { .None }
+    }
+    fn new_paths(_me: u64) -> Vec<str> {
+        let all = (try names(known.env, known.added)).ok() ?? []
+        if kind_of(known.env, known.earlier) == .Object {
+            for path in (try names(known.env, known.earlier)).ok() ?? [] {
+                let full = paths.join(known.root, path)
+                if kind_of(known.env, known.find(full)) == .Text && !paths.is_there(full) { all.push(full) }
+            }
+        }
+        all
+    }
+    fn create(_me: u64, path: str, text: str) fails { staging.Unavailable } {
+        let _ = Napi.set_property(known.env, known.added, text_value(known.env, path), text_value(known.env, text))
+    }
+    fn take(_me: u64, _path: str, _creating: bool) -> staging.TakenText fails { staging.Unavailable } { fail staging.Unavailable { why: "files here are read, not taken" } }
+    fn is_current(_taken: staging.Taken) -> bool { false }
+    fn set(_taken: staging.Taken, _text: str) -> bool { false }
+    fn delete(_taken: staging.Taken) -> bool { false }
+    fn give_back(_taken: staging.Taken) {}
+    fn begin(_me: u64) {}
+    fn created_files(_me: u64) -> bool { false }
+    fn aborted(_me: u64) -> bool { false }
+    fn unsettled(_me: u64) -> bool { false }
+    fn finish(_me: u64, _keep: bool) {}
+    fn give_way(_me: u64) {}
+    fn write_released(_write: |str, str| -> Option<str>) -> Vec<staging.Unwritten> { [] }
+    fn changed() -> Vec<staging.Changed> { [] }
+    fn deleted() -> Vec<staging.FileText> { [] }
+    fn created() -> Vec<staging.FileText> { [] }
+}

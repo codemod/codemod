@@ -1,0 +1,78 @@
+/// A script's `fs` reads through `codemod/files`.
+namespace compat
+
+/// None when the script uses `fs` in another way than by calls that read text
+/// or ask whether a file exists. Writes are such: `writeFileSync` replaced a
+/// file that was there, and `files.create` refuses to. They stay on the shim
+/// of `fs`.
+fn reads_through_files(tree: engines.script.Tree, source: str) -> Option<str> {
+    let imported = fs_imports(tree)?
+    if imported.names.is_empty() { return .None }
+    let alias = unused_alias(source)
+    let splices: Vec<workflow_build.Splice> = []
+    let replaced: Set<u64> = Set.new()
+    for call in 0..tree.nodes.len() {
+        if !(tree.kind(call) is .CallExpression) || tree.nodes[call].is_optional || tree.has_type_arguments(call) { continue }
+        let (name, function) = imported.called(tree, call + 1) ?? continue
+        let given = tree.arguments(call)
+        let is_awaited = tree.nodes[call].parent is .Some(parent) && tree.kind(parent) is .AwaitExpression
+        let method = if function == "existsSync" && given.len() == 1 {
+            "exists"
+        } else if given.len() == 2 && tree.is_utf8(given[1]) && (function == "readFileSync" || (function == "readFile" && is_awaited)) {
+            "read"
+        } else { return .None }
+        if given.any({ argument => tree.kind(argument) is .SpreadElement }) { return .None }
+        let _ = replaced.insert(name)
+        splices.push(workflow_build.Splice { at: tree.span(call + 1), text: "${alias}.${method}" })
+        if given.len() > 1 { splices.push(workflow_build.Splice { at: engines.script.Span { start: tree.span(given[0]).end, end: tree.span(given[1]).end }, text: "" }) }
+    }
+    for node in 0..tree.nodes.len() {
+        if tree.kind(node) is .IdentifierReference && imported.names.contains(tree.nodes[node].symbol ?? continue) && !replaced.contains(node) { return .None }
+    }
+    for i in 0..imported.statements.len() {
+        splices.push(workflow_build.Splice { at: imported.statements[i], text: if i == 0 { "import { files as ${alias} } from \"codemod/files\";" } else { "" } })
+    }
+    .Some(workflow_build.spliced(source, splices))
+}
+
+/// The imports of `fs`: for each symbol the function that it is, or none for
+/// the whole module.
+priv struct FsImports { statements: Vec<engines.script.Span>, names: Map<u64, Option<str>> }
+
+/// None when one of them cannot be replaced: those of types, and `import "fs"`.
+priv fn fs_imports(tree: engines.script.Tree) -> Option<FsImports> {
+    let found = FsImports { statements: [], names: Map.new() }
+    for statement in tree.body() {
+        if !(tree.kind(statement) is .ImportDeclaration) || !target_fs.is_fs(tree.name(tree.module(statement) ?? continue)) { continue }
+        if tree.nodes[statement].is_type || !tree.nodes[statement].has_clause { return .None }
+        for specifier in tree.specifiers(statement) {
+            if tree.nodes[specifier].is_type { return .None }
+            let name: Option<str> = if tree.kind(specifier) is .ImportSpecifier { .Some(tree.name(specifier + 1)) } else { .None }
+            if tree.nodes[tree.local(specifier)].symbol is .Some(symbol) { let _ = found.names.insert(symbol, name) }
+        }
+        found.statements.push(tree.span(statement))
+    }
+    .Some(found)
+}
+
+/// The name that a call of `fs` starts with, and the function that it calls.
+priv fn FsImports.called(imported: FsImports, tree: engines.script.Tree, callee: u64) -> Option<(u64, str)> {
+    let is_member = tree.kind(callee) is .StaticMemberExpression
+    if is_member && tree.nodes[callee].is_optional { return .None }
+    let name = if is_member { callee + 1 } else { callee }
+    if !(tree.kind(name) is .IdentifierReference) { return .None }
+    match imported.names.get_cloned(tree.nodes[name].symbol?)? {
+        .None => if is_member { .Some((name, tree.member_name(callee))) } else { .None }
+        .Some(function) => if is_member { .None } else { .Some((name, function)) }
+    }
+}
+
+priv fn unused_alias(source: str) -> str {
+    let n: u64 = 0
+    while source.contains("__codemodFiles${n}") { n += 1 }
+    "__codemodFiles${n}"
+}
+
+priv fn engines.script.Tree.is_utf8(tree: engines.script.Tree, argument: u64) -> bool {
+    tree.kind(argument) is .StringLiteral && (tree.name(argument) == "utf8" || tree.name(argument) == "utf-8")
+}

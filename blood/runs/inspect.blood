@@ -1,0 +1,150 @@
+namespace runs
+
+/// `codemod workflow inspect`: describes a workflow without running it: the
+/// params it declares, the modules it imports, the declared steps that reach
+/// outside the target (`http`, `shell`, `agent`, ...), and its steps.
+pub struct Inspect {
+    /// A workflow file, or a directory.
+    pub workflow: str
+    /// Which one, when `codemod.yaml` defines several.
+    pub workflow_name: Option<str> = .None
+    pub format: Format = .Text
+}
+
+pub fn Inspect.read(typed: args.Typed) -> Inspect {
+    Inspect { workflow: typed.text("workflow"), workflow_name: typed.one("workflow-name"), format: format_of(typed) }
+}
+
+pub fn Inspect.run(args: Inspect) -> u8 needs { workflow_build.Builder, engines.TypeScript, std.sys.Fs, std.sys.Stdio } fails { console.Failure } {
+    console.warn(console.experimental_notice("workflow inspect"))
+    let path = core.locate_workflow(args.workflow, args.workflow_name) catch { core.Problem { message } => fail console.failure(message) }
+    let found = describe(path)?
+    if args.format == .Json { console.say(wire.compact(found.to_json())) } else { found.say() }
+    0
+}
+
+/// What a workflow says about itself.
+priv struct Description {
+    path: str
+    declared: Vec<params.DeclaredParam>
+    modules: Vec<str>
+    /// What its package asks for. Callbacks no longer get capabilities.
+    requested: Vec<str>
+    calls: Vec<str>
+    /// It may call `ask` of `codemod/ai`, which sends files to a decision
+    /// model.
+    asks: bool
+    /// It uses `codemod/files`, itself or in a file it imports.
+    uses_files: bool
+    steps: Vec<workflow_build.StaticStep>
+}
+
+priv fn describe(path: str) -> Description needs { workflow_build.Builder, engines.TypeScript, std.sys.Fs } fails { console.Failure } {
+    let typescript = params.is_typescript(path)
+    let source = source_of(path)?
+    let inspection = workflow_build.Builder.inspect(path, source) catch { why => fail console.failure(why.text()) }
+    let directory = layout.directory_of(path) ?? ""
+    let modules = params.imported_modules(source)
+    let uses_files = has_files_module(modules)
+    for file in inspection.files {
+        if !uses_files && (try layout.read_text(layout.join(directory, file))) is .Ok(imported) { uses_files = has_files_module(params.imported_modules(imported)) }
+    }
+    let requested = manifest.resolve_capabilities(manifest.Allowed {}, .None, .Some(directory))
+    requested.sort()
+    Description {
+        path: path.clone()
+        declared: params.declared_params_in(path, source)
+        modules
+        requested
+        calls: inspection.calls.clone()
+        asks: typescript && workflow_build.Builder.uses_ask(path)
+        uses_files
+        steps: inspection.steps.clone()
+    }
+}
+
+/// The workflow in TypeScript.
+priv fn source_of(path: str) -> str needs { std.sys.Fs } fails { console.Failure } {
+    if params.is_typescript(path) { return layout.read_text(path) catch { layout.Unreadable { why } => fail console.because("cannot read ${path}", why) } }
+    let translated = compat.translate_file(path) catch { compat.Refused { why } => fail console.failure(why) }
+    translated.source.clone()
+}
+
+priv fn has_files_module(modules: Vec<str>) -> bool { modules.contains("codemod/files") || modules.contains("codemod:files") }
+
+priv fn Description.calls_any(d: Description, names: Vec<str>) -> bool { names.any({ name => d.calls.contains(name) }) }
+
+priv const GIT: [str; 3] = ["branch", "commit", "pullRequest"]
+
+priv fn Description.to_json(d: Description) -> std.json.Value {
+    let uses = std.json.object()
+    uses.push("http", .Bool(d.calls_any(["http"])))
+    uses.push("approval", .Bool(d.calls_any(["approval"])))
+    uses.push("agent", .Bool(d.calls_any(["agent"])))
+    uses.push("shell", .Bool(d.calls_any(["shell"])))
+    uses.push("git", .Bool(d.calls_any(GIT.to_vec())))
+    uses.push("codemod", .Bool(d.calls_any(["codemod"])))
+    uses.push("install_skill", .Bool(d.calls_any(["installSkill"])))
+    uses.push("wait", .Bool(d.calls_any(["sleep", "waitForEvent"])))
+    uses.push("ask", .Bool(d.asks))
+    // Its name before 2.0, for programs that read it.
+    uses.push("assess", .Bool(d.asks))
+    uses.push("files", .Bool(d.uses_files))
+    let declared: Vec<std.json.Value> = [param_json(param) for param in d.declared]
+    let Vec { items: declared } = declared
+    let steps: Vec<std.json.Value> = [static_step_json(step) for step in d.steps]
+    let Vec { items: steps } = steps
+    let out = std.json.object()
+    out.push("workflow", wire.text_value(d.path))
+    out.push("language", wire.text_value(if params.is_typescript(d.path) { "typescript" } else { "yaml" }))
+    out.push("params", .List(declared))
+    out.push("modules", wire.list_value(d.modules))
+    // Callbacks get none: for programs that read it.
+    out.push("capabilities", wire.list_value([]))
+    out.push("requestedCapabilities", wire.list_value(d.requested))
+    out.push("uses", uses.finish())
+    out.push("steps", .List(steps))
+    out.finish()
+}
+
+priv fn param_json(param: params.DeclaredParam) -> std.json.Value {
+    let out = std.json.object()
+    out.push("name", wire.text_value(param.name))
+    out.push("type", wire.text_value(param.type_text))
+    out.push("optional", .Bool(param.optional))
+    out.push("description", wire.opt_value(param.description))
+    out.push("default", param.default ?? .Null)
+    out.push("secret", .Bool(param.secret))
+    out.finish()
+}
+
+priv fn static_step_json(step: workflow_build.StaticStep) -> std.json.Value {
+    let out = std.json.object()
+    out.push("label", wire.opt_value(step.label))
+    out.push("kind", wire.text_value(step.kind ?? "dynamic"))
+    out.finish()
+}
+
+priv fn Description.say(d: Description) needs { std.sys.Stdio } {
+    console.say("Workflow:  ${d.path}")
+    console.say(if d.declared.is_empty() { "Params:    none declared" } else { "Params:" })
+    for param in d.declared {
+        let line = "  ${param.name}${if param.optional { "?" } else { "" }}: ${param.type_text}"
+        let default = param.default ?? .Null
+        if !(default is .Null) { line.push(" = ${wire.compact(default)}") }
+        if param.secret { line.push("  [secret]") }
+        if param.description is .Some(description) { line.push("  (${description})") }
+        console.say(line)
+    }
+    if d.uses_files { console.say("Files:     target-only reads and recorded creation (codemod/files)") }
+    let reaches: Vec<str> = []
+    if d.calls_any(["http"]) { reaches.push("network (http)") }
+    if d.calls_any(["shell"]) { reaches.push("commands (shell)") }
+    if d.calls_any(["agent"]) { reaches.push("coding agents (agent)") }
+    if d.calls_any(["codemod"]) { reaches.push("other codemods (codemod)") }
+    if d.calls_any(GIT.to_vec()) { reaches.push("git (branch, commit, pullRequest)") }
+    if !reaches.is_empty() { console.say("Reaches:   ${std.text.join(reaches, ", ")}") }
+    if !d.requested.is_empty() { console.say("Asks for:  ${std.text.join(d.requested, ", ")} (ignored: use codemod/files and http() or shell() steps)") }
+    if !d.steps.is_empty() { console.say("Steps:") }
+    for step in d.steps { console.say("  ${step.label ?? "(no label)"} (${step.kind ?? "dynamic"})") }
+}

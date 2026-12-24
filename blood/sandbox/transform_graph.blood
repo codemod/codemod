@@ -1,0 +1,32 @@
+/// 1.x transforms that a workflow runs with `jssgFile` from `codemod/compat`
+/// get their own copy of the files they import, apart from the modules that
+/// the rest of the code loads, and in it `codemod/ast-grep` is the runtime's
+/// own module, with `jssgTransform`.
+///
+/// A file gets into this graph only by a specifier that ends with the entry:
+/// the mark, `=`, and a secret that the build writes into the imports of the
+/// program's own modules, where no other code can read it. What a module in
+/// the graph imports, by path or from packages, is loaded again by a name that
+/// ends with the mark; the runtime's modules are the same as everywhere.
+/// Anything else that has the mark is refused, so code outside of the graph
+/// can neither load a module into it nor import one of its modules.
+namespace sandbox
+
+const NOT_TO_IMPORT: str = "it is not a module code can import"
+
+fn Imports.found(i: Imports, base: str, name: str, known: Option<str>) -> str needs { engines.Resolver, engines.Assets, std.sys.Fs } fails { NotHad } {
+    if !name.contains(capabilities.TRANSFORM_MARK) && !base.contains(capabilities.TRANSFORM_MARK) { return i.plain(base, name, known)? }
+    let entering = !base.contains(capabilities.TRANSFORM_MARK)
+    let (from, wanted) = if entering {
+        let rest: Option<str> = if i.transforms { (try name.strip_suffix(capabilities.transform_entry(engines.Assets.secret()))).ok() } else { .None }
+        (base.clone(), rest ?? fail refused(NOT_TO_IMPORT))
+    } else {
+        (base.strip_suffix(capabilities.TRANSFORM_MARK) ?? fail refused(NOT_TO_IMPORT), name.clone())
+    }
+    if from.contains(capabilities.TRANSFORM_MARK) || wanted.contains(capabilities.TRANSFORM_MARK) { fail refused(NOT_TO_IMPORT) }
+    if !entering && codemod_name(wanted) == .Some("ast-grep") { return "codemod/ast-grep" }
+    let module = i.plain(from, wanted, known)?
+    if layout.is_absolute(module) && layout.is_file(module) { return "${module}${capabilities.TRANSFORM_MARK}" }
+    if entering { fail refused(NOT_TO_IMPORT) }
+    module
+}

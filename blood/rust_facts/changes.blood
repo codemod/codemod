@@ -1,0 +1,170 @@
+/// Assignments and calls, which can change what a binding holds.
+namespace rust_facts
+
+fn Builder.binary(mut b: Builder, at: u32) -> u32 {
+    let node = b.node(b.file.tree.range(at))
+    let sides = b.file.tree.expressions(at)
+    let operator = b.file.tree.first(at, { kind => kind is .Assign | .AssignOperator | .Operator | .Star })
+    let kind: engines.ra.Kind = if operator is .Some(operator) { b.file.tree.kind(operator) } else { .Other }
+    if kind is .Assign | .AssignOperator {
+        let value: Option<u32> = if sides.len() > 1 { .Some(b.expression(sides[1])) } else { .None }
+        if !sides.is_empty() { b.assign(sides[0], value, Change { range: b.file.tree.range(at), is_update: kind is .AssignOperator }) }
+        return node
+    }
+    for number in 0..std.num.min(sides.len(), 2) {
+        let value = b.expression(sides[number])
+        b.edge(value, node, .Derive)
+    }
+    node
+}
+
+/// An assignment, or an update like `+=`.
+@derive(Copy)
+priv struct Change { range: language_core.ByteRange, is_update: bool }
+
+priv fn Change.kind(change: Change, otherwise: language_core.MutationKind) -> language_core.MutationKind { if change.is_update { .Update } else { otherwise } }
+
+priv fn Builder.maybe_edge(mut b: Builder, from: Option<u32>, to: u32, kind: language_core.FlowEdgeKind) { if from is .Some(node) { b.edge(node, to, kind) } }
+
+/// `target = value`.
+priv fn Builder.assign(mut b: Builder, target: u32, value: Option<u32>, change: Change) {
+    match b.file.tree.kind(target) {
+        .PathExpr => {
+            let binding = b.local(target)
+            let node = b.expression(target)
+            b.maybe_edge(value, binding ?? node, .Assign)
+            b.mutation(binding, change.range, change.kind(.Reassign), .Definite, .None)
+        }
+        .FieldExpr => b.assign_field(target, value, change)
+        .IndexExpr => b.assign_element(target, value, change)
+        // `*r = v` changes what `r` points to.
+        .PrefixExpr => if b.file.tree.expression(target) is .Some(pointer) {
+            let node = b.expression(pointer)
+            b.maybe_edge(value, node, .Store)
+            b.mutation(b.root(pointer), change.range, change.kind(.Reassign), .Definite, .None)
+        }
+        _ => {
+            let node = b.expression(target)
+            b.maybe_edge(value, node, .Assign)
+        }
+    }
+}
+
+priv fn Builder.assign_field(mut b: Builder, target: u32, value: Option<u32>, change: Change) {
+    let name = b.name_of(b.file.tree.child(target, .NameRef))
+    let node = b.describe(b.file.tree.range(target), .Member, name)
+    if b.file.tree.expression(target) is .Some(object) {
+        let from = b.expression(object)
+        b.edge(from, node, .Property)
+        b.maybe_edge(value, from, .Store)
+        b.mutation(b.root(object), change.range, change.kind(.PropertyWrite), .Definite, name)
+    }
+    b.maybe_edge(value, node, .Assign)
+    b.field_access(node, target, true)
+}
+
+priv fn Builder.assign_element(mut b: Builder, target: u32, value: Option<u32>, change: Change) {
+    let node = b.node(b.file.tree.range(target))
+    let parts = b.file.tree.expressions(target)
+    if !parts.is_empty() {
+        let from = b.expression(parts[0])
+        b.edge(from, node, .Element)
+        b.maybe_edge(value, from, .Store)
+        b.mutation(b.root(parts[0]), change.range, change.kind(.PropertyWrite), .Definite, .None)
+    }
+    if parts.len() > 1 { let _ = b.expression(parts[1]) }
+}
+
+/// The binding that changes when something is written through an expression:
+/// `v` in `v.x.y = 1`, `v[0] = 1` and `v.lock().push(1)`.
+priv fn Builder.root(b: Builder, expression: u32) -> Option<u32> {
+    let at = expression
+    loop {
+        match b.file.tree.kind(at) {
+            .PathExpr => return b.local(at)
+            .FieldExpr | .IndexExpr | .ParenExpr | .RefExpr | .PrefixExpr | .MethodCallExpr => { at = b.file.tree.expression(at) ?? return .None }
+            _ => return .None
+        }
+    }
+}
+
+priv fn Builder.arguments(mut b: Builder, call: u32, node: u32) -> Vec<u32> {
+    let values: Vec<u32> = []
+    let list = b.file.tree.child(call, .ArgList) ?? return values
+    for argument in b.file.tree.expressions(list) {
+        let value = b.expression(argument)
+        b.edge(value, node, .Argument)
+        values.push(value)
+        // `f(&mut x)` can change `x`.
+        if !(b.file.tree.kind(argument) is .RefExpr) || b.file.tree.child(argument, .MutKeyword).is_none() { continue }
+        if b.file.tree.expression(argument) is .Some(changed) { b.mutation(b.root(changed), b.file.tree.range(call), .Escape, .Likely, .None) }
+    }
+    values
+}
+
+fn Builder.call(mut b: Builder, at: u32) -> u32 {
+    let range = b.file.tree.range(at)
+    let node = b.node(range)
+    let callee = b.file.tree.expression(at) ?? return node
+    let from = b.expression(callee)
+    let args = b.arguments(at, node)
+    let text = b.written(callee)
+    if b.file.tree.meaning(at) is .Constructor {
+        // `Some(x)`: a value that holds its arguments.
+        let _ = b.describe(range, .Object, .Some(text))
+        for value in args { b.edge(value, node, .Capture) }
+        b.array_elements.insert(node, [.Some(value) for value in args])
+        return node
+    }
+    let _ = b.describe(range, .Call, .Some(text))
+    b.record_call(at, node, .Node(from), text, args)
+    node
+}
+
+priv fn Builder.record_call(mut b: Builder, at: u32, node: u32, callee: flow.Callee, callee_text: flow.Name, args: Vec<u32>) {
+    b.facts.call_by_node.insert(node, b.facts.calls.len().to_u32())
+    let arg_names: Vec<Option<flow.Name>> = Vec.filled(args.len(), .None)
+    b.facts.calls.push(flow.Call {
+        range: b.file.tree.range(at), function: b.function, callee, callee_text, args: args.clone(), arg_names, is_new: false, is_jsx: false,
+    })
+    b.calls.push(at)
+}
+
+fn Builder.method_call(mut b: Builder, at: u32) -> u32 {
+    let range = b.file.tree.range(at)
+    let node = b.node(range)
+    let receiver = b.file.tree.expression(at) ?? return node
+    let name_at = b.file.tree.child(at, .NameRef) ?? return node
+    let name = b.name_of(.Some(name_at)) ?? return node
+    let object = b.expression(receiver)
+    // `x.m` is a node of its own for tree-sitter.
+    let member_range = language_core.ByteRange { start: b.file.tree.range(receiver).start, end: b.file.tree.range(name_at).end }
+    let member = b.describe(member_range, .Member, .Some(name))
+    b.edge(object, member, .Property)
+    // The receiver is the first parameter, as in `Trait::method(x)`.
+    b.edge(object, node, .Argument)
+    let args: Vec<u32> = [object]
+    args.append_move(b.arguments(at, node))
+    if b.changes_receiver(at, name) is .Some(confidence) { b.mutation(b.root(receiver), range, .MethodCall, confidence, .Some(name)) }
+    let callee_text = b.name(b.file.tree.slice(member_range).to_owned())
+    let _ = b.describe(range, .Call, .Some(callee_text))
+    b.record_call(at, node, .Member { object, property: name }, callee_text, args)
+    node
+}
+
+/// Methods of collections and strings that change their receiver, for calls
+/// that rust-analyzer cannot resolve.
+priv const MUTATING_METHODS: [str; 28] = [
+    "push", "push_str", "push_back", "push_front", "pop", "pop_back", "pop_front", "insert", "remove", "clear", "extend", "append", "truncate", "retain",
+    "drain", "sort", "sort_by", "sort_by_key", "sort_unstable", "dedup", "reverse", "swap", "entry", "get_mut", "iter_mut", "set", "take", "replace",
+]
+
+/// How sure it is that a method changes its receiver. None when it does not.
+priv fn Builder.changes_receiver(b: Builder, call: u32, name: flow.Name) -> Option<language_core.MutationConfidence> {
+    if b.file.tree.meaning(call) is .Call(number) {
+        let method = b.file.functions.view_of()[b.file.calls[number].function]
+        return if method.receiver is .Exclusive { .Some(.Likely) } else { .None }
+    }
+    let text = b.names.keys_view()[name.id]
+    .Some(if MUTATING_METHODS.any({ known => known == text }) { .Likely } else { .Maybe })
+}

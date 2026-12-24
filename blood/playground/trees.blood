@@ -1,0 +1,185 @@
+/// Syntax trees and patterns, as the page shows them.
+namespace playground
+
+/// The nodes of a text, each before its children, as the page's parser says
+/// they are: numbers, for each node as many as `FIELDS`.
+priv struct Tree { words: Vec<u8>, kinds: Vec<str>, fields: Vec<str> }
+
+priv const FIELDS: u64 = 10
+priv const NONE: u64 = 0xffffffff
+
+priv struct Node {
+    /// The number of the kind. The one for errors has no name.
+    kind: u64
+    is_named: bool
+    is_missing: bool
+    /// The number of the field of its parent that it is, or 0.
+    field: u64
+    id: u64
+    parent: u64
+    /// In bytes.
+    span: Span
+    start: Place
+    end: Place
+}
+
+/// Counted in UTF-16 code units.
+@derive(Copy)
+priv struct Place { row: u64, column: u64 }
+
+priv fn parse(text: str) -> Tree needs { C } fails { Refused } {
+    let found = answered(C.tree(std.bytes.of_str(text).view_of()))?
+    Tree { words: found.body.clone(), kinds: texts(found.head, "kinds"), fields: texts(found.head, "fields") }
+}
+
+priv fn texts(value: std.json.Value, key: str) -> Vec<str> {
+    let all: Vec<str> = []
+    if value.get_view(key) is .Some(found) { for i in 0..found.len() { if found.at_view(i) is .Some(one) { all.push(one.as_str() ?? "") } } }
+    all
+}
+
+priv fn Tree.len(t: Tree) -> u64 { t.words.len() / (FIELDS * 4) }
+
+priv fn Tree.word(t: Tree, number: u64, nth: u64) -> u64 {
+    let at = (number * FIELDS + nth) * 4
+    let word: u64 = 0
+    for i in 0..4 { word |= t.words[at + i].to_u64() << (8 * i) }
+    word
+}
+
+priv fn Tree.node(t: Tree, number: u64) -> Node {
+    let kind = t.word(number, 0)
+    Node {
+        kind: kind & 0xffff
+        is_named: kind & (1 << 16) != 0
+        is_missing: kind & (1 << 17) != 0
+        field: t.word(number, 1)
+        id: t.word(number, 2)
+        parent: t.word(number, 3)
+        span: Span { start: t.word(number, 4), end: t.word(number, 5) }
+        start: Place { row: t.word(number, 6), column: t.word(number, 7) }
+        end: Place { row: t.word(number, 8), column: t.word(number, 9) }
+    }
+}
+
+priv fn Tree.kind(t: Tree, node: Node) -> str {
+    let name = if node.kind < t.kinds.len() { t.kinds[node.kind].clone() } else { "ERROR" }
+    if node.is_missing { "MISSING $name" } else { name }
+}
+
+priv fn put_place(mut w: std.json.Writer, name: str, place: Place) {
+    w.key(name)
+    w.begin_object()
+    w.field_u64("row", place.row)
+    w.field_u64("column", place.column)
+    w.end_object()
+}
+
+/// The root of a text's tree: `{ id, field, kind, start, end, isNamed,
+/// children }`, as JSON. A tree can be deep, so this counts what is open
+/// instead of calling itself.
+fn nodes(text: str) -> str needs { C } fails { Refused } {
+    let tree = parse(text)?
+    let w = std.json.Writer.new()
+    let open: Vec<u64> = []
+    for number in 0..tree.len() {
+        let node = tree.node(number)
+        while open.len() > 0 && open[open.len() - 1] != node.parent {
+            open.truncate(open.len() - 1)
+            w.end_array()
+            w.end_object()
+        }
+        w.begin_object()
+        w.field_u64("id", node.id)
+        if node.field == 0 || node.field >= tree.fields.len() { w.field_null("field") } else { w.field_str("field", tree.fields[node.field]) }
+        w.field_str("kind", tree.kind(node))
+        put_place(mut w, "start", node.start)
+        put_place(mut w, "end", node.end)
+        w.field_bool("isNamed", node.is_named)
+        w.key("children")
+        w.begin_array()
+        open.push(number)
+    }
+    for _ in 0..open.len() {
+        w.end_array()
+        w.end_object()
+    }
+    w.finish()
+}
+
+/// A pattern as ast-grep reads it: the tree of its text, `{ kind, start, end,
+/// isNamed, children, text, pattern }`, as JSON. `pattern` says what the
+/// nodes that the pattern consists of look for.
+fn pattern_tree(language: str, pattern: str, selector: Option<str>) -> str needs { C } fails { Refused } {
+    let head = std.json.object()
+    head.push("language", string(language))
+    head.push("selector", if selector is .Some(kind) { string(kind) } else { .Null })
+    let read = answered(C.pattern(written(head.finish(), std.bytes.of_str(pattern).view_of()).view_of()))?.head
+    // The text as the parser gets it, where names do not start with `$`.
+    let text = text_of(read, "text") ?? ""
+    let tree = parse(text)?
+    let children: Vec<Vec<u64>> = [[] for _ in 0..tree.len()]
+    for number in 1..tree.len() { children[tree.node(number).parent].push(number) }
+    let shown = Shown { text, expando: expando(language), tree, children, w: std.json.Writer.new() }
+    let .Some(at) = read.get_view("at") else { fail no_match() }
+    let looks = read.get_view("looks") ?? fail no_match()
+    shown.context(0, at.as_u64() ?? fail no_match(), looks)
+    let Shown { w, .. } = shown
+    w.finish()
+}
+
+priv fn no_match() -> Refused { Refused { why: "pattern node not found" } }
+
+priv struct Shown { text: str, expando: str, tree: Tree, children: Vec<Vec<u64>>, w: std.json.Writer }
+
+priv fn Shown.start(mut s: Shown, node: Node, is_named: bool) {
+    s.w.begin_object()
+    s.w.field_str("kind", s.tree.kind(node))
+    put_place(mut s.w, "start", node.start)
+    put_place(mut s.w, "end", node.end)
+    s.w.field_bool("isNamed", is_named)
+}
+
+priv fn Shown.end(mut s: Shown, text: Option<str>, pattern: Option<str>) {
+    if text is .Some(given) { s.w.field_str("text", given) } else { s.w.field_null("text") }
+    if pattern is .Some(what) { s.w.field_str("pattern", what) } else { s.w.field_null("pattern") }
+    s.w.end_object()
+}
+
+priv fn Shown.text_of(s: Shown, node: Node) -> str { s.text[node.span.start..node.span.end].clone() }
+
+/// A node around the one that the pattern is, which has the number `at`; or
+/// that one.
+priv fn Shown.context(mut s: Shown, number: u64, at: u64, looks: std.json.Value) {
+    if number == at { return s.part(number, looks) }
+    let node = s.tree.node(number)
+    s.start(node, node.is_named)
+    s.w.key("children")
+    s.w.begin_array()
+    let inside = s.children[number].clone()
+    for child in inside { s.context(child, at, looks) }
+    s.w.end_array()
+    s.end(if inside.is_empty() { .Some(s.text_of(node)) } else { .None }, .None)
+}
+
+/// A node of the pattern itself.
+priv fn Shown.part(mut s: Shown, number: u64, looks: std.json.Value) {
+    let node = s.tree.node(number)
+    let parts = looks.get_view("children")
+    let is_leaf = looks.get_view("leaf").is_some()
+    s.start(node, if is_leaf { flag_of(looks, "leaf") } else { true })
+    s.w.key("children")
+    s.w.begin_array()
+    if parts is .Some(all) {
+        let inside = s.children[number].clone()
+        for i in 0..std.num.min(all.len(), inside.len()) { if all.at_view(i) is .Some(one) { s.part(inside[i], one) } }
+    }
+    s.w.end_array()
+    if parts.is_some() {
+        s.end(.None, .Some("internal"))
+    } else if is_leaf {
+        s.end(.Some(s.text_of(node)), .Some("terminal"))
+    } else {
+        s.end(.Some(s.text_of(node).replace(s.expando, "$$")), .Some("metaVar"))
+    }
+}

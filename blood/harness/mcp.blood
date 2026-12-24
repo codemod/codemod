@@ -1,0 +1,174 @@
+/// Our MCP server in each agent's own configuration.
+namespace harness
+
+const SERVER: str = "codemod"
+
+const OPENCODE_SCHEMA: str = "https://opencode.ai/config.json"
+
+/// The file that lists an agent's MCP servers.
+priv fn mcp_config_path(harness: Harness, scope: Scope, runtime: Runtime) -> str needs { std.sys.Fs } fails { HarnessError } {
+    let user = scope == .User
+    let file = match harness {
+        // Claude Code reads the user's servers from `~/.claude.json`, which is
+        // what `claude mcp add --scope user` writes. `~/.mcp.json` is a
+        // project's file, for when it runs in the home directory.
+        .Claude => if user { ".claude.json" } else { ".mcp.json" },
+        .Goose => if user { ".config/goose/mcp.json" } else { ".goose/mcp.json" },
+        .Cursor => ".cursor/mcp.json",
+        .Codex => ".codex/config.toml",
+        .Opencode => {
+            let base = base_dir(scope, runtime)?
+            return opencode_config_path(if user { std.path.join(base, ".config/opencode") } else { base })
+        },
+        .Antigravity => fail HarnessError.UnsupportedHarness("antigravity does not support Codemod MCP configuration yet"),
+        .Auto => fail HarnessError.UnsupportedHarness("auto"),
+    }
+    std.path.join(base_dir(scope, runtime)?, file)
+}
+
+/// Adds our server to an agent's configuration, if it has any, and gives the
+/// file. A server of the same name with other settings stays unless `force`.
+priv fn install_mcp_server(harness: Harness, scope: Scope, force: bool, runtime: Runtime) -> Option<str> needs { std.sys.Fs } fails { HarnessError } {
+    if !supports_mcp(harness) { return .None }
+    let path = mcp_config_path(harness, scope, runtime)?
+    match harness {
+        .Codex => add_codex_server(path, scope, force, runtime)?,
+        .Opencode => add_opencode_server(path, scope, force, runtime)?,
+        _ => add_json_server(path, scope, force, runtime)?,
+    }
+    .Some(path)
+}
+
+priv fn json_server(scope: Scope, runtime: Runtime) -> std.json.Value needs { std.sys.Fs } {
+    let launcher = mcp_launcher(scope, runtime)
+    let out = std.json.object()
+    out.push("command", std.json.Value.Str(launcher.command.clone()))
+    out.push("args", wire.list_value(mcp_args(launcher)))
+    out.finish()
+}
+
+priv fn opencode_server(scope: Scope, runtime: Runtime) -> std.json.Value needs { std.sys.Fs } {
+    let launcher = mcp_launcher(scope, runtime)
+    let command: Vec<str> = [launcher.command.clone()]
+    command.append_move(mcp_args(launcher))
+    let out = std.json.object()
+    out.push("type", std.json.Value.Str("local"))
+    out.push("enabled", std.json.Value.Bool(true))
+    out.push("command", wire.list_value(command))
+    out.finish()
+}
+
+/// Whether an entry is one that we once wrote with a path in npx's cache,
+/// where nothing stays for long.
+priv fn is_npx_cache_entry(harness: Harness, scope: Scope, entry: std.json.Value) -> bool {
+    let command: Vec<str> = []
+    if harness == .Opencode {
+        if entry.len() != 3 || member_text(entry, "type") != .Some("local") || (member(entry, "enabled") ?? .Null).as_bool() != .Some(true) { return false }
+        command = string_list(member(entry, "command") ?? .Null) ?? []
+    } else {
+        if entry.len() != 2 { return false }
+        let .Some(program) = member_text(entry, "command") else { return false }
+        let .Some(args) = string_list(member(entry, "args") ?? .Null) else { return false }
+        command = [program]
+        command.append_move(args)
+    }
+    !command.is_empty() && is_npx_cache_launcher(scope, command[0], command.slice(1, command.len()))
+}
+
+priv fn conflict(path: str) -> HarnessError {
+    HarnessError.InstallFailed("MCP server `${SERVER}` already exists in ${path} with different settings. Re-run with --force to overwrite.")
+}
+
+/// Claude Code, Cursor and Goose have `mcpServers` in a JSON file.
+priv fn add_json_server(path: str, scope: Scope, force: bool, runtime: Runtime) needs { std.sys.Fs } fails { HarnessError } {
+    make_parent(path, "directory")?
+    let expected = json_server(scope, runtime)
+    let config = std.json.object().finish()
+    if read_text_if_present(path, "MCP config ")? is .Some(text) {
+        config = try { parse_json(text)? } catch {
+            wire.BadJson { message } => fail HarnessError.InstallFailed("MCP config ${path} is not valid JSON: ${message}"),
+        }
+    }
+    if !config.is_object() { fail HarnessError.InstallFailed("MCP config ${path} must contain a top-level JSON object") }
+    let servers = member(config, "mcpServers") ?? std.json.object().finish()
+    if !servers.is_object() {
+        fail HarnessError.InstallFailed("MCP config ${path} has non-object `mcpServers`; update manually or re-run with --force after fixing JSON")
+    }
+    if member(servers, SERVER) is .Some(entry) {
+        if same_json(entry, expected) { return }
+        if !force && !is_npx_cache_entry(.Claude, scope, entry) { fail conflict(path) }
+    }
+    write_text(path, pretty_json(with_member(config, "mcpServers", with_member(servers, SERVER, expected))), "MCP config ")?
+}
+
+/// OpenCode reads both files of a directory: ours is the one that has our
+/// server, else the one that is there.
+priv fn opencode_config_path(directory: str) -> str needs { std.sys.Fs } {
+    let files = opencode_paths(directory)
+    for path in files { if defines_opencode_server(path) { return path.clone() } }
+    for path in files { if paths.is_file(path) { return path.clone() } }
+    files[0].clone()
+}
+
+priv fn opencode_paths(directory: str) -> Vec<str> { [std.path.join(directory, "opencode.json"), std.path.join(directory, "opencode.jsonc")] }
+
+priv fn defines_opencode_server(path: str) -> bool needs { std.sys.Fs } {
+    let .Some(text) = (try std.sys.Fs.read_text(path)).ok() else { return false }
+    let .Some(tree) = (try read_jsonc(text)).ok() else { return false }
+    let .Some(root) = root_value(tree) else { return false }
+    let config = jsonc_to_json(tree, root)
+    member(member(config, "mcp") ?? .Null, SERVER).is_some()
+}
+
+/// OpenCode merges its two files, so our server has to be the same in both.
+/// All files are checked before any is written.
+priv fn add_opencode_server(path: str, scope: Scope, force: bool, runtime: Runtime) needs { std.sys.Fs } fails { HarnessError } {
+    let expected = opencode_server(scope, runtime)
+    let files: Vec<str> = [path.clone()]
+    for other in opencode_paths(std.path.parent(path) ?? "") {
+        if other != path && defines_opencode_server(other) { files.push(other.clone()) }
+    }
+    let changes: Vec<(str, str)> = []
+    for file in files {
+        if with_opencode_server(file, expected, scope, force)? is .Some(text) { changes.push((file.clone(), text)) }
+    }
+    for (file, text) in changes {
+        make_parent(file, "directory")?
+        write_text(file, text, "MCP config ")?
+    }
+}
+
+/// The file with our server in it, or nothing when it has it. Comments,
+/// layout and everything else stay as they are.
+priv fn with_opencode_server(path: str, expected: std.json.Value, scope: Scope, force: bool) -> Option<str> needs { std.sys.Fs } fails { HarnessError } {
+    let empty = std.json.object().finish()
+    let .Some(text) = read_text_if_present(path, "MCP config ")? else {
+        let config = with_member(empty, "$$schema", std.json.Value.Str(OPENCODE_SCHEMA))
+        return .Some(pretty_json(with_member(config, "mcp", with_member(empty, SERVER, expected))))
+    }
+    let tree = try { read_jsonc(text)? } catch {
+        JsoncError.Syntax(message) => fail HarnessError.InstallFailed("MCP config ${path} is not valid JSON/JSONC: ${message}"),
+    }
+    let config = if root_value(tree) is .Some(root) { jsonc_to_json(tree, root) } else { empty.clone() }
+    if !config.is_object() { fail HarnessError.InstallFailed("MCP config ${path} must contain a top-level JSON object") }
+    let servers = member(config, "mcp") ?? empty.clone()
+    if !servers.is_object() {
+        fail HarnessError.InstallFailed("MCP config ${path} has non-object `mcp`; update manually or re-run with --force after fixing JSON")
+    }
+    let is_set = false
+    if member(servers, SERVER) is .Some(entry) {
+        is_set = same_json(entry, expected)
+        if !is_set && !force && !is_npx_cache_entry(.Opencode, scope, entry) { fail conflict(path) }
+    }
+    let has_schema = member(config, "$$schema").is_some()
+    if is_set && has_schema { return .None }
+    let root = root_object(mut tree)
+    if !has_schema { add_prop(mut tree, root, "$$schema", .Some(std.json.Value.Str(OPENCODE_SCHEMA)), true) }
+    if !is_set {
+        let mcp = object_prop(mut tree, root, "mcp")
+        set_prop(mut tree, mcp, SERVER, expected)
+    }
+    let out = jsonc_text(tree, 0)
+    if !out.ends_with("\n") { out.push("\n") }
+    .Some(out)
+}

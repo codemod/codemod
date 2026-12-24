@@ -1,0 +1,205 @@
+/// What each node of the tree is as a value, and what it does.
+namespace javascript_facts
+
+fn Builder.collect_values(mut b: Builder) {
+    for at in 0..b.count() {
+        b.collect_members(at)
+        match b.kind(at) {
+            .TSImportType => b.note_type_import(at)
+            .ExportAllDeclaration => b.note_namespace_export(at)
+            .ForStatement | .WhileStatement | .DoWhileStatement => b.facts.loops.push(b.range(at))
+            .ForInStatement | .ForOfStatement => {
+                b.facts.loops.push(b.range(at))
+                // The loop gives its names new values.
+                if !(b.kind(at + 1) is .VariableDeclaration) { b.target_mutations(at + 1, at + 1, at) }
+            }
+            _ => if b.classify(at) is .Some(value) {
+                let node = b.node(at)
+                b.describe(node, value.kind, value.name, b.enclosing(at))
+                b.link_to_parent(at, node)
+            }
+        }
+    }
+}
+
+/// `import("m")` as a type is no value, but it still needs the module.
+priv fn Builder.note_type_import(mut b: Builder, at: u64) {
+    if !(b.kind(at + 1) is .TSLiteralType) || !(b.kind(at + 2) is .StringLiteral) { return }
+    let module = b.name_at(at + 2)
+    if !b.text(module).is_empty() { b.facts.type_imports.push((b.range(at), module)) }
+}
+
+/// `export * as name from "m"`.
+priv fn Builder.note_namespace_export(mut b: Builder, at: u64) {
+    let module = b.script.tree.module(at) ?? return
+    if module != at + 1 && !b.script.tree.nodes[at].is_type { b.facts.namespace_reexports.insert(b.range(at), b.name_at(module)) }
+}
+
+@derive(Copy)
+priv struct Value { kind: language_core.FlowNodeKind, name: Option<flow.Name> = .None }
+
+priv fn value(kind: language_core.FlowNodeKind) -> Option<Value> { .Some(Value { kind }) }
+
+priv fn named_value(kind: language_core.FlowNodeKind, name: Option<flow.Name>) -> Option<Value> { .Some(Value { kind, name }) }
+
+/// What a node is. Notes what it does on the way: calls and changes.
+priv fn Builder.classify(mut b: Builder, at: u64) -> Option<Value> {
+    match b.kind(at) {
+        .IdentifierReference => b.classify_reference(at)
+        .BooleanLiteral | .NullLiteral | .NumericLiteral | .StringLiteral | .BigIntLiteral | .RegExpLiteral => value(.Literal)
+        // One piece only: nothing in between.
+        .TemplateLiteral => value(if b.script.tree.after(at + 1) == b.script.tree.after(at) { .Literal } else { .Expression })
+        .ThisExpression => {
+            b.note_this(at)
+            value(.This)
+        }
+        .ArrayExpression => value(.Array)
+        .AwaitExpression => {
+            b.note_awaited_tuple(at)
+            value(.Expression)
+        }
+        .ObjectExpression => {
+            b.note_copies(at)
+            value(.Object)
+        }
+        .ObjectProperty => named_value(.Expression, b.static_name(at + 1))
+        .StaticMemberExpression => named_value(.Member, .Some(b.member_name(at)))
+        .ComputedMemberExpression => named_value(.Member, b.computed_key(at))
+        .PrivateFieldExpression => named_value(.Member, .Some(b.private_name(b.script.tree.after(at) - 1)))
+        .CallExpression | .NewExpression => named_value(.Call, .Some(b.note_call(at)))
+        .Function => named_value(.Function, b.declared_as(at))
+        .ArrowFunctionExpression => value(.Function)
+        .Class => named_value(.Class, b.declared_as(at))
+        .JSXElement => {
+            b.note_component(at)
+            value(.Jsx)
+        }
+        .JSXFragment => value(.Jsx)
+        .JSXAttribute => named_value(.JsxAttribute, .Some(b.attribute_name(at + 1)))
+        .AssignmentExpression => {
+            b.target_mutations(at + 1, at, at)
+            value(.Expression)
+        }
+        .UpdateExpression => {
+            b.note_update(at)
+            value(.Expression)
+        }
+        .UnaryExpression => {
+            b.note_deletion(at)
+            value(.Expression)
+        }
+        .ImportExpression => {
+            if b.kind(at + 1) is .StringLiteral {
+                let node = b.node(at)
+                b.facts.dynamic_imports.insert(node, b.name_at(at + 1))
+            }
+            let source = b.excerpt(at + 1)
+            named_value(.Expression, .Some(b.name(source)))
+        }
+        .SpreadElement | .TaggedTemplateExpression | .BinaryExpression | .LogicalExpression | .ConditionalExpression => value(.Expression)
+        .SequenceExpression | .YieldExpression | .ChainExpression | .ParenthesizedExpression => value(.Expression)
+        .TSAsExpression | .TSSatisfiesExpression | .TSNonNullExpression | .TSTypeAssertion => value(.Expression)
+        .JSXExpressionContainer | .JSXSpreadAttribute => value(.Expression)
+        _ => .None
+    }
+}
+
+priv fn Builder.declared_as(b: Builder, at: u64) -> Option<flow.Name> {
+    if b.script.tree.declared_name(at) is .Some(identifier) { .Some(b.name_at(identifier)) } else { .None }
+}
+
+priv fn Builder.classify_reference(mut b: Builder, at: u64) -> Option<Value> {
+    let reference = b.script.tree.nodes[at]
+    if reference.is_type && !reference.is_value { return .None }
+    let node = b.node(at)
+    let name = Option<flow.Name>.Some(b.name_at(at))
+    let binding = b.binding(at) ?? return named_value(.Global, name)
+    if reference.is_read() { b.edge(binding, node, .Read) }
+    named_value(.Reference, name)
+}
+
+priv fn Builder.note_this(mut b: Builder, at: u64) {
+    if b.class_of_this(at) is .Some(receiver) {
+        let node = b.node(at)
+        b.facts.class_receivers.insert(node, receiver)
+    }
+    if b.function_of_this(at) is .Some(function) {
+        let node = b.node(at)
+        b.facts.explicit_this.insert(node, function)
+    }
+}
+
+/// `await Promise.all([a, b])` is a tuple of what those resolve to.
+priv fn Builder.note_awaited_tuple(mut b: Builder, at: u64) {
+    let call = b.inner(at + 1)
+    if !(b.kind(call) is .CallExpression) || b.script.tree.nodes[call].is_optional { return }
+    let callee = b.inner(call + 1)
+    if !(b.kind(callee) is .StaticMemberExpression) || b.text(b.member_name(callee)) != "all" || !b.is_global(callee + 1, "Promise") { return }
+    let arguments = b.script.tree.arguments(call)
+    if arguments.len() != 1 || !(b.kind(arguments[0]) is .ArrayExpression) { return }
+    let tuple = b.node(at)
+    let elements: Vec<Option<u32>> = []
+    for element in b.script.tree.children(arguments[0]) {
+        if b.kind(element) is .SpreadElement {
+            // What comes after it has no known position.
+            elements.push(.None)
+            break
+        }
+        elements.push(b.element_node(element))
+    }
+    b.lists.array_elements.insert(tuple, elements)
+}
+
+/// The node of an element of an array, if it is there and no spread.
+fn Builder.element_node(mut b: Builder, element: u64) -> Option<u32> {
+    if b.kind(element) is .Elision | .SpreadElement { .None } else { .Some(b.node(element)) }
+}
+
+/// The parts of an object with spreads.
+priv fn Builder.note_copies(mut b: Builder, at: u64) {
+    if b.script.tree.child(at, .SpreadElement).is_none() { return }
+    let parts: Vec<flow.ObjectPart> = []
+    for part in b.script.tree.children(at) {
+        parts.push(if b.kind(part) is .SpreadElement { .Spread(b.node(part + 1)) } else { b.copied_property(part) })
+    }
+    let object = b.node(at)
+    b.lists.object_copies.insert(object, parts)
+}
+
+priv fn Builder.copied_property(mut b: Builder, property: u64) -> flow.ObjectPart {
+    let name = b.static_name(property + 1) ?? return .Unknown
+    let node = b.script.tree.nodes[property]
+    if b.text(name) == "__proto__" || node.is_getter() || node.is_setter() { return .Unknown }
+    .Member(flow.Named { name, at: b.node(b.script.tree.after(property + 1)) })
+}
+
+/// `x++`, `x.p--`.
+priv fn Builder.note_update(mut b: Builder, at: u64) {
+    let target = at + 1
+    match b.kind(target) {
+        .IdentifierReference => b.mutation(b.binding(target), at, .Update, .Definite, .None)
+        .StaticMemberExpression => b.mutation(b.root_binding(target + 1), at, .Update, .Definite, .Some(b.member_name(target)))
+        .ComputedMemberExpression => {
+            let name = b.name("[]")
+            b.mutation(b.root_binding(target + 1), at, .Update, .Definite, .Some(name))
+        }
+        _ => ()
+    }
+}
+
+/// `delete x.p`.
+priv fn Builder.note_deletion(mut b: Builder, at: u64) {
+    if b.text(b.name_at(at)) != "delete" { return }
+    let member = b.inner(at + 1)
+    match b.kind(member) {
+        .StaticMemberExpression => b.mutation(b.root_binding(member + 1), at, .Delete, .Definite, .Some(b.member_name(member)))
+        .ComputedMemberExpression => b.mutation(b.root_binding(member + 1), at, .Delete, .Definite, .None)
+        _ => ()
+    }
+}
+
+priv fn Builder.attribute_name(mut b: Builder, at: u64) -> flow.Name {
+    if b.kind(at) is .JSXIdentifier { return b.name_at(at) }
+    let written = b.excerpt(at)
+    b.name(written)
+}

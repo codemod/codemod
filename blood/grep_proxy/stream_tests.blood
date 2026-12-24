@@ -1,0 +1,36 @@
+namespace grep_proxy
+
+/// How ripgrep, given this command line in `cwd`, would name the file at
+/// `path`.
+priv fn named(line: str, cwd: str, path: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Unexpected } {
+    let args = line.split(" ")
+    let .Some(stream) = stream("rg", args) else { fail Unexpected { why: "not streamed: ${line}" } }
+    let streamer = Streamer.new("rg", args, stream, cwd)
+    let name = name_as_given(streamer, path)
+    streamer.abandon()
+    name
+}
+
+test "files are named as the tool names them below the operand it was given" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.SystemProcess } {
+        assert named("-n foo /data/m/ ../m/b", "/home/u/w", "/data/m/a/x.ts")? == "/data/m/a/x.ts"
+        assert named("-n foo /data/m/ ../m/b", "/home/u/w", "/home/u/m/b/y.ts")? == "../m/b/y.ts"
+        assert named("-n foo /data/m/ ../m/b", "/home/u/w", "/home/u/m/b")? == "../m/b"
+    }
+}
+
+test "without an operand files are named from the current directory" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.SystemProcess } {
+        assert named("foo", "/m/github.com", "/m/github.com/a/b/x.ts")? == "a/b/x.ts"
+    }
+}
+
+test "ripgrep keeps only the files its globs types and hidden rules allow" {
+    provide { std.sys.Host } {
+        if (try std.sys.Process.run_status(std.sys.Command { args: ["--version"], ..std.sys.command("rg") })).is_err() { return }
+        let relatives: Vec<str> = ["a/x.ts", "a/x.d.ts", "a/y.js", "a/.github/z.ts"]
+        let .Some(listed) = ripgrep_files("rg", ["-t", "ts", "-g", "!*.d.ts"], relatives) else { fail Unexpected { why: "ripgrep listed nothing" } }
+        assert listed.len() == 1
+        assert listed.contains("a/x.ts")
+    }
+}

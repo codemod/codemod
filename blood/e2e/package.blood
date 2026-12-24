@@ -1,0 +1,8 @@
+Package {
+    name: "e2e"
+    deps: [
+        Dep { name: "layout" }
+        Dep { name: "local_server" }
+        Dep { name: "wire" }
+    ]
+}

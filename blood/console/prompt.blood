@@ -1,0 +1,242 @@
+/// A question on the terminal: what is typed, and what is shown.
+namespace console
+
+struct Prompt {
+    message: str
+    help: Option<str>
+    default: Option<str> = .None
+    rule: Option<Rule> = .None
+    /// The default of a yes or no question.
+    yes_no: Option<bool> = .None
+    /// What to choose from, and the ones the typed text leaves, by position.
+    options: Vec<str> = []
+    found: Vec<u64> = []
+    /// The chosen one of `found`.
+    at: u64 = 0
+    typed: str = ""
+    /// Show an asterisk for each letter.
+    masked: bool = false
+    /// Where in `typed` the cursor is.
+    cursor: u64 = 0
+    error: str = ""
+}
+
+fn Prompt.new(message: str, help: Option<str>) -> Prompt { Prompt { message: message.clone(), help: help.clone() } }
+
+priv const PAGE: u64 = 7
+
+/// What a key leads to.
+@derive(Copy, Eq)
+enum Step { Nothing, Draw, Done, Canceled, Interrupted }
+
+fn Prompt.press(mut p: Prompt, key: Key) -> Step {
+    match key {
+        .Enter | .Ctrl('j') => return p.submit()
+        .Escape | .Ctrl('g') | .Ctrl('d') => return .Canceled
+        .Ctrl('c') => return .Interrupted
+        _ => {}
+    }
+    if !p.options.is_empty() {
+        let last = if p.found.is_empty() { 0 } else { p.found.len() - 1 }
+        let to: Option<u64> = match key {
+            .Up | .Ctrl('p') => if p.at == 0 { .Some(last) } else { .Some(p.at - 1) }
+            .Down | .Ctrl('n') => if p.at >= last { .Some(0) } else { .Some(p.at + 1) }
+            .PageUp => .Some(if p.at < PAGE { 0 } else { p.at - PAGE })
+            .PageDown => .Some(if p.at + PAGE > last { last } else { p.at + PAGE })
+            .Home => .Some(0)
+            .End => .Some(last)
+            _ => .None
+        }
+        if to is .Some(at) {
+            let moved = at != p.at
+            p.at = at
+            return if moved { .Draw } else { .Nothing }
+        }
+        let before = p.typed.clone()
+        let step = p.edit(key)
+        if p.typed != before { p.filter() }
+        return step
+    }
+    // Yes or no is one line of text too, but these two type their letter.
+    if (key is .Ctrl('p') | .Ctrl('n')) && p.yes_no.is_none() { return .Nothing }
+    p.edit(key)
+}
+
+/// Change the typed text.
+fn Prompt.edit(mut p: Prompt, key: Key) -> Step {
+    let end = p.typed.len()
+    let (from, to) = match key {
+        .Backspace => (p.before(), p.cursor)
+        .Delete => (p.cursor, p.after())
+        .DeleteWord => (p.cursor, p.word_after())
+        .Left => return p.go(p.before())
+        .Right => return p.go(p.after())
+        .WordLeft => return p.go(p.word_before())
+        .WordRight => return p.go(p.word_after())
+        .Home => return p.go(0)
+        .End => return p.go(end)
+        .Ctrl('h') => return .Nothing
+        .Ctrl(letter) => return p.insert(std.text.from_scalar(letter.to_u32()))
+        .Typed(text) => return p.insert(text)
+        _ => return .Nothing
+    }
+    if from == to { return .Nothing }
+    p.typed = "${p.typed[..from]}${p.typed[to..]}"
+    p.cursor = from
+    .Draw
+}
+
+fn Prompt.insert(mut p: Prompt, text: str) -> Step {
+    p.typed = "${p.typed[..p.cursor]}${text}${p.typed[p.cursor..]}"
+    p.cursor += text.len()
+    .Draw
+}
+
+fn Prompt.go(mut p: Prompt, to: u64) -> Step {
+    if to == p.cursor { return .Nothing }
+    p.cursor = to
+    .Draw
+}
+
+fn Prompt.before(p: Prompt) -> u64 { if p.cursor == 0 { 0 } else { std.text.prev_grapheme(p.typed, p.cursor) } }
+
+fn Prompt.after(p: Prompt) -> u64 { if p.cursor >= p.typed.len() { p.typed.len() } else { std.text.next_grapheme(p.typed, p.cursor) } }
+
+/// The start of the word before the cursor.
+fn Prompt.word_before(p: Prompt) -> u64 {
+    let at = p.cursor
+    let seen = false
+    while at > 0 {
+        let start = std.text.prev_grapheme(p.typed, at)
+        if in_word(p.typed, start) { seen = true } else if seen { return at }
+        at = start
+    }
+    0
+}
+
+/// The end of the word after the cursor.
+fn Prompt.word_after(p: Prompt) -> u64 {
+    let at = p.cursor
+    let seen = false
+    while at < p.typed.len() {
+        if in_word(p.typed, at) { seen = true } else if seen { return at }
+        at = std.text.next_grapheme(p.typed, at)
+    }
+    at
+}
+
+priv fn in_word(text: str, at: u64) -> bool {
+    for c in text[at..].chars() { return std.text.is_alphanumeric(c) }
+    false
+}
+
+fn Prompt.submit(mut p: Prompt) -> Step {
+    if !p.options.is_empty() { return if p.found.is_empty() { .Draw } else { .Done } }
+    if p.yes_no.is_some() && p.answer().is_empty() {
+        p.error = "Invalid answer, try typing 'y' for yes or 'n' for no"
+        return .Draw
+    }
+    if p.rule is .Some(rule) {
+        if rule.broken_by(p.answer()) is .Some(why) {
+            p.error = why
+            return .Draw
+        }
+    }
+    .Done
+}
+
+/// The answer as it stands: text, `Yes` or `No` (empty when it is neither),
+/// or the chosen option.
+fn Prompt.answer(p: Prompt) -> str {
+    if !p.options.is_empty() { return p.options[p.found[p.at]].clone() }
+    if p.yes_no is .Some(default) {
+        let yes = match std.text.ascii_lower_str(p.typed) {
+            "" => default
+            "y" | "yes" => true
+            "n" | "no" => false
+            _ => return ""
+        }
+        return if yes { "Yes" } else { "No" }
+    }
+    if !p.typed.is_empty() { return p.typed.clone() }
+    if p.default is .Some(value) { value.clone() } else { "" }
+}
+
+/// Keep the options that have the typed letters in their order; those that
+/// match best come first.
+fn Prompt.filter(mut p: Prompt) {
+    let matches: Vec<(i64, u64)> = []
+    for i in 0..p.options.len() { if score(p.options[i], p.typed) is .Some(points) { matches.push((0 - points, i)) } }
+    matches.sort()
+    let found: Vec<u64> = [option.1 for option in matches]
+    if found == p.found { return }
+    let first = p.found.is_empty() && p.typed.is_empty()
+    p.found = found
+    if !first { p.at = 0 }
+}
+
+@derive(Copy)
+enum State { Asking, Answered, Canceled }
+
+fn Prompt.shown(p: Prompt, text: str) -> str {
+    if !p.masked { return text.clone() }
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        out.push("*")
+        at = std.text.next_grapheme(text, at)
+    }
+    out
+}
+
+fn Prompt.frame(p: Prompt, state: State, width: u64, colors: bool) -> Frame {
+    let f = Frame { width, colors }
+    if state is .Asking && !p.error.is_empty() {
+        f.put("#", LIGHT_RED)
+        f.put(" ", 0)
+        f.put(p.error, LIGHT_RED)
+        f.end_row()
+    }
+    f.put(if state is .Answered && colors { ">" } else { "?" }, LIGHT_GREEN)
+    f.put(" ", 0)
+    if !p.message.is_empty() {
+        f.put(p.message, 0)
+        f.put(" ", 0)
+    }
+    match state {
+        .Canceled => f.put("<canceled>", DARK_RED)
+        .Answered => f.put(p.shown(p.answer()), LIGHT_CYAN)
+        .Asking => {
+            let default = if p.yes_no is .Some(yes) { Option<str>.Some(if yes { "Y/n" } else { "y/N" }) } else { p.default.clone() }
+            if default is .Some(value) { f.put("(${value}) ", 0) }
+            f.mark(p.shown(p.typed[..p.cursor].clone()))
+            f.put(p.shown(p.typed), 0)
+            if p.cursor == p.typed.len() { f.put(" ", 0) }
+        }
+    }
+    f.end_row()
+    if !(state is .Asking) { return f }
+    // A page of the options, around the chosen one.
+    let (start, end) = page(p.found.len(), p.at)
+    for i in start..end {
+        let chosen = i == p.at
+        let mark = if chosen { ">" } else if i == start && start > 0 { "^" } else if i + 1 == end && end < p.found.len() { "v" } else { " " }
+        f.put(mark, if chosen { LIGHT_CYAN } else { 0 })
+        f.put(" ", 0)
+        f.put(p.options[p.found[i]], if chosen { LIGHT_CYAN } else { 0 })
+        f.end_row()
+    }
+    if p.help is .Some(help) {
+        for piece in ["[", help.clone(), "]"] { f.put(piece, LIGHT_CYAN) }
+        f.end_row()
+    }
+    f
+}
+
+priv fn page(count: u64, at: u64) -> (u64, u64) {
+    if count <= PAGE { return (0, count) }
+    let half = PAGE / 2
+    if at < half { return (0, PAGE) }
+    if count - at - 1 < half { return (count - PAGE, count) }
+    (at - half, at + PAGE - half)
+}

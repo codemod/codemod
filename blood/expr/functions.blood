@@ -1,0 +1,168 @@
+/// The functions an expression can call.
+namespace expr
+
+/// Functions of one number.
+priv fn of_one(name: str, x: f64) -> Option<f64> {
+    .Some(match name {
+        "math::ln" => x.ln(),
+        "math::log2" => x.log2(),
+        "math::log10" => x.log10(),
+        "math::exp" => x.exp(),
+        "math::exp2" => x.exp2(),
+        "math::cos" => x.cos(),
+        "math::acos" => x.acos(),
+        "math::cosh" => x.cosh(),
+        "math::acosh" => if x < 1.0 { 0.0 / 0.0 } else { (x + (x - 1.0).sqrt() * (x + 1.0).sqrt()).ln() },
+        "math::sin" => x.sin(),
+        "math::asin" => x.asin(),
+        "math::sinh" => x.sinh(),
+        "math::asinh" => {
+            let size = x.abs()
+            let inverse = 1.0 / size
+            let result = (size + size / (std.f64.hypot(1.0, inverse) + inverse)).log1p()
+            if x < 0.0 { -result } else if x == 0.0 { x } else { result }
+        },
+        "math::tan" => x.tan(),
+        "math::atan" => x.atan(),
+        "math::tanh" => x.tanh(),
+        "math::atanh" => 0.5 * (2.0 * x / (1.0 - x)).log1p(),
+        "math::sqrt" => x.sqrt(),
+        "math::cbrt" => x.cbrt(),
+        "floor" => x.floor(),
+        "round" => x.round(),
+        "ceil" => x.ceil(),
+        _ => { return .None },
+    })
+}
+
+/// Functions of two numbers.
+priv fn of_two(name: str, x: f64, y: f64) -> f64 {
+    match name {
+        "math::log" => x.ln() / y.ln(),
+        "math::pow" => x.pow(y),
+        "math::atan2" => x.atan2(y),
+        _ => x.hypot(y),
+    }
+}
+
+priv fn no_function(name: str) -> Error {
+    Error { message: "Function identifier is not bound to anything by context: ${quoted(name)}." }
+}
+
+priv fn of_types(names: str, actual: Value) -> Error {
+    Error { message: "Expected one of [${names}], but got ${actual.debug()}." }
+}
+
+/// Whether a value can be looked for in a tuple.
+priv fn searchable(v: Value) fails { Error } {
+    if v is .Tuple(_) | .Empty { fail of_types("String, Int, Float, Boolean", v) }
+}
+
+priv fn holds_value(items: Vec<Value>, wanted: Value) -> bool {
+    for item in items { if same(item, wanted) { return true } }
+    false
+}
+
+/// The smallest or largest number of a tuple. An integer wins only when it
+/// is strictly beyond every float.
+priv fn extreme(items: Vec<Value>, largest: bool) -> Value fails { Error } {
+    let int = if largest { std.i64.MIN } else { std.i64.MAX }
+    let float: f64 = if largest { -1.0 / 0.0 } else { 1.0 / 0.0 }
+    for item in items {
+        match item {
+            .Int(i) => { if (largest && i > int) || (!largest && i < int) { int = i } },
+            .Float(f) => { if (largest && f > float) || (!largest && f < float) { float = f } },
+            _ => { item.as_number()? },
+        }
+    }
+    let whole = int.to_f64()
+    if (largest && whole > float) || (!largest && whole < float) { Value.Int(int) } else { Value.Float(float) }
+}
+
+priv fn call(name: str, argument: Value) -> Value fails { Error } {
+    match name {
+        "math::log" | "math::pow" | "math::atan2" | "math::hypot" => {
+            let pair = argument.as_tuple_of(2, 2)?
+            Value.Float(of_two(name, pair[0].as_number()?, pair[1].as_number()?))
+        },
+        "math::is_nan" => Value.Bool(argument.as_number()?.is_nan()),
+        "math::is_finite" => Value.Bool(argument.as_number()?.is_finite()),
+        "math::is_infinite" => Value.Bool(argument.as_number()?.is_infinite()),
+        "math::is_normal" => {
+            let x = argument.as_number()?
+            Value.Bool(x.is_finite() && x.abs() >= 2.2250738585072014e-308)
+        },
+        "math::abs" => {
+            let x = argument.as_number()?
+            if argument is .Int(i) {
+                Value.Int(if i < 0 { std.i64.wrapping_sub(0, i) } else { i })
+            } else {
+                Value.Float(x.abs())
+            }
+        },
+        "typeof" => Value.Text(std.text.ascii_lower_str(argument.kind())),
+        "min" => extreme(argument.as_tuple()?, false)?,
+        "max" => extreme(argument.as_tuple()?, true)?,
+        "if" => {
+            let parts = argument.as_tuple_of(3, 3)?
+            if parts[0].as_bool()? { parts[1].clone() } else { parts[2].clone() }
+        },
+        "contains" => {
+            let pair = argument.as_tuple_of(2, 2)?
+            let items = pair[0].as_tuple()?
+            searchable(pair[1])?
+            Value.Bool(holds_value(items, pair[1]))
+        },
+        "contains_any" => {
+            let pair = argument.as_tuple_of(2, 2)?
+            let items = pair[0].as_tuple()?
+            let found = false
+            for wanted in pair[1].as_tuple()? {
+                searchable(wanted)?
+                if holds_value(items, wanted) { found = true }
+            }
+            Value.Bool(found)
+        },
+        "len" => match argument {
+            .Text(s) => Value.Int(s.len().to_i64()),
+            .Tuple(items) => Value.Int(items.len().to_i64()),
+            _ => fail of_types("String, Tuple", argument),
+        },
+        "str::to_lowercase" => Value.Text(std.text.lower(argument.as_text()?)),
+        "str::to_uppercase" => Value.Text(std.text.upper(argument.as_text()?)),
+        "str::trim" => Value.Text(argument.as_text()?.trim()),
+        "str::from" => Value.Text(if argument is .Text(s) { s.clone() } else { argument.display() }),
+        "str::substring" => {
+            let parts = argument.as_tuple_of(2, 3)?
+            let text = parts[0].as_text()?
+            let from = parts[1].as_int()?
+            let to = if parts.len() > 2 { parts[2].as_int()? } else { text.len().to_i64() }
+            let length = text.len().to_i64()
+            // A cut inside a character is refused too; it used to crash.
+            if from < 0 || to < from || to > length || !text.is_char_boundary(from.to_u64()) ||
+                !text.is_char_boundary(to.to_u64()) {
+                fail Error { message: "Tried to access a tuple or string at an invalid index" }
+            }
+            Value.Text(text[from.to_u64()..to.to_u64()].clone())
+        },
+        "bitand" | "bitor" | "bitxor" | "shl" | "shr" => {
+            let pair = argument.as_tuple_of(2, 2)?
+            let a = pair[0].as_int()?
+            let b = pair[1].as_int()?
+            // A shift uses the low six bits of its count.
+            let count = b & 63
+            Value.Int(match name {
+                "bitand" => a & b,
+                "bitor" => a | b,
+                "bitxor" => a ^ b,
+                "shl" => a << count,
+                _ => a >> count,
+            })
+        },
+        "bitnot" => Value.Int(~argument.as_int()?),
+        _ => {
+            if of_one(name, 0.0).is_none() { fail no_function(name) }
+            Value.Float(of_one(name, argument.as_number()?) ?? 0.0)
+        },
+    }
+}

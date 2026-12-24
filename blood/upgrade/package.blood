@@ -1,0 +1,23 @@
+Package {
+    name: "upgrade"
+    deps: [
+        Dep { name: "auth", source: .Path { path: "../auth" } }
+        Dep { name: "compat", source: .Path { path: "../compat" }, allow_ffi: true }
+        Dep { name: "console", source: .Path { path: "../console" } }
+        Dep { name: "core", source: .Path { path: "../core" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "manifest", source: .Path { path: "../manifest" } }
+        Dep { name: "selection", source: .Path { path: "../selection" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+        Dep { name: "workflow", source: .Path { path: "../workflow" }, caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+    ]
+    test_deps: [
+        Dep { name: "assess", source: .Path { path: "../assess" }, caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true }
+        Dep { name: "state", source: .Path { path: "../state" } }
+        Dep { name: "web", source: .Path { path: "../web" } }
+        Dep { name: "workflow_build", source: .Path { path: "../workflow_build" }, allow_ffi: true }
+    ]
+    // The tests call the engine library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

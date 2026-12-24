@@ -1,0 +1,82 @@
+/// What a workflow does, read without running it.
+namespace workflow_build
+
+pub struct Inspection {
+    /// The tasks that it calls, by the names they are imported by, in the order
+    /// of the source.
+    pub calls: Vec<str>
+    /// `installSkill` calls with literal options, as package and path.
+    pub install_skills: Vec<(str, Option<str>)>
+    /// Files that it imports for the build, relative to it.
+    pub files: Vec<str>
+    /// Imports to keep when it is bundled, as they are written.
+    pub external_imports: Vec<str>
+    pub steps: Vec<StaticStep>
+}
+
+/// A `step(...)` call as it is written.
+pub struct StaticStep {
+    /// When it is a string literal.
+    pub label: Option<str>
+    /// The function called for its task, or `function`; none when it is not
+    /// written in place.
+    pub kind: Option<str>
+}
+
+pub fn inspect(file: str, text: str) -> Inspection needs { engines.script.Oxc } fails { BuildError } {
+    let s = Source.parse(file, text)?
+    let tasks = s.tasks()
+    let imported = s.imported()?
+    let found = Inspection { calls: [], install_skills: [], files: imported.files.clone(), external_imports: imported.externals.clone(), steps: [] }
+    for call in 0..s.tree.nodes.len() {
+        let name = s.called(call, tasks) ?? continue
+        found.calls.push(name.clone())
+        let given = s.tree.arguments(call)
+        match name {
+            "step" => found.steps.push(s.static_step(given.filter({ argument => !s.is_spread(argument) }), tasks))
+            "installSkill" => if !given.is_empty() && s.installed_skill(given[0]) is .Some(skill) { found.install_skills.push(skill) }
+            _ => ()
+        }
+    }
+    found
+}
+
+/// The imports that describe tasks: those of `codemod/workflow` and of the
+/// translation of a workflow.yaml, `astGrep` and `agent`.
+priv fn Source.tasks(s: Source) -> Map<u64, str> {
+    let tasks: Map<u64, str> = Map.new()
+    for statement in s.tree.body() {
+        if !(s.tree.kind(statement) is .ImportDeclaration) { continue }
+        let module = s.tree.name(s.tree.module(statement) ?? continue)
+        let only: Option<str> = if is_module(module, "ast-grep") { .Some("astGrep") } else if is_module(module, "ai") { .Some("agent") } else { .None }
+        if only.is_none() && !is_module(module, "workflow") && module != YAML_STEPS { continue }
+        for specifier in s.tree.specifiers(statement) {
+            if !(s.tree.kind(specifier) is .ImportSpecifier) { continue }
+            let name = s.tree.name(specifier + 1)
+            if only.is_none() || only == .Some(name.clone()) { tasks.insert(s.symbol_of(specifier), name) }
+        }
+    }
+    tasks
+}
+
+priv fn Source.static_step(s: Source, given: Vec<u64>, tasks: Map<u64, str>) -> StaticStep {
+    let label = if given.is_empty() { Option<str>.None } else { s.tree.string(given[0]) }
+    let at: u64 = if label.is_some() { 1 } else { 0 }
+    if at >= given.len() { return StaticStep { label, kind: .None } }
+    StaticStep { label, kind: if s.tree.is_function(given[at]) { .Some("function") } else { s.called(given[at], tasks) } }
+}
+
+/// The package and path of `installSkill({ package, path })`.
+priv fn Source.installed_skill(s: Source, options: u64) -> Option<(str, Option<str>)> {
+    if !(s.tree.kind(options) is .ObjectExpression) { return .None }
+    let package: Option<str> = .None
+    let path: Option<str> = .None
+    for property in s.tree.children(options) {
+        match s.tree.key_text(property) ?? continue {
+            "package" => { package = s.tree.string(s.tree.value(property)) }
+            "path" => { path = s.tree.string(s.tree.value(property)) }
+            _ => ()
+        }
+    }
+    .Some((package ?? return .None, path))
+}

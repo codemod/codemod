@@ -1,0 +1,198 @@
+namespace language_core
+
+priv fn languages() -> Vec<str> { [name.clone() for name in NOOP_LANGUAGES] }
+
+priv const RANGE: ByteRange = ByteRange { start: 0, end: 10 }
+
+test "a byte range contains its start but not its end" {
+    let range = ByteRange { start: 10, end: 20 }
+    assert range.contains(10)
+    assert range.contains(15)
+    assert range.contains(19)
+    assert !range.contains(9)
+    assert !range.contains(20)
+}
+
+test "byte ranges that only touch do not overlap" {
+    let a = ByteRange { start: 10, end: 20 }
+    let b = ByteRange { start: 15, end: 25 }
+    let c = ByteRange { start: 20, end: 30 }
+    let d = ByteRange { start: 0, end: 5 }
+    assert a.overlaps(b)
+    assert b.overlaps(a)
+    assert !a.overlaps(c)
+    assert !a.overlaps(d)
+}
+
+test "a byte range is within itself and wider ranges" {
+    let inner = ByteRange { start: 15, end: 18 }
+    let outer = ByteRange { start: 10, end: 20 }
+    assert inner.is_within(outer)
+    assert !outer.is_within(inner)
+    assert outer.is_within(outer)
+}
+
+test "symbol kinds have names" {
+    assert SymbolKind.Function.as_str() == "function"
+    assert SymbolKind.EnumMember.as_str() == "enumMember"
+    assert SymbolKind.TypeParameter.as_str() == "typeParameter"
+}
+
+priv fn foo_at(start: u32) -> SymbolLocation {
+    SymbolLocation { file_path: "test.ts", range: ByteRange { start, end: start + 5 }, kind: .Variable, name: "foo" }
+}
+
+test "references are counted over all files" {
+    let result = ReferencesResult {}
+    assert result.is_empty()
+    assert result.total_count() == 0
+    result.add_file(FileReferences { file_path: "test.ts", content: "const foo = 1; foo;", locations: [foo_at(6), foo_at(15)] })
+    assert !result.is_empty()
+    assert result.total_count() == 2
+    assert result.files.len() == 1
+}
+
+test "a file on the disk is read" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("codemod-language-core")?
+        defer dir.close_quiet()
+        std.sys.Fs.write("${dir.path()}/test.txt", std.bytes.of_str("hello world"))?
+        assert physical_path(dir.path()).join("test.txt")?.read_to_string()? == "hello world"
+    }
+}
+
+test "a file in memory is read back" {
+    provide { std.sys.MemFs() } {
+        let file = memory_fs().join("test.txt")?
+        std.sys.Fs.write(file.real(), std.bytes.of_str("hello memory"))?
+        assert file.read_to_string()? == "hello memory"
+    }
+}
+
+test "a file in a directory in memory is read back" {
+    provide { std.sys.MemFs() } {
+        let root = memory_fs()
+        std.sys.Fs.create_dir(root.join("src")?.real())?
+        let file = root.join("src/main.ts")?
+        std.sys.Fs.write(file.real(), std.bytes.of_str("const x = 1;"))?
+        assert file.read_to_string()? == "const x = 1;"
+        assert root.read_dir()? == [root.join("src")?]
+        assert file.kind() == .Some(.File) && file.parent().kind() == .Some(.Dir)
+    }
+}
+
+test "a file that is not there cannot be read" {
+    provide { std.sys.MemFs() } {
+        let missing = memory_fs().join("nonexistent.txt")?
+        assert missing.kind().is_none()
+        let .Some(error) = (try missing.read_to_string()).err() else { return assert false }
+        assert error.message() == "Could not open file for '/nonexistent.txt': The file or directory could not be found"
+    }
+}
+
+test "the no-op provider has no definitions" {
+    provide { SemanticProvider.Noop(languages()) } {
+        assert SemanticProvider.get_definition("test.css", RANGE, DefinitionOptions {})?.is_none()
+    }
+}
+
+test "the no-op provider has no references" {
+    provide { SemanticProvider.Noop(languages()) } {
+        assert SemanticProvider.find_references("test.css", RANGE)?.is_empty()
+    }
+}
+
+test "the no-op provider has no types" {
+    provide { SemanticProvider.Noop(languages()) } { assert SemanticProvider.get_type("test.css", RANGE)?.is_none() }
+}
+
+test "the no-op provider knows its languages in any case" {
+    provide { SemanticProvider.Noop(languages()) } {
+        for name in ["css", "CSS", "html", "json", "yaml", "markdown"] { assert SemanticProvider.supports_language(name) }
+        assert !SemanticProvider.supports_language("javascript")
+        assert !SemanticProvider.supports_language("typescript")
+    }
+}
+
+test "the no-op provider can be given other languages" {
+    provide { SemanticProvider.Noop(["custom", "lang"]) } {
+        assert SemanticProvider.supports_language("custom")
+        assert SemanticProvider.supports_language("lang")
+        assert !SemanticProvider.supports_language("css")
+    }
+}
+
+test "the no-op provider accepts processed files" {
+    provide { SemanticProvider.Noop(languages()) } {
+        SemanticProvider.notify_file_processed("test.css", ".body { color: red; }")?
+    }
+}
+
+test "the no-op provider looks at one file" {
+    provide { SemanticProvider.Noop(languages()) } { assert SemanticProvider.mode() == .FileScope }
+}
+
+test "a provider without an analysis says so" {
+    provide { SemanticProvider.Noop(languages()) } {
+        assert SemanticProvider.get_data_flow("a.css", RANGE, FlowOptions {})?.files.is_empty()
+        let .Some(modules) = (try SemanticProvider.imports("a.css")).err() else { return assert false }
+        assert modules.message() == "imports: this language's semantic provider does not resolve modules"
+        let .Some(calls) = (try SemanticProvider.list_entry_points("css")).err() else { return assert false }
+        assert calls.message() == "entryPoints: this provider has no workspace call graph"
+    }
+}
+
+test "a pinned file keeps its first text" {
+    provide { std.sys.MemFs() } {
+        let snapshot = FileSnapshot.new()
+        defer FileSnapshot.release(move snapshot)
+        assert snapshot.get_or_read("/nowhere/a.ts", { => "old" }) == "old"
+        assert snapshot.get_or_read("/nowhere/a.ts", { => "new" }) == "old"
+        snapshot.pin("/nowhere/a.ts", "told")
+        assert snapshot.get_or_read("/nowhere/a.ts", { => "new" }) == "told"
+        snapshot.clear()
+        assert snapshot.get_or_read("/nowhere/a.ts", { => "new" }) == "new"
+    }
+}
+
+/// How a provider keeps its snapshot.
+priv layer SemanticProvider.Pinned: SemanticProvider needs { std.sys.Fs } {
+    let snapshot: FileSnapshot = FileSnapshot.new()
+    defer FileSnapshot.release(move snapshot)
+
+    fn get_definition(_file_path: str, _range: ByteRange, _options: DefinitionOptions) -> Option<DefinitionResult> fails { SemanticError } { .None }
+    fn find_references(_file_path: str, _range: ByteRange) -> ReferencesResult fails { SemanticError } { ReferencesResult {} }
+    fn get_type(_file_path: str, _range: ByteRange) -> Option<str> fails { SemanticError } { .None }
+    fn notify_file_processed(file_path: str, content: str) fails { SemanticError } { snapshot.pin(file_path, content) }
+    fn snapshot_content(file_path: str) -> Option<str> { (try snapshot.get_or_read(file_path, { => std.sys.Fs.read_text(file_path)? })).ok() }
+    fn supports_language(_language: str) -> bool { true }
+    fn mode() -> ProviderMode { .FileScope }
+}
+
+test "a provider answers about the text it was told, not the one on the disk" {
+    provide { std.sys.MemFs() } {
+        std.sys.Fs.write("/a.ts", b"on disk")?
+        std.sys.Fs.write("/b.ts", b"on disk")?
+        provide { SemanticProvider.Pinned } {
+            SemanticProvider.notify_file_processed("/a.ts", "edited")?
+            assert SemanticProvider.snapshot_content("/a.ts") == .Some("edited")
+            assert SemanticProvider.snapshot_content("/b.ts") == .Some("on disk")
+            std.sys.Fs.write("/b.ts", b"written later")?
+            assert SemanticProvider.snapshot_content("/b.ts") == .Some("on disk")
+            assert SemanticProvider.snapshot_content("/c.ts").is_none()
+        }
+    }
+}
+
+test "globs keep brackets literal and cross directories only with double stars" {
+    assert glob_matches("app/**/route.ts", "app/api/users/[id]/route.ts")
+    assert glob_matches("app/**/route.ts", "app/route.ts")
+    assert !glob_matches("app/*/route.ts", "app/api/users/route.ts")
+    assert glob_matches("src/*.ts", "src/a.ts")
+}
+
+test "a decorator matches by name without its arguments" {
+    let rules: Vec<EntryPointRule> = [EntryPointRule { decorators: ["*.route"], kind: "handler" }]
+    let function = FunctionEntry { file: "api/views.py", name: .Some("users"), decorators: ["app.route(\"/users\")"] }
+    assert declared_entry_points(rules, function) == [EntryPoint { kind: "handler", label: "@app.route api/views.py:users" }]
+}

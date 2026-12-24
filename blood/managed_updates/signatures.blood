@@ -1,0 +1,198 @@
+/// Who signed a manifest.
+namespace managed_updates
+
+/// Ed25519. The program provides an audited implementation, which Blood says
+/// that `std.crypto` is not.
+pub service Signatures {
+    /// Whether these bytes are a public key.
+    fn is_key(key: [u8; 32]) -> bool;
+    /// Whether the owner of `key` signed `message`.
+    fn is_signed(key: [u8; 32], message: [u8], signature: [u8; 64]) -> bool;
+}
+
+/// Blood's own Ed25519, for tests.
+pub layer Signatures.Std: Signatures {
+    fn is_key(key: [u8; 32]) -> bool { is_point(key) }
+    fn is_signed(key: [u8; 32], message: [u8], signature: [u8; 64]) -> bool { std.crypto.ed25519_verify_bytes(key, message, signature) is .Valid }
+}
+
+pub const KEYS_ENV: str = "CODEMOD_AI_UPDATE_MANIFEST_PUBLIC_KEYS"
+priv const SIGNATURES_HEADER: str = "x-codemod-manifest-signatures-ed25519"
+/// A placeholder until the registry manages its signing keys.
+priv const BUNDLED_KEY: (str, str) = ("default", "Q0GtKwJnXEDBFbEYje6g9XbmC7hqLYPFMAljjrIOc7g=")
+
+/// A public key we trust.
+struct TrustedKey {
+    id: str
+    key: [u8; 32]
+}
+
+/// How a manifest proves where it is from.
+struct Proof {
+    /// Whether an unsigned manifest is refused.
+    required: bool
+    /// None when the keys that were given cannot be read.
+    keys: Option<Vec<TrustedKey>>
+}
+
+priv struct Signature {
+    key: str
+    text: str
+}
+
+priv fn trusted_keys() -> Vec<TrustedKey> needs { std.sys.Env, Signatures } fails { Problem } {
+    let given = std.sys.Env.var_strict(KEYS_ENV) catch { _ => fail Problem { why: "Invalid ${KEYS_ENV} value (non-unicode)." } }
+    if given is .Some(text) { return read_keys(text, KEYS_ENV)? }
+    let (id, key) = BUNDLED_KEY
+    [TrustedKey { id: id.clone(), key: read_key(key, "bundled managed update manifest public key `${id}`")? }]
+}
+
+/// Keys as a JSON object from id to base64. `label` is what errors call it.
+priv fn read_keys(text: str, label: str) -> Vec<TrustedKey> needs { Signatures } fails { Problem } {
+    let value = try { wire.parse<std.json.Value>(std.bytes.of_str(text), { mut r => r.value()? })? } catch {
+        wire.BadJson { message } => fail Problem { why: "Failed to parse ${label} as JSON object: ${message}" }
+    }
+    let .Object { keys: names, values } = value else { fail Problem { why: "${label} must be a JSON object mapping kid -> base64 public key" } }
+    if names.len() == 0 { fail Problem { why: "${label} must contain at least one key entry" } }
+    let keys: Vec<TrustedKey> = []
+    for i in 0..names.len() {
+        let id = layout.trimmed(names[i])
+        if id.is_empty() { fail Problem { why: "${label} contains an empty key id" } }
+        let at = "${label}[\"${id}\"]"
+        if !is_key_id(id) { fail Problem { why: "${at} has invalid key id format" } }
+        let .Str(encoded) = values[i] else { fail Problem { why: "${at} must be a base64 string" } }
+        let key = read_key(encoded, at)?
+        keys.retain({ known => known.id != id })
+        keys.push(TrustedKey { id, key })
+    }
+    keys
+}
+
+priv fn is_key_id(id: str) -> bool {
+    for c in id.chars() {
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn read_key(given: str, label: str) -> [u8; 32] needs { Signatures } fails { Problem } {
+    let text = layout.trimmed(given)
+    while text.starts_with("ed25519:") { text = text["ed25519:".len()..].clone() }
+    if text.is_empty() { fail Problem { why: "Empty ${label} value." } }
+    let bytes = decode_base64(text) catch { Problem { why } => fail Problem { why: "Failed to decode ${label} as base64: ${why}" } }
+    if bytes.len() != 32 { fail Problem { why: "${label} must decode to exactly 32 bytes" } }
+    let key: [u8; 32] = [0u8; 32]
+    for i in 0..32 { key[i] = bytes[i] }
+    if !Signatures.is_key(key) { fail Problem { why: "Invalid ${label} value: signature error: Cannot decompress Edwards point" } }
+    key
+}
+
+/// The entries of the header: `kid=..;sig=.., kid=..;sig=..`.
+priv fn read_signatures(header: str) -> Vec<Signature> fails { Problem } {
+    let found: Vec<Signature> = []
+    for part in header.split(",") {
+        let entry = layout.trimmed(part)
+        if !entry.is_empty() { found.push(read_signature(entry)?) }
+    }
+    if found.is_empty() { fail Problem { why: "`${SIGNATURES_HEADER}` header must include at least one signature entry" } }
+    found
+}
+
+priv fn read_signature(entry: str) -> Signature fails { Problem } {
+    let invalid = "invalid `${SIGNATURES_HEADER}` header entry `${entry}`"
+    let (key, text): (Option<str>, Option<str>) = (.None, .None)
+    for part in entry.split(";") {
+        let field = layout.trimmed(part)
+        if field.is_empty() { continue }
+        let .Some((before, after)) = cut(field, "=") else { fail Problem { why: "${invalid}: expected `name=value` pairs" } }
+        let name = layout.trimmed(before)
+        let value = layout.trimmed(after)
+        if value.is_empty() { fail Problem { why: "${invalid}: `${name}` cannot be empty" } }
+        match name {
+            "kid" => key = .Some(value)
+            "sig" => text = .Some(value)
+            _ => fail Problem { why: "${invalid}: unsupported field `${name}`" }
+        }
+    }
+    let .Some(key) = key else { fail Problem { why: "${invalid}: missing `kid`" } }
+    let .Some(text) = text else { fail Problem { why: "${invalid}: missing `sig`" } }
+    Signature { key, text }
+}
+
+/// Whether a trusted key signed `message`. Without a signature it is not
+/// signed, which is a failure where one is required.
+fn Proof.check(p: Proof, message: [u8], header: Option<str>) -> bool needs { Signatures } fails { Problem } {
+    let given = layout.trimmed(header ?? "")
+    let signatures: Vec<Signature> = if given.is_empty() { [] } else { read_signatures(given)? }
+    let .Some(keys) = p.keys else {
+        if p.required { fail Problem { why: "manifest authenticity is required but ${KEYS_ENV} is not configured" } }
+        if signatures.is_empty() { return false }
+        fail Problem { why: "response header `${SIGNATURES_HEADER}` was provided, but ${KEYS_ENV} is not configured" }
+    }
+    if signatures.is_empty() {
+        if p.required { fail Problem { why: "manifest authenticity is required but response header `${SIGNATURES_HEADER}` is missing" } }
+        return false
+    }
+    let failures: Vec<str> = []
+    for signature in signatures {
+        let .Some(at) = keys.find_index({ known => known.id == signature.key }) else {
+            failures.push("kid `${signature.key}`: no trusted public key configured")
+            continue
+        }
+        let bytes = signature.bytes()?
+        if Signatures.is_signed(keys[at].key, message, bytes) { return true }
+        let fault = if is_scalar(bytes) { "Verification equation was not satisfied" } else { "Cannot use scalar with high-bit set" }
+        failures.push("kid `${signature.key}`: signature error: ${fault}")
+    }
+    let known = [key.id.clone() for key in keys]
+    known.sort()
+    fail Problem { why: "remote manifest signature verification failed for `${SIGNATURES_HEADER}` header entries (${std.text.join(failures, ", ")}). trusted kids: [${std.text.join(known, ", ")}]" }
+}
+
+priv fn Signature.bytes(s: Signature) -> [u8; 64] fails { Problem } {
+    let bytes = decode_base64(s.text) catch {
+        Problem { why } => fail Problem { why: "failed to decode `${SIGNATURES_HEADER}` header signature for kid `${s.key}` as base64: ${why}" }
+    }
+    if bytes.len() != 64 { fail Problem { why: "`${SIGNATURES_HEADER}` header signature for kid `${s.key}` must decode to exactly 64 bytes" } }
+    let out: [u8; 64] = [0u8; 64]
+    for i in 0..64 { out[i] = bytes[i] }
+    out
+}
+
+/// Whether the second half of a signature is below the order of the curve, as
+/// it has to be.
+priv fn is_scalar(signature: [u8; 64]) -> bool {
+    reversed_hex(signature[32..]) < "1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed"
+}
+
+priv fn reversed_hex(bytes: [u8]) -> str {
+    let out = ""
+    for i in 0..bytes.len { out.push(std.enc.hex_str(bytes[bytes.len - 1 - i..bytes.len - i])) }
+    out
+}
+
+/// Whether the bytes are a point of the curve: `x² = (y² - 1) / (d·y² + 1)`
+/// has a solution modulo `p = 2²⁵⁵ - 19` when the product of the two is zero
+/// or a square.
+priv fn is_point(key: [u8; 32]) -> bool {
+    // The highest bit is the sign of `x`.
+    let bytes = key
+    bytes[31] = bytes[31] & 0x7f
+    let one = std.bigint.BigInt.one()
+    let p = one.shl(255).sub(std.bigint.BigInt.from_u64(19))
+    let d = number("52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3")
+    let y = number(reversed_hex(bytes))
+    let y2 = y.mul(y).rem(p) ?? one
+    let product = y2.sub(one).mul(d.mul(y2).add(one)).rem(p) ?? one
+    if product.is_neg() { product = product.add(p) }
+    // Euler: a square to the power of (p - 1) / 2 is one.
+    let power = one.clone()
+    let exponent = p.sub(one).shr(1)
+    for i in 0..254 {
+        power = power.mul(power).rem(p) ?? one
+        if !exponent.shr(253 - i).bit_and(one).is_zero() { power = power.mul(product).rem(p) ?? one }
+    }
+    power.is_zero() || power.sub(one).is_zero()
+}
+
+priv fn number(hex: str) -> std.bigint.BigInt { std.bigint.BigInt.parse_radix(hex, 16) ?? std.bigint.BigInt.zero() }

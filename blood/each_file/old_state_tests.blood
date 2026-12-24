@@ -1,0 +1,58 @@
+namespace each_file
+
+priv fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
+test "the result has the state that persists, and the metrics" {
+    provide { OldState.InMemory } {
+        assert OldState.result().is_none()
+        OldState.set("a", .Some(json("[1]")), true)
+        OldState.set("tmp", .Some(json("1")), false)
+        OldState.set("gone", .None, true)
+        OldState.increment("m", json("{\"k\":\"x\"}"), 1.0)
+        OldState.increment("m", json("{\"k\":\"x\"}"), 2.0)
+        OldState.increment("m", json("{}"), 1.0)
+        OldState.increment("half", json("null"), 0.5)
+        assert OldState.get("a") == .Some(json("{\"value\":[1]}"))
+        assert OldState.get("gone") == .Some(json("{\"unset\":true}"))
+        assert OldState.get("other").is_none()
+        let result = OldState.result() ?? json("null")
+        assert result.encode() == "{\"state\":{\"set\":{\"a\":[1]},\"unset\":[\"gone\"]},\"metrics\":{\"half\":[{\"cardinality\":null,\"count\":0.5}],\"m\":[{\"cardinality\":{\"k\":\"x\"},\"count\":3},{\"cardinality\":{},\"count\":1}]}}"
+    }
+}
+
+test "a lock waits for its holder" {
+    provide { std.sys.Env.Fixed(provide { std.sys.SystemEnv } { std.sys.Env.snapshot() }), std.sys.Clock.Live, std.tasks.PoolTasks } {
+        provide { OldState.InMemory } {
+            let inside: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+            let alone = std.tasks.par_map([0u64, 1, 2, 3]) { _task =>
+                let locks = Locks.new()
+                let alone = true
+                for _ in 0..50 {
+                    if (try locks.lock("k", never)).is_err() || inside.fetch_add(1, .SeqCst) != 0 { alone = false }
+                    let _ = inside.fetch_sub(1, .SeqCst)
+                    locks.release_all()
+                }
+                alone
+            }
+            assert alone == [true, true, true, true]
+        }
+    }
+}
+
+test "a lock is taken once" {
+    provide { OldState.InMemory } {
+        let locks = Locks.new()
+        locks.lock("k", never)?
+        assert (try locks.lock("k", never)) is .Err(refused) && refused.why == "acquireLock('k'): this file holds it already; release it first"
+        locks.unlock("k")
+        assert (try locks.lock("k", never)).is_ok()
+    }
+}
+
+test "a canceled run stops waiting" {
+    provide { OldState.InMemory } {
+        assert OldState.acquire("k", never)
+        let locks = Locks.new()
+        assert (try locks.lock("k", always)) is .Err(refused) && refused.why == "canceled"
+    }
+}

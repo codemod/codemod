@@ -1,0 +1,81 @@
+namespace run_commands
+
+/// `codemod workflow run`: a workflow file or package directory of the
+/// person's own.
+pub fn run_workflow(typed: args.Typed) -> running.Exit needs { World } fails { console.Failure } {
+    let source = typed.text("workflow")
+    let workflow_file = core.locate_workflow(source, typed.one("workflow-name")) catch { core.Problem { message } => fail console.failure(message) }
+    let dir = layout.directory_of(workflow_file) ?? "."
+    let given = params_for(workflow_file, typed.all("param"))?
+    let target = target_of(typed.one("target"))?
+    let label = layout.file_name(workflow_file) ?? source
+    let is_yaml = !behavior.is_typescript(workflow_file)
+    let no_interactive = typed.has("no-interactive")
+
+    let registry = open_registry(.None)?
+    let pro = dry_run_only_dependency(workflow_file, mut registry)?
+    if pro is .Some(codemod) {
+        if !typed.has("dry-run") {
+            let notice: run_guards.Pro = .Bundled(codemod.clone())
+            notice.notify(no_interactive)
+        }
+    }
+    let settings = running.settings_of(typed).with_start_flags(typed)?
+    if pro.is_some() {
+        settings.approvals.all = true
+        settings.skip_shard_steps = true
+    }
+    // A workflow file that the person names is theirs.
+    settings.trusted = true
+    settings.allow_dirty = typed.has("allow-dirty")
+    settings.plain = typed.has("no-color")
+
+    let request = running.Request { workflow: workflow_file.clone(), target, params: given, name: .Some(label.clone()), dry_run: typed.has("dry-run") || pro.is_some(), settings }
+    let .Some(request) = request.settled()? else { return .Fine }
+    let target = target_of(.Some(request.target))?
+    request.target = target.clone()
+    running.note_capabilities(typed, .None, dir)
+
+    let root = run_telemetry.Run {
+        codemod_name: label
+        package_version: ""
+        execution_id: execution_id()?
+        cli_version: workflow.VERSION
+        arch: telemetry.arch_name()
+        dry_run: .Some(request.dry_run)
+    }
+    let outcome = provide { workflow.Packages.Registry(registry.clone()), run_telemetry.Nested(root) } { start(request, dir)? }
+
+    offer_report(typed.has("report"), no_interactive, core.ReportedRun {
+        codemod_name: source
+        duration_ms: (outcome.duration / 1_000_000).to_f64()
+        dry_run: outcome.dry_run
+        target_path: target.clone()
+        cli_version: workflow.VERSION
+        files: counts_of(outcome)
+        diffs: outcome.report.changed.diffs.clone()
+        registry_link_url: .Some(page_of(registry.address, .None))
+    })?
+
+    let said: Map<str, str> = Map.new()
+    for (name, value) in [
+        ("executionId", root.execution_id.clone()), ("runTimeSeconds", wire.float_text(outcome.duration.to_f64() / 1e9))
+        ("dirtyRun", "${typed.has("allow-dirty")}"), ("dryRun", "${outcome.dry_run}"), ("cliVersion", workflow.VERSION)
+        ("os", telemetry.os_name()), ("arch", root.arch.clone())
+    ] { said.insert(name.clone(), value.clone()) }
+    run_telemetry.Outbox.send(telemetry.Event { kind: "localWorkflowExecuted", properties: said })
+
+    let exit = outcome.exit()
+    // Not after a run that failed: upgrading would not fix it.
+    if outcome.format == .Text && is_yaml && exit is .Fine { say_how_to_upgrade(dir, typed.has("no-color")) }
+    exit
+}
+
+/// Tell authors of a workflow.yaml how to move to workflow.ts. YAML keeps
+/// working; this only points the way.
+priv fn say_how_to_upgrade(dir: str, plain: bool) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let here = (try std.path.resolve(".")).ok() ?? ""
+    let shown = if dir == here { "" } else { layout.below(dir, here) ?? dir }
+    let tip = provide { std.sys.Env.Fixed(running.look_of(plain)) } { console.paint("Tip:", console.Look { color: .Cyan, bold: true }) }
+    console.warn("\n${tip} to move this codemod to workflow.ts, run `codemod workflow upgrade${if shown.is_empty() { "" } else { " ${shown}" }}`.")
+}

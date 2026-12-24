@@ -1,0 +1,302 @@
+/// Python versions and version specifiers, as PEP 440 defines them.
+namespace deps.pep440
+
+@derive(Copy, Eq)
+priv enum PreKind { Alpha, Beta, Rc }
+
+@derive(Copy, Eq)
+priv struct Pre {
+    kind: PreKind
+    number: u64
+}
+
+@derive(Eq)
+priv enum Segment { Text { value: str }, Number { value: u64 } }
+
+pub struct Version {
+    pub epoch: u64 = 0
+    /// At least one number.
+    pub release: Vec<u64>
+    priv pre: Option<Pre> = .None
+    priv post: Option<u64> = .None
+    priv dev: Option<u64> = .None
+    priv local: Vec<Segment> = []
+}
+
+/// A version, or with `wildcard` every version that starts with it (`1.2.*`).
+priv struct Pattern {
+    version: Version
+    wildcard: bool
+}
+
+pub fn Version.parse(text: str) -> Option<Version> {
+    let .Some(pattern) = parse_pattern(text) else { return .None }
+    if pattern.wildcard { .None } else { .Some(pattern.version.clone()) }
+}
+
+/// A version of these release numbers alone.
+pub fn Version.of(epoch: u64, move release: Vec<u64>) -> Version { Version { epoch, release: move release } }
+
+/// Whether it is a pre-release or a development release.
+pub fn Version.is_prerelease(v: Version) -> bool { v.pre.is_some() || v.dev.is_some() }
+
+pub fn Version.to_str(v: Version) -> str {
+    let out = if v.epoch == 0 { "" } else { "${v.epoch}!" }
+    let lead = ""
+    for number in v.release {
+        out.push("${lead}${number}")
+        lead = "."
+    }
+    if v.pre is .Some(pre) {
+        out.push(match pre.kind { .Alpha => "a", .Beta => "b", .Rc => "rc" })
+        out.push("${pre.number}")
+    }
+    if v.post is .Some(post) { out.push(".post${post}") }
+    if v.dev is .Some(dev) { out.push(".dev${dev}") }
+    lead = "+"
+    for segment in v.local {
+        out.push(lead)
+        out.push(match segment {
+            .Text { value } => value.clone(),
+            .Number { value } => "${value}",
+        })
+        lead = "."
+    }
+    out
+}
+
+pub fn Version.cmp(a: Version, b: Version) -> Ordering {
+    let order = a.epoch.cmp(b.epoch)
+    if order == .Equal { order = compare_release(a.release, b.release) }
+    if order == .Equal { order = compare_suffix(a, b) }
+    order
+}
+
+/// Release numbers of different lengths compare as if the shorter ended in
+/// zeros: `1.1` is `1.1.0`.
+priv fn compare_release(a: Vec<u64>, b: Vec<u64>) -> Ordering {
+    let longest = if a.len() > b.len() { a.len() } else { b.len() }
+    for i in 0..longest {
+        let order = (a.get_cloned(i) ?? 0).cmp(b.get_cloned(i) ?? 0)
+        if order != .Equal { return order }
+    }
+    .Equal
+}
+
+/// What follows equal release numbers: .devN, aN, bN, rcN, nothing, .postN,
+/// where pre-releases can have post and dev releases of their own. No post
+/// release comes before any, no dev release after any.
+priv fn compare_suffix(a: Version, b: Version) -> Ordering {
+    let order = a.stage().cmp(b.stage())
+    if order == .Equal { order = a.pre_number().cmp(b.pre_number()) }
+    if order == .Equal { order = compare_options(a.post, b.post) }
+    if order == .Equal { order = (a.dev ?? u64.MAX).cmp(b.dev ?? u64.MAX) }
+    if order == .Equal { order = compare_local(a.local, b.local) }
+    order
+}
+
+priv fn Version.stage(v: Version) -> u64 {
+    if v.pre is .Some(pre) { return match pre.kind { .Alpha => 2, .Beta => 3, .Rc => 4 } }
+    if v.post.is_some() { return 6 }
+    if v.dev.is_some() { 1 } else { 5 }
+}
+
+priv fn Version.pre_number(v: Version) -> u64 { if v.pre is .Some(pre) { pre.number } else { 0 } }
+
+priv fn compare_options(a: Option<u64>, b: Option<u64>) -> Ordering {
+    match (a, b) {
+        (.None, .None) => .Equal,
+        (.None, .Some(_)) => .Less,
+        (.Some(_), .None) => .Greater,
+        (.Some(x), .Some(y)) => x.cmp(y),
+    }
+}
+
+/// Numbers come after words, and a longer label after its own beginning.
+priv fn compare_local(a: Vec<Segment>, b: Vec<Segment>) -> Ordering {
+    let shared = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..shared {
+        let order: Ordering = match (a[i], b[i]) {
+            (.Text { value: x }, .Text { value: y }) => x.cmp(y),
+            (.Text { .. }, .Number { .. }) => .Less,
+            (.Number { .. }, .Text { .. }) => .Greater,
+            (.Number { value: x }, .Number { value: y }) => x.cmp(y),
+        }
+        if order != .Equal { return order }
+    }
+    a.len().cmp(b.len())
+}
+
+/// PEP 440's normalisation accepts many spellings (`1.0-ALPHA_1`, `v1.0rev2`,
+/// `1.0-3` for a post release); the version keeps only what they mean.
+priv fn parse_pattern(text: str) -> Option<Pattern> {
+    let at = skip_space(text, 0)
+    let _ = eat(text, mut at, "v")
+    let first = number(text, mut at)?
+    let version = Version { release: [first] }
+    if eat(text, mut at, "!") {
+        version.epoch = first
+        version.release = [number(text, mut at)?]
+    }
+    loop {
+        let next = at
+        if !eat(text, mut next, ".") || !digit_at(text, next) { break }
+        version.release.push(number(text, mut next)?)
+        at = next
+    }
+    if text.matches_at(at, ".*") {
+        if at + 2 != text.len() { return .None }
+        return .Some(Pattern { version: move version, wildcard: true })
+    }
+    if spelled(text, mut at, ["alpha", "beta", "preview", "pre", "rc", "a", "b", "c"]) is .Some(spelling) {
+        let kind: PreKind = match spelling { "alpha" => .Alpha, "a" => .Alpha, "beta" => .Beta, "b" => .Beta, _ => .Rc }
+        version.pre = .Some(Pre { kind, number: number_or_zero(text, mut at)? })
+    }
+    if text.matches_at(at, "-") && digit_at(text, at + 1) {
+        at += 1
+        version.post = .Some(number(text, mut at)?)
+    } else if spelled(text, mut at, ["post", "rev", "r"]).is_some() {
+        version.post = .Some(number_or_zero(text, mut at)?)
+    }
+    if spelled(text, mut at, ["dev"]).is_some() { version.dev = .Some(number_or_zero(text, mut at)?) }
+    if eat(text, mut at, "+") { version.local = local(text, mut at)? }
+    if skip_space(text, at) != text.len() { return .None }
+    .Some(Pattern { version: move version, wildcard: false })
+}
+
+priv fn local(text: str, mut at: u64) -> Option<Vec<Segment>> {
+    let out: Vec<Segment> = []
+    loop {
+        let end = text.skip_bytes(at, { b => std.text.is_ascii_alnum(b) })
+        if end == at { return .None }
+        let word: str = text[at..end].clone()
+        let segment: Segment = match whole_number(word) {
+            .Some(value) => .Number { value },
+            .None => .Text { value: word.ascii_lower_str() },
+        }
+        out.push(move segment)
+        at = end
+        if !separator_at(text, at) { return .Some(move out) }
+        at += 1
+    }
+}
+
+/// One of these words, with an optional separator on either side; reads
+/// nothing when none is there.
+priv fn spelled(text: str, mut at: u64, words: Vec<str>) -> Option<str> {
+    let next = if separator_at(text, at) { at + 1 } else { at }
+    for word in words {
+        if eat(text, mut next, word) {
+            at = if separator_at(text, next) { next + 1 } else { next }
+            return .Some(word.clone())
+        }
+    }
+    .None
+}
+
+priv fn separator_at(text: str, at: u64) -> bool {
+    at < text.len() && (text.byte(at) == '.' || text.byte(at) == '_' || text.byte(at) == '-')
+}
+
+priv fn digit_at(text: str, at: u64) -> bool { at < text.len() && std.text.is_ascii_digit(text.byte(at)) }
+
+priv fn skip_space(text: str, from: u64) -> u64 { text.skip_bytes(from, { b => std.text.is_ascii_space(b) }) }
+
+/// The token whatever its case.
+priv fn eat(text: str, mut at: u64, token: str) -> bool {
+    if at + token.len() > text.len() { return false }
+    for i in 0..token.len() { if std.text.ascii_lower(text.byte(at + i)) != token.byte(i) { return false } }
+    at += token.len()
+    true
+}
+
+/// The number here; none when there is none or it does not fit.
+priv fn number(text: str, mut at: u64) -> Option<u64> {
+    let end = text.skip_bytes(at, { b => std.text.is_ascii_digit(b) })
+    let digits: str = text[at..end]
+    at = end
+    whole_number(digits)
+}
+
+priv fn number_or_zero(text: str, mut at: u64) -> Option<u64> {
+    if digit_at(text, at) { number(text, mut at) } else { .Some(0) }
+}
+
+priv fn whole_number(word: str) -> Option<u64> {
+    if word.is_empty() { return .None }
+    for i in 0..word.len() { if !std.text.is_ascii_digit(word.byte(i)) { return .None } }
+    (try word.parse_u64()).ok()
+}
+
+/// One clause of a specifier set: `>=1.2`, `==1.2.*`.
+pub struct Specifier {
+    priv operator: str
+    priv version: Version
+    priv star: bool
+}
+
+pub fn Specifier.parse(text: str) -> Option<Specifier> {
+    let clause = text.trim()
+    let end = clause.skip_bytes(0, { b => b == '=' || b == '!' || b == '~' || b == '<' || b == '>' })
+    let operator: str = clause[0..end]
+    let known: Vec<str> = ["==", "===", "~=", "!=", "<=", ">=", "<", ">"]
+    if !known.contains(operator) { return .None }
+    let operand = clause[end..].trim_start()
+    if operand.is_empty() || operand.split_whitespace().len() != 1 { return .None }
+    let pattern = parse_pattern(operand)?
+    if pattern.wildcard && operator != "==" && operator != "!=" { return .None }
+    let takes_local = operator == "==" || operator == "!=" || operator == "==="
+    if !pattern.version.local.is_empty() && !takes_local { return .None }
+    if operator == "~=" && pattern.version.release.len() < 2 { return .None }
+    .Some(Specifier { operator: operator.clone(), version: pattern.version.clone(), star: pattern.wildcard })
+}
+
+/// Whether the version is one the clause takes. A local label (`+cu118`)
+/// counts only when the clause has one too.
+pub fn Specifier.contains(s: Specifier, version: Version) -> bool {
+    let this = s.version
+    let other: Version = version.clone()
+    if this.local.is_empty() { other.local = [] }
+    let same = other.cmp(this) == .Equal
+    match s.operator {
+        "==" => if s.star { other.starts_like(this, this.release.len()) } else { same },
+        "!=" => if s.star { !other.starts_like(this, this.release.len()) } else { !same },
+        "===" => this.to_str() == version.to_str(),
+        // `~=1.4.2` is `>=1.4.2, ==1.4.*`.
+        "~=" => other.starts_like(this, this.release.len() - 1) && other.cmp(this) != .Less,
+        ">" => greater(this, other),
+        ">=" => greater(this, other) || other.cmp(this) != .Less,
+        "<" => less(this, other)
+            && !(compare_release(this.release, other.release) == .Equal && other.is_prerelease()),
+        _ => less(this, other) || other.cmp(this) != .Greater,
+    }
+}
+
+/// Whether the first `count` release numbers agree, as far as both go.
+priv fn Version.starts_like(v: Version, prefix: Version, count: u64) -> bool {
+    if v.epoch != prefix.epoch { return false }
+    for i in 0..count {
+        let .Some(number) = v.release.get_view(i) else { return true }
+        if number != prefix.release[i] { return false }
+    }
+    true
+}
+
+/// `<3.1` does not take `3.1rc1`, a pre-release of the version it names,
+/// unless it names a pre-release itself.
+priv fn less(this: Version, other: Version) -> bool {
+    if other.epoch < this.epoch { return true }
+    if !this.is_prerelease() && other.pre.is_some() && compare_release(this.release, other.release) == .Equal { return false }
+    other.cmp(this) == .Less
+}
+
+/// `>3.1` does not take `3.1.post0`, a post-release of the version it names,
+/// unless it names a post-release itself.
+priv fn greater(this: Version, other: Version) -> bool {
+    if other.epoch > this.epoch { return true }
+    if compare_release(this.release, other.release) == .Equal {
+        if this.post.is_none() && other.post.is_some() { return false }
+        if !other.local.is_empty() { return false }
+    }
+    other.cmp(this) == .Greater
+}

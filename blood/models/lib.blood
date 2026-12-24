@@ -1,0 +1,66 @@
+/// The workflow.yaml format: its types, reading them from YAML or JSON, and
+/// the `${{ }}` expressions in them.
+namespace models
+
+/// Everything that can go wrong with a workflow.
+pub enum Error {
+    Io(str)
+    WorkflowValidation(str)
+    WorkflowParse(ParseFailure)
+    NodeNotFound(str)
+    TaskNotFound(str)
+    CyclicDependency(str)
+    VariableResolution(str)
+    ExpressionEvaluation(expr.Error)
+    InvalidCommand
+    Runtime(str)
+    ShellCommandFailed { exit_code: i32, output: str }
+    /// The run was canceled while a command was running.
+    Canceled
+    ShellCommandStepFailed { command: str, exit_code: i32, output: str }
+    AstGrepStepFailed { message: str, help: Option<str> }
+    State(str)
+    Template(str)
+    Matrix(str)
+    Docker(str)
+    Http(str)
+    StepExecution(str)
+    Deferred(str)
+    Other(str)
+    UnsupportedRuntime(RuntimeType)
+}
+
+/// Why a file is a workflow neither as YAML nor as JSON.
+pub struct ParseFailure {
+    pub path: str
+    pub yaml: Bad
+    pub json: Bad
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .Io(why) => "IO error: ${why}",
+        .WorkflowValidation(why) => "Workflow validation error: ${why}",
+        .WorkflowParse(f) => "Failed to parse workflow file: ${f.path}. YAML error: ${f.yaml.text()}, JSON error: ${f.json.text()}",
+        .NodeNotFound(id) => "Node not found: ${id}",
+        .TaskNotFound(id) => "Task not found: ${id}",
+        .CyclicDependency(ids) => "Cyclic dependency detected: ${ids}",
+        .VariableResolution(why) => "Variable resolution error: ${why}",
+        .ExpressionEvaluation(why) => "Expression evaluation error: ${why.message}",
+        .InvalidCommand => "Invalid command. Expected string, got unknown type",
+        .Runtime(why) => "Runtime error: ${why}",
+        .ShellCommandFailed { exit_code, output } => "Command failed with exit code ${exit_code}: ${output}",
+        .Canceled => "The command was stopped because the run was canceled",
+        .ShellCommandStepFailed { exit_code, .. } => "Shell command failed with exit code ${exit_code}",
+        .AstGrepStepFailed { message, .. } => message.clone(),
+        .State(why) => "State error: ${why}",
+        .Template(why) => "Template error: ${why}",
+        .Matrix(why) => "Matrix error: ${why}",
+        .Docker(why) => "Docker error: ${why}",
+        .Http(why) => "HTTP error: ${why}",
+        .StepExecution(why) => "Step execution error: ${why}",
+        .Deferred(why) => "Deferred interaction: ${why}",
+        .Other(why) => "Other error: ${why}",
+        .UnsupportedRuntime(kind) => "Unsupported runtime: ${kind.name()}",
+    }
+}

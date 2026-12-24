@@ -1,0 +1,130 @@
+/// The hooks of coding agents, each with its own way to hand over a tool call
+/// and to read the answer.
+///
+/// A hook must never stop the agent's own work: whatever goes wrong, the call
+/// goes on as if there were none, and the reason is where the agent shows it.
+namespace commands
+
+priv fn answer_hook(harness: Harness, caller: grep_proxy.Caller) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, web.Web } fails { auth.Error } {
+    let input = read_input()?
+    let event = wire.parse<std.json.Value>(std.bytes.of_str(input), { mut r => r.value()? }) catch {
+        wire.BadJson { message } => {
+            note("the hook input is not JSON: ${message}")
+            return 0
+        }
+    }
+    let (tool, call) = tool_call(harness, event)
+    let cwd = working_dir(event) ?? current_dir()?
+    let answer: Option<std.json.Value> = match grep_proxy.decide(open_mirror()?, home()?, tool, call, cwd) {
+        .Pass => harness.allow([])
+        .Deny(reason) => .Some(harness.deny(reason))
+        .Fill(fills) => {
+            let agent = grep_proxy.Caller { id: caller.id.clone(), agent: .Some(harness.agent(event)) }
+            let notes = fill(fills, agent) catch {
+                e => {
+                    let failed: Vec<str> = ["could not fetch the files this reads from Codemod Grep: ${e.text()}"]
+                    failed
+                }
+            }
+            harness.allow(notes)
+        }
+    }
+    if answer is .Some(value) { say_json(value) }
+    0
+}
+
+/// All of standard input.
+priv fn read_input() -> str needs { std.sys.Stdio } fails { auth.Error } {
+    let all = std.bytes.Bytes.new()
+    try { while std.sys.Stdio.read_in(mut all)? > 0 {} } catch { std.sys.IoError { kind, .. } => fail auth.plain(wire.io_text(kind)) }
+    std.text.from_utf8(all.view_of().to_vec()) ?? fail auth.plain("stream did not contain valid UTF-8")
+}
+
+priv fn text_at(event: std.json.Value, key: str) -> Option<str> {
+    if event.get_view(key) is .Some(value) { value.as_str() } else { .None }
+}
+
+/// Where the agent works. Cursor names all its folders.
+priv fn working_dir(event: std.json.Value) -> Option<str> {
+    if text_at(event, "cwd") is .Some(dir) { return .Some(dir) }
+    let .Some(roots) = event.get_view("workspace_roots") else { return .None }
+    if roots.at_view(0) is .Some(root) { root.as_str() } else { .None }
+}
+
+/// The name and the input of the tool, as `grep_proxy.decide` knows them.
+priv fn tool_call(harness: Harness, event: std.json.Value) -> (str, std.json.Value) {
+    if harness == .Cursor {
+        let call = std.json.object()
+        match text_at(event, "hook_event_name") ?? "" {
+            "beforeShellExecution" => {
+                call.push("command", wire.text_value(text_at(event, "command") ?? ""))
+                return ("bash", call.finish())
+            }
+            "beforeReadFile" => {
+                call.push("file_path", wire.text_value(text_at(event, "file_path") ?? ""))
+                return ("read", call.finish())
+            }
+            _ => {}
+        }
+    }
+    let tool = if event.get_view("tool_name").is_some() { text_at(event, "tool_name") } else { text_at(event, "tool") }
+    (tool ?? "", either(event, "tool_input", "args") ?? std.json.Value.Null)
+}
+
+priv fn either(from: std.json.Value, first: str, second: str) -> Option<std.json.Value> {
+    if (try from.get(first)) is .Ok(value) { .Some(value) } else { (try from.get(second)).ok() }
+}
+
+/// The name of the agent that asks. Codex numbers its turns, Claude Code does
+/// not.
+fn Harness.agent(h: Harness, event: std.json.Value) -> str {
+    match h {
+        .Claude => if event.get_view("turn_id").is_some() { "codex" } else { "claude-code" }
+        .Cursor => "cursor"
+        .Gemini => "gemini-cli"
+        .Opencode => "opencode"
+    }
+}
+
+/// `{ "hookSpecificOutput": { "hookEventName": "PreToolUse", … } }`.
+priv fn pre_tool_use(fields: Vec<(str, str)>) -> std.json.Value {
+    let said = std.json.object()
+    said.push("hookEventName", wire.text_value("PreToolUse"))
+    for (key, value) in fields { said.push(key, wire.text_value(value)) }
+    let out = std.json.object()
+    out.push("hookSpecificOutput", said.finish())
+    out.finish()
+}
+
+priv fn texts_json(fields: Vec<(str, str)>) -> std.json.Value {
+    let out = std.json.object()
+    for (key, value) in fields { out.push(key, wire.text_value(value)) }
+    out.finish()
+}
+
+/// The answer that lets a call go on, if the agent wants one.
+fn Harness.allow(h: Harness, notes: Vec<str>) -> Option<std.json.Value> {
+    if notes.is_empty() { return if h == .Cursor { .Some(texts_json([("permission", "allow")])) } else { .None } }
+    let message = std.text.join(["codemod proxy: ${said}" for said in notes], "\n")
+    .Some(match h {
+        .Claude => pre_tool_use([("additionalContext", message)])
+        .Cursor => texts_json([("permission", "allow"), ("agent_message", message)])
+        .Gemini => texts_json([("systemMessage", message)])
+        .Opencode => {
+            let out = std.json.object()
+            out.push("notes", wire.list_value(notes))
+            out.finish()
+        }
+    })
+}
+
+/// The answer that refuses a call.
+fn Harness.deny(h: Harness, reason: str) -> std.json.Value {
+    match h {
+        .Claude => pre_tool_use([("permissionDecision", "deny"), ("permissionDecisionReason", reason.clone())])
+        .Cursor => texts_json([("permission", "deny"), ("agent_message", reason.clone()), ("user_message", reason.clone())])
+        .Gemini => texts_json([("decision", "deny"), ("reason", reason.clone())])
+        .Opencode => texts_json([("deny", reason.clone())])
+    }
+}

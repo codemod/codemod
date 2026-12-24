@@ -1,0 +1,41 @@
+namespace syntax
+
+priv fn names_in(language: str, kind: str, text: str) -> Vec<str> needs { engines.Syntax } fails { ai.Unparsed } {
+    provide { Native } { [d.name.clone() for d in ai.Syntax.declarations(language, [kind.clone()], text)?] }
+}
+
+test "every language finds its declarations" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, engines.Syntax.Live } {
+        assert names_in("Rust", "function_item", "fn a() { fn b() {} }")? == ["a", "b"]
+        assert names_in("Python", "class_definition", "class A:\n  pass\n")? == ["A"]
+        assert names_in("JavaScript", "function_declaration", "function f() {}")? == ["f"]
+        assert names_in("TypeScript", "function_declaration", "export function g(a: number): void {}")? == ["g"]
+        assert names_in("Java", "method_declaration", "class A { void m() {} }")? == ["m"]
+        // A C function's name is not right below it.
+        assert names_in("C", "function_definition", "int f(void) { return 0; }")?.is_empty()
+        assert names_in("Cpp", "function_definition", "int f(void) { return 0; }")?.is_empty()
+        assert names_in("Go", "function_declaration", "package main\nfunc main() {}\n")? == ["main"]
+        assert (try names_in("Cobol", "function", "")) is .Err(_)
+    }
+}
+
+test "a file may have any number of declarations" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, engines.Syntax.Live } {
+        let lines = std.text.join(["fn déjà_$i() {}" for i in 0..600], "\n")
+        let names = names_in("Rust", "function_item", lines)?
+        assert names.len() == 600
+        assert names[599] == "déjà_599"
+    }
+}
+
+test "whole trees are compared by what they mean" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, engines.Syntax.Live } {
+        provide { NativeTrees } {
+            let tree = strictness.Trees.parse("json", "[1, 22]")?
+            let shown: Vec<str> = [if node.named { "${tree.kinds[node.kind]} ${node.start}-${node.end}" } else { tree.kinds[node.kind].clone() } for node in tree.nodes]
+            assert shown == ["document 0-7", "array 0-7", "[", "number 1-2", ",", "number 4-6", "]"]
+            for language in ["javascript", "typescript", "tsx", "python", "go", "rust"] { assert strictness.Trees.parse(language, "a")?.nodes.len() > 1 }
+            assert (try strictness.Trees.parse("cobol", "")) is .Err(.NoParser)
+        }
+    }
+}

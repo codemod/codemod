@@ -1,0 +1,194 @@
+/// `codemod cache`: the packages that were downloaded, in
+/// `<scope>/<name>/<version>` below the cache's directory, with `global` for
+/// those without a scope.
+namespace commands
+
+pub enum Cache {
+    Info
+    List { detailed: bool }
+    Clear { package: Option<str>, all: bool }
+    /// `max_age` is in days.
+    Prune { max_age: u32, dry_run: bool }
+}
+
+/// Reads a package as a user names it, `@scope/name@version`.
+pub service PackageNames {
+    fn parse(text: str) -> PackageName fails { auth.Error };
+}
+
+pub struct PackageName {
+    /// With its `@`.
+    pub scope: Option<str> = .None
+    pub name: str
+    pub version: Option<str> = .None
+}
+
+/// Where packages are kept.
+pub fn package_cache() -> str needs { std.sys.Env } fails { auth.Error } {
+    let .Some(dir) = layout.data_folder() else { fail auth.plain("Other error: Could not find home directory") }
+    "${dir}/codemod/cache/packages"
+}
+
+pub fn Cache.run(command: Cache) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, PackageNames } fails { auth.Error } {
+    let dir = package_cache()?
+    if !auth.is_there(dir) {
+        say(match command {
+            .Info => "No cache directory found. Cache is empty."
+            .List { .. } => "No cached packages found."
+            _ => "No cache directory found."
+        })
+        return 0
+    }
+    match command {
+        .Info => say_cache_info(dir)?
+        .List { detailed } => say_packages(dir, detailed)?
+        .Clear { package, all } => clear_cache(dir, package, all)?
+        .Prune { max_age, dry_run } => prune_cache(dir, max_age, dry_run)?
+    }
+    0
+}
+
+priv struct Cached {
+    scope: str
+    name: str
+    versions: Vec<CachedVersion>
+}
+
+priv struct CachedVersion {
+    name: str
+    size: u64
+    modified: std.time.Timestamp
+}
+
+fn Cached.size(p: Cached) -> u64 {
+    let all: u64 = 0
+    for version in p.versions { all += version.size }
+    all
+}
+
+priv fn system_error(e: std.sys.IoError) -> auth.Error { auth.plain(wire.io_text(e.kind)) }
+
+/// The directories in a directory, links not among them.
+priv fn directories(dir: str) -> Vec<str> needs { std.sys.Fs } fails { auth.Error } {
+    let found: Vec<str> = []
+    let entries = std.sys.Fs.list(dir) catch { e => fail system_error(e) }
+    for entry in entries { if entry.kind is .Dir { found.push(entry.name.clone()) } }
+    found.sort()
+    found
+}
+
+/// The sizes of the files in a directory and those below it, in all.
+priv fn directory_size(dir: str) -> u64 needs { std.sys.Fs } fails { auth.Error } {
+    let size: u64 = 0
+    let open: Vec<str> = [dir.clone()]
+    while open.try_pop() is .Some(next) {
+        let entries = std.sys.Fs.list(next) catch { e => fail auth.plain("IO error for operation on ${next}: ${wire.io_text(e.kind)}") }
+        for entry in entries {
+            let path = "${next}/${entry.name}"
+            if entry.kind is .Dir { open.push(path) } else if entry.kind is .File {
+                size += (std.sys.Fs.stat(path) catch { e => fail auth.plain("IO error for operation on ${path}: ${wire.io_text(e.kind)}") }).len
+            }
+        }
+    }
+    size
+}
+
+/// Every cached package, those with a scope first.
+priv fn cached_packages(cache: str) -> Vec<Cached> needs { std.sys.Fs } fails { auth.Error } {
+    let found: Vec<Cached> = []
+    let all = directories(cache)?
+    let scopes: Vec<str> = [scope.clone() for scope in all if scope.starts_with("@")]
+    if all.contains("global") { scopes.push("global") }
+    for scope in scopes {
+        for name in directories("${cache}/${scope}")? {
+            let versions: Vec<CachedVersion> = []
+            for version in directories("${cache}/${scope}/${name}")? {
+                let path = "${cache}/${scope}/${name}/${version}"
+                let stat = std.sys.Fs.stat(path) catch { e => fail system_error(e) }
+                versions.push(CachedVersion { name: version.clone(), size: directory_size(path)?, modified: stat.modified })
+            }
+            found.push(Cached { scope: if scope == "global" { "" } else { scope.clone() }, name: name.clone(), versions })
+        }
+    }
+    found
+}
+
+priv fn say_cache_info(dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { auth.Error } {
+    let packages = cached_packages(dir)?
+    let (versions, size) = (0u64, 0u64)
+    for package in packages {
+        versions += package.versions.len()
+        size += package.size()
+    }
+    say("📦 Package Cache Information")
+    say("   📁 Location: ${dir}")
+    say("   📊 Total packages: ${packages.len()}")
+    say("   📊 Total versions: ${versions}")
+    say("   💾 Total size: ${size_text(size)}")
+    if !packages.is_empty() { say("   📊 Average size per package: ${size_text(size / packages.len())}") }
+}
+
+priv fn say_packages(dir: str, detailed: bool) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { auth.Error } {
+    let packages = cached_packages(dir)?
+    if packages.is_empty() { return say("No cached packages found.") }
+    say("📦 Cached Packages (${packages.len()}):")
+    let rows: Vec<Vec<str>> = []
+    for package in packages {
+        let versions = "${package.versions.len()} versions"
+        if detailed { versions = std.text.join([version.text() for version in package.versions], "\n ") }
+        rows.push(["${package.scope}/${package.name}", versions, size_text(package.size())])
+    }
+    say(table(["📦 Name", "🔑 Versions", "💾 Total Size"], rows))
+}
+
+fn CachedVersion.text(v: CachedVersion) -> str needs { std.sys.Clock } {
+    let age = std.sys.Clock.wall().ns - v.modified.ns
+    "${v.name} (${size_text(v.size)}, ${age_text(if age > 0 { age.to_u64() } else { 0 })} ago)"
+}
+
+priv fn clear_cache(dir: str, package: Option<str>, all: bool) needs { std.sys.Fs, std.sys.Stdio, PackageNames } fails { auth.Error } {
+    if all {
+        std.sys.Fs.remove_tree(dir) catch { e => fail system_error(e) }
+        std.sys.Fs.make_dir_all(dir) catch { e => fail system_error(e) }
+        return say("✓ All cached packages cleared")
+    }
+    let .Some(text) = package else { fail auth.plain("Either specify a package name or use --all") }
+    let named = PackageNames.parse(text)?
+    if named.version.is_some() { fail auth.plain("Specify a package name without a version") }
+    let scope = "${dir}/${named.scope ?? "global"}"
+    if (try std.sys.Fs.stat(scope)) is .Ok(stat) && stat.kind is .Symlink { fail auth.plain("Refusing to clear a linked cache scope") }
+    let path = "${scope}/${named.name.replace("/", "%2F")}"
+    if !auth.is_there(path) { return say("Package not found in cache: ${text}") }
+    std.sys.Fs.remove_tree(path) catch { e => fail system_error(e) }
+    say("✓ Cache cleared for package: ${text}")
+}
+
+priv fn prune_cache(dir: str, max_age: u32, dry_run: bool) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { auth.Error } {
+    let oldest = std.sys.Clock.wall().ns / 1_000_000_000 - max_age.to_i64() * 86_400
+    let (count, size) = (0u64, 0u64)
+    for path in cached_versions(dir) {
+        let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => continue }
+        let modified = stat.modified.ns
+        // One from before 1970 has no age.
+        if modified < 0 || modified / 1_000_000_000 >= oldest { continue }
+        let its_size = directory_size(path)?
+        if dry_run { say("Would remove: ${path} (${size_text(its_size)})") } else {
+            std.sys.Fs.remove_tree(path) catch { e => fail system_error(e) }
+        }
+        count += 1
+        size += its_size
+    }
+    say("${if dry_run { "Would prune" } else { "✓ Pruned" }} ${count} packages (${size_text(size)}) older than ${max_age} days")
+}
+
+/// The directories three below the cache's, whatever the scope is called. What
+/// cannot be read is left out.
+priv fn cached_versions(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let level: Vec<str> = [dir.clone()]
+    for _ in 0..3 {
+        let below: Vec<str> = []
+        for parent in level { for name in directories(parent) ?? [] { below.push("${parent}/${name}") } }
+        level = below
+    }
+    level
+}

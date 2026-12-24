@@ -1,0 +1,183 @@
+/// One question to a workspace, while it is answered.
+namespace flow
+
+/// How the queries treat the programs of a language.
+@derive(Copy)
+pub struct Rules {
+    /// Follow positional parameters and properties, as JavaScript has them.
+    pub parameter_inputs: bool = false
+    /// Only the file that is asked about is in scope.
+    pub single_file: bool = false
+    /// Keep the table of every call for the next query. Otherwise each
+    /// query that needs it makes it again.
+    pub keeps_calls: bool = true
+    /// Follow struct fields across the files of the workspace.
+    pub fields: bool = false
+    /// About how many bytes the files may take that were read for earlier
+    /// questions. What is forgotten is read again when it is needed.
+    /// `Files.read` then has to know the contents that were `put`.
+    pub memory: u64 = std.u64.MAX
+}
+
+/// The files and names that a question has to do with: what the workspace
+/// already had, which others may be reading as well, and what this question
+/// had to read itself. Files are read when they are first needed.
+pub linear struct Program {
+    pub rules: Rules
+    known: view Known
+    common: view Common
+    /// Files that `known` does not have.
+    slots: Map<File, FileSlot> = Map.new()
+    read: Vec<ReadFile> = []
+    names: Map<str, Name> = Map.new()
+    /// Where a name or path is in `names` or `files`.
+    name_slots: Map<Name, u32> = Map.new()
+    files: Map<str, File> = Map.new()
+    /// How many names and paths beyond those of `known` are learned.
+    learned_names: u64 = 0
+    learned_paths: u64 = 0
+    file_slots: Map<File, u32> = Map.new()
+    callers: Option<Shared<Callers>> = .None
+    /// In file scope, the file that the next two are about.
+    inputs_of: Option<File> = .None
+    incoming: Option<Shared<Incoming>> = .None
+    projected: Option<Shared<ProjectedReads>> = .None
+    imports: Map<ImportKey, Option<Place>> = Map.new()
+    type_imports: Map<ImportKey, Option<Place>> = Map.new()
+    walk: Walk = Walk {}
+}
+
+/// The number of a name.
+pub fn Program.name(mut p: Program, text: view str) -> Name {
+    if p.known.names.index_of_opt(text) is .Some(id) { return Name { id: id.to_u32() } }
+    if p.names.lookup(text) is .Some(name) { return name }
+    let name = p.common.numbers.with_mutex({ mut numbers => Name { id: numbers.names.ensure_str(text, ()).to_u32() } })
+    p.name_slots.insert(name, p.names.len().to_u32())
+    p.names.insert(text.to_owned(), name)
+    name
+}
+
+pub fn Program.text(p: Program, name: Name) -> view str from { p } {
+    if name.id < p.known.names.len().to_u32() {
+        key_at(p.known.names, name.id)
+    } else {
+        key_at(p.names, p.name_slots.lookup(name) ?? 0)
+    }
+}
+
+/// The number of a path, which need not be there.
+pub fn Program.file(mut p: Program, path: view str) -> File {
+    if p.known.paths.index_of_opt(path) is .Some(id) { return File { id: id.to_u32() } }
+    if p.files.lookup(path) is .Some(file) { return file }
+    let file = p.common.numbers.with_mutex({ mut numbers => File { id: numbers.paths.ensure_str(path, ()).to_u32() } })
+    p.file_slots.insert(file, p.files.len().to_u32())
+    p.files.insert(path.to_owned(), file)
+    file
+}
+
+pub fn Program.path(p: Program, file: File) -> view str from { p } {
+    if file.id < p.known.paths.len().to_u32() {
+        key_at(p.known.paths, file.id)
+    } else {
+        key_at(p.files, p.file_slots.lookup(file) ?? 0)
+    }
+}
+
+/// The same for a path that may be written in another way than the program
+/// knows it.
+pub fn Program.known_file(mut p: Program, path: str) -> File needs { Files } { p.file(Files.canonical(path)) }
+
+/// Whether there are facts of a file, which this reads if need be. Then
+/// `at` and `source` have them.
+pub fn Program.open(mut p: Program, file: File) -> bool needs { Files } {
+    match p.slot(file) {
+        .Read(_) => true
+        .Missing => false
+        .Unread => {
+            let path = p.path(file).to_owned()
+            let slot: FileSlot = .Missing
+            if Files.read(path) is .Some(source) {
+                let contents = ReadFile.of(mut p, file, move source)
+                slot = .Read(p.read.len().to_u32())
+                p.read.push(move contents)
+            }
+            p.slots.insert(file, slot)
+            slot is .Read(_)
+        }
+    }
+}
+
+/// The facts of a file that is open. Traps for one that is not, as the next
+/// two do.
+pub fn Program.at(p: Program, file: File) -> view Facts from { p } {
+    if p.known.slot(file) is .Read(slot) { return p.known.files[slot].facts }
+    p.read[p.read_slot(file)].facts
+}
+
+/// The contents of a file that is open.
+pub fn Program.source(p: Program, file: File) -> view str from { p } {
+    if p.known.slot(file) is .Read(slot) { return p.known.files[slot].text }
+    p.read[p.read_slot(file)].text
+}
+
+/// The text of an optional name.
+fn Program.name_text(p: Program, name: Option<Name>) -> Option<str> {
+    if name is .Some(name) { .Some(p.text(name).to_owned()) } else { .None }
+}
+
+/// The contents that a file had at a revision, if they are still known.
+fn Program.source_then(mut p: Program, file: File, revision: u64) -> Option<str> needs { Files } {
+    if !p.open(file) || p.revision(file) != revision { return p.known.older.lookup(revision) }
+    .Some(p.source(file).to_owned())
+}
+
+/// Learn the names and paths that other questions gave numbers meanwhile. To
+/// be called before using a table, which another question may have made.
+fn Program.catch_up(mut p: Program) {
+    let (names, paths) = p.common.numbers.with_mutex({ numbers =>
+        (numbers.names.keys_view()[p.known.names.len() + p.learned_names..].to_vec(), numbers.paths.keys_view()[p.known.paths.len() + p.learned_paths..].to_vec())
+    })
+    for name in names { let _ = p.name(name) }
+    for path in paths { let _ = p.file(path) }
+    p.learned_names += names.len()
+    p.learned_paths += paths.len()
+}
+
+/// Which contents of the file these are: other contents have another number.
+fn Program.revision(p: Program, file: File) -> u64 {
+    if p.known.slot(file) is .Read(slot) { return p.known.files[slot].revision }
+    p.read[p.read_slot(file)].revision
+}
+
+priv fn Program.slot(p: Program, file: File) -> FileSlot {
+    let known = p.known.slot(file)
+    if known is .Unread { p.slots.lookup(file) ?? .Unread } else { known }
+}
+
+priv fn Program.read_slot(p: Program, file: File) -> u32 {
+    if p.slots.lookup(file) is .Some(.Read(slot)) { slot } else { std.u32.MAX }
+}
+
+priv fn key_at<V>(map: Map<str, V>, at: u32) -> view str from { map } { map.keys_view()[at] }
+
+/// Where the export of a module is declared. Asked over and over in one
+/// question, so answers are kept.
+fn Program.resolve_import(mut p: Program, from: File, module: Name, name: Name) -> Option<Place> needs { Host } {
+    let key = ImportKey { from, module, name }
+    if p.imports.lookup(key) is .Some(known) { return known }
+    let place = Host.resolve_import(mut p, from, module, name)
+    p.imports.insert(key, place)
+    place
+}
+
+/// The same for a type.
+fn Program.resolve_type_import(mut p: Program, from: File, module: Name, name: Name) -> Option<Place> needs { Host } {
+    let key = ImportKey { from, module, name }
+    if p.type_imports.lookup(key) is .Some(known) { return known }
+    let place = Host.resolve_type_import(mut p, from, module, name)
+    p.type_imports.insert(key, place)
+    place
+}
+
+@derive(Copy, Eq, Hash)
+struct ImportKey { from: File, module: Name, name: Name }

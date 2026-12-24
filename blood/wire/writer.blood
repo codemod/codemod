@@ -1,0 +1,85 @@
+/// JSON values, and writing them as serde_json does.
+namespace wire
+
+pub fn text_value(text: str) -> std.json.Value { .Str { value: text.clone() } }
+
+pub fn opt_value(text: Option<str>) -> std.json.Value {
+    if text is .Some(given) { text_value(given) } else { .Null }
+}
+
+pub fn list_value(texts: Vec<str>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for text in texts { items.push(text_value(text)) }
+    .List { items: move items }
+}
+
+/// `x` as serde_json writes it: `1.0`, `1e300`.
+pub fn float_text(x: f64) -> str { std.json.Value.from_f64(x).encode().replace("e+", "e") }
+
+/// A number that was read, as serde_json writes it: JavaScript has `1e+21` and
+/// `100000000000000000000` where serde_json has `1e21` and `1e20`.
+priv fn number_text(text: str) -> str {
+    let digits = if text.starts_with("-") { text[1..] } else { text[..] }
+    let whole = !digits.contains(".") && !digits.contains("e") && !digits.contains("E")
+    if whole && text != "-0" {
+        let signed: Option<i64> = try std.num.parse_i64(text)
+        let unsigned: Option<u64> = try std.num.parse_u64(text)
+        if signed.is_some() || unsigned.is_some() { return text.clone() }
+    }
+    let float: Option<f64> = try std.num.parse_f64(text)
+    if float is .Some(x) && x.is_finite() { float_text(x) } else { text.clone() }
+}
+
+/// `value` on one line.
+pub fn compact(value: std.json.Value) -> str {
+    let out = std.bytes.Bytes.new()
+    put_value(mut out, value, .None)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// `value` indented by two spaces a level. `std.json.format_pretty` refuses
+/// large and deep values, and what a workflow returns can be either.
+pub fn pretty(value: std.json.Value) -> str {
+    let out = std.bytes.Bytes.new()
+    put_value(mut out, value, .Some(0))
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn new_line(mut out: std.bytes.Bytes, level: Option<u64>) {
+    if level is .Some(n) {
+        out.push_byte('\n')
+        for _ in 0..n { out.push_str("  ") }
+    }
+}
+
+priv fn put_value(mut out: std.bytes.Bytes, value: std.json.Value, level: Option<u64>) {
+    let inner: Option<u64> = if level is .Some(n) { .Some(n + 1) } else { .None }
+    match value {
+        .Null => out.push_str("null")
+        .Bool { value: on } => out.push_str(if on { "true" } else { "false" })
+        .Number { value: number } => out.push_str(number_text(number.text))
+        .Str { value: text } => std.json.push_str(mut out, text)
+        .List { items } => {
+            out.push_byte('[')
+            for i in 0..items.len() {
+                if i > 0 { out.push_byte(',') }
+                new_line(mut out, inner)
+                put_value(mut out, items.get(i), inner)
+            }
+            if items.len() > 0 { new_line(mut out, level) }
+            out.push_byte(']')
+        }
+        .Object { keys, values } => {
+            out.push_byte('{')
+            for i in 0..keys.len() {
+                if i > 0 { out.push_byte(',') }
+                new_line(mut out, inner)
+                std.json.push_str(mut out, keys.get(i))
+                out.push_str(if level.is_some() { ": " } else { ":" })
+                put_value(mut out, values.get(i), inner)
+            }
+            if keys.len() > 0 { new_line(mut out, level) }
+            out.push_byte('}')
+        }
+    }
+}

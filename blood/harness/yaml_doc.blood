@@ -1,0 +1,491 @@
+/// YAML the way `serde_yaml` reads and prints it: Goose's configuration is
+/// written whole after a change, so all of it has to look as it always did.
+/// Comments and the spelling of values do not survive that.
+namespace harness
+
+@derive(Eq)
+priv enum Yaml {
+    Null,
+    Bool { value: bool },
+    /// A number, already printed.
+    Number { text: str },
+    Text { text: str },
+    List { items: Vec<Yaml> },
+    /// Keys and their values.
+    Table { keys: Vec<Yaml>, values: Vec<Yaml> },
+    /// A value with a tag of its own, like `!secret`; the list has one item.
+    Tagged { tag: str, value: Vec<Yaml> },
+}
+
+/// Reads one document. An empty one is null.
+priv fn read_yaml(text: str) -> Yaml fails { yaml.Error } {
+    let doc = yaml.parse(text)?
+    let .Some(root) = doc.root_id() else { return .Null }
+    yaml_value(doc, root)?
+}
+
+/// Line 0 stands for a failure without a place.
+priv fn yaml_trouble(error: yaml.Error) -> str { if error.line == 0 { error.msg.clone() } else { "${error.msg} at line ${error.line} column ${error.col}" } }
+
+priv fn duplicate_key(key: Yaml) -> yaml.Error {
+    let which = match key {
+        .Null => "with null key",
+        .Bool(value) => "with key `${if value { "true" } else { "false" }}`",
+        .Number(text) => "with key ${text}",
+        .Text(text) => "with key ${std.json.Value.Str(text.clone()).encode()}",
+        _ => "in YAML map",
+    }
+    yaml.Error { kind: .Syntax, line: 0, col: 0, offset: 0, msg: "duplicate entry ${which}" }
+}
+
+priv fn yaml_value(doc: yaml.Doc, id: yaml.NodeId) -> Yaml fails { yaml.Error } {
+    let .Some(node) = doc.resolve(id) else {
+        fail yaml.Error { kind: .UndefinedAlias, line: 0, col: 0, offset: 0, msg: "unknown anchor" }
+    }
+    let tag = if doc.tag(node) is .Some(tag) { std.text.from_utf8_lossy(tag) } else { "" }
+    if tag.len() > 1 && tag.starts_with("!") && !tag.starts_with("!!") && !tag.starts_with("!<") {
+        return Yaml.Tagged { tag, value: [untagged_value(doc, node, "!")?] }
+    }
+    untagged_value(doc, node, tag)?
+}
+
+priv fn untagged_value(doc: yaml.Doc, node: yaml.NodeId, tag: str) -> Yaml fails { yaml.Error } {
+    match doc.kind(node) {
+        .Seq => {
+            let items: Vec<Yaml> = []
+            let next = doc.first_child(node)
+            while next is .Some(child) {
+                items.push(yaml_value(doc, child)?)
+                next = doc.next_child(node, child)
+            }
+            Yaml.List(items)
+        },
+        .Map => {
+            let keys: Vec<Yaml> = []
+            let values: Vec<Yaml> = []
+            let next = doc.first_child(node)
+            while next is .Some(key) {
+                let .Some(value) = doc.next_child(node, key) else { break }
+                let name = yaml_value(doc, key)?
+                if keys.any({ key => key == name }) { fail duplicate_key(name) }
+                keys.push(name)
+                values.push(yaml_value(doc, value)?)
+                next = doc.next_child(node, value)
+            }
+            Yaml.Table { keys, values }
+        },
+        _ => {
+            let text = doc.as_str(node) ?? ""
+            let name = tag.replace("!<tag:yaml.org,2002:", "").replace("tag:yaml.org,2002:", "").replace("!!", "").replace(">", "")
+            let plain = plain_value(text)
+            let fits = match name {
+                "bool" => plain is .Bool(_),
+                "null" => plain is .Null && !text.is_empty(),
+                "int" => if plain is .Number(number) { !has_any(number, ".en") } else { false },
+                "float" => {
+                    if !(plain is .Number(_)) { false } else {
+                        plain = Yaml.Number(float_text(text) ?? text.clone())
+                        true
+                    }
+                },
+                _ => {
+                    if (tag.is_empty() || tag == "!") && doc.scalar_style(node) == .Plain {
+                        if is_wide_integer(text) {
+                            fail yaml.Error { kind: .Syntax, line: 0, col: 0, offset: 0, msg: "invalid type: integer `${text}` as ${if text.starts_with("-") { "i128" } else { "u128" }}, expected any YAML value" }
+                        }
+                        return plain
+                    }
+                    return Yaml.Text(text)
+                },
+            }
+            if fits { return plain }
+            let wanted = match name { "bool" => "a boolean", "null" => "null", "int" => "an integer", _ => "a float" }
+            fail yaml.Error { kind: .Syntax, line: 1, col: 1, offset: 0, msg: "invalid value: string ${std.json.Value.Str(text).encode()}, expected ${wanted}" }
+        },
+    }
+}
+
+priv fn has_any(text: str, set: str) -> bool {
+    for c in text.chars() { if has_char(set, c) { return true } }
+    false
+}
+
+/// What a value without quotes is.
+priv fn plain_value(text: str) -> Yaml {
+    match text {
+        "" | "~" | "null" | "Null" | "NULL" => return .Null,
+        "true" | "True" | "TRUE" => return Yaml.Bool(true),
+        "false" | "False" | "FALSE" => return Yaml.Bool(false),
+        _ => {},
+    }
+    if whole_text(text) is .Some(number) { return Yaml.Number(number) }
+    // `007` is text.
+    if is_padded(text) { return Yaml.Text(text.clone()) }
+    if float_text(text) is .Some(number) { return Yaml.Number(number) }
+    Yaml.Text(text.clone())
+}
+
+/// Digits that start with a zero, with or without a sign.
+priv fn is_padded(text: str) -> bool {
+    let digits = if starts_signed(text) { text[1..].clone() } else { text.clone() }
+    if digits.len() < 2 || !digits.starts_with("0") { return false }
+    for i in 0..digits.len() { if !is_digit(digits.byte(i)) { return false } }
+    true
+}
+
+priv fn starts_signed(text: str) -> bool { text.starts_with("-") || text.starts_with("+") }
+
+/// A whole number of 64 bits, in decimal.
+priv fn whole_text(text: str) -> Option<str> {
+    let negative = text.starts_with("-")
+    let digits = if starts_signed(text) { text[1..].clone() } else { text.clone() }
+    let radix: u8 = 10
+    for (prefix, base) in [("0x", 16u8), ("0o", 8u8), ("0b", 2u8)] {
+        if digits.starts_with(prefix) {
+            radix = base
+            digits = digits[2..].clone()
+            break
+        }
+    }
+    if digits.is_empty() || starts_signed(digits) || (radix == 10 && is_padded(text)) { return .None }
+    if negative {
+        let .Some(number) = (try std.num.parse_i64_radix("-${digits}", radix)).ok() else { return .None }
+        return .Some("${number}")
+    }
+    let .Some(number) = (try std.num.parse_u64_radix(digits, radix)).ok() else { return .None }
+    .Some("${number}")
+}
+
+/// A whole number that needs more than 64 bits and at most 128, which
+/// `serde_yaml` refuses. Wider ones are floats.
+priv fn is_wide_integer(text: str) -> bool {
+    if whole_text(text).is_some() || is_padded(text) { return false }
+    let digits = if starts_signed(text) { text[1..].clone() } else { text.clone() }
+    let (radix, largest) = (10u8, if text.starts_with("-") { "170141183460469231731687303715884105728" } else { "340282366920938463463374607431768211455" })
+    for (prefix, base, limit) in [("0x", 16u8, "f".repeat(32)), ("0o", 8u8, "3${"7".repeat(42)}"), ("0b", 2u8, "1".repeat(128))] {
+        if digits.starts_with(prefix) {
+            digits = digits[2..].clone()
+            radix = base
+            largest = limit.clone()
+            break
+        }
+    }
+    if digits.is_empty() { return false }
+    for i in 0..digits.len() { if !digits.is_char_boundary(i + 1) || (try std.num.parse_u64_radix(digits[i..i + 1], radix)).ok().is_none() { return false } }
+    while digits.len() > 1 && digits.starts_with("0") { digits = digits[1..].clone() }
+    digits.len() < largest.len() || (digits.len() == largest.len() && !(std.text.cmp(digits, largest) is .Greater))
+}
+
+priv fn float_text(text: str) -> Option<str> {
+    match text {
+        ".inf" | ".Inf" | ".INF" | "+.inf" | "+.Inf" | "+.INF" => return .Some(".inf"),
+        "-.inf" | "-.Inf" | "-.INF" => return .Some("-.inf"),
+        ".nan" | ".NaN" | ".NAN" => return .Some(".nan"),
+        _ => {},
+    }
+    if text.starts_with("+") && starts_signed(text[1..]) { return .None }
+    let .Some(number) = expr.parse_float(text) else { return .None }
+    if number.is_finite() { .Some(expr.short_float(number, 0.00001)) } else { .None }
+}
+
+priv fn yaml_as_text(value: Yaml) -> Option<str> {
+    if value is .Text(text) { return .Some(text.clone()) }
+    if value is .Tagged { value: inner, .. } { return yaml_as_text(inner[0]) }
+    .None
+}
+
+/// The place of a text key in a table.
+priv fn key_place(keys: Vec<Yaml>, name: str) -> Option<u64> { keys.find_index({ key => key is .Text(text) && text == name }) }
+
+/// The value under a key, or null.
+priv fn yaml_field(value: Yaml, name: str) -> Yaml {
+    if value is .Table { keys, values } {
+        if key_place(keys, name) is .Some(i) { return values[i].clone() }
+    }
+    if value is .Tagged { value: inner, .. } { return yaml_field(inner[0], name) }
+    .Null
+}
+
+/// The table with a text under that key.
+priv fn with_yaml_text(value: Yaml, name: str, text: str) -> Yaml {
+    match value {
+        .Table { keys, values } => {
+            let (keys, values) = (keys.clone(), values.clone())
+            if key_place(keys, name) is .Some(i) { values[i] = Yaml.Text(text.clone()) } else {
+                keys.push(Yaml.Text(name.clone()))
+                values.push(Yaml.Text(text.clone()))
+            }
+            Yaml.Table { keys, values }
+        },
+        .Tagged { tag, value: inner } => Yaml.Tagged { tag: tag.clone(), value: [with_yaml_text(inner[0], name, text)] },
+        _ => value.clone(),
+    }
+}
+
+/// How a text can be written.
+@derive(Copy)
+priv struct TextShape {
+    plain: bool = true
+    single: bool = true
+    block: bool = true
+    breaks: bool = false
+}
+
+/// The state of libyaml's emitter, which decides about spaces and new lines.
+priv struct YamlWriter {
+    out: str = ""
+    column: u64 = 0
+    indent: u64 = 0
+    /// The last thing written was white space.
+    spaced: bool = true
+    /// Nothing but indentation and `-`, `?` or `:` is on the line.
+    fresh: bool = true
+}
+
+priv fn yaml_text(value: Yaml) -> str {
+    let writer = YamlWriter {}
+    write_node(mut writer, value, false, false)
+    writer.new_line()
+    writer.out
+}
+
+/// Starts a line with the current indentation, unless this one is just that.
+priv fn YamlWriter.new_line(mut writer: YamlWriter) {
+    if !writer.fresh || writer.column > writer.indent || (writer.column == writer.indent && !writer.spaced) { writer.line_break("\n") }
+    while writer.column < writer.indent { writer.put(" ") }
+    writer.spaced = true
+    writer.fresh = true
+}
+
+priv fn YamlWriter.line_break(mut writer: YamlWriter, text: str) {
+    writer.out.push(text)
+    writer.column = 0
+}
+
+priv fn YamlWriter.put(mut writer: YamlWriter, text: str) {
+    writer.out.push(text)
+    writer.column += std.text.char_count(text)
+}
+
+/// Writes punctuation after a space. `opens` is for the marks that something
+/// can follow on the same line as if it were a new one.
+priv fn YamlWriter.mark(mut writer: YamlWriter, text: str, opens: bool) {
+    if !writer.spaced { writer.put(" ") }
+    writer.put(text)
+    writer.spaced = false
+    writer.fresh = writer.fresh && opens
+}
+
+priv fn write_node(mut writer: YamlWriter, value: Yaml, in_table: bool, is_key: bool) {
+    match value {
+        .Null => writer.mark("null", false),
+        .Bool(on) => writer.mark(if on { "true" } else { "false" }, false),
+        .Number(text) => writer.mark(text, false),
+        .Text(text) => write_text_node(mut writer, text, is_key),
+        .Tagged { tag, value: inner } => {
+            writer.mark(tag, false)
+            write_node(mut writer, inner[0], in_table, is_key)
+        },
+        .List(items) => write_yaml_list(mut writer, items, in_table),
+        .Table { keys, values } => write_yaml_table(mut writer, keys, values),
+    }
+}
+
+priv fn write_yaml_list(mut writer: YamlWriter, items: Vec<Yaml>, in_table: bool) {
+    if items.is_empty() { return writer.mark("[]", false) }
+    // A list in a table is not indented.
+    let outer = writer.indent
+    if writer.out.is_empty() { writer.indent = 0 } else if !in_table || writer.fresh { writer.indent += 2 }
+    for item in items {
+        writer.new_line()
+        writer.mark("-", true)
+        write_node(mut writer, item, false, false)
+    }
+    writer.indent = outer
+}
+
+priv fn write_yaml_table(mut writer: YamlWriter, keys: Vec<Yaml>, values: Vec<Yaml>) {
+    if keys.is_empty() { return writer.mark("{}", false) }
+    let outer = writer.indent
+    if !writer.out.is_empty() { writer.indent += 2 }
+    for i in 0..keys.len() {
+        writer.new_line()
+        if is_simple_key(keys[i], 0) {
+            write_node(mut writer, keys[i], true, true)
+            writer.put(":")
+            writer.spaced = false
+            writer.fresh = false
+        } else {
+            writer.mark("?", true)
+            write_node(mut writer, keys[i], true, false)
+            writer.new_line()
+            writer.mark(":", true)
+        }
+        write_node(mut writer, values[i], true, false)
+    }
+    writer.indent = outer
+}
+
+/// Whether a key fits before its colon; others get a line with a `?`.
+priv fn is_simple_key(key: Yaml, used: u64) -> bool {
+    match key {
+        .Text(text) => !shape_of(text).breaks && used + text.len() <= 128,
+        .List(items) => items.is_empty(),
+        .Table { keys, .. } => keys.is_empty(),
+        .Tagged { tag, value } => is_simple_key(value[0], used + tag.len()),
+        _ => true,
+    }
+}
+
+priv fn write_text_node(mut writer: YamlWriter, text: str, is_key: bool) {
+    let shape = shape_of(text)
+    writer.indent += 2
+    if text.contains("\n") && shape.block && !is_key {
+        write_block(mut writer, text)
+    } else if !text.contains("\n") && !is_padded(text) && plain_value(text) is .Text(_) && shape.plain {
+        writer.mark(text, false)
+    } else if !text.contains("\n") && shape.single {
+        write_single(mut writer, text)
+    } else {
+        write_double(mut writer, text)
+    }
+    writer.indent -= 2
+}
+
+priv fn char_text(c: u32) -> str {
+    let out = ""
+    out.push_char(std.text.Char(c))
+    out
+}
+
+priv fn is_break(c: u32) -> bool { c == 10 || c == 13 || c == 0x85 || c == 0x2028 || c == 0x2029 }
+
+priv fn is_blank(c: u32) -> bool { c == 32 || c == 9 || c == 0 || is_break(c) }
+
+priv fn is_printable(c: u32) -> bool { c == 10 || (c >= 0x20 && c <= 0x7E) || (c >= 0xA0 && c != 0xFEFF && c != 0xFFFE && c != 0xFFFF) }
+
+/// libyaml's `analyze_scalar`.
+priv fn shape_of(text: str) -> TextShape {
+    let shape = TextShape {}
+    if text.is_empty() {
+        shape.block = false
+        return shape
+    }
+    let chars: Vec<std.text.Char> = []
+    for c in text.chars() { chars.push(c) }
+    if text.starts_with("---") || text.starts_with("...") { shape.plain = false }
+    let last = chars.len() - 1
+    for i in 0..chars.len() {
+        let c = chars[i]
+        let blank_after = i == last || is_blank(chars[i + 1])
+        if i == 0 {
+            if has_char("#,[]{}&*!|>'\"%@`", c) || (has_char("?:-", c) && blank_after) { shape.plain = false }
+        } else if (c == ':' && blank_after) || (c == '#' && is_blank(chars[i - 1])) {
+            shape.plain = false
+        }
+        if !is_printable(c) {
+            shape.plain = false
+            shape.single = false
+            shape.block = false
+        }
+        if c == 32 {
+            if i == 0 || i == last { shape.plain = false }
+            if i == last { shape.block = false }
+            if i > 0 { if is_break(chars[i - 1]) { shape.single = false } }
+        } else if is_break(c) {
+            shape.plain = false
+            shape.breaks = true
+            if i > 0 {
+                if chars[i - 1] == 32 {
+                    shape.single = false
+                    shape.block = false
+                }
+            }
+        }
+    }
+    shape
+}
+
+priv fn write_single(mut writer: YamlWriter, text: str) {
+    writer.mark("'", false)
+    let after_break = false
+    for c in text.chars() {
+        if is_break(c) {
+            writer.line_break(char_text(c))
+            writer.fresh = true
+            after_break = true
+        } else {
+            if after_break { writer.new_line() }
+            writer.put(if c == '\'' { "''" } else { char_text(c) })
+            writer.fresh = false
+            after_break = false
+        }
+    }
+    if after_break { writer.new_line() }
+    writer.put("'")
+    writer.spaced = false
+    writer.fresh = false
+}
+
+priv fn write_block(mut writer: YamlWriter, text: str) {
+    writer.mark("|", false)
+    let chars: Vec<std.text.Char> = []
+    for c in text.chars() { chars.push(c) }
+    let last = chars.len() - 1
+    if chars[0] == 32 || is_break(chars[0]) { writer.put("2") }
+    if !is_break(chars[last]) { writer.put("-") } else if last == 0 || is_break(chars[if last > 0 { last - 1 } else { 0 }]) { writer.put("+") }
+    writer.line_break("\n")
+    writer.fresh = true
+    writer.spaced = true
+    let after_break = true
+    for c in text.chars() {
+        if is_break(c) {
+            writer.line_break(char_text(c))
+            writer.fresh = true
+            after_break = true
+        } else {
+            if after_break { writer.new_line() }
+            writer.put(char_text(c))
+            writer.fresh = false
+            after_break = false
+        }
+    }
+}
+
+priv fn write_double(mut writer: YamlWriter, text: str) {
+    writer.mark("\"", false)
+    for c in text.chars() {
+        let scalar: u32 = c
+        if is_printable(scalar) && !is_break(scalar) && scalar != '"' && scalar != '\\' { writer.put(char_text(c)) } else { writer.put(yaml_escape(scalar)) }
+    }
+    writer.put("\"")
+}
+
+priv fn yaml_escape(c: u32) -> str {
+    match c {
+        0 => "\\0",
+        7 => "\\a",
+        8 => "\\b",
+        9 => "\\t",
+        10 => "\\n",
+        11 => "\\v",
+        12 => "\\f",
+        13 => "\\r",
+        27 => "\\e",
+        34 => "\\\"",
+        92 => "\\\\",
+        0x85 => "\\N",
+        0x2028 => "\\L",
+        0x2029 => "\\P",
+        _ => {
+            let digits = "0123456789ABCDEF"
+            let size: u32 = if c <= 0xFF { 2 } else { 4 }
+            let out = if c <= 0xFF { "\\x" } else { "\\u" }
+            for i in 0..size {
+                let digit = ((c >> (4 * (size - 1 - i))) & 15).to_u64()
+                out.push(digits[digit..digit + 1])
+            }
+            out
+        },
+    }
+}

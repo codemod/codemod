@@ -40,6 +40,11 @@ JSSG sandbox, shared TypeScript packages, semantic-analysis providers, and Mintl
   by both hosts: the npm build copies it in, and the host checks the addon was built from the
   same one. After changing it, rebuild both (`cargo build -p codemod-node` and
   `pnpm --filter codemod build`).
+- `blood`: the port of the CLI and the engine to the Blood language. `blood/PORTING.md` says how to
+  build and test it, which package stands for which crate, and what differs. npm still ships the
+  Rust crates, so a change of behavior goes into both.
+- `crates/engines`: the C library that Blood calls for third-party engines (QuickJS, ast-grep, oxc,
+  tsrs, ruff, ty, rust-analyzer, rolldown, reqwest). No logic of ours belongs in it.
 - `packages/jssg-utils`, `packages/tsconfig`: public TypeScript utilities and shared TS config
   for codemod authors.
 - `docs`: Mintlify docs.

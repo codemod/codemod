@@ -1,0 +1,801 @@
+/// Reading a workflow out of a tree: its parts, in the order they are written,
+/// so the first message is about the first mistake.
+namespace models
+
+pub fn Start.name(x: Start) -> str {
+    match x {
+        .Automatic => "automatic",
+        .Manual => "manual",
+    }
+}
+
+fn read_start(t: Tree) -> Start fails { Bad } {
+    match choice(t, ["automatic", "manual"])? {
+        0 => .Automatic,
+        _ => .Manual,
+    }
+}
+
+pub fn RuntimeType.name(x: RuntimeType) -> str {
+    match x {
+        .Direct => "direct",
+        .Docker => "docker",
+        .Podman => "podman",
+    }
+}
+
+fn read_runtime_type(t: Tree) -> RuntimeType fails { Bad } {
+    match choice(t, ["direct", "docker", "podman"])? {
+        0 => .Direct,
+        1 => .Docker,
+        _ => .Podman,
+    }
+}
+
+pub fn Harness.name(x: Harness) -> str {
+    match x {
+        .Auto => "auto",
+        .Claude => "claude",
+        .Goose => "goose",
+        .Opencode => "opencode",
+        .Cursor => "cursor",
+        .Codex => "codex",
+        .Antigravity => "antigravity",
+    }
+}
+
+fn read_harness(t: Tree) -> Harness fails { Bad } {
+    match choice(t, ["auto", "claude", "goose", "opencode", "cursor", "codex", "antigravity"])? {
+        0 => .Auto,
+        1 => .Claude,
+        2 => .Goose,
+        3 => .Opencode,
+        4 => .Cursor,
+        5 => .Codex,
+        _ => .Antigravity,
+    }
+}
+
+pub fn SkillScope.name(x: SkillScope) -> str {
+    match x {
+        .Project => "project",
+        .User => "user",
+    }
+}
+
+fn read_skill_scope(t: Tree) -> SkillScope fails { Bad } {
+    match choice(t, ["project", "user"])? {
+        0 => .Project,
+        _ => .User,
+    }
+}
+
+pub fn ShardBy.name(x: ShardBy) -> str {
+    match x {
+        .Directory => "directory",
+        .Codeowner => "codeowner",
+    }
+}
+
+fn read_shard_by(t: Tree) -> ShardBy fails { Bad } {
+    match choice(t, ["directory", "codeowner"])? {
+        0 => .Directory,
+        _ => .Codeowner,
+    }
+}
+
+pub fn TypeSource.name(x: TypeSource) -> str {
+    match x {
+        .Ts7 => "ts7",
+        .None => "none",
+    }
+}
+
+fn read_type_source(t: Tree) -> TypeSource fails { Bad } {
+    match choice(t, ["ts7", "none"])? {
+        0 => .Ts7,
+        _ => .None,
+    }
+}
+
+pub fn read_workflow(t: Tree) -> Workflow fails { Bad } {
+    fields(t, "Workflow", ["version", "state", "params", "templates", "nodes"])?
+    let version: Option<str> = .None
+    let state: Option<Schema> = .None
+    let params: Option<Schema> = .None
+    let templates: Option<Vec<Template>> = .None
+    let nodes: Option<Vec<Node>> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "version" => { version = .Some(text(t.items[i])?) },
+            "state" => { state = maybe(t.items[i], { x => read_state_schema(x)? })? },
+            "params" => { params = maybe(t.items[i], { x => read_params_schema(x)? })? },
+            "templates" => { templates = .Some(list(t.items[i], { one => read_template(one)? })?) },
+            "nodes" => { nodes = .Some(list(t.items[i], { one => read_node(one)? })?) },
+            _ => {},
+        }
+    }
+    let .Some(version) = version else { fail missing(t, "version") }
+    let .Some(nodes) = nodes else { fail missing(t, "nodes") }
+    Workflow {
+        version
+        state
+        params
+        templates: templates ?? []
+        nodes
+    }
+}
+
+pub fn read_node(t: Tree) -> Node fails { Bad } {
+    fields(t, "Node", ["id", "name", "description", "type", "depends_on", "trigger", "strategy", "runtime", "steps", "env", "branch_name", "pull_request"])?
+    let id: Option<str> = .None
+    let name: Option<str> = .None
+    let description: Option<str> = .None
+    let start: Option<Start> = .None
+    let depends_on: Option<Vec<str>> = .None
+    let trigger: Option<Start> = .None
+    let matrix: Option<Matrix> = .None
+    let runtime: Option<Runtime> = .None
+    let steps: Option<Vec<Step>> = .None
+    let env: Option<Map<str, str>> = .None
+    let branch_name: Option<str> = .None
+    let pull_request: Option<PullRequest> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "id" => { id = .Some(text(t.items[i])?) },
+            "name" => { name = .Some(text(t.items[i])?) },
+            "description" => { description = maybe(t.items[i], { x => text(x)? })? },
+            "type" => { start = .Some(read_start(t.items[i])?) },
+            "depends_on" => { depends_on = .Some(texts(t.items[i])?) },
+            "trigger" => { trigger = maybe(t.items[i], { x => read_trigger(x)? })? },
+            "strategy" => { matrix = maybe(t.items[i], { x => read_matrix(x)? })? },
+            "runtime" => { runtime = maybe(t.items[i], { x => read_runtime(x)? })? },
+            "steps" => { steps = .Some(list(t.items[i], { one => read_step(one)? })?) },
+            "env" => { env = .Some(read_env(t.items[i])?) },
+            "branch_name" => { branch_name = maybe(t.items[i], { x => text(x)? })? },
+            "pull_request" => { pull_request = maybe(t.items[i], { x => read_pull_request(x)? })? },
+            _ => {},
+        }
+    }
+    let .Some(id) = id else { fail missing(t, "id") }
+    let .Some(name) = name else { fail missing(t, "name") }
+    let .Some(steps) = steps else { fail missing(t, "steps") }
+    Node {
+        id
+        name
+        description
+        start: start ?? .Automatic
+        depends_on: depends_on ?? []
+        trigger
+        matrix
+        runtime
+        steps
+        env: env ?? Map.new()
+        branch_name
+        pull_request
+    }
+}
+
+pub fn read_runtime(t: Tree) -> Runtime fails { Bad } {
+    fields(t, "Runtime", ["type", "image", "working_dir", "user", "network", "options"])?
+    let kind: Option<RuntimeType> = .None
+    let image: Option<str> = .None
+    let working_dir: Option<str> = .None
+    let user: Option<str> = .None
+    let network: Option<str> = .None
+    let options: Option<Vec<str>> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "type" => { kind = .Some(read_runtime_type(t.items[i])?) },
+            "image" => { image = maybe(t.items[i], { x => text(x)? })? },
+            "working_dir" => { working_dir = maybe(t.items[i], { x => text(x)? })? },
+            "user" => { user = maybe(t.items[i], { x => text(x)? })? },
+            "network" => { network = maybe(t.items[i], { x => text(x)? })? },
+            "options" => { options = maybe(t.items[i], { x => texts(x)? })? },
+            _ => {},
+        }
+    }
+    let .Some(kind) = kind else { fail missing(t, "type") }
+    Runtime {
+        kind
+        image
+        working_dir
+        user
+        network
+        options
+    }
+}
+
+pub fn read_template(t: Tree) -> Template fails { Bad } {
+    fields(t, "Template", ["id", "name", "description", "runtime", "inputs", "steps", "outputs", "env"])?
+    let id: Option<str> = .None
+    let name: Option<str> = .None
+    let description: Option<str> = .None
+    let runtime: Option<Runtime> = .None
+    let inputs: Option<Vec<TemplateInput>> = .None
+    let steps: Option<Vec<Step>> = .None
+    let outputs: Option<Vec<TemplateOutput>> = .None
+    let env: Option<Map<str, str>> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "id" => { id = .Some(text(t.items[i])?) },
+            "name" => { name = .Some(text(t.items[i])?) },
+            "description" => { description = maybe(t.items[i], { x => text(x)? })? },
+            "runtime" => { runtime = maybe(t.items[i], { x => read_runtime(x)? })? },
+            "inputs" => { inputs = .Some(list(t.items[i], { one => read_template_input(one)? })?) },
+            "steps" => { steps = .Some(list(t.items[i], { one => read_step(one)? })?) },
+            "outputs" => { outputs = .Some(list(t.items[i], { one => read_template_output(one)? })?) },
+            "env" => { env = .Some(read_env(t.items[i])?) },
+            _ => {},
+        }
+    }
+    let .Some(id) = id else { fail missing(t, "id") }
+    let .Some(name) = name else { fail missing(t, "name") }
+    let .Some(steps) = steps else { fail missing(t, "steps") }
+    Template {
+        id
+        name
+        description
+        runtime
+        inputs: inputs ?? []
+        steps
+        outputs: outputs ?? []
+        env: env ?? Map.new()
+    }
+}
+
+pub fn read_template_input(t: Tree) -> TemplateInput fails { Bad } {
+    fields(t, "TemplateInput", ["name", "type", "required", "description", "default"])?
+    let name: Option<str> = .None
+    let kind: Option<str> = .None
+    let required: Option<bool> = .None
+    let description: Option<str> = .None
+    let default: Option<str> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "name" => { name = .Some(text(t.items[i])?) },
+            "type" => { kind = .Some(text(t.items[i])?) },
+            "required" => { required = .Some(boolean(t.items[i])?) },
+            "description" => { description = maybe(t.items[i], { x => text(x)? })? },
+            "default" => { default = maybe(t.items[i], { x => text(x)? })? },
+            _ => {},
+        }
+    }
+    let .Some(name) = name else { fail missing(t, "name") }
+    TemplateInput {
+        name
+        kind: kind ?? "string"
+        required: required ?? false
+        description
+        default
+    }
+}
+
+pub fn read_template_output(t: Tree) -> TemplateOutput fails { Bad } {
+    fields(t, "TemplateOutput", ["name", "value", "description"])?
+    let name: Option<str> = .None
+    let value: Option<str> = .None
+    let description: Option<str> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "name" => { name = .Some(text(t.items[i])?) },
+            "value" => { value = .Some(text(t.items[i])?) },
+            "description" => { description = maybe(t.items[i], { x => text(x)? })? },
+            _ => {},
+        }
+    }
+    let .Some(name) = name else { fail missing(t, "name") }
+    let .Some(value) = value else { fail missing(t, "value") }
+    TemplateOutput {
+        name
+        value
+        description
+    }
+}
+
+pub fn read_template_use(t: Tree) -> TemplateUse fails { Bad } {
+    fields(t, "TemplateUse", ["template", "inputs"])?
+    let template: Option<str> = .None
+    let inputs: Option<Map<str, std.json.Value>> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "template" => { template = .Some(text(t.items[i])?) },
+            "inputs" => { inputs = .Some(jsons(t.items[i])?) },
+            _ => {},
+        }
+    }
+    let .Some(template) = template else { fail missing(t, "template") }
+    TemplateUse {
+        template
+        inputs: inputs ?? Map.new()
+    }
+}
+
+pub fn read_ast_grep(t: Tree) -> AstGrep fails { Bad } {
+    fields(t, "UseAstGrep", ["include", "exclude", "base_path", "max_threads", "config_file", "allow_dirty"])?
+    let include: Option<Vec<str>> = .None
+    let exclude: Option<Vec<str>> = .None
+    let base_path: Option<str> = .None
+    let max_threads: Option<u64> = .None
+    let config_file: Option<str> = .None
+    let allow_dirty: Option<bool> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "include" => { include = maybe(t.items[i], { x => texts(x)? })? },
+            "exclude" => { exclude = maybe(t.items[i], { x => texts(x)? })? },
+            "base_path" => { base_path = maybe(t.items[i], { x => text(x)? })? },
+            "max_threads" => { max_threads = maybe(t.items[i], { x => size(x)? })? },
+            "config_file" => { config_file = .Some(text(t.items[i])?) },
+            "allow_dirty" => { allow_dirty = maybe(t.items[i], { x => boolean(x)? })? },
+            _ => {},
+        }
+    }
+    let .Some(config_file) = config_file else { fail missing(t, "config_file") }
+    AstGrep {
+        include
+        exclude
+        base_path
+        max_threads
+        config_file
+        allow_dirty
+    }
+}
+
+pub fn read_js_ast_grep(t: Tree) -> JsAstGrep fails { Bad } {
+    fields(t, "UseJSAstGrep", ["js_file", "include", "exclude", "base_path", "max_threads", "dry_run", "language", "capabilities", "semantic_analysis"])?
+    let js_file: Option<str> = .None
+    let include: Option<Vec<str>> = .None
+    let exclude: Option<Vec<str>> = .None
+    let base_path: Option<str> = .None
+    let max_threads: Option<u64> = .None
+    let dry_run: Option<bool> = .None
+    let language: Option<str> = .None
+    let capabilities: Option<Vec<str>> = .None
+    let semantic_analysis: Option<SemanticAnalysis> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "js_file" => { js_file = .Some(text(t.items[i])?) },
+            "include" => { include = maybe(t.items[i], { x => texts(x)? })? },
+            "exclude" => { exclude = maybe(t.items[i], { x => texts(x)? })? },
+            "base_path" => { base_path = maybe(t.items[i], { x => text(x)? })? },
+            "max_threads" => { max_threads = maybe(t.items[i], { x => size(x)? })? },
+            "dry_run" => { dry_run = maybe(t.items[i], { x => boolean(x)? })? },
+            "language" => { language = maybe(t.items[i], { x => text(x)? })? },
+            "capabilities" => { capabilities = maybe(t.items[i], { x => texts(x)? })? },
+            "semantic_analysis" => { semantic_analysis = maybe(t.items[i], { x => read_semantic_analysis(x)? })? },
+            _ => {},
+        }
+    }
+    let .Some(js_file) = js_file else { fail missing(t, "js_file") }
+    JsAstGrep {
+        js_file
+        include
+        exclude
+        base_path
+        max_threads
+        dry_run
+        language
+        capabilities
+        semantic_analysis
+    }
+}
+
+pub fn read_codemod(t: Tree) -> Codemod fails { Bad } {
+    fields(t, "UseCodemod", ["source", "args", "env", "working_dir"])?
+    let source: Option<str> = .None
+    let args: Option<Vec<str>> = .None
+    let env: Option<Map<str, str>> = .None
+    let working_dir: Option<str> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "source" => { source = .Some(text(t.items[i])?) },
+            "args" => { args = maybe(t.items[i], { x => texts(x)? })? },
+            "env" => { env = maybe(t.items[i], { x => read_env(x)? })? },
+            "working_dir" => { working_dir = maybe(t.items[i], { x => text(x)? })? },
+            _ => {},
+        }
+    }
+    let .Some(source) = source else { fail missing(t, "source") }
+    Codemod {
+        source
+        args
+        env
+        working_dir
+    }
+}
+
+pub fn read_ai(t: Tree) -> Ai fails { Bad } {
+    fields(t, "UseAI", ["prompt", "working_dir", "env", "dry_run", "model", "system_prompt", "max_steps", "timeout_ms", "tools", "endpoint", "api_key", "enable_lakeview", "llm_protocol"])?
+    let prompt: Option<str> = .None
+    let working_dir: Option<str> = .None
+    let env: Option<Map<str, str>> = .None
+    let dry_run: Option<bool> = .None
+    let model: Option<str> = .None
+    let system_prompt: Option<str> = .None
+    let max_steps: Option<u64> = .None
+    let timeout_ms: Option<u64> = .None
+    let tools: Option<Vec<str>> = .None
+    let endpoint: Option<str> = .None
+    let api_key: Option<str> = .None
+    let enable_lakeview: Option<bool> = .None
+    let llm_protocol: Option<str> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "prompt" => { prompt = .Some(text(t.items[i])?) },
+            "working_dir" => { working_dir = maybe(t.items[i], { x => text(x)? })? },
+            "env" => { env = maybe(t.items[i], { x => read_env(x)? })? },
+            "dry_run" => { dry_run = maybe(t.items[i], { x => boolean(x)? })? },
+            "model" => { model = maybe(t.items[i], { x => text(x)? })? },
+            "system_prompt" => { system_prompt = maybe(t.items[i], { x => text(x)? })? },
+            "max_steps" => { max_steps = maybe(t.items[i], { x => size(x)? })? },
+            "timeout_ms" => { timeout_ms = maybe(t.items[i], { x => count(x, "u64")? })? },
+            "tools" => { tools = maybe(t.items[i], { x => texts(x)? })? },
+            "endpoint" => { endpoint = maybe(t.items[i], { x => text(x)? })? },
+            "api_key" => { api_key = maybe(t.items[i], { x => text(x)? })? },
+            "enable_lakeview" => { enable_lakeview = maybe(t.items[i], { x => boolean(x)? })? },
+            "llm_protocol" => { llm_protocol = maybe(t.items[i], { x => text(x)? })? },
+            _ => {},
+        }
+    }
+    let .Some(prompt) = prompt else { fail missing(t, "prompt") }
+    Ai {
+        prompt
+        working_dir
+        env
+        dry_run
+        model
+        system_prompt
+        max_steps
+        timeout_ms
+        tools
+        endpoint
+        api_key
+        enable_lakeview
+        llm_protocol
+    }
+}
+
+pub fn read_install_skill(t: Tree) -> InstallSkill fails { Bad } {
+    fields(t, "UseInstallSkill", ["package", "path", "harness", "scope", "force"])?
+    let package: Option<str> = .None
+    let path: Option<str> = .None
+    let harness: Option<Harness> = .None
+    let scope: Option<SkillScope> = .None
+    let force: Option<bool> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "package" => { package = .Some(text(t.items[i])?) },
+            "path" => { path = maybe(t.items[i], { x => text(x)? })? },
+            "harness" => { harness = maybe(t.items[i], { x => read_harness(x)? })? },
+            "scope" => { scope = maybe(t.items[i], { x => read_skill_scope(x)? })? },
+            "force" => { force = maybe(t.items[i], { x => boolean(x)? })? },
+            _ => {},
+        }
+    }
+    let .Some(package) = package else { fail missing(t, "package") }
+    InstallSkill {
+        package
+        path
+        harness
+        scope
+        force
+    }
+}
+
+pub fn read_shard(t: Tree) -> Shard fails { Bad } {
+    fields(t, "UseShard", ["method", "target", "output_state", "file_pattern", "js-ast-grep"])?
+    let method: Option<ShardMethod> = .None
+    let target: Option<str> = .None
+    let output_state: Option<str> = .None
+    let file_pattern: Option<str> = .None
+    let js_ast_grep: Option<JsAstGrep> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "method" => { method = .Some(read_shard_method(t.items[i])?) },
+            "target" => { target = maybe(t.items[i], { x => text(x)? })? },
+            "output_state" => { output_state = .Some(text(t.items[i])?) },
+            "file_pattern" => { file_pattern = maybe(t.items[i], { x => text(x)? })? },
+            "js-ast-grep" => { js_ast_grep = maybe(t.items[i], { x => read_js_ast_grep(x)? })? },
+            _ => {},
+        }
+    }
+    let .Some(method) = method else { fail missing(t, "method") }
+    let .Some(output_state) = output_state else { fail missing(t, "output_state") }
+    Shard {
+        method
+        target
+        output_state
+        file_pattern
+        js_ast_grep
+    }
+}
+
+pub fn read_builtin_shard(t: Tree) -> BuiltinShard fails { Bad } {
+    fields(t, "BuiltinShardMethod", ["type", "max_files_per_shard", "min_shard_size"])?
+    let by: Option<ShardBy> = .None
+    let max_files_per_shard: Option<std.json.Value> = .None
+    let min_shard_size: Option<std.json.Value> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "type" => { by = .Some(read_shard_by(t.items[i])?) },
+            "max_files_per_shard" => { max_files_per_shard = .Some(t.items[i].json()) },
+            "min_shard_size" => { min_shard_size = json_or_nothing(t.items[i]) },
+            _ => {},
+        }
+    }
+    let .Some(by) = by else { fail missing(t, "type") }
+    let .Some(max_files_per_shard) = max_files_per_shard else { fail missing(t, "max_files_per_shard") }
+    BuiltinShard {
+        by
+        max_files_per_shard
+        min_shard_size
+    }
+}
+
+pub fn read_commit(t: Tree) -> Commit fails { Bad } {
+    fields(t, "CommitConfig", ["message", "add", "allow_empty"])?
+    let message: Option<str> = .None
+    let add: Option<Vec<str>> = .None
+    let allow_empty: Option<bool> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "message" => { message = .Some(text(t.items[i])?) },
+            "add" => { add = maybe(t.items[i], { x => texts(x)? })? },
+            "allow_empty" => { allow_empty = .Some(boolean(t.items[i])?) },
+            _ => {},
+        }
+    }
+    let .Some(message) = message else { fail missing(t, "message") }
+    Commit {
+        message
+        add
+        allow_empty: allow_empty ?? true
+    }
+}
+
+pub fn read_pull_request(t: Tree) -> PullRequest fails { Bad } {
+    fields(t, "PullRequestConfig", ["title", "body", "draft", "base"])?
+    let title: Option<str> = .None
+    let body: Option<str> = .None
+    let draft: Option<bool> = .None
+    let base: Option<str> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "title" => { title = .Some(text(t.items[i])?) },
+            "body" => { body = maybe(t.items[i], { x => text(x)? })? },
+            "draft" => { draft = maybe(t.items[i], { x => boolean(x)? })? },
+            "base" => { base = maybe(t.items[i], { x => text(x)? })? },
+            _ => {},
+        }
+    }
+    let .Some(title) = title else { fail missing(t, "title") }
+    PullRequest {
+        title
+        body
+        draft
+        base
+    }
+}
+
+pub fn read_text_variant(t: Tree) -> TextVariant fails { Bad } {
+    fields(t, "SimpleSchemaVariant", ["type", "enum"])?
+    let kind: Option<str> = .None
+    let values: Option<Vec<str>> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "type" => { kind = .Some(text(t.items[i])?) },
+            "enum" => { values = maybe(t.items[i], { x => texts(x)? })? },
+            _ => {},
+        }
+    }
+    let .Some(kind) = kind else { fail missing(t, "type") }
+    TextVariant {
+        kind
+        values
+    }
+}
+
+// The parts whose YAML has a shape of its own
+
+/// `schema:` under `state:` or `params:`.
+fn read_schema_under(t: Tree, name: str) -> Schema fails { Bad } {
+    fields(t, name, ["schema"])?
+    for i in 0..t.keys.len() { if t.keys[i] == "schema" { return read_schema(t.items[i])? } }
+    Schema {}
+}
+
+fn read_state_schema(t: Tree) -> Schema fails { Bad } { read_schema_under(t, "WorkflowState")? }
+
+fn read_params_schema(t: Tree) -> Schema fails { Bad } { read_schema_under(t, "WorkflowParams")? }
+
+pub fn read_schema(t: Tree) -> Schema fails { Bad } {
+    if !(t.kind is .Map) && !nothing(t) { fail mismatch(t, "struct SimpleSchema") }
+    let inner = t.buffered(t)
+    Schema { properties: map(inner, { x => read_property(x)? })? }
+}
+
+fn read_property(t: Tree) -> Property fails { Bad } {
+    fields(t, "SimpleSchemaProperty", ["name", "description"])?
+    let name: Option<str> = .None
+    let description: Option<str> = .None
+    let kind: Option<Tree> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "name" => { name = maybe(t.items[i], { x => text(x)? })? },
+            "description" => { description = maybe(t.items[i], { x => text(x)? })? },
+            "type" => { if kind.is_none() { kind = .Some(t.items[i].clone()) } },
+            _ => {},
+        }
+    }
+    let .Some(kind) = kind else { fail missing(t, "type") }
+    let which = choice(kind, ["string", "number", "array", "object", "boolean"])?
+    Property { name, description, kind: read_property_kind(t, which)? }
+}
+
+fn read_property_kind(t: Tree, which: u64) -> PropertyKind fails { Bad } {
+    match which {
+        0 => {
+            fields(t, "", ["oneOf", "default", "multi_line", "secret"])?
+            let one_of: Option<Vec<TextVariant>> = .None
+            let default: Option<str> = .None
+            let multi_line: Option<bool> = .None
+            let secret: Option<bool> = .None
+            for i in 0..t.keys.len() {
+                match t.keys[i] {
+                    "oneOf" => { one_of = maybe(t.items[i], { x => list(x, { one => read_text_variant(one)? })? })? },
+                    "default" => { default = maybe(t.items[i], { x => text(x)? })? },
+                    "multi_line" => { multi_line = maybe(t.items[i], { x => boolean(x)? })? },
+                    "secret" => { secret = maybe(t.items[i], { x => boolean(x)? })? },
+                    _ => {},
+                }
+            }
+            PropertyKind.Text { one_of, default, multi_line, secret }
+        },
+        1 => {
+            let default: Option<std.json.Value> = .None
+            if t.field("default") is .Some(x) {
+                if !(x.kind is .Null | .Number(_)) { fail mismatch(x, "a JSON number") }
+                if x.kind is .Number(n) { default = .Some(n.clone()) }
+            }
+            PropertyKind.Number { default }
+        },
+        2 => {
+            let default = default_text(t)?
+            let .Some(items) = t.field("items") else { fail missing(t, "items") }
+            PropertyKind.List { items: Box.new(read_property(items)?), default }
+        },
+        3 => {
+            let default = default_text(t)?
+            let properties: Option<Map<str, Property>> = .None
+            if t.field("properties") is .Some(x) { properties = maybe(x, { x => map(x, { one => read_property(one)? })? })? }
+            PropertyKind.Object { properties, default }
+        },
+        _ => {
+            let default: Option<bool> = .None
+            if t.field("default") is .Some(x) { default = maybe(x, { x => boolean(x)? })? }
+            PropertyKind.Boolean { default }
+        },
+    }
+}
+
+fn default_text(t: Tree) -> Option<str> fails { Bad } {
+    if t.field("default") is .Some(x) { maybe(x, { x => text(x)? })? } else { .None }
+}
+
+/// The value of a key.
+fn Tree.field(t: Tree, key: str) -> Option<Tree> {
+    for i in 0..t.keys.len() { if t.keys[i] == key { return .Some(t.items[i].clone()) } }
+    .None
+}
+
+fn read_trigger(t: Tree) -> Start fails { Bad } {
+    fields(t, "Trigger", ["type"])?
+    let .Some(kind) = t.field("type") else { fail missing(t, "type") }
+    read_start(kind)?
+}
+
+fn read_matrix(t: Tree) -> Matrix fails { Bad } {
+    fields(t, "Strategy", ["type", "values", "from_state"])?
+    let typed = false
+    let values: Option<Vec<Map<str, std.json.Value>>> = .None
+    let from_state: Option<str> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "type" => {
+                choice(t.items[i], ["matrix"])?
+                typed = true
+            },
+            "values" => { values = maybe(t.items[i], { x => list(x, { one => jsons(one)? })? })? },
+            "from_state" => { from_state = maybe(t.items[i], { x => text(x)? })? },
+            _ => {},
+        }
+    }
+    if !typed { fail missing(t, "type") }
+    Matrix { values, from_state }
+}
+
+pub fn read_step(t: Tree) -> Step fails { Bad } {
+    fields(t, "Step", ["id", "name", "env", "if", "commit"])?
+    let id: Option<str> = .None
+    let name: Option<str> = .None
+    let env_of: Option<Map<str, str>> = .None
+    let condition: Option<str> = .None
+    let commit: Option<Commit> = .None
+    for i in 0..t.keys.len() {
+        match t.keys[i] {
+            "id" => { id = maybe(t.items[i], { x => text(x)? })? },
+            "name" => { name = .Some(text(t.items[i])?) },
+            "env" => { env_of = maybe(t.items[i], { x => read_env(x)? })? },
+            "if" => { condition = read_condition(t, t.items[i])? },
+            "commit" => { commit = maybe(t.items[i], { x => read_commit(x)? })? },
+            _ => {},
+        }
+    }
+    let .Some(name) = name else { fail missing(t, "name") }
+    // The first key that names an action is the action; others are ignored.
+    for i in 0..t.keys.len() {
+        if read_action(t.keys[i], t.items[i].buffered(t))? is .Some(action) {
+            return Step { id, name, action, env: env_of, condition, commit }
+        }
+    }
+    fail t.bad("no variant of enum StepAction found in flattened data")
+}
+
+fn read_action(key: str, t: Tree) -> Option<Action> fails { Bad } {
+    match key {
+        "use" => .Some(Action.UseTemplate(read_template_use(t)?)),
+        "run" => .Some(Action.RunScript(text(t)?)),
+        "ast-grep" => .Some(Action.AstGrep(read_ast_grep(t)?)),
+        "js-ast-grep" => .Some(Action.JsAstGrep(read_js_ast_grep(t)?)),
+        "codemod" => .Some(Action.Codemod(read_codemod(t)?)),
+        "ai" => .Some(Action.Ai(read_ai(t)?)),
+        "install-skill" => .Some(Action.InstallSkill(read_install_skill(t)?)),
+        "shard" => .Some(Action.Shard(read_shard(t)?)),
+        _ => .None,
+    }
+}
+
+/// `if: true` is the expression `true`.
+fn read_condition(step: Tree, t: Tree) -> Option<str> fails { Bad } {
+    match t.kind {
+        .Null => .None,
+        .Bool(b) => .Some("${b}"),
+        .Number(n) => .Some(n.encode()),
+        .Text => .Some(t.raw.clone()),
+        _ => {
+            let kind = if t.kind is .List { "array" } else { "object" }
+            fail step.bad("unsupported type for `if` condition: expected string or boolean, got ${kind}")
+        },
+    }
+}
+
+/// `file`, `workspace`, or a map that says more.
+fn read_semantic_analysis(t: Tree) -> SemanticAnalysis fails { Bad } {
+    let short = (try choice(t, ["file", "workspace"])).ok()
+    if short is .Some(mode) { return SemanticAnalysis { workspace: mode == 1, short: true } }
+    let detailed = (try read_detailed(t)).ok()
+    if detailed is .Some(d) { return d.clone() }
+    fail t.bad("data did not match any variant of untagged enum SemanticAnalysisConfig")
+}
+
+fn read_detailed(t: Tree) -> SemanticAnalysis fails { Bad } {
+    fields(t, "SemanticAnalysisDetailed", ["mode", "root", "types"])?
+    let .Some(mode) = t.field("mode") else { fail missing(t, "mode") }
+    let out = SemanticAnalysis { workspace: choice(mode, ["file", "workspace"])? == 1 }
+    if t.field("root") is .Some(x) { out.root = maybe(x, { x => text(x)? })? }
+    if t.field("types") is .Some(x) { out.types = maybe(x, { x => read_type_source(x)? })? }
+    out
+}
+
+/// `{ type: directory, max_files_per_shard: 30 }` or `{ function: ./shard.ts }`.
+fn read_shard_method(t: Tree) -> ShardMethod fails { Bad } {
+    if (try read_builtin_shard(t)).ok() is .Some(builtin) { return ShardMethod.Builtin(builtin.clone()) }
+    if t.field("function") is .Some(path) {
+        if path.kind is .Text { return ShardMethod.Function(path.raw.clone()) }
+    }
+    fail t.bad("data did not match any variant of untagged enum ShardMethod")
+}
+
+pub fn parse_yaml(text: str) -> Workflow fails { Bad } { read_workflow(from_yaml(text)?)? }
+
+pub fn parse_json_workflow(text: str) -> Workflow fails { Bad } { read_workflow(from_json(text)?)? }

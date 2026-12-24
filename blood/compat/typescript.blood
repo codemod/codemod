@@ -1,0 +1,154 @@
+/// Writing TypeScript: literals, and what the `${{ ... }}` of a workflow.yaml
+/// becomes.
+///
+/// Simple expressions become plain TypeScript. Anything else falls back to
+/// `evaluate(...)`, which runs the YAML engine's own evaluator at run time,
+/// so the semantics never change.
+namespace compat
+
+/// What starts an expression in a text.
+priv const HOLE: str = r"${{"
+
+/// The scope object passed to `evaluate`.
+priv const SCOPE: str = "{ params, matrix, state }"
+
+/// A string literal.
+priv fn js_string(text: str) -> str { std.json.Value.Str(text.clone()).encode() }
+
+/// A template string with `${{ }}` expressions, as a TypeScript expression
+/// that evaluates to a string.
+priv fn template(text: str) -> str {
+    if !text.contains(HOLE) { return js_string(text) }
+    let out = "`"
+    let last: u64 = 0
+    while next_hole(text, last) is .Some(hole) {
+        out.push(escape_template(text[last..hole.start].clone()))
+        out.push(r"${")
+        out.push(match path_expression(hole.inner) {
+            .Some(js) => "asText(${js}, ${js_string(trim(hole.inner))})",
+            .None => "evaluate(\"string\", ${js_string(text[hole.start..hole.end])}, ${SCOPE})",
+        })
+        out.push("}")
+        last = hole.end
+    }
+    out.push(escape_template(text[last..].clone()))
+    out.push("`")
+    out
+}
+
+/// An expression in a text: where it is, and what is between the braces.
+priv struct Hole { start: u64, end: u64, inner: str }
+
+/// The next `${{ ... }}`, which has something in it and no closing brace.
+priv fn next_hole(text: str, from: u64) -> Option<Hole> {
+    let at = from
+    while (try std.text.find_from(text, HOLE, at)).ok() is .Some(start) {
+        let open = start + HOLE.len()
+        let close = std.text.find_byte_in(text, open, text.len(), '}')
+        if close > open && std.text.matches_at(text, close, "}}") {
+            return .Some(Hole { start, end: close + 2, inner: text[open..close].clone() })
+        }
+        at = start + 1
+    }
+    .None
+}
+
+/// Line breaks are escaped too: the generated source is indented line by
+/// line, which would otherwise indent the command's own lines.
+priv fn escape_template(text: str) -> str {
+    text.replace("\\", "\\\\").replace("`", "\\`").replace(r"${", r"\${").replace("\r", "\\r").replace("\n", "\\n")
+}
+
+/// `params.a.b`, `matrix.x` or `state.x.y` as TypeScript; `None` for
+/// anything else.
+priv fn path_expression(expression: str) -> Option<str> {
+    let parts = std.text.split(trim(expression), ".")
+    if parts.len() < 2 { return .None }
+    for i in 1..parts.len() { if !is_identifier(parts[i]) { return .None } }
+    let out = match parts[0] {
+        "params" => "params.${parts[1]}",
+        "matrix" => "matrix?.${parts[1]}",
+        // The workflow's local state object, which steps' results update.
+        "state" => "state.${parts[1]}",
+        _ => return .None,
+    }
+    for i in 2..parts.len() { out.push("?.${parts[i]}") }
+    .Some(out)
+}
+
+priv fn is_identifier(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !(c == '_' || std.text.is_ascii_alpha(c) || (i > 0 && std.text.is_ascii_digit(c))) { return false }
+    }
+    !text.is_empty()
+}
+
+/// A list of glob strings that may contain `${{ }}` (an array-valued
+/// expression expands into several entries, as in the YAML engine).
+priv fn string_list(items: Vec<str>) -> str {
+    let written: Vec<str> = [js_string(item) for item in items]
+    if !items.any({ item => item.contains(HOLE) }) { return "[${std.text.join(written, ", ")}]" }
+    "evaluate(\"list\", ${js_string("[${std.text.join(written, ",")}]")}, ${SCOPE})"
+}
+
+/// An `if:` condition as a TypeScript boolean expression. It always runs
+/// through the YAML engine's evaluator: TypeScript differs from it on
+/// unbound variables, number and string comparisons and truthiness, and a
+/// condition that cannot be evaluated skips its step, as it always has.
+priv fn condition(text: str) -> str { "evaluate(\"condition\", ${js_string(trim(text))}, ${SCOPE})" }
+
+/// An object's key, quoted when it has to be.
+priv fn property(key: str) -> str {
+    for i in 0..key.len() {
+        if !is_name_byte(key.byte(i)) || (i == 0 && std.text.is_ascii_digit(key.byte(i))) { return js_string(key) }
+    }
+    if key.is_empty() { js_string(key) } else { key.clone() }
+}
+
+/// An object of fields: their keys, and their values as TypeScript.
+priv fn object(fields: Vec<(str, str)>) -> str {
+    if fields.is_empty() { return "{}" }
+    let parts: Vec<str> = [if key == value { key.clone() } else { "${property(key)}: ${value}" } for (key, value) in fields]
+    "{ ${std.text.join(parts, ", ")} }"
+}
+
+/// An open call such as `agent("..."`, closed with its options.
+priv fn with_options(call: str, fields: Vec<(str, str)>) -> str {
+    if fields.is_empty() { "${call})" } else { "${call}, ${object(fields)})" }
+}
+
+/// A JSON value as TypeScript, with spaces after commas and colons.
+priv fn json_literal(value: std.json.Value) -> str {
+    let parts: Vec<str> = []
+    match value {
+        .Object { keys, values } => {
+            for i in 0..keys.len() { parts.push("${property(keys[i])}: ${json_literal(values[i])}") }
+            if parts.is_empty() { "{}" } else { "{ ${std.text.join(parts, ", ")} }" }
+        },
+        .List(items) => {
+            for i in 0..items.len() { parts.push(json_literal(items[i])) }
+            "[${std.text.join(parts, ", ")}]"
+        },
+        _ => value.encode(),
+    }
+}
+
+/// Text that is safe inside a comment: on one line, and unable to close the
+/// comment (`api/**/*.ts` holds a `*/`).
+priv fn comment_text(text: str) -> str { std.text.join(words(text), " ").replace("*/", "*\\/") }
+
+/// Every line that is not empty, indented by two spaces.
+priv fn indented(text: str) -> str {
+    let out = ""
+    for line in lines(text) { out.push(if line.is_empty() { "\n" } else { "  ${line}\n" }) }
+    out
+}
+
+/// Whether the text uses this word as an identifier. Text inside generated
+/// string literals counts too, which only ever declares a name that goes
+/// unused.
+priv fn mentions(text: str, word: str) -> bool {
+    // `a.word` is a property; `...word` spreads the identifier.
+    word_places(text, word).any { at => !text[..at].ends_with(".") || text[..at].ends_with("...") }
+}

@@ -1,0 +1,144 @@
+/// The names that a block binds.
+namespace python_facts
+
+/// In the order of the first places that bind them. Functions and classes
+/// inside are not looked into, only their names count.
+struct Declarations {
+    /// In the body of a class its methods and classes are no fields.
+    in_class: bool
+    all: Vec<Declaration> = []
+    globals: Set<flow.Name> = Set.new()
+    /// Resolved in the enclosing function: not declared by the block,
+    /// wherever the statement is.
+    nonlocals: Set<flow.Name> = Set.new()
+}
+
+fn Declarations.block(mut d: Declarations, c: Code, mut names: Names, block: u32) {
+    let at = block + 1
+    while !c.is_end(block, at) {
+        d.statement(c, mut names, at)
+        at = c.after(at)
+    }
+}
+
+priv fn Declarations.statement(mut d: Declarations, c: Code, mut names: Names, node: u32) {
+    match c.kind(node) {
+        .StmtFunctionDef | .StmtClassDef => if !d.in_class { d.name(c, c.definition(node).name) }
+        .StmtAssign => {
+            let target = node + 1
+            while !c.is_end(node, c.after(target)) {
+                d.target(c, target)
+                target = c.after(target)
+            }
+        }
+        .StmtAugAssign | .StmtAnnAssign => d.target(c, node + 1)
+        .StmtFor => {
+            d.target(c, node + 1)
+            d.blocks(c, mut names, node)
+        }
+        .StmtWith => {
+            for item in c.tree.children(node) {
+                let target = c.after(item + 1)
+                if c.kind(item) is .WithItem && !c.is_end(item, target) { d.target(c, target) }
+            }
+            d.blocks(c, mut names, node)
+        }
+        .StmtWhile | .StmtIf | .StmtMatch | .StmtTry => d.blocks(c, mut names, node)
+        .StmtImport => for alias in c.tree.children(node) { d.import(c, mut names, alias) }
+        .StmtImportFrom => d.import_from(c, mut names, node)
+        .StmtGlobal => for name in c.tree.children(node) { d.globals.insert(c.flow_name(name)) }
+        .StmtNonlocal => for name in c.tree.children(node) { d.nonlocals.insert(c.flow_name(name)) }
+        _ => {}
+    }
+}
+
+/// The blocks of a compound statement, with what its clauses bind.
+priv fn Declarations.blocks(mut d: Declarations, c: Code, mut names: Names, node: u32) {
+    let child = node + 1
+    while !c.is_end(node, child) {
+        match c.kind(child) {
+            .Suite => d.block(c, mut names, child)
+            .ElifElseClause => d.blocks(c, mut names, child)
+            .MatchCase => {
+                d.pattern(c, child + 1)
+                d.blocks(c, mut names, child)
+            }
+            .ExceptHandlerExceptHandler => {
+                if c.tree.child(child, .Identifier) is .Some(name) { d.name(c, name) }
+                d.blocks(c, mut names, child)
+            }
+            _ => {}
+        }
+        child = c.after(child)
+    }
+}
+
+priv fn Declarations.name(mut d: Declarations, c: Code, name: u32) { d.all.push(Declaration { name: c.flow_name(name), range: c.range(name) }) }
+
+/// The names in the target of an assignment.
+fn Declarations.target(mut d: Declarations, c: Code, target: u32) {
+    match c.kind(target) {
+        .ExprName => d.name(c, target)
+        .ExprStarred => d.target(c, target + 1)
+        .ExprTuple | .ExprList => {
+            let element = target + 1
+            while !c.is_end(target, element) {
+                d.target(c, element)
+                element = c.after(element)
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The names that a `case` pattern captures: only these are identifiers in
+/// it, besides the keywords of a class.
+priv fn Declarations.pattern(mut d: Declarations, c: Code, pattern: u32) {
+    let child = pattern + 1
+    while !c.is_end(pattern, child) {
+        match c.kind(child) {
+            .Identifier => if !(c.kind(pattern) is .PatternKeyword) { d.name(c, child) }
+            .PatternMatchSequence | .PatternMatchMapping | .PatternMatchClass | .PatternMatchStar | .PatternMatchAs | .PatternMatchOr | .PatternArguments | .PatternKeyword => d.pattern(c, child)
+            _ => {}
+        }
+        child = c.after(child)
+    }
+}
+
+priv fn Declarations.import(mut d: Declarations, c: Code, mut names: Names, alias: u32) {
+    let everything = names.written("*")
+    let whole = alias + 1
+    if c.as_name(alias) is .Some(name) {
+        d.all.push(Declaration { name: c.flow_name(name), range: c.range(name), kind: .Import, imported: .Some(flow.Imported { module: c.flow_name(whole), name: everything, is_namespace: true }) })
+        return
+    }
+    // `import a.b.c` binds `a`.
+    let first = first_part(c.name(whole))
+    let module = if first.len() == c.name(whole).len() { c.flow_name(whole) } else { names.same_as(c, first) }
+    d.all.push(Declaration { name: module, range: c.range(whole), kind: .Import, imported: .Some(flow.Imported { module, name: everything, is_namespace: true }) })
+}
+
+priv fn Declarations.import_from(mut d: Declarations, c: Code, mut names: Names, statement: u32) {
+    let module = names.written(c.from_module(statement))
+    for alias in c.aliases(statement) {
+        if c.name(alias + 1) == "*" { continue }
+        let name = c.as_name(alias) ?? alias + 1
+        d.all.push(Declaration { name: c.flow_name(name), range: c.range(name), kind: .Import, imported: .Some(flow.Imported { module, name: c.flow_name(alias + 1), is_namespace: false }) })
+    }
+}
+
+/// The names used inside the functions, lambdas, classes and generators of a
+/// block: code that may run after the name is assigned again.
+fn Code.captured_names(c: Code, block: u32) -> Set<flow.Name> {
+    let found: Set<flow.Name> = Set.new()
+    let at = block + 1
+    while !c.is_end(block, at) {
+        if c.kind(at) is .StmtFunctionDef | .StmtClassDef | .ExprLambda | .ExprGenerator {
+            for inner in at..c.after(at) { if c.kind(inner) is .ExprName { found.insert(c.flow_name(inner)) } }
+            at = c.after(at)
+        } else {
+            at += 1
+        }
+    }
+    found
+}

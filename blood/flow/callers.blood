@@ -1,0 +1,274 @@
+/// Every call of the workspace by the function it may call, as the
+/// workspace was when the table was made.
+namespace flow
+
+struct Callers {
+    files: Map<File, FileCalls> = Map.new()
+    calls_of: Map<FunctionId, Vec<CallerSite>> = Map.new()
+    /// Member calls that the values left open, by property. Types resolve
+    /// them once someone asks for the callers of a function of that name.
+    unresolved: Map<Name, Vec<CallId>> = Map.new()
+    unparsed: Vec<language_core.UnparsedFile> = []
+}
+
+/// A call of a function.
+@derive(Copy, Eq)
+struct CallerSite { call: CallId, via: language_core.CallEdgeKind }
+
+/// What a file's functions and calls were.
+priv struct FileCalls { revision: u64, functions: Vec<(language_core.ByteRange, Option<Name>)>, calls: Vec<(language_core.ByteRange, Option<u32>)> }
+
+/// Calls that types resolved so far, and the properties looked at.
+struct TypedCalls { names: Set<Name> = Set.new(), calls_of: Map<FunctionId, Vec<CallerSite>> = Map.new() }
+
+/// The table. The calls that packages make are not in it: nobody asks which
+/// dependency calls its own function.
+fn Program.callers_table(mut p: Program) -> Shared<Callers> needs { Files, Host } {
+    if p.callers is .Some(known) { return known.share() }
+    // Making it follows inputs, which have a table of their own.
+    if p.rules.parameter_inputs && p.rules.keeps_calls && !p.rules.single_file { Shared.release(p.incoming_table(File { id: 0 })) }
+    let walk = std.mem.replace(mut p.walk, Walk {})
+    let table = if p.rules.keeps_calls {
+        let slot = p.common.tables.callers.share()
+        let made = table_of(move slot, { => Callers.build(mut p) })
+        p.catch_up()
+        made
+    } else {
+        Shared.new(Callers.build(mut p))
+    }
+    p.walk = walk
+    drop_made(std.mem.replace(mut p.callers, .Some(table.share())))
+    table
+}
+
+priv fn Callers.build(mut p: Program) -> Callers needs { Files, Host } {
+    let files = p.own_files()
+    files.sort_by({ a, b => p.compare_files(a, b) })
+    let table = Callers {}
+    for file in files { if p.open(file) { table.add_file(mut p, file) } }
+    table.unparsed = Host.parse_failures()
+    table
+}
+
+priv fn Callers.add_file(mut table: Callers, mut p: Program, file: File) needs { Files, Host } {
+    for index in 0..p.at(file).calls.len().to_u32() {
+        let call = CallId { file, index }
+        let targets = untyped_targets(mut p, call)
+        if targets.is_empty() && open_member(p, call) is .Some(property) { table.unresolved.push_entry(property, call) }
+        targets.append_move(callback_targets(mut p, call, targets))
+        for target in targets { table.calls_of.push_entry(target.function, CallerSite { call, via: target.via }) }
+    }
+    let facts = p.at(file)
+    let functions = [(function.range, function.name) for function in facts.functions]
+    let calls = [(call.range, call.function) for call in facts.calls]
+    table.files.insert(file, FileCalls { revision: p.revision(file), functions, calls })
+}
+
+/// The property that a member call calls, when types may know more of it.
+priv fn open_member(p: Program, id: CallId) -> Option<Name> {
+    let facts = p.at(id.file)
+    let call = facts.calls[id.index]
+    let .Member { property, .. } = call.callee else { return .None }
+    if call.is_jsx || facts.registry_member_calls.contains(call.range) { .None } else { .Some(property) }
+}
+
+/// The calls of a function: the table's, then those that types found.
+fn Callers.calls_to(table: Callers, mut p: Program, id: FunctionId) -> Vec<CallerSite> needs { Files, Host } {
+    let calls = table.calls_of.lookup(id) ?? []
+    let .Some(known) = table.files.get_view(id.file) else { return calls }
+    if id.index.to_u64() >= known.functions.len() { return calls }
+    let (_, name) = known.functions[id.index]
+    if name is .Some(name) { calls.append_move(table.typed_calls_to(mut p, id, name)) }
+    calls
+}
+
+priv fn Callers.typed_calls_to(table: Callers, mut p: Program, id: FunctionId, name: Name) -> Vec<CallerSite> needs { Files, Host } {
+    if !p.rules.keeps_calls {
+        let typed = TypedCalls {}
+        typed.add(table.resolve_typed(mut p, name))
+        return typed.calls_of.lookup(id) ?? []
+    }
+    let is_known = p.common.tables.typed.with_mutex({ mut typed => typed.names.contains(name) })
+    if !is_known {
+        let found = table.resolve_typed(mut p, name)
+        p.common.tables.typed.with_mutex({ mut typed =>
+            typed.names.insert(name)
+            typed.add(found)
+        })
+    }
+    let calls = p.common.tables.typed.with_mutex({ mut typed => typed.calls_of.lookup(id) ?? [] })
+    p.catch_up()
+    calls
+}
+
+priv fn TypedCalls.add(mut typed: TypedCalls, found: Vec<(FunctionId, CallerSite)>) {
+    for (function, site) in found {
+        let known = typed.calls_of.lookup(function) ?? []
+        if !known.contains(site) { typed.calls_of.push_entry(function, site) }
+    }
+}
+
+/// Ask for the types of the member calls of this name, in the files that
+/// have not changed since.
+priv fn Callers.resolve_typed(table: Callers, mut p: Program, name: Name) -> Vec<(FunctionId, CallerSite)> needs { Files, Host } {
+    let found: Vec<(FunctionId, CallerSite)> = []
+    for call in table.unresolved.lookup(name) ?? [] {
+        if !table.is_current(mut p, call.file) { continue }
+        for function in Host.typed_method_targets(mut p, call) { found.push((function, CallerSite { call, via: .Type })) }
+    }
+    found
+}
+
+fn Callers.has_revision(table: Callers, file: File, revision: u64) -> bool {
+    if table.files.get_view(file) is .Some(known) { known.revision == revision } else { false }
+}
+
+priv fn Callers.is_current(table: Callers, mut p: Program, file: File) -> bool needs { Files } {
+    p.open(file) && table.has_revision(file, p.revision(file))
+}
+
+/// What the table calls a function: the same when the file has not changed,
+/// else the one with its range and name, if there is one.
+fn Callers.known_as(table: Callers, mut p: Program, id: FunctionId) -> Option<FunctionId> needs { Files } {
+    // A file that the table does not cover is known by its current facts.
+    if !table.files.contains(id.file) { return .Some(id) }
+    if !p.open(id.file) { return .None }
+    if table.is_current(mut p, id.file) { return .Some(id) }
+    let function = p.function(id)
+    let .Some(known) = table.files.get_view(id.file) else { return .None }
+    for index in 0..known.functions.len() {
+        if known.functions[index] == (function.range, function.name) { return .Some(FunctionId { file: id.file, index: index.to_u32() }) }
+    }
+    .None
+}
+
+/// Whether the file still has a call the table has.
+fn Callers.has_call(table: Callers, mut p: Program, id: CallId) -> bool needs { Files } {
+    if !p.open(id.file) { return false }
+    let calls = p.at(id.file).calls.view_of()
+    if id.index.to_u64() >= calls.len { return false }
+    let range = calls[id.index].range
+    let .Some(known) = table.files.get_view(id.file) else { return false }
+    let (expected, _) = known.calls[id.index]
+    expected == range
+}
+
+/// The calls of a function that the current files have, not counting where
+/// it is handed over as a value. `only_first` stops at the first one.
+fn call_sites(mut p: Program, id: FunctionId, only_first: bool) -> Vec<CallerSite> needs { Files, Host } {
+    if p.rules.single_file { return own_call_sites(mut p, id, only_first) }
+    let table = p.callers_table()
+    let sites = Shared.with(table, { table => table.current_calls(mut p, id, only_first) })
+    Shared.release(move table)
+    sites
+}
+
+priv fn Callers.current_calls(table: Callers, mut p: Program, id: FunctionId, only_first: bool) -> Vec<CallerSite> needs { Files, Host } {
+    let sites: Vec<CallerSite> = []
+    for site in table.direct_calls(mut p, id) {
+        if !table.has_call(mut p, site.call) { continue }
+        sites.push(site)
+        if only_first { break }
+    }
+    sites
+}
+
+/// The calls of a function as the table has them, not counting where it is
+/// handed over as a value.
+fn Callers.direct_calls(table: Callers, mut p: Program, id: FunctionId) -> Vec<CallerSite> needs { Files, Host } {
+    let .Some(known) = table.known_as(mut p, id) else { return [] }
+    [site for site in table.calls_to(mut p, known) if !(site.via is .Callback)]
+}
+
+/// The calls of a function in its own file.
+priv fn own_call_sites(mut p: Program, id: FunctionId, only_first: bool) -> Vec<CallerSite> needs { Files, Host } {
+    if !p.open(id.file) { return [] }
+    let sites: Vec<CallerSite> = []
+    for index in 0..p.at(id.file).calls.len().to_u32() {
+        let call = CallId { file: id.file, index }
+        if p.call(call).is_jsx { continue }
+        for target in call_targets(mut p, call) {
+            if target.function != id || target.via is .Callback { continue }
+            sites.push(CallerSite { call, via: target.via })
+            break
+        }
+        if only_first && !sites.is_empty() { break }
+    }
+    sites
+}
+
+fn has_call_site(mut p: Program, id: FunctionId) -> bool needs { Files, Host } { !call_sites(mut p, id, true).is_empty() }
+
+/// Who calls the functions.
+fn callers(mut p: Program, start: Vec<Scope>, options: language_core.CallGraphOptions) -> language_core.CallGraphResult needs { Files, Host } {
+    let table = p.callers_table()
+    let result = Shared.with(table, { table => table.graph(mut p, start, options) })
+    Shared.release(move table)
+    result
+}
+
+priv fn Callers.graph(table: Callers, mut p: Program, start: Vec<Scope>, options: language_core.CallGraphOptions) -> language_core.CallGraphResult needs { Files, Host } {
+    let queue: std.VecDeque<(Scope, u32)> = std.VecDeque.new()
+    let visited: Set<Scope> = Set.new()
+    for scope in start {
+        let known = scope
+        if scope.function is .Some(index) {
+            let .Some(function) = table.known_as(mut p, FunctionId { file: scope.file, index }) else { continue }
+            known = scope_of(function)
+        }
+        visited.insert(known)
+        queue.push_back((known, 0))
+    }
+    let entries = Entries {}
+    let reported: Set<CallId> = Set.new()
+    while queue.pop_front() is .Some((scope, depth)) {
+        if options.max_depth is .Some(max) && depth >= max { continue }
+        let .Some(index) = scope.function else { continue }
+        let id = FunctionId { file: scope.file, index }
+        for site in table.calls_to(mut p, id) {
+            if !reported.insert(site.call) { continue }
+            let .Some(file) = table.files.get_view(site.call.file) else { continue }
+            if !entries.push(site.call.file, table.entry(p, id, file, site, depth + 1)) { return entries.finish(mut p, table, true) }
+            let (_, caller) = file.calls[site.call.index]
+            let scope = Scope { file: site.call.file, function: caller }
+            if options.transitive && caller.is_some() && !options.stop_at.contains(site.via) && visited.insert(scope) { queue.push_back((scope, depth + 1)) }
+        }
+    }
+    entries.finish(mut p, table, false)
+}
+
+priv fn Callers.entry(table: Callers, p: Program, callee: FunctionId, file: FileCalls, site: CallerSite, depth: u32) -> language_core.CallGraphEntry {
+    let (call_range, caller) = file.calls[site.call.index]
+    let range = call_range
+    let name = "<module>"
+    if caller is .Some(caller) {
+        let (caller_range, caller_name) = file.functions[caller]
+        range = caller_range
+        name = if caller_name is .Some(name) { p.text(name).to_owned() } else { "<anonymous>" }
+    }
+    language_core.CallGraphEntry {
+        range, name: .Some(name), resolved: true, via: site.via, depth,
+        call_site: .Some(language_core.CallSite { file_path: p.path(site.call.file).to_owned(), range: call_range }),
+        callee: table.reference(p, callee),
+    }
+}
+
+/// The function as the table has it.
+priv fn Callers.reference(table: Callers, p: Program, id: FunctionId) -> Option<language_core.FunctionRef> {
+    let .Some(file) = table.files.get_view(id.file) else { return .None }
+    if id.index.to_u64() >= file.functions.len() { return .None }
+    let (range, name) = file.functions[id.index]
+    .Some(language_core.FunctionRef { file_path: p.path(id.file).to_owned(), range, name: p.name_text(name) })
+}
+
+priv fn Entries.finish(entries: Entries, mut p: Program, table: Callers, truncated: bool) -> language_core.CallGraphResult needs { Files } {
+    let contents: Map<File, str> = Map.new()
+    for file in entries.files.keys_view() {
+        let .Some(known) = table.files.get_view(file) else { continue }
+        if p.source_then(file, known.revision) is .Some(content) { contents.insert(file, content) }
+    }
+    entries.result(p, contents, truncated, table.unparsed)
+}
+
+/// Make the tables that questions share now, to have them made in one place.
+pub fn warm(mut p: Program) needs { Files, Host } { if !p.rules.single_file { Shared.release(p.callers_table()) } }

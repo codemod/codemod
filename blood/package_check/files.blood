@@ -1,0 +1,163 @@
+/// What a package consists of.
+namespace package_check
+
+/// Which files a package has.
+@derive(Copy)
+pub struct Files {
+    pub manifest: bool
+    pub workflow: bool
+    pub package_json: bool
+    pub readme: bool
+    /// `scripts/codemod.ts`
+    pub transform: bool
+    pub tests: bool
+}
+
+fn files_of(root: str, workflow: str) -> Files needs { std.sys.Fs } {
+    Files {
+        manifest: layout.is_file(layout.join(root, "codemod.yaml"))
+        workflow: layout.is_file(workflow)
+        package_json: layout.is_file(layout.join(root, "package.json"))
+        readme: layout.is_file(layout.join(root, "README.md"))
+        transform: layout.is_file(layout.join(root, "scripts/codemod.ts"))
+        tests: layout.is_dir(layout.join(root, "tests"))
+    }
+}
+
+/// `codemod.yaml`: any YAML, since a package under construction can lack what
+/// `manifest.parse` asks for.
+enum ManifestText {
+    Missing
+    Broken
+    Read(yaml_value.Value)
+}
+
+fn read_manifest(path: str) -> ManifestText needs { std.sys.Fs } {
+    let .Some(text) = text_at(path) else { return .Missing }
+    match (try yaml_value.read(text)) { .Ok(value) => .Read(value), .Err(_) => .Broken }
+}
+
+/// The package's name when the registry would refuse it.
+fn bad_name(text: ManifestText) -> Option<str> {
+    let .Read(value) = text else { return .None }
+    let .Some(name) = text_of(value, "name") else { return .None }
+    if (try manifest.check_package_name(name)).is_ok() { .None } else { .Some(name) }
+}
+
+/// The package's workflow file.
+struct WorkflowFile {
+    root: str
+    file: str
+    /// The manifest names a file outside of the package, so this is another
+    /// one.
+    leaves_package: bool = false
+}
+
+fn WorkflowFile.path(w: WorkflowFile) -> str { layout.join(w.root, w.file) }
+
+fn find_workflow(root: str, manifest: ManifestText) -> WorkflowFile needs { std.sys.Fs } {
+    let usual = "workflow.yaml"
+    for file in ["src/workflow.ts", "workflow.ts"] { if layout.is_file(layout.join(root, file)) { usual = file.clone() } }
+    let .Read(value) = manifest else { return WorkflowFile { root: root.clone(), file: usual } }
+    let named = text_of(value, "workflow") ?? listed_workflow(value) ?? ""
+    if layout.trimmed(named).is_empty() { return WorkflowFile { root: root.clone(), file: usual } }
+    if layout.leaves_root(named) { return WorkflowFile { root: root.clone(), file: usual, leaves_package: true } }
+    WorkflowFile { root: root.clone(), file: named }
+}
+
+/// The path of the default entry of `workflows`, else of its first.
+priv fn listed_workflow(manifest: yaml_value.Value) -> Option<str> {
+    let .Some(.List(entries)) = member(manifest, "workflows") else { return .None }
+    if entries.is_empty() { return .None }
+    let chosen = entries.find_index({ entry => member(entry, "default") is .Some(.Bool(true)) }) ?? 0
+    text_of(entries[chosen], "path")
+}
+
+/// The value of a key; tags on either say nothing here.
+priv fn member(value: yaml_value.Value, key: str) -> Option<yaml_value.Value> {
+    let .Some(found) = untagged(value).get(key) else { return .None }
+    .Some(untagged(found))
+}
+
+priv fn untagged(value: yaml_value.Value) -> yaml_value.Value { if value is .Tagged { value: inner, .. } { untagged(inner.view()) } else { value.clone() } }
+
+priv fn text_of(value: yaml_value.Value, key: str) -> Option<str> { if member(value, key) is .Some(.Text(text)) { .Some(text.clone()) } else { .None } }
+
+@derive(Copy, Eq)
+enum Kind { Jssg, Hybrid, AstGrepYaml, Shell, SkillOnly, Unknown }
+
+/// Whether it needs a transform, and a `package.json` for it.
+fn Kind.needs_transform(k: Kind) -> bool { k == .Jssg || k == .Hybrid }
+
+fn Kind.needs_tests(k: Kind) -> bool { k.needs_transform() || k == .AstGrepYaml }
+
+fn kind_of(root: str, workflow: str, files: Files) -> Kind needs { std.sys.Fs } {
+    // Rules and scripts are at the package's root or next to the workflow:
+    // `src/workflow.ts` with `src/rules/` and `src/scripts/`.
+    let beside = layout.directory_of(workflow) ?? root
+    let has_rules = layout.is_dir(layout.join(root, "rules")) || layout.is_dir(layout.join(beside, "rules"))
+    let shell = "scripts/transform.sh"
+    let has_shell = layout.is_file(layout.join(root, shell)) || layout.is_file(layout.join(beside, shell))
+    let has_transform = files.transform || (files.package_json && is_typescript_file(workflow))
+    if has_rules && (has_transform || has_shell) { return .Hybrid }
+    if has_transform { return .Jssg }
+    if layout.is_dir(layout.join(root, "agents/skill")) { return .SkillOnly }
+    if has_rules { return .AstGrepYaml }
+    if has_shell { return .Shell }
+    if files.package_json { .Jssg } else { .Unknown }
+}
+
+/// The directories in `tests/` that hold a test case.
+@derive(Copy)
+pub struct Cases {
+    pub total: u64 = 0
+    /// By the names of the directories.
+    pub positive: u64 = 0
+    pub negative: u64 = 0
+    pub edge: u64 = 0
+    /// One is the example that `codemod init` wrote.
+    pub has_starter: bool = false
+}
+
+/// How far below `tests/` cases are looked for.
+priv const DEEPEST: u64 = 3
+
+fn cases_in(tests: str) -> Cases needs { std.sys.Fs } {
+    let out = Cases {}
+    if !layout.is_dir(tests) { return out }
+    if is_case(tests) { out.total += 1 }
+    out.add_below(tests, 1)
+    out
+}
+
+priv fn Cases.add_below(mut c: Cases, directory: str, depth: u64) needs { std.sys.Fs } {
+    for entry in entries_of(directory) {
+        if !(entry.kind is .Dir) { continue }
+        let path = layout.join(directory, entry.name)
+        let name = std.text.ascii_lower_str(entry.name)
+        if is_case(path) {
+            c.total += 1
+            if name.contains("positive") { c.positive += 1 }
+            let negative: [str; 4] = ["negative", "preserve", "noop", "no-op"]
+            if negative.to_vec().any({ word => name.contains(word) }) { c.negative += 1 }
+            if name.contains("edge") { c.edge += 1 }
+        }
+        if name == "fixtures" && is_starter(path) { c.has_starter = true }
+        if depth < DEEPEST { c.add_below(path, depth + 1) }
+    }
+}
+
+priv fn entries_of(directory: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } { (try std.sys.Fs.list(directory)).ok() ?? [] }
+
+/// Whether a directory has files `input.*` and `expected.*`, or directories
+/// `input` and `expected`.
+priv fn is_case(directory: str) -> bool needs { std.sys.Fs } {
+    if layout.is_dir(layout.join(directory, "input")) && layout.is_dir(layout.join(directory, "expected")) { return true }
+    let files = entries_of(directory)
+    files.any({ entry => entry.kind is .File && entry.name.starts_with("input.") }) && files.any({ entry => entry.kind is .File && entry.name.starts_with("expected.") })
+}
+
+priv fn is_starter(directory: str) -> bool needs { std.sys.Fs } {
+    (text_at(layout.join(directory, "input.js")) ?? "").contains("var oldVariable = \"should be const\";")
+        && (text_at(layout.join(directory, "expected.js")) ?? "").contains("const oldVariable = \"should be const\";")
+}

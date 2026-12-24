@@ -1,0 +1,32 @@
+namespace jssg
+
+priv fn applicable(f: Folder, name: str) -> Ran needs { sandbox.Library, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Clock } {
+    ran({ => try ListApplicable { script: f.path(name), target: .Some(f.path("t")), language: "typescript" }.run() })
+}
+
+test "list-applicable names the files that the selector matches" {
+    provide { Machine } {
+        in_folder([("s.ts", "export default () => null;\nexport const getSelector = () => ({ rule: { pattern: 'const a = $$X' } });"), ("none.ts", "export default () => null;"), ("bad.ts", "export const getSelector = () => { throw new Error('sel'); };\nexport default () => null;"),
+            ("t/a.ts", "const a = 1;"), ("t/b.ts", "const b = 1;"), ("t/c.js", "const a = 1;")], { f =>
+            let end = applicable(f, "s.ts")
+            assert end.code == 0
+            assert end.out.starts_with("[Applicable] ${f.path("t/a.ts")}\n[Applicable] ${f.path("t/c.js")}\n✨ Done in 0.") && end.out.ends_with("s\n")
+            assert applicable(f, "none.ts").out.starts_with("✨ Done in ")
+            assert applicable(f, "bad.ts").code == 1 && applicable(f, "bad.ts").err.contains("sel")
+            assert applicable(f, "missing.ts").err == "JavaScript file '${f.path("missing.ts")}' does not exist\n"
+        })?
+    }
+}
+
+test "exec runs a script, with every capability" {
+    provide { Machine } {
+        in_folder([("bad.ts", "throw new Error('boom');")], { f =>
+            f.put("e.ts", "import fs from 'fs';\nawait new Promise(done => setTimeout(done, 2));\nfs.writeFileSync('${f.path("made.txt")}', 'x');")?
+            assert ran({ => try Exec { script: f.path("e.ts") }.run() }) == Ran { code: 0, out: "", err: "" }
+            assert f.read("made.txt") == "x"
+            let end = ran({ => try Exec { script: f.path("bad.ts") }.run() })
+            assert end.code == 1 && end.err.contains("boom")
+            assert ran({ => try Exec { script: f.path("no.ts") }.run() }).err == "JavaScript file '${f.path("no.ts")}' does not exist\n"
+        })?
+    }
+}

@@ -1,0 +1,213 @@
+/// The record of what `codemod ai` installed, for `codemod ai update`.
+namespace harness
+
+@derive(Copy, Eq)
+pub enum ComponentKind { Skill, McpConfig, DiscoveryGuide, Command }
+
+pub fn ComponentKind.as_str(kind: ComponentKind) -> str {
+    match kind {
+        .Skill => "skill",
+        .McpConfig => "mcp_config",
+        .DiscoveryGuide => "discovery_guide",
+        .Command => "command",
+    }
+}
+
+/// Something installed.
+pub struct Component {
+    pub id: str
+    pub kind: ComponentKind
+    pub path: str
+    pub version: Option<str>
+}
+
+pub struct InstallState {
+    /// Where the record is.
+    pub path: str
+    pub components: Vec<Component>
+}
+
+@derive(Copy, Eq)
+pub enum SaveStatus { Created, Updated, Unchanged }
+
+pub fn SaveStatus.as_str(status: SaveStatus) -> str {
+    match status {
+        .Created => "created",
+        .Updated => "updated",
+        .Unchanged => "unchanged",
+    }
+}
+
+pub struct SavedState {
+    pub path: str
+    pub status: SaveStatus
+}
+
+/// How long to wait for another process that saves, and when to stop
+/// believing that there is one.
+@derive(Copy)
+priv struct LockPolicy {
+    timeout_ms: i64 = 3000
+    retry_ms: i64 = 200
+    stale_seconds: i64 = 600
+}
+
+/// Records what is installed, with a fingerprint of each file.
+pub fn save_install_state(harness: Harness, scope: Scope, components: Vec<Component>, runtime: Runtime) -> SavedState needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { HarnessError } {
+    let path = state_path(harness, scope, runtime)?
+    let state = state_json(harness, scope, components)
+    let lock = lock_state(path, LockPolicy {})?
+    let status = try write_state(path, state)
+    std.sys.Fs.remove(lock) ?? ()
+    SavedState { path, status: status? }
+}
+
+/// What the record says, if there is a readable one.
+pub fn read_install_state(harness: Harness, scope: Scope, runtime: Runtime) -> Option<InstallState> needs { std.sys.Fs } fails { HarnessError } {
+    let path = state_path(harness, scope, runtime)?
+    let .Some(state) = read_state(path)? else { return .None }
+    let components: Vec<Component> = []
+    for item in list_items(member(state, "components") ?? .Null) ?? [] {
+        let kind = match member_text(item, "kind") ?? "" {
+            "skill" => ComponentKind.Skill,
+            "mcp_config" => ComponentKind.McpConfig,
+            "discovery_guide" => ComponentKind.DiscoveryGuide,
+            "command" => ComponentKind.Command,
+            unknown => fail HarnessError.InstallFailed("Managed install state contains unsupported component kind `${unknown}`"),
+        }
+        components.push(Component { id: member_text(item, "id") ?? "", kind, path: member_text(item, "path") ?? "", version: member_text(item, "version") })
+    }
+    .Some(InstallState { path, components })
+}
+
+priv fn state_path(harness: Harness, scope: Scope, runtime: Runtime) -> str fails { HarnessError } {
+    std.path.join(harness_root(harness, scope, runtime)?, "codemod/managed-install-state.json")
+}
+
+priv fn write_state(path: str, state: std.json.Value) -> SaveStatus needs { std.sys.Fs } fails { HarnessError } {
+    let existing = read_state(path)?
+    if existing is .Some(existing) { if same_json(existing, state) { return .Unchanged } }
+    make_parent(path, "managed state directory")?
+    try { std.sys.Fs.write_durable(path, pretty_json(state), .Stable)? } catch {
+        std.sys.IoError { kind, .. } => fail io_failed("Failed to atomically replace managed state file ${path}", kind),
+    }
+    if existing.is_some() { .Updated } else { .Created }
+}
+
+priv fn state_json(harness: Harness, scope: Scope, components: Vec<Component>) -> std.json.Value needs { std.sys.Fs } {
+    let sorted = components.clone()
+    sorted.sort_by_key({ item => (item.kind.as_str(), item.id.clone(), item.path.clone()) })
+    let items: Vec<std.json.Value> = []
+    for item in sorted {
+        items.push(component_json(item.id, item.kind.as_str(), item.path, item.version, fingerprint(item.path)))
+    }
+    state_object(harness.as_str(), scope.as_str(), items)
+}
+
+priv fn state_object(harness: str, scope: str, items: Vec<std.json.Value>) -> std.json.Value {
+    let out = std.json.object()
+    out.push("schema_version", wire.text_value("1"))
+    out.push("harness", wire.text_value(harness))
+    out.push("scope", wire.text_value(scope))
+    out.push("components", json_list(items.clone()))
+    out.finish()
+}
+
+priv fn component_json(id: str, kind: str, path: str, version: Option<str>, fingerprint: Option<str>) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id", wire.text_value(id))
+    out.push("kind", wire.text_value(kind))
+    out.push("path", wire.text_value(path))
+    out.push("version", wire.opt_value(version))
+    out.push("fingerprint", wire.opt_value(fingerprint))
+    out.finish()
+}
+
+priv fn fingerprint(path: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(bytes) = (try std.sys.Fs.read(path)).ok() else { return .None }
+    .Some(std.enc.hex_32(std.crypto.sha256(bytes)))
+}
+
+/// The record in the form we write it. One that we cannot read counts as
+/// missing.
+priv fn read_state(path: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { HarnessError } {
+    let .Some(text) = read_text_if_present(path, "managed install state ")? else { return .None }
+    (try wire.parse(std.bytes.of_str(text), { mut r => read_record(mut r)? })).ok()
+}
+
+priv fn read_record(mut r: wire.Reader) -> std.json.Value fails { wire.BadJson } {
+    let (version, harness, scope) = ("", "", "")
+    let components: Vec<std.json.Value> = []
+    r.fields("ManagedInstallState", [wire.required("schema_version"), wire.required("harness"), wire.required("scope"), wire.required("components")], { mut r, field =>
+        match field {
+            0 => version = r.text()?
+            1 => harness = r.text()?
+            2 => scope = r.text()?
+            _ => r.items({ mut r => components.push(read_component(mut r)?) })?
+        }
+    })?
+    with_member(state_object(harness, scope, components), "schema_version", wire.text_value(version))
+}
+
+priv fn read_component(mut r: wire.Reader) -> std.json.Value fails { wire.BadJson } {
+    let (id, kind, path) = ("", "", "")
+    let (version, fingerprint): (Option<str>, Option<str>) = (.None, .None)
+    r.fields("ManagedInstallComponent", [wire.required("id"), wire.required("kind"), wire.required("path"), wire.optional("version"), wire.optional("fingerprint")], { mut r, field =>
+        match field {
+            0 => id = r.text()?
+            1 => kind = r.text()?
+            2 => path = r.text()?
+            3 => version = r.opt_text()?
+            _ => fingerprint = r.opt_text()?
+        }
+    })?
+    component_json(id, kind, path, version, fingerprint)
+}
+
+/// Waits for the lock next to the record, and gives its file.
+priv fn lock_state(path: str, policy: LockPolicy) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { HarnessError } {
+    let lock = "${path}.lock"
+    make_parent(lock, "managed state lock directory")?
+    let start = std.sys.Clock.now()
+    loop {
+        let failure = try { create_lock(lock)?; return lock } catch { std.sys.IoError { kind, .. } => kind }
+        if !(failure is .Exists) { fail io_failed("Failed to acquire managed state lock ${lock}", failure) }
+        if is_stale(lock, policy)? {
+            try { std.sys.Fs.remove(lock)? } catch {
+                std.sys.IoError { kind, .. } => fail io_failed("Failed to remove stale managed state lock ${lock}", kind),
+            }
+            continue
+        }
+        if std.sys.Clock.now() - start >= policy.timeout_ms.to_u64() * 1000000 {
+            fail HarnessError.InstallFailed("Managed state lock acquisition timed out after ${policy.timeout_ms}ms (retry ${policy.retry_ms}ms) for ${path}")
+        }
+        std.sys.Clock.sleep(std.time.millis(policy.retry_ms))
+    }
+}
+
+priv fn create_lock(lock: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(lock, .CreateNew)?
+    let written = try std.sys.Fs.write_all(file, "{\"pid\":${std.sys.Process.pid()},\"acquired_at_epoch_secs\":${epoch_seconds()}}")
+    std.sys.close_quiet(file)
+    written?
+}
+
+priv fn epoch_seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000000 }
+
+/// Whether the process that holds the lock must be gone: by the time in the
+/// file, or by the file's own when it has none.
+priv fn is_stale(lock: str, policy: LockPolicy) -> bool needs { std.sys.Fs, std.sys.Clock } fails { HarnessError } {
+    let bytes = try { std.sys.Fs.read(lock)? } catch {
+        std.sys.IoError { kind, .. } => fail io_failed("Failed to read managed state lock ${lock}", kind),
+    }
+    let content = (try parse_json(std.text.from_utf8_lossy(bytes))).ok() ?? .Null
+    if member(content, "pid") is .Some(pid) {
+        if member(content, "acquired_at_epoch_secs") is .Some(at) {
+            if pid.as_u64().is_some() { if at.as_i64() is .Some(seconds) { return epoch_seconds() - seconds > policy.stale_seconds } }
+        }
+    }
+    let stat = try { std.sys.Fs.stat(lock)? } catch {
+        std.sys.IoError { kind, .. } => fail io_failed("Failed to inspect managed state lock ${lock}", kind),
+    }
+    epoch_seconds() - stat.modified.ns / 1000000000 > policy.stale_seconds
+}

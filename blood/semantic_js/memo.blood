@@ -1,0 +1,38 @@
+/// Answers to remember that every task looks for all the time. Each lock
+/// guards a part of them, so that tasks seldom wait for each other.
+namespace semantic_js
+
+struct Memo { parts: Vec<Shared<Mutex<Remembered>>> }
+
+struct Remembered {
+    /// Paths as the disk has them, by how they were written.
+    paths: Map<str, str> = Map.new()
+    /// The files that specifiers lead to, by directory and specifier with a
+    /// zero between them. Where in a directory an import is written makes no
+    /// difference.
+    modules: Map<str, Option<str>> = Map.new()
+    /// The packages that the files of these directories are in.
+    homes: Map<str, Option<Package>> = Map.new()
+}
+
+priv const PARTS: u64 = 32
+
+fn Memo.new() -> Memo {
+    let parts: Vec<Shared<Mutex<Remembered>>> = Vec.new_linear()
+    for _ in 0..PARTS { parts.push(Shared.new_mutex(Remembered {})) }
+    Memo { parts }
+}
+
+fn Memo.share(memo: Memo) -> Memo {
+    let parts: Vec<Shared<Mutex<Remembered>>> = Vec.new_linear()
+    for at in 0..PARTS { parts.push(memo.parts.view_linear()[at].share()) }
+    Memo { parts }
+}
+
+fn Memo.release(move memo: Memo) {
+    let Memo { parts } = move memo
+    for part in move parts { Shared.release_mutex(move part) }
+}
+
+/// Which of the parts has the answers for a key.
+fn part_of(key: str) -> u64 { std.hash.xxh64(key, 0) % PARTS }

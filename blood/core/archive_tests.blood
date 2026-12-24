@@ -1,0 +1,107 @@
+namespace core
+
+/// Whether the package with these files is one, and why not.
+priv fn package_problem(files: Vec<(str, str)>) -> str fails { std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/package/workflows")?
+        for (file, text) in files { std.sys.write_text(paths.join("/package", file), text)? }
+        try {
+            validate_package("/package")?
+            ""
+        } catch { why => why.message() }
+    }
+}
+
+priv const LISTED: str = "name: demo\nworkflows:\n  - name: main\n    path: workflow.ts\n"
+priv const NESTED: str = "name: demo\nworkflow: workflows/main.ts\n"
+priv const CODE: str = "export default () => 1;"
+
+test "a package has a codemod.yaml and the workflow it declares" {
+    assert package_problem([("codemod.yaml", NESTED)])? != ""
+    assert package_problem([("codemod.yaml", NESTED), ("workflows/main.ts", CODE)])? == ""
+    assert package_problem([("codemod.yaml", "name: demo\n"), ("workflow.ts", CODE)])? == ""
+    assert package_problem([("codemod.yaml", LISTED), ("workflow.ts", CODE)])? == ""
+    assert package_problem([("codemod.yaml", "name: demo\n"), ("workflow.yaml", "version: '1'\n")])? == ""
+    assert package_problem([("codemod.yaml", "name: demo\n")])?
+        == "Invalid package workflow: no workflow file (workflow.ts or workflow.yaml) found in /package"
+    // A stray workflow.yaml does not stand in for the declared workflow.
+    assert package_problem([("codemod.yaml", LISTED), ("workflow.yaml", "version: '1'\n")])?
+        == "Invalid package workflow: workflow `main` declared in codemod.yaml is missing: /package/workflow.ts"
+    assert package_problem([("workflow.ts", CODE)])? == "Invalid package: missing codemod.yaml in /package"
+}
+
+/// A tar of these entries, made as `codemod publish` does.
+fn tarred(entries: Vec<(tar.Header, str)>) -> Vec<u8> fails { tar.Error } {
+    let out: Vec<u8> = []
+    let writer = tar.Writer.with_options(tar.Options.raw())
+    for (header, text) in entries { writer.write_entry(header, std.bytes.of_str(text).view_of(), mut out)? }
+    (move writer).finish(mut out)?
+    out
+}
+
+fn tar_file(path: str, text: str) -> (tar.Header, str) { (tar.Header.file(path, text.len()), text.clone()) }
+
+fn package_archive() -> Vec<u8> fails { tar.Error } {
+    std.compress.gzip.compress(tarred([tar_file("codemod.yaml", "name: test\n"), tar_file("workflow.yaml", "version: '1'\n")])?.view_of())
+}
+
+/// What is in the cache after installing `archive`: why it failed, then each
+/// file and its text.
+priv fn installed(archive: Vec<u8>) -> str fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        std.sys.Fs.make_dir_all("/cache/1.0.0")?
+        std.sys.write_text("/cache/1.0.0/old", "old")?
+        let said = try { install_archive(archive, "/cache/1.0.0")?; "" } catch { why => why.message() }
+        for path in files_in("/cache") { said.push(" ${path}=${std.sys.Fs.read_text(path)?}") }
+        said
+    }
+}
+
+/// The files below `dir`.
+fn files_in(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for entry in std.sys.Fs.list(dir) ?? Vec.new() {
+        let path = paths.join(dir, entry.name)
+        if paths.is_directory(path) { for file in files_in(path) { out.push(file.clone()) } } else { out.push(path) }
+    }
+    out.sort()
+    out
+}
+
+test "an archive replaces what was installed, once all of it is unpacked" {
+    let manifest = tar_file("./codemod.yaml", "a")
+    let entries: Vec<(tar.Header, str)> = [(tar.Header.dir("./"), ""), (tar.Header.dir("dir/"), ""), manifest, tar_file("/workflow.ts", "b"), tar_file("dir/x/y", "c")]
+    let expected = " /cache/1.0.0/codemod.yaml=a /cache/1.0.0/dir/x/y=c /cache/1.0.0/workflow.ts=b"
+    let archive = tarred(entries)?
+    assert installed(archive)? == expected
+    assert installed(std.compress.gzip.compress(archive.view_of()))? == expected
+}
+
+test "an archive may lack the blocks that end it, and what follows them is not looked at" {
+    let whole = tarred([tar_file("codemod.yaml", "a"), tar_file("workflow.ts", "b")])?
+    let expected = " /cache/1.0.0/codemod.yaml=a /cache/1.0.0/workflow.ts=b"
+    assert installed(whole.slice(0, 2048))? == expected
+    assert installed(whole.slice(0, 1600))?.starts_with("File I/O error")
+    let longer = whole.clone()
+    for c in std.bytes.of_str("more") { longer.push(c) }
+    assert installed(longer)? == expected
+}
+
+test "a file does not take a directory's place" {
+    assert installed(tarred([tar_file("codemod.yaml", ""), tar_file("workflow.ts", ""), (tar.Header.dir("d/"), ""), tar_file("d", "x")])?)?.starts_with("File I/O error")
+}
+
+/// A package with one more entry.
+priv fn with_entry(entry: (tar.Header, str)) -> Vec<u8> fails { tar.Error } {
+    tarred([tar_file("codemod.yaml", ""), tar_file("workflow.ts", ""), entry.clone()])?
+}
+
+test "an archive that is no package leaves what was installed" {
+    let old = " /cache/1.0.0/old=old"
+    let refused = "Registry archive may contain only regular files and directories within the package${old}"
+    assert installed(with_entry((tar.Header.symlink("a", "/etc"), ""))?)? == refused
+    assert installed(with_entry((tar.Header.hardlink("a", "codemod.yaml"), ""))?)? == refused
+    assert installed(with_entry(tar_file("a/../../b", ""))?)? == refused
+    assert installed(tarred([tar_file("codemod.yaml", "")])?)?.ends_with(old)
+    assert installed([0x1f, 0x8b, 1, 2, 3])? == "File I/O error${old}"
+}

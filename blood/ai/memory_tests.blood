@@ -1,0 +1,132 @@
+namespace ai
+
+priv fn tool_result_message(id: str, text: str) -> Message {
+    Message.User { content: [UserContent.ToolResult(ToolResultPart { id: id.clone(), content: [ResultContent.Text(text.clone())] })] }
+}
+
+priv fn tool_call_message(id: str, name: str) -> Message {
+    Message.Assistant { id: .None, content: [AssistantContent.ToolCall(ToolCallPart { id: id.clone(), name: name.clone(), arguments: json_object([]) })] }
+}
+
+priv fn texts_of(messages: Vec<Message>) -> str { std.text.join([message_text(m) for m in messages], "\n") }
+
+test "messages as text" {
+    assert message_text(user_message("hello")) == "hello"
+    assert message_text(assistant_message("world")) == "world"
+}
+
+test "a tool result as text names its call" {
+    let text = message_text(tool_result_message("call-1", "done"))
+    assert text.contains("[tool_result:call-1]")
+    assert text.contains("done")
+}
+
+test "the prompt and the history count for the context" {
+    assert context_chars(user_message("task"), [user_message("a"), assistant_message("b")]) >= 4
+}
+
+test "history documents are clipped and labeled" {
+    let documents = history_documents([user_message("short"), tool_result_message("call-2", std.text.repeat("x", 100)), assistant_message("done")], 20)
+    assert documents.len() == 3
+    assert documents[0].role == .User
+    assert documents[1].is_tool_result
+    assert count_chars(documents[1].text) <= 20
+}
+
+test "chunks end between documents" {
+    let chunks = chunk_documents([std.text.repeat(letter, 20) for letter in ["a", "b", "c", "d"]], 45)
+    assert chunks.len() >= 2
+    for chunk in chunks { assert count_chars(chunk) <= 50 }
+}
+
+test "pruning keeps the first message and the recent ones" {
+    let history = [user_message("message-$i") for i in 0..25]
+    let pruned = prune(history, user_message("do task"), 0)
+    assert !pruned.kept.is_empty()
+    assert message_text(pruned.kept[0]).contains("message-0")
+    assert pruned.kept.len() <= RECENT_MESSAGES + 1
+    assert !pruned.archived.is_empty()
+}
+
+test "the memory packet comes before the first message" {
+    let history: Vec<Message> = [user_message("initial")]
+    for letter in std.text.split("a b c d e f g h i j k l m n o p q r s", " ") { history.push(assistant_message(letter)) }
+    let rebuilt = rebuild(prune(history, user_message("task"), 0), memory_packet("summary", ["snippet"]))
+    assert rebuilt.len() >= 2
+    assert message_text(rebuilt[0]).contains("[Memory Packet]")
+    assert message_text(rebuilt[1]).contains("initial")
+}
+
+test "a kept tool result keeps its call" {
+    let history: Vec<Message> = [tool_call_message("call-1", "read"), tool_result_message("call-1", "ok"), assistant_message("later")]
+    for i in 2..11 { history.push(assistant_message("later-$i")) }
+    assert texts_of(prune(history, user_message("task"), 0).kept).contains("[tool_call:call-1]")
+}
+
+test "a tool result without its call is left out" {
+    let pruned = Pruned { kept: [tool_result_message("call-2", "orphaned")], archived: [], chars_before: 42 }
+    assert !texts_of(rebuild(pruned, memory_packet("summary", []))).contains("[tool_result:call-2]")
+}
+
+test "a tool call and its result become text" {
+    let pruned = Pruned { kept: [tool_call_message("call-1", "read_file"), tool_result_message("call-1", "file content")], archived: [], chars_before: 100 }
+    let rebuilt = rebuild(pruned, memory_packet("summary", []))
+    assert rebuilt.len() == 2
+    assert rebuilt[0] is .Assistant { .. }
+    assert rebuilt[1] is .User { .. }
+    assert texts_of(rebuilt).contains("[tool_call:call-1]")
+    assert texts_of(rebuilt).contains("[tool_result:call-1]")
+}
+
+test "errors about the context's length" {
+    assert is_context_limit_error("maximum context length is 128000 tokens")
+    assert is_context_limit_error("Request too large for this model")
+    assert !is_context_limit_error("network timeout")
+}
+
+test "OpenAI's error about the context's length" {
+    assert is_context_limit_error(r#"{
+          "error": {
+            "message": "This model's maximum context length is 128000 tokens.",
+            "type": "invalid_request_error",
+            "code": "context_length_exceeded"
+          }
+        }"#)
+}
+
+test "Anthropic's error about the context's length" {
+    assert is_context_limit_error(r#"{
+          "type": "error",
+          "error": {
+            "type": "invalid_request_error",
+            "message": "prompt is too long: 210000 tokens > max 200000"
+          }
+        }"#)
+}
+
+test "Gemini's error about the context's length" {
+    assert is_context_limit_error(r#"{
+          "error": {
+            "code": 400,
+            "message": "Input is too long for model context window",
+            "status": "INVALID_ARGUMENT"
+          }
+        }"#)
+}
+
+test "an error about the context's length inside other text" {
+    assert is_context_limit_error(r#"ProviderError: {"error":{"code":"context_length_exceeded","message":"max context"}} "#)
+}
+
+test "another error in JSON" {
+    assert !is_context_limit_error(r#"{"error":{"code":"rate_limit_exceeded","message":"Too many requests"}}"#)
+}
+
+test "a long prompt is over budget" {
+    assert over_budget(user_message(std.text.repeat("x", SOFT_CHAR_BUDGET + 10)), [], .None)
+}
+
+test "the tokens of an earlier run count for the budget" {
+    let snapshot = TokenSnapshot { total_tokens: 100_000, context_chars: 20_000 }
+    assert over_budget(user_message(std.text.repeat("x", 20_000)), [], .Some(snapshot))
+}

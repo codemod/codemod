@@ -1,0 +1,143 @@
+/// Times as records hold them.
+namespace wire
+
+/// `t` in UTC, with 0, 3, 6 or 9 digits of the second's fraction, whichever
+/// holds it, as every record so far has been written.
+pub fn time_text(t: std.time.Timestamp) -> str {
+    let text = std.time.format_rfc3339(t)
+    let .Some(dot) = (try text.find(".")).ok() else { return text }
+    let out = text[..text.len() - 1].clone()
+    for _ in 0..(3 - (out.len() - 1 - dot) % 3) % 3 { out.push("0") }
+    out.push("Z")
+    out
+}
+
+/// Why a text is not a time, in chrono's words.
+pub struct BadTime { pub message: str }
+
+priv const TOO_SHORT: str = "premature end of input"
+priv const INVALID: str = "input contains invalid characters"
+priv const OUT_OF_RANGE: str = "input is out of range"
+
+priv struct Clock { text: str, at: u64 = 0 }
+
+priv fn bad(message: str) -> BadTime { BadTime { message: message.clone() } }
+
+/// The time in `text`. Records are written in one form, but have always been
+/// read in chrono's relaxed one: blanks between the parts, a blank for `T`,
+/// single digits, `UTC` for `Z`, an offset without its colon.
+pub fn parse_time(text: str) -> std.time.Timestamp fails { BadTime } {
+    let c = Clock { text: text.clone() }
+    c.blanks()
+    let sign = c.peek()
+    if sign == '-' || sign == '+' { c.at += 1 }
+    let year = c.number(if sign == '-' || sign == '+' { 18 } else { 4 })?
+    c.separator('-')?
+    let month = c.part(1, 12)?
+    c.separator('-')?
+    let day = c.part(1, 31)?
+    if c.at >= text.len() { fail bad(TOO_SHORT) }
+    if c.peek() != 'T' && c.peek() != 't' && c.peek() != ' ' { fail bad(INVALID) }
+    c.at += 1
+    let hour = c.part(0, 23)?
+    c.separator(':')?
+    let minute = c.part(0, 59)?
+    c.separator(':')?
+    let second = c.part(0, 60)?
+    let nanos: u64 = 0
+    if c.peek() == '.' {
+        c.at += 1
+        let from = c.at
+        nanos = c.number(9)?
+        for _ in c.at - from..9 { nanos *= 10 }
+        while c.digit() { c.at += 1 }
+    }
+    c.blanks()
+    let offset = c.offset()?
+    c.blanks()
+    if c.at < text.len() { fail bad("trailing input") }
+
+    if sign == '-' || year > 9999 || offset >= 86400 || offset <= -86400 { fail bad(OUT_OF_RANGE) }
+    let plain = ""
+    let parts: Vec<(u64, u64, str)> = [(year, 4, "-"), (month, 2, "-"), (day, 2, "T"), (hour, 2, ":"), (minute, 2, ":")]
+    for (value, width, after) in parts {
+        std.text.push_u64_pad_start(mut plain, value, width, std.text.Char('0'))
+        plain.push(after)
+    }
+    // A leap second is the start of the next minute here.
+    std.text.push_u64_pad_start(mut plain, if second == 60 { 59 } else { second }, 2, std.text.Char('0'))
+    plain.push("Z")
+    let time = std.time.parse_rfc3339(plain) catch { std.Malformed { .. } => fail bad(OUT_OF_RANGE) }
+    let rest = nanos.to_i64() + (if second == 60 { 1_000_000_000 } else { 0 }) - offset * 1_000_000_000
+    let ns = time.ns.checked_add(rest) catch { std.Overflow { .. } => fail bad(OUT_OF_RANGE) }
+    std.time.Timestamp { ns: ns }
+}
+
+priv fn Clock.peek(c: Clock) -> u8 { if c.at < c.text.len() { c.text.byte(c.at) } else { 0 } }
+
+priv fn Clock.digit(c: Clock) -> bool { c.peek() >= '0' && c.peek() <= '9' }
+
+priv fn Clock.blanks(mut c: Clock) {
+    while c.peek() == ' ' || (c.peek() >= 9 && c.peek() <= 13) { c.at += 1 }
+}
+
+/// A number of 1 to `max` digits.
+priv fn Clock.number(mut c: Clock, max: u64) -> u64 fails { BadTime } {
+    if c.at >= c.text.len() { fail bad(TOO_SHORT) }
+    if !c.digit() { fail bad(INVALID) }
+    let value: u64 = 0
+    let from = c.at
+    while c.digit() && c.at - from < max {
+        value = value * 10 + (c.peek() - '0').to_u64()
+        c.at += 1
+    }
+    value
+}
+
+priv fn Clock.part(mut c: Clock, min: u64, max: u64) -> u64 fails { BadTime } {
+    c.blanks()
+    let value = c.number(2)?
+    if value < min || value > max { fail bad(OUT_OF_RANGE) }
+    value
+}
+
+priv fn Clock.separator(mut c: Clock, expected: u8) fails { BadTime } {
+    c.blanks()
+    if c.at >= c.text.len() { fail bad(TOO_SHORT) }
+    if c.peek() != expected { fail bad(INVALID) }
+    c.at += 1
+}
+
+/// Seconds east of UTC.
+priv fn Clock.offset(mut c: Clock) -> i64 fails { BadTime } {
+    let left = c.text[c.at..].clone()
+    if left.len() >= 3 && std.bytes.eq_ignore_ascii_case(std.bytes.of_str(left), 0, 3, "utc") {
+        c.at += 3
+        return 0
+    }
+    if c.at >= c.text.len() { fail bad(TOO_SHORT) }
+    if c.peek() == 'Z' || c.peek() == 'z' {
+        c.at += 1
+        return 0
+    }
+    // The minus sign U+2212 too.
+    let negative = c.peek() == '-' || left.starts_with("−")
+    if !negative && c.peek() != '+' { fail bad(INVALID) }
+    c.at += if left.starts_with("−") { 3 } else { 1 }
+    let hours = c.two_digits(9)?
+    while c.peek() == ':' || c.peek() == ' ' || (c.peek() >= 9 && c.peek() <= 13) { c.at += 1 }
+    let minutes = c.two_digits(5)?
+    let seconds = hours * 3600 + minutes * 60
+    if negative { -seconds } else { seconds }
+}
+
+/// Exactly two digits, the first up to `tens`.
+priv fn Clock.two_digits(mut c: Clock, tens: u8) -> i64 fails { BadTime } {
+    if c.text.len() - c.at < 2 { fail bad(TOO_SHORT) }
+    let a = c.text.byte(c.at)
+    let b = c.text.byte(c.at + 1)
+    if a < '0' || a > '9' || b < '0' || b > '9' { fail bad(INVALID) }
+    if a - '0' > tens { fail bad(OUT_OF_RANGE) }
+    c.at += 2
+    ((a - '0') * 10 + (b - '0')).to_i64()
+}

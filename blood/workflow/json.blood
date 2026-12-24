@@ -1,0 +1,13 @@
+/// Writing JSON.
+namespace workflow
+
+fn record(fields: [(str, std.json.Value)]) -> std.json.Value {
+    let out = std.json.object()
+    for (name, value) in fields { out.push(name, value) }
+    out.finish()
+}
+
+fn list_value(move values: Vec<std.json.Value>) -> std.json.Value {
+    let Vec { items } = values
+    std.json.Value.List(items)
+}

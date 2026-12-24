@@ -24,6 +24,7 @@ members = [
     "crates/node",
     "crates/agents",
     "crates/grep-proxy",
+    "crates/engines",
 ]
 resolver = "2"
 

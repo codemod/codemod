@@ -1,0 +1,81 @@
+/// The names that things have in a script, as numbers of texts of its tree:
+/// equal names have equal numbers. And where nodes have their parts.
+namespace engines.script
+
+pub fn Tree.text_at(t: Tree, text: u64) -> view str from { t } { t.texts[text] }
+
+/// The node after a node and all that is inside of it. While that is inside
+/// of the same parent, it is the next of the children.
+pub fn Tree.after(t: Tree, node: u64) -> u64 { t.nodes[node].after }
+
+pub fn Tree.last(t: Tree, node: u64) -> Option<u64> {
+    let last: Option<u64> = .None
+    let child = node + 1
+    while child < t.nodes[node].after {
+        last = .Some(child)
+        child = t.nodes[child].after
+    }
+    last
+}
+
+/// The name that a key gives without running anything, in brackets or not. A
+/// private name has none here.
+pub fn Tree.static_name(t: Tree, key: u64) -> Option<u64> {
+    match t.kind(key) {
+        .IdentifierName | .StringLiteral | .NumericLiteral | .BigIntLiteral | .RegExpLiteral | .NullLiteral => t.nodes[key].text
+        .TemplateLiteral => t.only_piece(key)
+        _ => .None
+    }
+}
+
+/// The value of a template without expressions.
+pub fn Tree.only_piece(t: Tree, template: u64) -> Option<u64> {
+    let piece = template + 1
+    if t.nodes[piece].after == t.nodes[template].after { t.nodes[piece].text } else { .None }
+}
+
+/// The key of a member of a class, or the pattern of a parameter.
+pub fn Tree.after_decorators(t: Tree, node: u64) -> u64 {
+    let child = node + 1
+    while t.kind(child) is .Decorator { child = t.nodes[child].after }
+    child
+}
+
+/// The value that a field of a class starts with.
+pub fn Tree.field_value(t: Tree, field: u64) -> Option<u64> {
+    let child = t.nodes[t.after_decorators(field)].after
+    if child < t.nodes[field].after && t.kind(child) is .TSTypeAnnotation { child = t.nodes[child].after }
+    if child < t.nodes[field].after { .Some(child) } else { .None }
+}
+
+/// The type that is written on a node: that of a variable, parameter or
+/// field, or what a function returns.
+pub fn Tree.annotation(t: Tree, node: u64) -> Option<u64> {
+    if t.child(node, .TSTypeAnnotation) is .Some(annotation) { .Some(annotation + 1) } else { .None }
+}
+
+/// The body of a function. A declaration without one has none.
+pub fn Tree.function_body(t: Tree, function: u64) -> Option<u64> {
+    let last = t.last(function) ?? return .None
+    if t.kind(last) is .FunctionBody { .Some(last) } else { .None }
+}
+
+/// The name that a function or class is declared with.
+pub fn Tree.declared_name(t: Tree, node: u64) -> Option<u64> { t.child(node, .BindingIdentifier) }
+
+/// The parameters of a function without the rest of them.
+pub fn Tree.parameters(t: Tree, function: u64) -> Vec<u64> {
+    let all = t.child(function, .FormalParameters) ?? return []
+    t.children(all).filter { parameter => t.kind(parameter) is .FormalParameter }
+}
+
+pub fn Tree.takes_rest(t: Tree, function: u64) -> bool {
+    let all = t.child(function, .FormalParameters) ?? return false
+    t.child(all, .BindingRestElement).is_some()
+}
+
+/// The string in `import x = require("m")`.
+pub fn Tree.required_module(t: Tree, statement: u64) -> Option<u64> {
+    let reference = t.child(statement, .TSExternalModuleReference) ?? return .None
+    t.child(reference, .StringLiteral)
+}

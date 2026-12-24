@@ -1,0 +1,1 @@
+Package { name: "state", deps: [Dep { name: "layout", source: .Path { path: "../layout" } }, Dep { name: "wire", source: .Path { path: "../wire" } }] }

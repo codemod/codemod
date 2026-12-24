@@ -1,0 +1,14 @@
+Package {
+    name: "semantic_python"
+    deps: [
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true }
+        Dep { name: "flow", source: .Path { path: "../flow" } }
+        Dep { name: "language_core", source: .Path { path: "../language_core" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "python_facts", source: .Path { path: "../python_facts" }, allow_ffi: true }
+        Dep { name: "selection", source: .Path { path: "../selection" } }
+        Dep { name: "toml", source: .Blood }
+    ]
+    // The tests ask the engine library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

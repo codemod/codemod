@@ -1,0 +1,273 @@
+/// A run whose body Node.js runs, with the engine on a thread of its own
+/// (`hosted.serve`). The two send each other letters: see `mail.c`.
+namespace node_addon
+
+shareable extern service Mail {
+    fn open() -> u64 = "codemod_mail_open";
+    fn letter(kind: u64, text: [u8]) -> u64 = "codemod_letter";
+    fn post(mail: u64, reader: u32, letter: u64) = "codemod_mail_post";
+    fn close(mail: u64, reader: u32) = "codemod_mail_close";
+    fn take(mail: u64, reader: u32, kind: u64, wait_ms: u64) -> u64 = "codemod_mail_take";
+    fn leave(mail: u64) = "codemod_mail_leave";
+    fn promises(mail: u64, more: i64) -> i64 = "codemod_mail_promises";
+    fn kind_of(letter: u64) -> u64 = "codemod_letter_kind";
+    fn size(letter: u64) -> u64 = "codemod_letter_size";
+    fn text(letter: u64) -> u64 = "codemod_letter_text";
+    fn free(letter: u64) = "codemod_letter_free";
+    fn start_thread(run: u64, given: u64) -> i32 = "codemod_thread_start";
+}
+
+/// Who reads.
+const ENGINE: u32 = 0
+const HOST: u32 = 1
+
+/// What `Mail.take` gives when no more will come.
+const OVER: u64 = 1
+
+/// The kinds of letters. One to `deliver` has its promise for a kind.
+const MESSAGE: u64 = 2
+const EVENT: u64 = 3
+/// The first, to the engine: what calls `deliver`.
+const CALLER: u64 = 4
+
+const STOPPED: str = "the workflow engine stopped unexpectedly"
+
+const RUN_METHODS: [str; 24] = [
+    "history", "testPlan", "record", "event", "experimental", "deprecated", "log", "progress", "canceled", "refusesSteps", "cancel", "stop", "fingerprint"
+    "evaluate", "runTask", "assess", "selectFiles", "commitFiles", "commitStaged", "discardStaged", "targetFiles", "takeEvents", "finish", ""
+]
+
+/// `Run.open(options)`.
+fn open_run(call: Call) -> u64 needs { Napi, Addresses, Mail, Trees } fails { Thrown } {
+    let env = call.env
+    let options = json_text(env, call.arg(0))? ?? "null"
+    let mail = Mail.open()
+    let caller = [0u64]
+    let _ = Napi.open_caller(env, 0, 0, text_value(env, "codemod"), 0, 1, mail, Addresses.free_call(), mail, Addresses.deliver(), mut caller)
+    // Only promises keep Node.js from ending.
+    let _ = Napi.let_exit(env, caller[0])
+    Mail.post(mail, ENGINE, Mail.letter(CALLER, std.bytes.of_str("${caller[0]}")))
+    // From here on the run ends when its object is gone.
+    let run = wrapped(env, ours(env, c"Run")?, mail, Addresses.free_run())?
+    post(mail, options)
+    if Mail.start_thread(Addresses.engine(), mail) != 0 { fail Thrown { why: "cannot start a thread for the workflow engine" } }
+    let opened = member(env, answer(env, mail)?, c"opened")?
+    let _ = Napi.set_member(env, run, c"caller", text_value(env, "${caller[0]}"))
+    let _ = Napi.set_member(env, run, c"opened", opened)
+    for name in [c"target", c"params", c"dryRun", c"runId", c"startedAt"] { let _ = Napi.set_member(env, run, name, member(env, opened, name)?) }
+    run
+}
+
+priv fn post(mail: u64, message: str) needs { Mail } { Mail.post(mail, ENGINE, Mail.letter(MESSAGE, std.bytes.of_str(message))) }
+
+/// The engine's next answer. It answers one question at a time.
+priv fn answer(env: u64, mail: u64) -> u64 needs { Napi, Mail } fails { Thrown } {
+    let letter = 0u64
+    while letter == 0 { letter = Mail.take(mail, HOST, MESSAGE, 60_000) }
+    if letter == OVER { fail Thrown { why: STOPPED } }
+    let said = opened_letter(env, letter)?
+    for name in [c"failed", c"error"] {
+        let why = member(env, said, name)?
+        if kind_of(env, why) == .Text { fail Thrown { why: read_text(env, why)? } }
+    }
+    said
+}
+
+/// What a letter says, which is freed.
+priv fn opened_letter(env: u64, letter: u64) -> u64 needs { Napi, Mail } fails { Thrown } {
+    let text = text_at(env, Mail.text(letter), Mail.size(letter))
+    Mail.free(letter)
+    parse_json(env, text)?
+}
+
+/// One run, for one call.
+priv struct Asked { env: u64, mail: u64, call: Call }
+
+/// Ask the engine, and wait for what it says. `args` are JSON.
+priv fn Asked.ask(run: Asked, name: str, args: Vec<str>) -> u64 needs { Napi, Mail } fails { Thrown } {
+    post(run.mail, message("call", "0", name, args))
+    member(run.env, answer(run.env, run.mail)?, c"value")?
+}
+
+priv fn message(kind: str, id: str, name: str, args: Vec<str>) -> str { "{\"${kind}\":${id},\"name\":\"${name}\",\"args\":[${std.text.join(args, ",")}]}" }
+
+/// Tell the engine, and go on.
+priv fn Asked.tell(run: Asked, name: str, args: Vec<str>) -> u64 needs { Napi, Mail } {
+    post(run.mail, "{\"notice\":\"${name}\",\"args\":[${std.text.join(args, ",")}]}")
+    undefined(run.env)
+}
+
+/// Ask the engine, and get a promise of what it says. A task is started, and
+/// says when it is done.
+priv fn Asked.promise(run: Asked, name: str, args: Vec<str>) -> u64 needs { Napi, Mail } fails { Thrown } {
+    let env = run.env
+    // Nobody would answer it.
+    if Mail.take(run.mail, HOST, CALLER, 0) == OVER { fail Thrown { why: "this run already finished; start a new run instead" } }
+    let deferred = [0u64]
+    let promise = [0u64]
+    let _ = Napi.promise(env, mut deferred, mut promise)
+    if Mail.promises(run.mail, 1) == 1 {
+        let caller = read_text(env, member(env, run.call.this, c"caller")?)?
+        let _ = Napi.keep_running(env, std.text.parse_u64(caller) ?? 0)
+    }
+    // The promise's own number names it, which no other has meanwhile.
+    let id = "${deferred[0]}"
+    post(run.mail, if name == "start" { "{\"notice\":\"start\",\"args\":[${id},${args[0]}]}" } else { message("call", id, name, args) })
+    promise[0]
+}
+
+/// The argument at `at` as JSON.
+priv fn Asked.json(run: Asked, at: u64) -> str needs { Napi } fails { Thrown } { json_text(run.env, run.call.arg(at))? ?? "null" }
+
+/// The argument at `at`, which is JSON.
+priv fn Asked.given(run: Asked, at: u64) -> str needs { Napi } fails { Thrown } {
+    let text = run.call.text(at)?
+    // A message that cannot be read would have no answer.
+    let _ = std.json.Value.parse(text) catch { bad => fail Thrown { why: "bad JSON for the workflow engine: ${bad}" } }
+    text
+}
+
+fn call_run(call: Call, method: str) -> u64 needs { Napi, Addresses, Mail, Trees, std.sys.Fs } fails { Thrown } {
+    let env = call.env
+    let mail = [0u64]
+    if Napi.unwrap(env, call.this, mut mail) != 0 { fail refused("expected a run") }
+    let run = Asked { env, mail: mail[0], call: call.clone() }
+    match method {
+        "history" => member(env, member(env, call.this, c"opened")?, c"history")?
+        "testPlan" => member(env, member(env, call.this, c"opened")?, c"testPlan")?
+        "record" => run.ask("record", [run.json(0)?, "${call.whole(1)?}"])?
+        "event" => run.ask("event", [run.json(0)?])?
+        "experimental" => run.tell("experimental", [run.json(0)?])
+        "deprecated" => run.tell("deprecated", [run.json(0)?])
+        "log" => run.tell("log", [run.json(1)?, run.json(0)?])
+        "progress" => run.tell("progress", [run.json(0)?, run.json(1)?, run.json(2)?])
+        // An engine that is gone runs nothing.
+        "canceled" => (try run.ask("stopped", [])).ok() ?? flag(env, false)
+        "refusesSteps" => (try run.ask("canceled", [])).ok() ?? flag(env, false)
+        "cancel" => run.tell("cancel", [])
+        // Answered, so that what comes next finds the run stopped.
+        "stop" => (try run.ask("stop", [])).ok() ?? undefined(env)
+        "fingerprint" => run.ask("fingerprint", [run.json(0)?])?
+        "evaluate" => run.ask("evaluate", [run.json(0)?, run.json(1)?, run.json(2)?])?
+        "runTask" => run.promise("start", [run.json(0)?])?
+        "assess" => run.promise("assess", [run.json(0)?, run.json(1)?])?
+        "selectFiles" => run.promise("selectFiles", [run.given(0)?])?
+        "commitFiles" => run.promise("commitFiles", [run.json(0)?, run.json(1)?, run.given(2)?, run.given(3)?])?
+        "commitStaged" => run.promise("commitStaged", [run.json(0)?, run.json(1)?, run.given(2)?])?
+        "discardStaged" => (try run.ask("discardStaged", [run.json(0)?])).ok() ?? undefined(env)
+        "targetFiles" => {
+            let opened = member(env, call.this, c"opened")?
+            // Only a dry run has changes that are not on disk.
+            let dry = json_text(env, member(env, opened, c"dryRun")?)? == .Some("true")
+            files_object(env, read_text(env, member(env, opened, c"target")?)?, if dry { run.ask("earlierFiles", [])? } else { null(env) })?
+        }
+        "takeEvents" => {
+            let events: Vec<u64> = []
+            while true {
+                let letter = Mail.take(run.mail, HOST, EVENT, 0)
+                if letter <= OVER { break }
+                events.push(member(env, opened_letter(env, letter)?, c"event")?)
+            }
+            array(env, events)
+        }
+        _ => {
+            post(run.mail, "{\"ended\":${run.given(0)?}}")
+            member(env, answer(env, run.mail)?, c"report")?
+        }
+    }
+}
+
+/// Node.js's thread has an answer for a promise.
+@c_fn("codemod_addon_deliver")
+fn deliver(env: u64, _function: u64, mail: u64, letter: u64) { provide { Napi, Mail } { settle(env, mail, letter) } }
+
+priv fn settle(env: u64, mail: u64, letter: u64) needs { Napi, Mail } {
+    let deferred = Mail.kind_of(letter)
+    // Node.js is ending.
+    if env == 0 { Mail.free(letter); return }
+    match (try settled(env, letter)) {
+        .Ok(value) => { let _ = Napi.resolve(env, deferred, value) }
+        .Err(thrown) => { let _ = Napi.reject(env, deferred, error_of(env, thrown)) }
+    }
+    let _ = Mail.promises(mail, -1)
+}
+
+priv fn settled(env: u64, letter: u64) -> u64 needs { Napi, Mail } fails { Thrown } {
+    let said = opened_letter(env, letter)?
+    let why = member(env, said, c"error")?
+    if kind_of(env, why) == .Text { fail Thrown { why: read_text(env, why)? } }
+    let payload = member(env, said, c"payload")?
+    if kind_of(env, payload) == .Nothing { return member(env, said, c"value")? }
+    if json_text(env, member(env, said, c"ok")?)? != .Some("true") { fail Thrown { why: read_text(env, payload)? } }
+    parse_json(env, payload)?
+}
+
+/// Everything outside of the engine that a run uses, as the `codemod` program
+/// has it.
+priv layer Machine = {
+    std.Log.Null, engines.Http, workflow_build.Builder.Live, step_code.LibraryLive, engines.Syntax.Live,
+    engines.TypeScript.Live, engines.Modules.Live, workflow.Packages.Local, core.NestedRuns.Untold, compat.Scripts.Live,
+}
+
+/// The engine's thread. It has the run until it is over, or its object is
+/// gone.
+@c_fn("codemod_addon_engine")
+fn engine(mail: u64) -> u64 {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks, engines.C, Napi, Mail, Trees } { serve(mail) }
+    0
+}
+
+priv fn serve(mail: u64) needs { Napi, Mail, Trees, engines.C, std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.Tasks } {
+    let first = Mail.take(mail, ENGINE, CALLER, 60_000)
+    let caller = std.text.parse_u64(copied(Mail.text(first), Mail.size(first))) ?? 0
+    Mail.free(first)
+    let open: Shared<Mutex<Set<u64>>> = Shared.new_mutex(Set.new())
+    provide { Machine } {
+        provide { deps.Registry.Http, state.RunStore.At(state.store_from_env()) } { provide { Letters(mail, caller, open) } { hosted.serve() } }
+    }
+    // What nobody answers any more.
+    Mail.close(mail, HOST)
+    provide { Letters(mail, caller, open) } { while (hosted.Line.receive(0) ?? []).len() > 0 {} }
+    for promise in open.with_mutex({ mut all => std.mem.take(mut all) }).items() { send(caller, promise, "{\"error\":\"${STOPPED}\"}") }
+    Shared.release_mutex(move open)
+    let _ = Napi.close_caller(caller, 0)
+    Mail.leave(mail)
+}
+
+priv fn send(caller: u64, promise: u64, message: str) needs { Napi, Mail } {
+    let letter = Mail.letter(promise, std.bytes.of_str(message))
+    if Napi.call_from_thread(caller, letter, 0) != 0 { Mail.free(letter) }
+}
+
+/// The engine's side. `open` has the promises that it did not answer yet.
+priv layer Letters(mail: u64, caller: u64, open: Shared<Mutex<Set<u64>>>): hosted.Line needs { Napi, Mail, Trees } {
+    fn send(message: std.json.Value) {
+        let text = wire.compact(message)
+        let id: Option<u64> = if message.get_view("id") is .Some(number) { number.as_u64() } else if message.get_view("task") is .Some(number) { number.as_u64() } else { .None }
+        let promise = id ?? 0
+        if promise != 0 {
+            if open.with_mutex({ mut all => all.remove(promise) }) { node_addon.send(caller, promise, text) }
+            return
+        }
+        Mail.post(mail, HOST, Mail.letter(if message.get_view("event").is_some() { EVENT } else { MESSAGE }, std.bytes.of_str(text)))
+    }
+
+    fn receive(wait_ms: u64) -> Option<Vec<std.json.Value>> {
+        let letter = Mail.take(mail, ENGINE, MESSAGE, wait_ms)
+        if letter == 0 { return .Some([]) }
+        if letter == OVER { return .None }
+        let text = copied(Mail.text(letter), Mail.size(letter))
+        Mail.free(letter)
+        let message = (try std.json.Value.parse(text)).ok() ?? return .Some([])
+        let asks = promise_of(message)
+        if asks != 0 { open.with_mutex({ mut all => { let _ = all.insert(asks) } }) }
+        .Some([message])
+    }
+}
+
+/// The promise that waits for the answer to a message; 0 for none.
+priv fn promise_of(message: std.json.Value) -> u64 {
+    if message.get_view("call") is .Some(id) { return id.as_u64() ?? 0 }
+    if message.get_view("notice") is .Some(name) && name.as_str() == .Some("start") && message.get_view("args") is .Some(args) && args.at_view(0) is .Some(task) { return task.as_u64() ?? 0 }
+    0
+}

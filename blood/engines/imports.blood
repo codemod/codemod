@@ -1,0 +1,81 @@
+/// What a module's imports mean, and the files that are part of the program.
+namespace engines
+
+/// Finds the files of module specifiers the way Node.js and TypeScript do:
+/// package `exports`, `tsconfig.json` paths, the usual extensions.
+pub shareable service Resolver {
+    /// It remembers what it reads of the disk, so a run has its own. Without a
+    /// `tsconfig`, each importing file's own counts.
+    fn open(tsconfig: Option<str>) -> u64;
+    /// The file that `name` means in a module of the directory `from`.
+    fn find(resolver: u64, from: str, name: str) -> str fails { Unresolved };
+    fn close(resolver: u64);
+}
+
+pub struct Unresolved { pub why: str }
+
+pub layer Resolver.Live: Resolver needs { C } {
+    fn open(tsconfig: Option<str>) -> u64 { C.resolver_open(std.bytes.of_str(tsconfig ?? "").view_of()) }
+    fn find(resolver: u64, from: str, name: str) -> str fails { Unresolved } {
+        let head = std.json.object()
+        head.push("from", string(from))
+        head.push("name", string(name))
+        let found = answer(C.resolver_find(resolver, message(head.finish(), []))).head
+        maybe_text(found, "path") ?? fail Unresolved { why: text(found, "error") }
+    }
+    fn close(resolver: u64) { C.resolver_close(resolver) }
+}
+
+/// Files that the library was built with, since Blood cannot put any into a
+/// program.
+pub enum Asset {
+    /// The JavaScript of package `sandbox`, by file name.
+    Script
+    /// JavaScript that the Rust CLI and the npm package have too.
+    Shared
+    /// One of those in TypeScript, as it is written.
+    SharedSource
+    /// JSON for `root.builder`, by language.
+    Builders
+    /// JSON for `codemod/ast-edit`, by language.
+    Grammar
+}
+
+pub shareable service Assets {
+    fn find(kind: Asset, name: str) -> Option<str>;
+    /// What no other program can guess, new in each process.
+    fn secret() -> str;
+    /// The language that ast-grep has for a file with this path.
+    fn language_of(path: str) -> Option<str>;
+    /// The processor's, as Rust names it: `x86_64`.
+    fn architecture() -> str;
+    /// What the program was started with, its name first.
+    fn arguments() -> Vec<str>;
+    /// A variable of the environment, for tasks that have no `std.sys.Env`.
+    fn variable(name: str) -> Option<str>;
+}
+
+pub layer Assets.Live: Assets needs { C } {
+    fn find(kind: Asset, name: str) -> Option<str> {
+        data(match kind { .Script => "script", .Shared => "shared", .SharedSource => "shared-source", .Builders => "builders", .Grammar => "grammar" }, name)
+    }
+    fn secret() -> str { data("process", "secret") ?? "" }
+    fn language_of(path: str) -> Option<str> {
+        if data("language", path) is .Some(known) { return .Some(known) }
+        let extension = std.path.extension(path) ?? ""
+        for grammar in grammars.all() { if grammar.extensions.contains(extension) { return .Some(grammar.name.clone()) } }
+        .None
+    }
+    fn architecture() -> str { data("build", "architecture") ?? "" }
+    fn variable(name: str) -> Option<str> { data("variable", name) }
+    fn arguments() -> Vec<str> {
+        let all = (try std.json.Value.parse(data("process", "arguments") ?? "[]")).ok() ?? std.json.Value.Null
+        [text_at(all, i) ?? "" for i in 0..all.len()]
+    }
+}
+
+fn data(kind: str, name: str) -> Option<str> needs { C } {
+    let found = answer(C.data(std.bytes.of_str("${kind} ${name}").view_of()))
+    if found.head.get_view("error") is .Some(_) { return .None }
+    .Some(std.text.from_utf8_lossy(found.body.view_of()))
+}

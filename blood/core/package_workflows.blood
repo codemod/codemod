@@ -1,0 +1,93 @@
+/// Finding the workflow file of a codemod package.
+namespace core
+
+/// Looked for in this order in a package that declares no workflow.
+pub const DEFAULT_WORKFLOWS: [str; 7] = ["workflow.ts", "src/workflow.ts", "workflow.yaml", "workflow.yml", "workflow.json", "butterflow.yaml", "butterflow.json"]
+
+/// A workflow that a package's codemod.yaml declares.
+pub struct DeclaredWorkflow {
+    pub name: str
+    pub path: str
+    /// Whether it runs when none is asked for by name; true for exactly one.
+    pub default: bool = false
+}
+
+/// The workflows that codemod.yaml in `dir` declares, with `workflows:` (a list
+/// of `{ name, path, default }`) or `workflow:` (one path, named `default`).
+/// Empty when it declares none, or there is no codemod.yaml.
+pub fn declared_workflows(dir: str) -> Vec<DeclaredWorkflow> needs { std.sys.Fs } fails { Problem } {
+    let path = paths.join(dir, "codemod.yaml")
+    let text = read_text(path) catch {
+        Unreadable { why, missing } => {
+            if missing { return [] }
+            fail Problem { message: "cannot read ${path}: ${why}" }
+        }
+    }
+    let manifest = models.from_yaml(text) catch { bad => fail Problem { message: "cannot parse ${path}: ${bad.text()}" } }
+    let out: Vec<DeclaredWorkflow> = []
+    if field(manifest, "workflows") is .Some(listed) && listed.kind is .List && !listed.items.is_empty() {
+        let chosen: Option<u64> = .None
+        for entry in listed.items {
+            let name = text_field(entry, "name")
+            let given = text_field(entry, "path")
+            if name.is_none() || given.is_none() { fail Problem { message: "${path}: every entry of `workflows` needs a name and a path" } }
+            if chosen.is_none() && field(entry, "default") is .Some(mark) && mark.kind is .Bool(true) { chosen = .Some(out.len()) }
+            out.push(DeclaredWorkflow { name: name ?? "", path: path_inside(dir, given ?? "", path)? })
+        }
+        out[chosen ?? 0].default = true
+        return out
+    }
+    let single = text_field(manifest, "workflow") ?? ""
+    if !layout.trimmed(single).is_empty() { out.push(DeclaredWorkflow { name: "default", path: path_inside(dir, single, path)?, default: true }) }
+    out
+}
+
+priv fn field(tree: models.Tree, key: str) -> Option<models.Tree> {
+    for i in 0..tree.keys.len() { if tree.keys[i] == key { return .Some(tree.items[i].clone()) } }
+    .None
+}
+
+priv fn text_field(tree: models.Tree, key: str) -> Option<str> {
+    if field(tree, key) is .Some(value) && value.kind is .Text { .Some(value.raw.clone()) } else { .None }
+}
+
+priv fn path_inside(dir: str, given: str, manifest: str) -> str fails { Problem } {
+    let path = layout.trimmed(given)
+    if path.is_empty() || leads_out(path) {
+        fail Problem { message: "${manifest}: workflow path '${given}' must be relative and stay inside the package" }
+    }
+    paths.join(dir, path)
+}
+
+/// The workflow file to run for `source`: the file itself, or for a package
+/// directory the workflow named `name`, else the one its codemod.yaml declares
+/// as default, else the first of the usual files in it.
+pub fn locate_workflow(source: str, name: Option<str>) -> str needs { std.sys.Fs } fails { Problem } {
+    if paths.is_file(source) {
+        if name.is_some() { fail Problem { message: "cannot select a named workflow when the source is a workflow file: ${source}" } }
+        return resolved(source)?
+    }
+    if !paths.is_directory(source) { fail Problem { message: "workflow source does not exist: ${source}" } }
+    let dir = resolved(source)?
+    let declared = declared_workflows(dir)?
+    for workflow in declared {
+        if !(if name is .Some(wanted) { workflow.name == wanted } else { workflow.default }) { continue }
+        if paths.is_file(workflow.path) { return workflow.path.clone() }
+        fail Problem { message: "workflow `${workflow.name}` declared in codemod.yaml is missing: ${workflow.path}" }
+    }
+    if name is .Some(wanted) {
+        if declared.is_empty() { fail Problem { message: "cannot select a named workflow: codemod.yaml in ${dir} declares none" } }
+        let available: Vec<str> = [workflow.name.clone() for workflow in declared]
+        fail Problem { message: "workflow `${wanted}` not found in codemod.yaml; available: ${std.text.join(available, ", ")}" }
+    }
+    for file in DEFAULT_WORKFLOWS {
+        let path = paths.join(dir, file)
+        if paths.is_file(path) { return path }
+    }
+    fail Problem { message: "no workflow file (workflow.ts or workflow.yaml) found in ${dir}" }
+}
+
+/// `path` without links in it.
+priv fn resolved(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    std.path.resolve(path) catch { std.sys.IoError { kind, .. } => fail Problem { message: "${path}: ${wire.io_text(kind)}" } }
+}

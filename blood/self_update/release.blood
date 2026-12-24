@@ -1,0 +1,144 @@
+/// Releases, as their `manifest.json` describes them.
+namespace self_update
+
+priv const RELEASES: str = "https://github.com/codemod/codemod/releases"
+priv const SECOND: u64 = 1_000_000_000
+
+pub enum Release {
+    /// The one GitHub marks as latest.
+    Latest
+    Version(semver.Version)
+}
+
+pub struct Manifest {
+    pub version: semver.Version
+    pub minimum_version: Option<semver.Version> = .None
+    /// The build for each target.
+    pub targets: Vec<(str, Asset)> = []
+}
+
+pub struct Asset {
+    pub url: str
+    pub sha256: str
+}
+
+/// `$$CODEMOD_RELEASES_URL` stands in for GitHub, to test against a local
+/// server.
+priv fn manifest_url(release: Release) -> str needs { std.sys.Env } {
+    let base = std.sys.Env.var("CODEMOD_RELEASES_URL") ?? ""
+    if base.is_empty() { base = RELEASES }
+    while base.ends_with("/") { base = base[..base.len() - 1].clone() }
+    match release {
+        .Latest => "${base}/latest/download/manifest.json",
+        .Version(version) => "${base}/download/codemod-cli%40${version.to_str()}/manifest.json",
+    }
+}
+
+/// The target this binary was built for, as manifests name it. The builds for
+/// Linux with glibc and with musl are different targets, and a program cannot
+/// ask which one it is yet: this is the glibc one.
+pub fn current_target() -> Option<str> needs { std.sys.Env } {
+    match (std.os.target(), std.os.host_arch()) {
+        (.MacOs, .Some(.Aarch64)) => .Some("aarch64-apple-darwin"),
+        (.MacOs, .Some(.X86_64)) => .Some("x86_64-apple-darwin"),
+        (.Linux, .Some(.Aarch64)) => .Some("aarch64-unknown-linux-gnu"),
+        (.Linux, .Some(.X86_64)) => .Some("x86_64-unknown-linux-gnu"),
+        (.Windows, .Some(.X86_64)) => .Some("x86_64-pc-windows-msvc"),
+        _ => .None,
+    }
+}
+
+/// The only thing about the user that an update's requests say is the
+/// `User-Agent`: the running version and target.
+priv fn request(version: semver.Version, url: str) -> web.Request needs { std.sys.Env } {
+    let system = match std.os.target() { .MacOs => "macos", .Windows => "windows", _ => "linux" }
+    let made = web.get(url)
+    made.headers = [("user-agent", "codemod/${version.to_str()} (${current_target() ?? system})")]
+    made.connect_timeout_ns = 15 * SECOND
+    made.read_timeout_ns = 60 * SECOND
+    made
+}
+
+pub fn fetch_manifest(version: semver.Version, release: Release) -> Manifest needs { std.sys.Env, web.Web } fails { UpdateError } {
+    let url = manifest_url(release)
+    let ask = request(version, url)
+    ask.timeout_ns = 30 * SECOND
+    let response = try { web.Web.send(ask)? } catch {
+        why => {
+            let is_cut = why.reason == "error decoding response body"
+            fail unreachable(if is_cut { "${url} is not a codemod release manifest" } else { "Could not fetch ${url}" }, why)
+        }
+    }
+    if !response.ok() { fail failed("Could not fetch ${url}: HTTP ${web.status_text(response.status)}") }
+    try { wire.parse(response.body, { mut r => read_manifest(mut r)? })? } catch {
+        wire.BadJson { message } => fail UpdateError { message: "${url} is not a codemod release manifest", causes: ["error decoding response body", message] },
+    }
+}
+
+priv fn read_manifest(mut r: wire.Reader) -> Manifest fails { wire.BadJson } {
+    let manifest = Manifest { version: semver.Version.new(0, 0, 0) }
+    r.fields("Manifest", [wire.required("version"), wire.optional("minimum_version"), wire.required("targets")], { mut r, field =>
+        match field {
+            0 => manifest.version = read_version(mut r)?
+            1 => manifest.minimum_version = if r.null()? { .None } else { .Some(read_version(mut r)?) }
+            _ => manifest.targets = read_targets(mut r)?
+        }
+    })?
+    manifest
+}
+
+priv fn read_version(mut r: wire.Reader) -> semver.Version fails { wire.BadJson } {
+    let text = r.text_as("semver version")?
+    (try semver.Version.parse(text)).ok() ?? fail r.fault("`${text}` is not a version")
+}
+
+priv fn read_targets(mut r: wire.Reader) -> Vec<(str, Asset)> fails { wire.BadJson } {
+    let .Object { keys, values } = r.value()? else { fail r.fault("invalid type: expected a map") }
+    let targets: Vec<(str, Asset)> = []
+    for i in 0..keys.len() {
+        let .Some(url) = text_field(values[i], "url") else { fail r.fault("missing field `url`") }
+        let .Some(sha256) = text_field(values[i], "sha256") else { fail r.fault("missing field `sha256`") }
+        targets.push((keys[i].clone(), Asset { url, sha256 }))
+    }
+    targets
+}
+
+priv fn text_field(value: std.json.Value, name: str) -> Option<str> {
+    if value.get_view(name) is .Some(found) { found.as_str() } else { .None }
+}
+
+/// The program in `asset`, once its SHA-256 is the one the manifest gives.
+priv fn download(version: semver.Version, asset: Asset) -> Vec<u8> needs { std.sys.Env, web.Web } fails { UpdateError } {
+    let what = "Could not download ${asset.url}"
+    let response = try { web.Web.send(request(version, asset.url))? } catch { why => fail unreachable(what, why) }
+    if !response.ok() { fail failed("${what}: HTTP ${web.status_text(response.status)}") }
+    let digest = std.enc.hex_32(std.crypto.sha256(response.body.view_of()))
+    if digest != std.text.ascii_lower_str(asset.sha256).trim() {
+        fail failed("Checksum mismatch for ${asset.url}: expected ${asset.sha256}, got ${digest}")
+    }
+    if !is_gzip(asset.url) { return response.body.clone() }
+    try { std.compress.gzip.decompress(response.body.view_of(), 1 << 32)? } catch {
+        why => fail failed_by("Could not unpack ${asset.url}", gzip_text(why)),
+    }
+}
+
+priv fn is_gzip(url: str) -> bool {
+    let end = url.len()
+    for i in 0..url.len() {
+        if url.byte(i) == '?' || url.byte(i) == '#' {
+            end = i
+            break
+        }
+    }
+    url[..end].ends_with(".gz")
+}
+
+priv fn gzip_text(why: std.compress.gzip.Error) -> str {
+    match why {
+        .BadMagic => "invalid gzip header",
+        .Corrupt => "corrupt deflate stream",
+        .Truncated => "unexpected end of file",
+        .ChecksumMismatch => "corrupt gzip stream does not have a matching checksum",
+        .OutputTooLarge => "it is larger than 4 GiB",
+    }
+}

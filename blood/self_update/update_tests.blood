@@ -1,0 +1,167 @@
+namespace self_update
+
+priv fn v(text: str) -> semver.Version { (try semver.Version.parse(text)).ok() ?? semver.Version.new(0, 0, 0) }
+
+/// A script install of 2.1.0 in a directory of its own. Its program is a
+/// script.
+priv fn test_install(dir: str) -> ScriptInstall needs { std.sys.Fs } fails { std.sys.IoError, UpdateError } {
+    let i = ScriptInstall { version: v("2.1.0"), home: dir.clone() }
+    make_bin_dir(i)?
+    write_new(i.exe(), std.bytes.of_str(program_of("2.1.0")).view_of(), 0o755)?
+    std.sys.write_text(receipt_path(i), "{\"method\":\"script\",\"version\":\"2.1.0\"}")?
+    i
+}
+
+/// A program that says that it is this version.
+priv fn program_of(version: str) -> str { "#!/bin/sh\n[ \"$$CODEMOD_NO_AUTO_UPDATE\" = 1 ] && echo \"codemod ${version}\"\n" }
+
+/// The release of a program, and the answer to the request for it.
+priv fn release_of(version: str, url: str, body: Vec<u8>) -> (Manifest, Vec<(str, web.Response)>) needs { std.sys.Env } {
+    let asset = Asset { url: url.clone(), sha256: " ${std.text.ascii_upper_str(std.enc.hex_32(std.crypto.sha256(body.view_of())))}\n" }
+    (Manifest { version: v(version), targets: [(current_target() ?? "", asset)] }, [(url.clone(), web.Response { status: 200, body: body.clone() })])
+}
+
+/// The names of the files in the install's `bin`.
+priv fn programs(i: ScriptInstall) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names = std.sys.Fs.list(bin_dir(i))?.map { entry => entry.name.clone() }
+    names.sort_by_key({ name => name.clone() })
+    names
+}
+
+priv fn answer(body: str) -> web.Response { web.Response { status: 200, body: std.bytes.of_str(body) } }
+
+/// What an update that has to fail says.
+priv fn refusal(result: Result<Outcome, UpdateError>) -> str { if result is .Err(why) { why.text() } else { "no failure" } }
+
+test "the version is read from what a program prints" {
+    for (output, version) in [("codemod 2.1.0\n", "2.1.0"), ("codemod 2.2.0-alpha.1", "2.2.0-alpha.1"), ("codemod v2.2.0", "2.2.0")] {
+        assert version_in(output) is .Some(found) && found.to_str() == version
+    }
+    assert version_in("codemod").is_none()
+}
+
+test "manifests are where releases put them" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+        assert manifest_url(.Latest) == "https://github.com/codemod/codemod/releases/latest/download/manifest.json"
+        assert manifest_url(.Version(v("2.1.0"))) == "https://github.com/codemod/codemod/releases/download/codemod-cli%402.1.0/manifest.json"
+    }
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("CODEMOD_RELEASES_URL", "http://localhost:1/r//")])?) } {
+        assert manifest_url(.Latest) == "http://localhost:1/r/latest/download/manifest.json"
+    }
+}
+
+test "a receipt keeps the fields we do not know" {
+    let .Some(receipt) = parse_receipt("\u{feff}{\"method\":\"script\",\"installed_at\":\"x\",\"version\":\"1.0.0\",\"n\":[1]}") else { fail failed("no receipt") }
+    assert receipt.is_script()
+    assert receipt.auto_update
+    set_version(mut receipt, "2.1.0")
+    assert receipt_text(receipt) == "{\n  \"method\": \"script\",\n  \"auto_update\": true,\n  \"installed_at\": \"x\",\n  \"version\": \"2.1.0\",\n  \"n\": [\n    1\n  ]\n}\n"
+    for bad in ["", "[]", "{}", "{\"method\":1}", "{\"method\":\"script\",\"auto_update\":null}"] { assert parse_receipt(bad).is_none() }
+}
+
+test "a swap keeps the previous binary" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("self-update", { dir =>
+            let i = ScriptInstall { version: v("2.1.0"), home: dir.clone() }
+            make_bin_dir(i)?
+            std.sys.write_text(i.exe(), "old")?
+            swap_in(put_program(bin_dir(i), std.bytes.of_str("new").view_of())?, i)?
+            assert std.sys.Fs.read_text(i.exe())? == "new"
+            assert std.sys.Fs.read_text(i.previous_exe())? == "old"
+            assert programs(i)? == ["codemod", "codemod.old"]
+        })?
+    }
+}
+
+test "an update downloads, checks and swaps, and can be undone" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("self-update", { dir =>
+            let i = test_install(dir)?
+            let packed = std.compress.gzip.compress(std.bytes.of_str(program_of("2.2.0")).view_of())
+            let (manifest, answers) = release_of("2.2.0", "http://test/codemod.gz?x=1", packed)
+            provide { web.Web = web.Web.Canned(answers) } {
+                let said: Vec<str> = []
+                let outcome = install(i, manifest, false, { line => said.push(line.clone()) })?
+                assert outcome is .Updated { from, to } && from.to_str() == "2.1.0" && to.to_str() == "2.2.0"
+                assert said == ["Downloading codemod 2.2.0 (${current_target() ?? ""})"]
+            }
+            assert std.sys.Fs.read_text(i.exe())? == program_of("2.2.0")
+            assert std.sys.Fs.read_text(i.previous_exe())? == program_of("2.1.0")
+            let .Some(stat) = paths.followed(i.exe()) else { fail failed("no program") }
+            assert stat.mode & 0o777 == 0o755
+            assert rollback(i)?.to_str() == "2.1.0"
+            assert std.sys.Fs.read_text(i.exe())? == program_of("2.1.0")
+            assert std.sys.Fs.read_text(i.previous_exe())? == program_of("2.2.0")
+            assert programs(i)? == ["codemod", "codemod.old"]
+            update_receipt(i, false, v("2.1.0"))?
+            assert std.sys.Fs.read_text(receipt_path(i))? == "{\n  \"method\": \"script\",\n  \"auto_update\": false,\n  \"version\": \"2.1.0\"\n}\n"
+            assert paths.followed(receipt_path(i)) is .Some(written) && written.mode & 0o777 == 0o600
+        })?
+    }
+}
+
+test "nothing is replaced by a download that is not what the manifest says" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("self-update", { dir =>
+            let i = test_install(dir)?
+            let url = "http://test/codemod"
+            let (manifest, _) = release_of("2.2.0", url, std.bytes.of_str(program_of("2.2.0")))
+            let attempt = [
+                ("changed", 200u16, "Checksum mismatch for http://test/codemod: expected "),
+                ("", 404u16, "Could not download http://test/codemod: HTTP 404 Not Found"),
+            ]
+            for (body, status, says) in attempt {
+                provide { web.Web = web.Web.Canned([(url.clone(), web.Response { status, body: std.bytes.of_str(body) })]) } {
+                    assert refusal(try install(i, manifest, false, { _ => () })).starts_with(says)
+                }
+            }
+            for (program, says) in [
+                (program_of("2.3.0"), "The downloaded binary reports version 2.3.0, not 2.2.0"),
+                ("#!/bin/sh\necho no >&2; exit 3\n", " --version` failed (exit status: 3): no"),
+                ("#!/bin/sh\nkill -9 $$$$\n", " --version` failed (signal: 9 (SIGKILL)): "),
+                ("#!/bin/sh\necho hello\n", " --version` printed no version"),
+            ] {
+                let (manifest, answers) = release_of("2.2.0", url, std.bytes.of_str(program))
+                provide { web.Web = web.Web.Canned(answers) } {
+                    assert refusal(try install(i, manifest, false, { _ => () })).ends_with(says)
+                }
+            }
+            assert std.sys.Fs.read_text(i.exe())? == program_of("2.1.0")
+            assert programs(i)? == ["codemod"]
+        })?
+    }
+}
+
+test "only a newer release is installed, unless it is asked for" {
+    provide { std.sys.Host, web.Web = web.Web.Canned([]) } {
+        let i = ScriptInstall { version: v("2.1.0"), home: "/nowhere" }
+        assert install(i, Manifest { version: v("2.1.0") }, true, { _ => () })? is .UpToDate(_)
+        assert install(i, Manifest { version: v("2.1.0-rc.1") }, false, { _ => () })? is .UpToDate(_)
+        let missing = "codemod 2.0.0 has no build for ${current_target() ?? ""}"
+        assert refusal(try install(i, Manifest { version: v("2.0.0") }, true, { _ => () })) == missing
+    }
+}
+
+test "a manifest is read, and what is not one is refused" {
+    provide { std.sys.Host } {
+        let url = manifest_url(.Latest)
+        provide { web.Web = web.Web.Canned([(url.clone(), answer("{\"version\":\"2.2.0\",\"minimum_version\":\"2.1.0\",\"new\":1,\"targets\":{\"t\":{\"url\":\"u\",\"sha256\":\"s\",\"size\":1}}}"))]) } {
+            let manifest = fetch_manifest(v("2.1.0"), .Latest)?
+            assert manifest.version.to_str() == "2.2.0"
+            assert manifest.minimum_version is .Some(minimum) && minimum.to_str() == "2.1.0"
+            assert manifest.targets.len() == 1
+            assert manifest.targets[0].0 == "t"
+            assert manifest.targets[0].1.url == "u"
+        }
+        provide { web.Web = web.Web.Canned([(url.clone(), answer("{}"))]) } {
+            let refused = try fetch_manifest(v("2.1.0"), .Latest)
+            assert refused is .Err(why) && why.text() == "${url} is not a codemod release manifest: error decoding response body: missing field `version` at line 1 column 2"
+        }
+        provide { web.Web = web.Web.Canned([(url.clone(), web.Response { status: 503 })]) } {
+            let refused = try fetch_manifest(v("2.1.0"), .Latest)
+            assert refused is .Err(why) && why.text() == "Could not fetch ${url}: HTTP 503 Service Unavailable"
+        }
+    }
+}

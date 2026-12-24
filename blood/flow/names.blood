@@ -1,0 +1,45 @@
+/// Names that mean something to the queries. Every workspace numbers them
+/// first, in this order.
+namespace flow
+
+priv const KNOWN_NAMES: [str; 12] = [
+    "__proto__", "constructor", "__init__", "default", "export=", "call", "apply", "bind",
+    "*", "**", "...", "arguments",
+]
+
+const PROTO: Name = Name { id: 0 }
+const CONSTRUCTOR: Name = Name { id: 1 }
+const INIT: Name = Name { id: 2 }
+const DEFAULT: Name = Name { id: 3 }
+const EXPORT_ASSIGNMENT: Name = Name { id: 4 }
+const CALL: Name = Name { id: 5 }
+const APPLY: Name = Name { id: 6 }
+const BIND: Name = Name { id: 7 }
+/// How `f(*args)`, `f(**options)` and `f(...rest)` pass an argument.
+const UNPACKED: Name = Name { id: 8 }
+const UNPACKED_KEYWORDS: Name = Name { id: 9 }
+const SPREAD: Name = Name { id: 10 }
+const ARGUMENTS: Name = Name { id: 11 }
+
+fn number_known_names(mut names: Map<str, ()>) {
+    for name in KNOWN_NAMES { names.insert(name.clone(), ()) }
+}
+
+/// Whether a name is private to its class: `#name`.
+fn Program.is_private(p: Program, name: Name) -> bool { p.text(name).starts_with("#") }
+
+/// The position a name is, as in `v[1]`.
+fn Program.position(p: Program, name: Name) -> Option<u32> { position_in(p.text(name)) }
+
+pub fn position_in(text: str) -> Option<u32> {
+    let bytes: [u8] = text
+    let start: u64 = if bytes.len > 0 && bytes[0] == '+' { 1 } else { 0 }
+    if start == bytes.len { return .None }
+    let total: u64 = 0
+    for byte in bytes[start..] {
+        if byte < '0' || byte > '9' { return .None }
+        total = total * 10 + (byte - '0').to_u64()
+        if total > std.u32.MAX_U64 { return .None }
+    }
+    .Some(total.to_u32())
+}

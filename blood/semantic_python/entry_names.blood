@@ -1,0 +1,185 @@
+/// What names and expressions stand for, followed through the imports of the
+/// workspace.
+namespace semantic_python
+
+/// Chains of names that are longer than this stand for nothing.
+const MAX_STEPS: u32 = 24
+
+/// The workspace file that a module name means in a file.
+///
+/// Absolute names are looked up as on `sys.path`: in the workspace root, its
+/// `src/`, and the directory of the file's outermost package. Not in the
+/// directories of packages, where `shop/celery.py` would hide `celery`.
+fn EntrySearch.module_path(mut search: EntrySearch, tree: Tree, from: str, module: str) -> Option<u32> needs { std.sys.Fs } {
+    let directory = layout.directory_of(from) ?? "/"
+    let key = (directory.clone(), module.clone())
+    if search.modules.lookup(key) is .Some(known) { return known }
+    let found: Option<str> = .None
+    if module.starts_with(".") { found = tree.module_path(from, module) } else {
+        let parts = dotted_parts(module)
+        let bases: Vec<str> = if tree.root is .Some(root) { [root.clone(), layout.join(root, "src")] } else { [] }
+        let above: Option<str> = .Some(directory)
+        while above is .Some(package) {
+            if !has_file(package, "__init__.py") { break }
+            above = layout.directory_of(package)
+        }
+        if above is .Some(outside) { bases.push(outside.clone()) }
+        if !parts.is_empty() {
+            for base in bases {
+                if module_file(base, parts) is .Some(file) {
+                    found = .Some(tree.texts.canonical(file))
+                    break
+                }
+            }
+        }
+    }
+    let file: Option<u32> = if found is .Some(path) { .Some(search.file(path)) } else { .None }
+    search.modules.insert(key, file)
+    file
+}
+
+fn EntrySearch.resolve(mut search: EntrySearch, tree: Tree, file: u32, scope: u32, ex: u32) -> Val needs { std.sys.Fs, engines.Python } { search.value_of(tree, file, scope, ex, 0) }
+
+fn EntrySearch.value_of(mut search: EntrySearch, tree: Tree, file: u32, scope: u32, ex: u32, steps: u32) -> Val needs { std.sys.Fs, engines.Python } {
+    if steps > MAX_STEPS { return .Unknown }
+    let names: Vec<str> = []
+    let at = ex
+    loop {
+        match search.at(file).exprs[at] {
+            .Attr { of, name } => {
+                names.push(name.clone())
+                at = of
+            }
+            .Name(name) => {
+                names.push(name.clone())
+                break
+            }
+            _ => return .Unknown
+        }
+    }
+    let value: Val = .Unknown
+    let is_first = true
+    while (try names.pop()).ok() is .Some(name) {
+        value = if is_first { search.name_from(tree, file, scope, name, steps + 1) } else { search.attr(tree, value, name, steps + 1) }
+        is_first = false
+    }
+    value
+}
+
+/// A name as `scope` sees it: the names of a class are not visible in the
+/// functions in it.
+priv fn EntrySearch.name_from(mut search: EntrySearch, tree: Tree, file: u32, scope: u32, name: str, steps: u32) -> Val needs { std.sys.Fs, engines.Python } {
+    let current: Option<u32> = .Some(scope)
+    while current is .Some(at) {
+        let place = search.at(file).scopes.get_view(at.to_u64()) ?? return .Unknown
+        if (at == scope || !place.is_class) && place.names.contains(name) { return search.named_in(tree, file, at, name, steps) }
+        current = place.parent
+    }
+    .Unknown
+}
+
+/// A name that a scope binds itself.
+priv fn EntrySearch.named_in(mut search: EntrySearch, tree: Tree, file: u32, scope: u32, name: str, steps: u32) -> Val needs { std.sys.Fs, engines.Python } {
+    if steps > MAX_STEPS { return .Unknown }
+    let .Some(meaning) = search.at(file).scopes[scope].names.lookup(name) else { return .Unknown }
+    match meaning {
+        .Def(at) => .Def(Def { file, at })
+        .Import { module, name: member } => {
+            let from = search.path(file)
+            let target = search.module_path(tree, from, module)
+            match (target, member) {
+                (.None, _) => if module.starts_with(".") { .Unknown } else if member is .Some(member) { .External("$module.$member") } else { .External(module) }
+                (.Some(target), .None) => .Module(target)
+                (.Some(target), .Some(member)) => {
+                    let found = search.member(tree, target, member, steps + 1)
+                    if found != .Unknown { return found }
+                    let submodule = if module.ends_with(".") { "$module$member" } else { "$module.$member" }
+                    if search.module_path(tree, from, submodule) is .Some(target) { .Module(target) } else { .Unknown }
+                }
+            }
+        }
+        .Value(ex) => {
+            let found = search.value_of(tree, file, scope, ex, steps + 1)
+            if found != .Unknown { found } else { .Bound(NamedValue { file, scope, name: name.clone() }) }
+        }
+    }
+}
+
+/// What a workspace module calls `name`: something it binds, or a submodule.
+priv fn EntrySearch.member(mut search: EntrySearch, tree: Tree, module: u32, name: str, steps: u32) -> Val needs { std.sys.Fs, engines.Python } {
+    if search.read(tree, module) && search.at(module).scopes[0].names.contains(name) { return search.named_in(tree, module, 0, name, steps + 1) }
+    let path = search.path(module)
+    if layout.file_name(path) == .Some("__init__.py") {
+        let directory = layout.directory_of(path) ?? "/"
+        for candidate in [layout.join(directory, "$name.py"), layout.join(layout.join(directory, name), "__init__.py")] {
+            if layout.is_file(candidate) { return .Module(search.file(tree.texts.canonical(candidate))) }
+        }
+    }
+    .Unknown
+}
+
+fn EntrySearch.attr(mut search: EntrySearch, tree: Tree, of: Val, name: str, steps: u32) -> Val needs { std.sys.Fs, engines.Python } {
+    if steps > MAX_STEPS { return .Unknown }
+    match of {
+        .External(full) => .External("$full.$name")
+        .Module(module) => search.member(tree, module, name, steps)
+        .Def(class) => search.class_attr(tree, class, name, steps)
+        .Bound(value) => {
+            // An instance of a workspace class has the attributes of that.
+            let ex = search.bound(value) ?? return .Unknown
+            let .Call(call) = search.at(value.file).exprs[ex] else { return .Unknown }
+            let callee = call.callee
+            match search.value_of(tree, value.file, value.scope, callee, steps + 1) {
+                .Def(class) => search.class_attr(tree, class, name, steps + 1)
+                _ => .Unknown
+            }
+        }
+        .Unknown => .Unknown
+    }
+}
+
+fn EntrySearch.class_attr(mut search: EntrySearch, tree: Tree, class: Def, name: str, steps: u32) -> Val needs { std.sys.Fs, engines.Python } {
+    let def = search.def(class)
+    if !def.is_class { return .Unknown }
+    search.named_in(tree, class.file, def.body, name, steps + 1)
+}
+
+/// The expression that a name is bound to.
+fn EntrySearch.bound(search: EntrySearch, value: NamedValue) -> Option<u32> {
+    if search.at(value.file).scopes[value.scope].names.lookup(value.name)? is .Value(ex) { .Some(ex) } else { .None }
+}
+
+/// The text of an expression, with names followed to their values.
+fn EntrySearch.string_of(mut search: EntrySearch, tree: Tree, file: u32, scope: u32, ex: u32, steps: u32) -> Option<str> needs { std.sys.Fs, engines.Python } {
+    if steps > MAX_STEPS { return .None }
+    match search.at(file).exprs[ex].clone() {
+        .Str(text) => .Some(text)
+        .Add(left, right) => {
+            let start = search.string_of(tree, file, scope, left, steps + 1)?
+            let end = search.string_of(tree, file, scope, right, steps + 1)?
+            .Some("$start$end")
+        }
+        .Name(_) | .Attr { .. } => {
+            let .Bound(value) = search.value_of(tree, file, scope, ex, steps + 1) else { return .None }
+            let bound = search.bound(value)?
+            search.string_of(tree, value.file, value.scope, bound, steps + 1)
+        }
+        _ => .None
+    }
+}
+
+/// A piece of a route or a command: its text, or the expression in `<>` when
+/// the text is not known.
+fn EntrySearch.piece(mut search: EntrySearch, tree: Tree, file: u32, scope: u32, ex: u32) -> str needs { std.sys.Fs, engines.Python } {
+    search.string_of(tree, file, scope, ex, 0) ?? "<${search.at(file).shown(ex)}>"
+}
+
+/// The full name of something from outside of the workspace.
+fn EntrySearch.external(mut search: EntrySearch, tree: Tree, file: u32, scope: u32, ex: u32) -> Option<str> needs { std.sys.Fs, engines.Python } {
+    if search.resolve(tree, file, scope, ex) is .External(name) { .Some(name) } else { .None }
+}
+
+/// The function that a value is, when it is one.
+fn EntrySearch.function(search: EntrySearch, value: Val) -> Option<Def> {
+    if value is .Def(def) && !search.def(def).is_class { .Some(def) } else { .None }
+}

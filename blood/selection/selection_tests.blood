@@ -1,0 +1,177 @@
+namespace selection
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path[0..path.rfind("/") ?? 0].clone())?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+/// The paths found below `/t`.
+priv fn found(include: [str], exclude: [str]) -> Vec<str> needs { std.sys.Fs } fails { Invalid } {
+    let paths: Vec<str> = []
+    for file in select_files("/t", include, exclude, Rules {})? { paths.push(file.path.clone()) }
+    paths
+}
+
+priv fn why(include: [str], exclude: [str]) -> str {
+    match (try Picker.new(include, exclude)) { .Ok(_) => "", .Err(e) => e.message.clone() }
+}
+
+test "git's own files are never selected, other hidden files are" {
+    provide { std.sys.MemFs } {
+        for path in [".git/HEAD", ".git/config", "sub/.git", ".github/CODEOWNERS", "a.ts"] { put("/t/${path}", "x")? }
+        assert found(["**/*"], [])? == [".github/CODEOWNERS", "a.ts"]
+        assert found([], [])? == [".github/CODEOWNERS", "a.ts"]
+    }
+}
+
+test "what git ignores is left out unless a glob asks for it" {
+    provide { std.sys.MemFs } {
+        put("/.gitignore", "*.log\n")?
+        put("/t/.gitignore", "dist/\n*.js\n!keep.js\n")?
+        put("/t/src/.gitignore", "!b.js\n/only.ts\n")?
+        put("/t/.git/info/exclude", "notes.md\n")?
+        put("/t/src/.ignore", "*.md\n")?
+        for path in ["a.log", "a.js", "keep.js", "dist/x.ts", "notes.md", "src/b.js", "src/only.ts", "src/lib/only.ts", "src/c.md"] { put("/t/${path}", "x")? }
+        assert found([], [".*ignore", "**/.*ignore"])? == ["keep.js", "src/b.js", "src/lib/only.ts"]
+        // `dist` is not entered, so nothing in it can be asked for.
+        assert found(["**/*.js", "**/*.log", "**/x.ts"], [])? == ["a.js", "a.log", "keep.js", "src/b.js"]
+        assert found(["dist/**", "dist"], [])? == ["dist/x.ts"]
+    }
+}
+
+test "an ignore file above the target is asked about a name in the target itself" {
+    provide { std.sys.MemFs } {
+        put("/.gitignore", "/t/a.ts\n")?
+        put("/t/a.ts", "x")?
+        put("/t/src/a.ts", "x")?
+        put("/t/src/b.ts", "x")?
+        // The Rust library drops `src` here; git would keep `src/a.ts`.
+        assert found([], [])? == ["src/b.ts"]
+    }
+}
+
+test "files come in the order of their paths, a component at a time" {
+    provide { std.sys.MemFs } {
+        for path in ["a-b/x", "a/x", "a.ts", "B", "a/b/c"] { put("/t/${path}", "x")? }
+        assert found([], [])? == ["B", "a/b/c", "a/x", "a-b/x", "a.ts"]
+        let paths = ["a.ts", "a-b/x", "a/x", "B", "a/b/c"]
+        let sorted: Vec<str> = []
+        for path in paths { sorted.push(path.clone()) }
+        sorted.sort_by { a, b => path_order(a, b) }
+        assert sorted == found([], [])?
+    }
+}
+
+test "links are not followed, but for the target itself" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("selection") { dir =>
+            put("${dir}/real/a.ts", "x")?
+            std.sys.Fs.symlink("real", "${dir}/t")?
+            std.sys.Fs.symlink("a.ts", "${dir}/real/link.ts")?
+            std.sys.Fs.symlink("../real", "${dir}/real/loop")?
+            let files = select_files("${dir}/t", [], [], Rules {})?
+            assert files.len() == 1 && files[0].path == "a.ts" && files[0].file == "${dir}/t/a.ts"
+            assert select_files("${dir}/nowhere", [], [], Rules {})?.is_empty()
+        }?
+    }
+}
+
+test "the source files of a workspace, for an analysis" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("selection") { dir =>
+            for file in ["a.ts", "ignored.ts", "git_ignored.ts", ".hidden.ts", ".wanted/b.ts", ".git/config"] { put("${dir}/${file}", "x")? }
+            put("${dir}/.gitignore", "git_ignored.ts\n")?
+            put("${dir}/.ignore", "ignored.ts\n!.wanted\n")?
+            std.sys.Fs.symlink("a.ts", "${dir}/link.ts")?
+            std.sys.Fs.symlink("nowhere", "${dir}/broken.ts")?
+            assert analyzed(dir) == [".wanted/b.ts", "a.ts", "link.ts (link)"]
+            // Outside of a repository git has no say.
+            std.sys.Fs.rename("${dir}/.git", "${dir}/no_git")?
+            assert analyzed(dir) == [".wanted/b.ts", "a.ts", "git_ignored.ts", "link.ts (link)", "no_git/config"]
+        }?
+    }
+}
+
+priv fn analyzed(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let found = ["${file.path[root.len() + 1..]}${if file.is_link { " (link)" } else { "" }}" for file in source_files(root, Rules {})]
+    found = [path.clone() for path in found if !path.starts_with(".git") && !path.starts_with(".ignore")]
+    found.sort()
+    found
+}
+
+test "globs that cannot be read say why" {
+    assert why(["src/["], []) == "Invalid include glob 'src/[': error parsing glob 'src/[': unclosed character class; missing ']'"
+    assert why([], ["[z-a]"]) == "Invalid exclude glob '![z-a]': error parsing glob '![z-a]': invalid range; 'z' > 'a'"
+    assert why(["{a,{b}}"], []).ends_with("nested alternate groups are not allowed")
+    assert why(["{a,b"], []).ends_with("unclosed alternate group; missing '}' (maybe escape '{' with '[{]'?)")
+    assert why(["a\\"], []).ends_with("dangling '\\'")
+}
+
+test "the user's own ignore rules" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.TestControl.set("HOME", "/home/me")
+        put("/home/me/.config/git/ignore", "*.a\n")?
+        put("/home/me/mine", "*.b\nt/c.c\n")?
+        for path in ["a.a", "b.b", "c.c"] { put("/t/${path}", "x")? }
+        assert select_files("/t", [], [], global_rules())?.len() == 2
+        put("/home/me/.gitconfig", "[core]\n\texcludesFile = \"~/mine\"\n")?
+        let left = select_files("/t", [], [], global_rules())?
+        assert left.len() == 1 && left[0].path == "a.a"
+    }
+}
+
+priv fn extensions(name: str) -> Vec<str> { if language(name) is .Some(known) { known.extensions.clone() } else { [] } }
+
+test "languages, their names and their files" {
+    assert extensions("JavaScript") == [".js", ".mjs", ".cjs", ".jsx"]
+    assert extensions("ts")[0] == ".ts" && extensions("RS") == [".rs"]
+    assert extensions("toml") == [".toml"]
+    assert language("TOML") is .None && language("unknown") is .None
+    let all: Vec<str> = []
+    for known in languages() { for extension in known.extensions { all.push(extension.clone()) } }
+    for extension in [".js", ".rs", ".py", ".toml"] { assert all.contains(extension) }
+    assert !all.contains(".unknown")
+    assert language_globs("Python")? == ["**/*.py", "**/*.pyw", "**/*.pyi"]
+    assert (try language_globs("klingon")) is .Err(e) && e.message == "unknown language 'klingon'"
+}
+
+test "a selector without globs is about its language, or the package's" {
+    provide { std.sys.MemFs } {
+        let none = Selector {}
+        assert (try none.globs("/pkg")) is .Err(e) && e.message.starts_with("forEachFile needs a selector here")
+        put("/pkg/codemod.yaml", "targets:\n  languages: [rust, 3, null]\n")?
+        let one = Selector { exclude: ["b"] }
+        let globs = one.globs("/pkg")? ?? Globs {}
+        assert globs.include == ["**/*.rs"] && globs.exclude == ["b"] && one.language == .Some("rust")
+        put("/pkg/codemod.yaml", "targets:\n  languages: [rust, go]\n")?
+        let two = Selector {}
+        assert (two.globs("/pkg")? ?? Globs {}).include == ["**/*.rs", "**/*.go"] && two.language is .None
+        let empty = Selector { include: .Some([]), language: .Some("rust") }
+        assert empty.globs("/pkg")? is .None
+    }
+}
+
+test "reading a selector" {
+    let read = Selector.from_json(std.json.Value.parse(r#"{"include":["a"],"language":"ts","concurrency":4,"semanticAnalysis":{"mode":"x"},"new":1}"#)?)?
+    assert read.include == .Some(["a"]) && read.language == .Some("ts") && read.concurrency == .Some(4)
+    assert read.semantic_analysis is .Some(_) && read.containing is .None && read.exclude.is_empty()
+    assert (try Selector.from_json(std.json.Value.parse(r#"{"language":5}"#)?)) is .Err(e) && e.message == "invalid type: integer `5`, expected a string"
+}
+
+test "a pattern that names a file means that file" {
+    let globs = literal_paths(["app/[id]/route.ts", "app/[x]/route.ts", "plain.ts"], { path => path != "app/[x]/route.ts" })
+    assert globs == ["app/[[]id[]]/route.ts", "app/[x]/route.ts", "plain.ts"]
+    assert Glob.parse(globs[0])?.matches("app/[id]/route.ts")
+}
+
+test "a file is text if it starts as text" {
+    provide { std.sys.MemFs } {
+        let long = "a".repeat(8191)
+        std.sys.Fs.write("/cut", std.bytes.of_str("${long}é"))?
+        std.sys.Fs.write("/short", [0x61, 0xC3])?
+        std.sys.Fs.write("/nul", [0x61, 0])?
+        std.sys.Fs.write("/empty", [])?
+        assert starts_as_text("/cut") && starts_as_text("/empty")
+        assert !starts_as_text("/short") && !starts_as_text("/nul") && !starts_as_text("/gone")
+    }
+}

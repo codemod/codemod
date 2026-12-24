@@ -1,0 +1,138 @@
+/// What entry points are read from in one file: what names stand for,
+/// definitions with their decorators and bases, and some of the calls.
+namespace python_facts
+
+pub struct Summary {
+    /// All expressions of the lists below, which name them by their index.
+    pub exprs: Vec<Ex> = []
+    /// The first one is the module.
+    pub scopes: Vec<NameScope> = []
+    pub defs: Vec<Definition> = []
+    /// Calls that are statements: `router.register(…)`.
+    pub statement_calls: Vec<ScopedCall> = []
+    /// What `if __name__ == "__main__":` calls.
+    pub main_guard_calls: Vec<u32> = []
+    /// What the module itself calls, outside of definitions.
+    pub module_calls: Vec<u32> = []
+    /// `Depends(…)` and `Security(…)`, wherever they are.
+    pub marked_calls: Vec<MarkedCall> = []
+}
+
+pub enum Ex {
+    Str(str)
+    Name(str)
+    Attr { of: u32, name: str }
+    Call(Call)
+    /// A list or a tuple.
+    List(Vec<u32>)
+    Dict(Vec<(u32, u32)>)
+    Add(u32, u32)
+    /// Anything else, as written.
+    Other(str)
+}
+
+pub struct Call { pub callee: u32, pub args: Vec<u32>, pub named: Vec<(str, u32)> }
+
+pub struct NameScope { pub parent: Option<u32>, pub is_class: bool, pub names: Map<str, Meaning> }
+
+/// What a name is bound to.
+pub enum Meaning {
+    /// `import a.b` binds `a`, without a name; `from m import n` has the name.
+    Import { module: str, name: Option<str> }
+    Value(u32)
+    Def(u32)
+}
+
+/// A function or class.
+pub struct Definition {
+    pub name: str
+    /// `Class.method`, `outer.inner`.
+    pub qualname: str
+    pub name_start: u32
+    pub is_class: bool
+    /// The scope it is in. Its decorators and bases are resolved there.
+    pub scope: u32
+    pub body: u32
+    pub decorators: Vec<u32>
+    pub bases: Vec<u32>
+    pub methods: Vec<u32>
+}
+
+@derive(Copy)
+pub struct ScopedCall { pub scope: u32, pub call: u32 }
+
+pub struct MarkedCall {
+    pub scope: u32
+    pub call: u32
+    /// The function or module-level name that it is in.
+    pub context: str
+}
+
+/// An argument of a call by its position.
+pub fn Summary.arg(s: Summary, call: u32, at: u64) -> Option<u32> { if s.exprs[call] is .Call(call) { call.args.get_cloned(at) } else { .None } }
+
+/// An argument of a call by its keyword.
+pub fn Summary.named(s: Summary, call: u32, name: str) -> Option<u32> {
+    let .Call(call) = s.exprs[call] else { return .None }
+    for (keyword, value) in call.named { if keyword == name { return .Some(value) } }
+    .None
+}
+
+/// An argument by position, or else by keyword.
+pub fn Summary.param(s: Summary, call: u32, at: u64, name: str) -> Option<u32> {
+    let found = s.arg(call, at)
+    if found.is_some() { found } else { s.named(call, name) }
+}
+
+/// What a call calls, and anything else itself: `@shared_task` and
+/// `@shared_task()` decorate alike.
+pub fn Summary.callee(s: Summary, ex: u32) -> u32 { if s.exprs[ex] is .Call(call) { call.callee } else { ex } }
+
+/// `a.b` and `m` of `a.b.m`.
+pub fn Summary.split_method(s: Summary, ex: u32) -> Option<(u32, str)> { if s.exprs[ex] is .Attr { of, name } { .Some((of, name.clone())) } else { .None } }
+
+/// Whether it is names with dots between, and nothing else.
+pub fn Summary.is_dotted(s: Summary, ex: u32) -> bool {
+    match s.exprs[ex] {
+        .Name(_) => true
+        .Attr { of, .. } => s.is_dotted(of)
+        _ => false
+    }
+}
+
+/// How a label shows an expression.
+pub fn Summary.shown(s: Summary, ex: u32) -> str {
+    match s.exprs[ex] {
+        .Str(text) => quoted(text)
+        .Name(name) => name.clone()
+        .Attr { of, name } => "${s.shown(of)}.$name"
+        .Call(call) => "${s.shown(call.callee)}(…)"
+        .List(_) | .Dict(_) | .Add(_, _) => "…"
+        .Other(text) => text.clone()
+    }
+}
+
+/// `sig` of `signals.sig`; other expressions as they are shown.
+pub fn Summary.last_name(s: Summary, ex: u32) -> str {
+    if s.is_dotted(ex) && s.exprs[ex] is .Attr { name, .. } { name.clone() } else { s.shown(ex) }
+}
+
+priv fn quoted(text: str) -> str {
+    let out = "\""
+    for c in text.chars() {
+        let code: u32 = c
+        match code {
+            0 => out.push("\\0")
+            9 => out.push("\\t")
+            10 => out.push("\\n")
+            13 => out.push("\\r")
+            34 => out.push("\\\"")
+            92 => out.push("\\\\")
+            _ => if code < 32 || code == 127 { out.push("\\u{${std.text.fmt_hex_u64(code.to_u64(), 0)}}") } else { out.push_char(c) }
+        }
+    }
+    out.push("\"")
+    out
+}
+
+pub fn Summary.def(s: Summary, at: u32) -> view Definition from { s } { s.defs[at] }

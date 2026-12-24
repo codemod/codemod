@@ -1,0 +1,225 @@
+namespace workflow
+
+test "an http step sends the request and returns the response" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h => with_server({ server => provide { std.sys.Env.Fixed(env_with([("CODEMOD_TEST_HTTP_TOKEN", "s3cret")])?) } { scope {
+            let serving = fork { server.serve(.Request(200)) }
+            defer server.close(move serving)
+            let report = h.start(r#"
+import { step, http } from "codemod/workflow";
+export default async function main() {
+  const got = await step("Get", http("URL/a?x=1"));
+  const posted = await step("Post", http({
+    url: "URL/b",
+    method: "post",
+    headers: { authorization: { env: "CODEMOD_TEST_HTTP_TOKEN" }, "x-plain": "yes" },
+    json: { hello: "world" },
+  }));
+  return { status: got.status, ok: got.ok, line: got.json.line, posted: posted.json };
+}
+"#.replace("URL", server.url), .Null)?
+            assert output(report)? == json(r#"{
+                "status": 200, "ok": true, "line": "GET /a?x=1 HTTP/1.1",
+                "posted": { "line": "POST /b HTTP/1.1", "body": "{\"hello\":\"world\"}" }
+            }"#)
+            let requests = server.requests()
+            assert requests.len() == 2
+            assert requests[1].contains("authorization: s3cret")
+            assert requests[1].contains("x-plain: yes")
+            // The run records the variable's name, not its value.
+            assert !wire.compact(list_value([one.to_json() for one in report.steps])).contains("s3cret")
+        } } })? })?
+    }
+}
+
+/// The response is recorded with the step: a resumed run gets it back without
+/// sending the request again.
+test "a resumed run does not send an http request again" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h => with_server({ server => scope {
+            let serving = fork { server.serve(.Request(200)) }
+            defer server.close(move serving)
+            let source = r#"
+import { step, http } from "codemod/workflow";
+export default async function main() {
+  const response = await step("Ask", http("URL/once"));
+  return step("Use", () => {
+    if (!FIXED) throw new Error("not yet");
+    return response.json.line;
+  });
+}
+"#.replace("URL", server.url)
+            let report = h.start(source.replace("FIXED", "false"), .Null)?
+            assert error_of(report).contains("not yet")
+            assert server.requests().len() == 1
+
+            let resumed = h.resume(report, .Some(source.replace("FIXED", "true")))?
+            assert output(resumed)? == json("\"GET /once HTTP/1.1\"")
+            assert server.requests().len() == 1
+        } })? })?
+    }
+}
+
+test "a sent http request without a saved outcome needs a choice" {
+    provide { Engine, Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h => with_server({ server => scope {
+            let serving = fork { server.serve(.Request(200)) }
+            defer server.close(move serving)
+            let runs = std.path.join(h.bundle, "runs")
+            provide { state.RunStore.At(.Local(runs.clone())) } {
+                let report = h.start(r#"
+import { step, http } from "codemod/workflow";
+export default async function main() {
+  const response = await step("Publish", http("URL/write", { method: "POST" }));
+  if (response !== null) throw new Error("stop here");
+  return "skipped";
+}
+"#.replace("URL", server.url), .Null)?
+                assert error_of(report).contains("stop here")
+                assert server.requests().len() == 1
+                // Keep the actual start marker, discarding the response record
+                // to reproduce exactly what is on disk if the client dies
+                // before saving it.
+                let log = std.path.join(std.path.join(runs, report.run.id), "steps.jsonl")
+                let started = (std.sys.Fs.read_text(log)?.split("\n"))[0].clone()
+                assert at(json(started), "status") == json("\"started\"")
+                std.sys.Fs.write(log, std.bytes.of_str("${started}\n"))?
+
+                let refused = try resume(report.run.id, Resume {})
+                assert refused is .Err(.InterruptedStep { position: 0, .. })
+                let resumed = resume(report.run.id, Resume { skip_steps: [0] })?
+                assert output(resumed)? == json("\"skipped\"")
+                assert resumed.steps[0].status == .Skipped
+                assert server.requests().len() == 1
+            }
+        } })? })?
+    }
+}
+
+test "an error status fails the step unless it is allowed" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h => with_server({ server => scope {
+            let serving = fork { server.serve(.Request(500)) }
+            defer server.close(move serving)
+            let failed = h.start(r#"
+import { step, http } from "codemod/workflow";
+export default async function main() {
+  return step("Fail", http("URL/x"));
+}
+"#.replace("URL", server.url), .Null)?
+            assert error_of(failed).contains("answered 500")
+
+            let allowed = h.start(r#"
+import { step, http } from "codemod/workflow";
+export default async function main() {
+  const { status, ok } = await step("Allowed", http("URL/x", { allowErrorStatus: true }));
+  return { status, ok };
+}
+"#.replace("URL", server.url), .Null)?
+            assert output(allowed)? == json(r#"{ "status": 500, "ok": false }"#)
+        } })? })?
+    }
+}
+
+/// A dry run says what it would request and sends nothing, unless the step
+/// asks for `dryRun: "perform"`.
+test "a dry run skips http steps unless they ask to perform" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h => with_server({ server => scope {
+            let serving = fork { server.serve(.Request(200)) }
+            defer server.close(move serving)
+            let report = h.dry_run(r#"
+import { step, http } from "codemod/workflow";
+export default async function main() {
+  const skipped = await step("Skipped", http("URL/a", { method: "DELETE" }));
+  const performed = await step("Performed", http("URL/b", { dryRun: "perform" }));
+  return { skipped, status: performed.status };
+}
+"#.replace("URL", server.url))?
+            assert output(report)? == json(r#"{ "skipped": { "skipped": true }, "status": 200 }"#)
+            assert server.requests().len() == 1
+            assert std.text.join(logs(), "\n").contains("would request DELETE")
+        } })? })?
+    }
+}
+
+test "http options are checked when the step is described" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for (call, message) in [
+                (r#"http("ftp://x")"#, "url must be an http:// or https:// URL"),
+                (r#"http("https://x", { body: "a", json: {} })"#, "body (text) or json, not both"),
+                (r#"http("https://x", { headers: { a: 1 } })"#, "header 'a' must be a string"),
+                (r#"http("https://x", { dryRun: "yes" })"#, "dryRun must be"),
+                (r#"http("https://x", { verb: "GET" })"#, "unknown option 'verb'"),
+            ] {
+                let source = "import { step, http } from \"codemod/workflow\";\nexport default async function main() { return step(${call}); }\n"
+                assert error_of(h.start(source, .Null)?).contains(message)
+            }
+        })?
+    }
+}
+
+/// Says no to everything, and keeps what it was asked.
+shareable service Questions { fn asked() -> Vec<str>; }
+
+layer Interaction.SaysNo: Interaction, Questions {
+    let kept: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
+
+    fn is_interactive() -> bool { true }
+    fn ask(_ask: Ask, approval: Approval) -> Decision {
+        kept.with_mutex({ mut all => all.push(approval.prompt()) })
+        .Denied
+    }
+    fn asked() -> Vec<str> { kept.with_mutex({ all => all.clone() }) }
+}
+
+/// The workflow chooses the URL and which environment variables go with it:
+/// nothing is sent, and no variable read, before someone approves. An
+/// unattended run without `--approve` refuses, also in a dry run that asks to
+/// perform the request.
+test "an http step is not sent unattended without approval" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept } {
+        in_harness({ h => with_server({ server => provide { std.sys.Env.Fixed(env_with([("CODEMOD_TEST_HTTP_UNAPPROVED", "s3cret")])?) } { scope {
+            let serving = fork { server.serve(.Request(200)) }
+            defer server.close(move serving)
+            let source = r#"
+import { step, http } from "codemod/workflow";
+export default async function main() {
+  return step("Send", http("URL/x", {
+    headers: { "x-token": { env: "CODEMOD_TEST_HTTP_UNAPPROVED" } },
+    dryRun: "perform",
+  }));
+}
+"#.replace("URL", server.url)
+            provide { Interaction.Unattended(false) } {
+                for report in [h.start(source, .Null)?, h.dry_run(source)?] {
+                    assert error_of(report).contains("was not approved")
+                    assert error_of(report).contains("--approve")
+                }
+            }
+            assert server.requests().is_empty()
+
+            // The question names the method, the URL and the variable.
+            provide { Interaction.SaysNo } {
+                let error = error_of(h.start(source, .Null)?)
+                assert error.contains("was not approved")
+                // A person said no.
+                assert !error.contains("--approve")
+                assert Questions.asked() == ["Send GET ${server.url}/x, with the environment variable CODEMOD_TEST_HTTP_UNAPPROVED in its headers?"]
+            }
+            assert server.requests().is_empty()
+
+            // With the approval, it is sent.
+            provide { Interaction.Unattended(true) } { let _ = output(h.start(source, .Null)?)? }
+            assert server.requests().len() == 1
+        } } })? })?
+    }
+}
+
+/// What steps logged since the events were last taken.
+fn logs() -> Vec<str> needs { Said } {
+    let lines: Vec<str> = []
+    for event in Said.take() { if event is .StepLog { line, .. } { lines.push(line.clone()) } }
+    lines
+}

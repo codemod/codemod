@@ -1,0 +1,81 @@
+/// Puts a translated workflow together: header, imports, types, body and the
+/// helpers that the body calls.
+namespace compat
+
+/// A module the source may import, and what it takes from it, in order.
+priv struct Library { module: str, names: Vec<str> }
+
+/// The whole source for the body of a workflow.
+fn Writer.source(mut w: Writer, unplaced: str) -> str {
+    let (body, consts) = w.place_selectors(unplaced)
+    if body.contains("evaluate(") { w.uses.insert("__evaluate as evaluate") }
+    let out = "${GENERATED_HEADER}\n"
+    for warning in w.warnings { out.push("// codemod upgrade: ${comment_text(warning)}\n") }
+    out.push(w.imports())
+    out.push("\n")
+
+    let types = ""
+    if mentions(body, "Params") {
+        // What jssg types a transform's params as, when one gets them.
+        let value = if w.params_to_transforms && !w.other_defaults { "string" } else { "unknown" }
+        types.push("type Params = Record<string, ${value}>;\n")
+    }
+    if mentions(body, "JssgResult") { types.push(RESULT_ALIAS) }
+    if mentions(body, "Matrix") || w.uses.contains("matrixEnv") { types.push("type Matrix = Record<string, any> | null;\n") }
+    // workflow.yaml declares no types for state, so it is read as `any`.
+    if mentions(body, "State") || w.uses.contains("applyStateOutputs") || w.uses.contains("stateEnv") {
+        types.push("type State = Record<string, any>;\n")
+    }
+    if !types.is_empty() { types.push("\n") }
+    out = format("${out}${types}${consts}${body}")
+
+    if w.uses.contains("after") { out.push(AFTER) }
+    if w.uses.contains("stateEnv") { out.push(STATE_ENV) }
+    if w.uses.contains("applyStateOutputs") { out.push(APPLY_STATE_OUTPUTS) }
+    if body.contains("asText(") { out.push(AS_TEXT) }
+    if body.contains("optionalCount(") { out.push(OPTIONAL_COUNT) }
+    if w.mode.v1.state || w.mode.v1.metrics { out.push(V1_HELPERS) }
+    if w.uses.contains("matrixEnv") { out.push(MATRIX_ENV) }
+    out
+}
+
+fn Writer.imports(w: Writer) -> str {
+    let out = ""
+    let libraries: Vec<Library> = [
+        Library { module: "codemod/ast-grep", names: ["astGrep", "parse"] }
+        Library {
+            module: "codemod/workflow"
+            names: ["approval", "codemod", "__evaluate as evaluate", "forEachFile", "shard", "shell", "step"]
+        }
+        Library { module: "codemod/git", names: ["branch", "commit", "pullRequest"] }
+        Library { module: "codemod/ai", names: ["agent"] }
+        // workflow.ts has no public function for this step; only runs of a
+        // workflow.yaml have this module (an upgrade refuses such a workflow).
+        Library { module: "codemod-internal:yaml-steps", names: ["installSkill"] }
+    ]
+    for library in libraries { out.push(w.import(library)) }
+    if w.uses.contains("WorkflowContext") { out.push("import type { WorkflowContext } from \"codemod/workflow\";\n") }
+    // Shard functions run where callbacks run; rule files are data.
+    for module in w.modules { if is_data(module.kind) { out.push(module.written(module.name)) } }
+    for module in w.modules {
+        if module.kind == .Transform {
+            let names = match module.selector {
+                .None => module.name.clone(),
+                .Some("getSelector") => "${module.name}, { getSelector }",
+                .Some(local) => "${module.name}, { getSelector as ${local} }",
+            }
+            out.push(module.written(names))
+        }
+    }
+    for module in w.modules { if module.kind == .Adapted { out.push(module.written("* as ${module.name}")) } }
+    out.push(w.import(Library { module: "codemod/compat", names: ["jssgFile", "jssgWouldChange"] }))
+    out
+}
+
+/// The import of what is used of a library.
+fn Writer.import(w: Writer, library: Library) -> str {
+    let names = library.names.filter({ name => w.uses.contains(name) })
+    if names.is_empty() { "" } else { "import { ${std.text.join(names, ", ")} } from \"${library.module}\";\n" }
+}
+
+priv fn Module.written(module: Module, names: str) -> str { "import ${names} from ${js_string(module.specifier)};\n" }

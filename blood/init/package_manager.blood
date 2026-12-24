@@ -1,0 +1,95 @@
+namespace init
+
+/// The project's own `codemod`, run through its package manager.
+priv fn installed_command(manager: str) -> str {
+    match manager { "yarn" => "yarn codemod", "pnpm" => "pnpm codemod", "bun" => "bunx codemod", _ => "npx codemod" }
+}
+
+/// `codemod` for someone who has not installed it, such as a user of the
+/// published package: the version the package was made with.
+priv fn published_command(manager: str, cli_version: str) -> str {
+    let runner = match manager { "yarn" => "yarn dlx", "pnpm" => "pnpm dlx", "bun" => "bunx", _ => "npx" }
+    "${runner} codemod@${cli_version}"
+}
+
+priv fn test_command(manager: str) -> str {
+    match manager { "yarn" => "yarn test", "pnpm" => "pnpm test", "bun" => "bun run test", _ => "npm test" }
+}
+
+/// The version of a package manager, if it is an exact one. It is asked for
+/// outside the project, so that no package.json above it picks the version,
+/// and corepack is told not to ask about a download.
+priv fn installed_version(manager: str) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let ran = (try run_program(manager, "--version", std.sys.temp_dir(), true)).ok()
+    if ran is .Some(done) { if done.ok { return exact_version(done.stdout) } }
+    .None
+}
+
+priv struct Ran { ok: bool, stdout: str, stderr: str }
+
+/// Run `program` with one argument in `directory`, with nothing to read.
+priv fn run_program(program: str, argument: str, directory: str, quiet_corepack: bool) -> Ran
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError } {
+    let command = std.sys.command(std.sys.which(program, .AllowScripts) ?? program)
+    command.args = [argument.clone()]
+    command.cwd = directory.clone()
+    if quiet_corepack {
+        let variables: Vec<str> = ["COREPACK_ENABLE_DOWNLOAD_PROMPT=0"]
+        for (name, value) in std.sys.Env.vars() { if name != "COREPACK_ENABLE_DOWNLOAD_PROMPT" { variables.push("${name}=${value}") } }
+        command.env = .Some(variables)
+    }
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.own_group = false
+    let child = std.sys.spawn_io(command, options)?
+    let stdout = std.bytes.Bytes.new()
+    let stderr = std.bytes.Bytes.new()
+    try {
+        while child.read_stdout_some(mut stdout)? > 0 {}
+        while child.read_stderr_some(mut stderr)? > 0 {}
+    } catch {
+        e => {
+            child.abort()
+            fail e
+        }
+    }
+    let exit = child.close_exit()?
+    Ran { ok: exit is .Code(0), stdout: stdout.into_str_lossy(), stderr: stderr.into_str_lossy() }
+}
+
+/// The semantic version `text` is; a range such as `10.x` is none.
+priv fn exact_version(text: str) -> Option<str> {
+    let version = layout.trimmed(text)
+    if (try semver.Version.parse(version)).is_ok() { .Some(version) } else { .None }
+}
+
+/// Install what the new package needs. When that fails, say how to do it
+/// later.
+priv fn install_dependencies(p: Project, directory: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let manager = p.manager()
+    let done = try run_program(manager, "install", directory, false)
+    let wait = console.paint("⏳", console.Look { color: .Yellow })
+    let problem = console.paint("⚠", console.Look { color: .Red })
+    // Said when it is over, as it has always been.
+    console.say("${wait} Installing dependencies...")
+    let failed = match done {
+        .Ok(ran) => if ran.ok { "" } else { "Failed to install dependencies: ${ran.stderr}" }
+        .Err(why) => "${manager} not found: ${wire.io_text(why.kind)}"
+    }
+    if failed.is_empty() {
+        console.say("${console.emoji("✓ ")} Dependencies installed successfully")
+    } else {
+        console.say("${problem} ${failed}")
+        console.say("  You can run ${console.paint("${manager} install", console.Look { color: .Cyan })} manually later")
+    }
+    if p.kind != .Hybrid { return }
+    console.say("${wait} Making scripts executable...")
+    let scripts = layout.join(directory, "src/scripts")
+    for entry in (try std.sys.Fs.list(scripts)).ok() ?? [] {
+        if layout.extension(entry.name) != .Some("sh") { continue }
+        if (try layout.set_mode(std.path.OsPath.from_str(layout.join(scripts, entry.name)), 0o755)).is_ok() {
+            console.say("${console.emoji("✓ ")} Made ${entry.name} executable")
+        }
+    }
+}

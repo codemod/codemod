@@ -1,0 +1,10 @@
+Package {
+    name: "rules"
+    deps: [
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true },
+        Dep { name: "layout", source: .Path { path: "../layout" } },
+        Dep { name: "selection", source: .Path { path: "../selection" } },
+    ]
+    // The tests call the engine library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

@@ -1,0 +1,355 @@
+namespace args
+
+/// What was typed, read.
+pub struct Typed {
+    /// The commands, from the first below the program's.
+    pub commands: Vec<str>
+    /// What each argument was given, in the order they were.
+    given: Vec<(str, Vec<str>)>
+    defaults: Map<str, str>
+}
+
+pub fn Typed.has(typed: Typed, id: str) -> bool { typed.given.any({ given => given.0 == id }) }
+
+/// The value, or its default.
+pub fn Typed.one(typed: Typed, id: str) -> Option<str> {
+    for (name, values) in typed.given { if name == id && !values.is_empty() { return .Some(values[0].clone()) } }
+    if typed.defaults.lookup(id) is .Some(value) { .Some(value.clone()) } else { .None }
+}
+
+/// The value of an argument that always has one.
+pub fn Typed.text(typed: Typed, id: str) -> str { typed.one(id) ?? "" }
+
+pub fn Typed.all(typed: Typed, id: str) -> Vec<str> {
+    for (name, values) in typed.given { if name == id { return values.clone() } }
+    if typed.defaults.lookup(id) is .Some(value) { [value.clone()] } else { [] }
+}
+
+/// Reading ended with something to print instead.
+pub struct Printed {
+    /// With colors, which `plain` takes out.
+    pub text: str
+    /// 0 when it was asked for: it goes to standard output.
+    pub exit_code: i32
+}
+
+/// Read `words`, a command line without the program's name.
+pub fn read(command: Command, words: [str]) -> Typed needs { Checks } fails { Printed } { read_level(root(command), words)? }
+
+/// What `--help` (`long`) or `-h` prints for the command that `path` leads to.
+pub fn help(command: Command, path: [str], long: bool) -> str {
+    let l = root(command)
+    for name in path { l = l.below(name) ?? l }
+    l.help(long)
+}
+
+/// An argument that still takes values.
+struct Open {
+    arg: Arg
+    values: Vec<str> = []
+}
+
+struct Reading {
+    level: Level
+    given: Vec<(str, Vec<str>)> = []
+    open: Option<Open> = .None
+}
+
+priv fn read_level(l: Level, words: [str]) -> Typed needs { Checks } fails { Printed } {
+    let reading = Reading { level: l.clone() }
+    let places = l.places()
+    let place: u64 = 0
+    // An option waits for its value.
+    let waits = false
+    let any = false
+    // Only arguments without a name follow.
+    let only_places = false
+    let below: Option<Typed> = .None
+    let i: u64 = 0
+    while i < words.len() {
+        let word = words[i]
+        i += 1
+        if !only_places {
+            let in_places = reading.open is .Some(open) && !open.arg.named() && open.arg.takes is .Many
+            if !waits && !in_places && !(l.command.args_or_command && any) {
+                if word == "help" && !l.command.commands.is_empty() { fail help_command(l, words[i..]) }
+                if l.below(word) is .Some(next) {
+                    below = .Some(read_level(next, words[i..])?)
+                    break
+                }
+            }
+            let takes_all = place < places.len() && places[place].rest
+            if word == "--" {
+                only_places = true
+                continue
+            }
+            if word.starts_with("--") {
+                let equals = (try word.find("=")).ok()
+                let name = word[2..equals ?? word.len()]
+                let found = l.long(name)
+                if found is .Some(arg) {
+                    any = true
+                    let value: Option<str> = if equals is .Some(at) { .Some(word[at + 1..].clone()) } else { .None }
+                    waits = reading.name(arg, value, true)?
+                    continue
+                }
+                if !takes_all {
+                    reading.close() ?? ()
+                    fail reading.unknown_long(name, words[i..])
+                }
+            } else if word.starts_with("-") && word.len() > 1 {
+                if !(takes_all && l.lacks_letter(word[1..])) {
+                    any = true
+                    waits = reading.letters(word[1..].clone())?
+                    continue
+                }
+            }
+            if waits {
+                reading.add(word)
+                waits = false
+                continue
+            }
+        }
+        waits = false
+        if place >= places.len() {
+            reading.close() ?? ()
+            fail l.not_expected(word, any, only_places, reading.given.view_of())
+        }
+        let arg = places[place]
+        if arg.rest { only_places = true }
+        let same = reading.open is .Some(open) && open.arg.id == arg.id
+        if !same {
+            reading.close()?
+            reading.open = .Some(Open { arg: arg.clone() })
+        }
+        reading.add(word)
+        if !(arg.takes is .Many) { place += 1 }
+        any = true
+    }
+    if l.command.args_or_command && any && below.is_some() { fail l.command_conflict(words[i - 1], reading.given.view_of()) }
+    reading.close()?
+    reading.check(below.is_some())?
+    reading.finish(below)
+}
+
+/// What this command was given, and what the one below was, which comes first.
+priv fn Reading.finish(reading: Reading, below: Option<Typed>) -> Typed {
+    if below is .Some(typed) {
+        let commands: Vec<str> = []
+        commands.append_cloned(typed.commands)
+        let given = typed.given.clone()
+        for (id, values) in reading.given {
+            let global = if reading.level.find(id) is .Some(arg) { arg.global } else { false }
+            if global && !typed.has(id) { given.push((id.clone(), values.clone())) }
+        }
+        return Typed { commands, given, defaults: typed.defaults.clone() }
+    }
+    let defaults: Map<str, str> = Map.new()
+    for arg in reading.level.args { if arg.default is .Some(value) { defaults.insert(arg.id.clone(), value.clone()) } }
+    let path: Vec<str> = [name.clone() for name in reading.level.path.split(" ")]
+    path.remove(0) ?? ""
+    Typed { commands: path, given: reading.given.clone(), defaults }
+}
+
+fn Level.long(l: Level, name: str) -> Option<Arg> {
+    for arg in l.args { if !arg.long.is_empty() && arg.long == name { return .Some(arg.clone()) } }
+    .None
+}
+
+fn Level.short(l: Level, letter: str) -> Option<Arg> {
+    for arg in l.args { if !arg.short.is_empty() && arg.short == letter { return .Some(arg.clone()) } }
+    .None
+}
+
+/// Whether one of `letters` is no option.
+priv fn Level.lacks_letter(l: Level, letters: str) -> bool {
+    let at: u64 = 0
+    while at < letters.len() {
+        let letter = first_letter(letters[at..])
+        if l.short(letter).is_none() { return true }
+        at += letter.len()
+    }
+    false
+}
+
+/// An argument was named, with `value` attached or not. Whether a value may
+/// follow.
+priv fn Reading.name(mut reading: Reading, arg: Arg, value: Option<str>, long: bool) -> bool needs { Checks } fails { Printed } {
+    match arg.takes {
+        .Help => {
+            if value is .Some(text) { reading.not_needed(arg, text)? }
+            reading.close()?
+            fail Printed { text: reading.level.help(long), exit_code: 0 }
+        }
+        .Version => {
+            if value is .Some(text) { reading.not_needed(arg, text)? }
+            reading.close()?
+            fail Printed { text: "${reading.level.path} ${reading.level.command.version}\n", exit_code: 0 }
+        }
+        .Nothing => {
+            if value is .Some(text) { reading.not_needed(arg, text)? }
+            reading.take(arg, ["true"])?
+            return false
+        }
+        _ => {}
+    }
+    if value is .Some(text) {
+        reading.take(arg, [text.clone()])?
+        return false
+    }
+    if arg.needs_equals {
+        reading.take(arg, [])?
+        return false
+    }
+    reading.close()?
+    reading.open = .Some(Open { arg: arg.clone() })
+    true
+}
+
+priv fn Reading.not_needed(mut reading: Reading, arg: Arg, value: str) needs { Checks } fails { Printed } {
+    reading.close() ?? ()
+    let used: Vec<str> = [id.clone() for id in reading.used() if !reading.level.is_required(id)]
+    used.push(arg.id.clone())
+    fail reading.level.mistake(
+        "unexpected value '${invalid(value)}' for '${literal(arg.text())}' found; no more were expected", [], .Some(reading.level.usage_for(used.view_of(), [])),
+    )
+}
+
+/// A value for the argument that takes them.
+priv fn Reading.add(mut reading: Reading, value: str) {
+    let .Some(open) = reading.open.take() else { return }
+    let values = open.values.clone()
+    values.push(value.clone())
+    reading.open = .Some(Open { arg: open.arg.clone(), values })
+}
+
+priv fn first_letter(text: str) -> str {
+    let first = ""
+    for c in text.chars() {
+        std.text.push_char(mut first, c)
+        break
+    }
+    first
+}
+
+/// `-abc`
+priv fn Reading.letters(mut reading: Reading, letters: str) -> bool needs { Checks } fails { Printed } {
+    let at: u64 = 0
+    while at < letters.len() {
+        let letter = first_letter(letters[at..])
+        if letter.is_empty() { break }
+        let text = letter
+        at += text.len()
+        let .Some(arg) = reading.level.short(text) else {
+            reading.close() ?? ()
+            fail reading.level.unknown("-${text}", !reading.level.places().is_empty(), [])
+        }
+        if !arg.has_value() {
+            reading.name(arg, .None, false)?
+            continue
+        }
+        let rest = letters[at..]
+        let value: Option<str> = if rest.is_empty() { .None } else if rest.starts_with("=") { .Some(rest[1..].clone()) } else { .Some(rest.clone()) }
+        return reading.name(arg, value, false)?
+    }
+    false
+}
+
+/// The argument that takes values has them all.
+priv fn Reading.close(mut reading: Reading) needs { Checks } fails { Printed } {
+    let .Some(open) = reading.open.take() else { return }
+    reading.take(open.arg, open.values.view_of())?
+}
+
+/// Give an argument its values.
+priv fn Reading.take(mut reading: Reading, arg: Arg, values: [str]) needs { Checks } fails { Printed } {
+    reading.close()?
+    let l = reading.level.clone()
+    if values.is_empty() && arg.alone.is_none() && arg.has_value() { fail l.bad_choice(arg, "") }
+    let taken: Vec<str> = []
+    if values.is_empty() && arg.alone is .Some(alone) { taken.push(alone.clone()) }
+    for value in values {
+        if arg.separator.is_empty() { taken.push(value.clone()) } else { for part in value.split(arg.separator) { taken.push(part.clone()) } }
+    }
+    let before: Vec<str> = []
+    for at in 0..reading.given.len() {
+        if reading.given[at].0 != arg.id { continue }
+        if !(arg.takes is .Many) {
+            fail l.mistake("the argument '${invalid(arg.text())}' cannot be used multiple times", [], .Some(l.usage()))
+        }
+        before = reading.given[at].1.clone()
+        reading.given.remove(at) ?? ("", [])
+        break
+    }
+    // Given, even if a value turns out to be wrong.
+    reading.given.push((arg.id.clone(), before.clone()))
+    for value in taken { before.push(l.checked(arg, value)?) }
+    reading.given[reading.given.len() - 1].1 = before
+}
+
+/// The value, by the name that its choice has.
+priv fn Level.checked(l: Level, arg: Arg, value: str) -> str needs { Checks } fails { Printed } {
+    if !arg.choices.is_empty() {
+        for choice in arg.choices { if value == choice.name || (!choice.alias.is_empty() && value == choice.alias) { return choice.name.clone() } }
+        fail l.bad_choice(arg, value)
+    }
+    if arg.check.is_empty() { return value.clone() }
+    if arg.check == PATH && value.is_empty() { fail l.bad_choice(arg, value) }
+    if arg.check != PATH {
+        Checks.check(arg.check, value) catch { Refused { why } => fail l.mistake("invalid value '${invalid(value)}' for '${literal(arg.text())}': ${why}", [], .None) }
+    }
+    value.clone()
+}
+
+/// The kind of value that is a path: any but an empty one.
+pub const PATH: str = "path"
+
+/// What was given and is not hidden.
+fn Reading.used(reading: Reading) -> Vec<str> {
+    [given.0.clone() for given in reading.given if reading.level.find(given.0) is .Some(arg) && !arg.hidden]
+}
+
+priv fn Level.is_required(l: Level, id: str) -> bool { l.find(id) is .Some(arg) && arg.required }
+
+/// Whether what was given goes together, and nothing is missing.
+priv fn Reading.check(reading: Reading, has_command: bool) fails { Printed } {
+    let l = reading.level
+    if !has_command && l.command.needs_command {
+        if reading.given.is_empty() { fail Printed { text: l.help(false), exit_code: 2 } }
+        let names = std.text.join([valid(name) for name in l.command_names()], ", ")
+        fail l.mistake("'${invalid(l.path)}' requires a subcommand but one was not provided\n  [subcommands: ${names}]", [], .Some(l.usage()))
+    }
+    for (id, _) in reading.given {
+        let against = reading.against(id)
+        if against.is_empty() { continue }
+        let names: Vec<str> = [if l.find(other) is .Some(arg) { arg.text() } else { "" } for other in against]
+        let used: Vec<str> = [other.clone() for other in reading.used() if !against.contains(other)]
+        fail l.mistake("the argument '${invalid(l.name_of(id))}' cannot be used with${listed(names.view_of())}", [], .Some(l.usage_for(used.view_of(), [])))
+    }
+    if has_command && l.command.args_or_command { return }
+    let missing: Vec<str> = [arg.id.clone() for arg in l.args if reading.lacks(arg)]
+    if missing.is_empty() { return }
+    let out = "the following required arguments were not provided:"
+    for arg in l.args { if arg.named() && missing.contains(arg.id) { out.push("\n  ${valid(plain(arg.shown(true)))}") } }
+    for arg in l.args { if !arg.named() && missing.contains(arg.id) { out.push("\n  ${valid(plain(arg.shown(true)))}") } }
+    fail l.mistake(out, [], .Some(l.usage_for(reading.used().view_of(), missing.view_of())))
+}
+
+priv fn Reading.lacks(reading: Reading, arg: Arg) -> bool {
+    let needed = arg.required || (!arg.unless.is_empty() && !reading.has(arg.unless))
+    needed && !reading.has(arg.id) && reading.against(arg.id).is_empty()
+}
+
+priv fn Reading.has(reading: Reading, id: str) -> bool { reading.given.any({ given => given.0 == id }) }
+
+/// What was given that does not go with `id`.
+priv fn Reading.against(reading: Reading, id: str) -> Vec<str> {
+    let .Some(arg) = reading.level.find(id) else { return [] }
+    let out: Vec<str> = []
+    for (other, _) in reading.given {
+        if other == id { continue }
+        let theirs = reading.level.find(other) is .Some(it) && it.not_with.contains(id)
+        if theirs || arg.not_with.contains(other) { out.push(other.clone()) }
+    }
+    out
+}

@@ -1,0 +1,40 @@
+/// One update or rollback at a time, automatic or not, so that neither undoes
+/// the other's swap or receipt.
+namespace self_update
+
+/// An update that holds the lock for longer than this has died.
+priv const LOCK_STALE_AFTER: i64 = 15 * 60 * 1_000_000_000
+
+/// How long `codemod self-update` waits for a running update to finish.
+pub const LOCK_WAIT: u64 = 5 * 60 * SECOND
+
+/// Held until `release`.
+pub struct Lock { priv path: str }
+
+pub fn Lock.release(lock: Lock) needs { std.sys.Fs } { drop_file(lock.path) }
+
+pub fn acquire_lock(dir: str) -> Option<Lock> needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let path = paths.join(dir, "self-update.lock")
+    if (try std.sys.Fs.make_dir_all(dir)) is .Err(_) { return .None }
+    for _ in 0..2 {
+        if (try std.sys.Fs.open(path, .CreateNew)).ok() is .Some(file) {
+            std.sys.Fs.write_all(file, std.bytes.of_str("${std.sys.Process.pid()}").view_of()) ?? ()
+            std.sys.Fs.close_quiet(move file)
+            return .Some(Lock { path })
+        }
+        let .Some(stat) = paths.followed(path) else { return .None }
+        if std.sys.Clock.wall().ns - stat.modified.ns <= LOCK_STALE_AFTER { return .None }
+        drop_file(path)
+    }
+    .None
+}
+
+/// Waits for a running update to finish.
+pub fn wait_for_lock(dir: str, timeout_ns: u64) -> Option<Lock> needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let deadline = std.sys.Clock.now() + timeout_ns
+    loop {
+        if acquire_lock(dir) is .Some(lock) { return .Some(lock) }
+        if std.sys.Clock.now() >= deadline { return .None }
+        std.sys.Clock.sleep(std.time.millis(250))
+    }
+}

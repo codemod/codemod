@@ -1,0 +1,31 @@
+/// Trees that the Rust tree-sitter gave, for the texts of the tests: one JSON
+/// object a line, with `language`, `text` and the engine's answer.
+namespace strictness
+
+priv const RECORDED: str = "strictness/recorded/trees.jsonl"
+
+/// Answers from the file; a text that is not in it stops the test.
+layer Trees.Recorded: Trees needs { std.sys.Fs } {
+    let known: Map<(str, str), Tree> = recorded_trees()
+
+    fn parse(language: str, text: str) -> Tree fails { NoTree } {
+        let found = known.lookup((language.clone(), text.clone()))
+        assert found.is_some()
+        found ?? fail .NoParser
+    }
+}
+
+/// No language has a parser.
+layer Trees.Nothing: Trees {
+    fn parse(_language: str, _text: str) -> Tree fails { NoTree } { fail .NoParser }
+}
+
+priv fn recorded_trees() -> Map<(str, str), Tree> needs { std.sys.Fs } {
+    let known: Map<(str, str), Tree> = Map.new()
+    for line in std.text.lines(std.sys.Fs.read_text(RECORDED) ?? "") {
+        let one = std.json.Value.parse(line) ?? std.json.Value.Null
+        let (.Some(.Str(language)), .Some(.Str(text))) = (one.get_view("language"), one.get_view("text")) else { continue }
+        if (try Tree.from_json(one)) is .Ok(tree) { known.insert((language.clone(), text.clone()), tree) }
+    }
+    known
+}

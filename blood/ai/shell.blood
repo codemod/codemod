@@ -1,0 +1,71 @@
+/// The `bash` tool: one shell for the whole run.
+namespace ai
+
+/// How many seconds a command may take.
+priv const COMMAND_LIMIT: u64 = 120
+/// The pause before each line of output is read, in milliseconds.
+priv const LINE_DELAY: i64 = 200
+/// What the shell prints after each command, around its exit code.
+priv const SENTINEL: str = ",,,,shell-command-exit-"
+priv const SENTINEL_END: str = "-banner,,,,"
+
+struct Shell {
+    program: Program
+    /// A command never came back, so what the shell prints cannot be told
+    /// apart any more.
+    priv timed_out: bool = false
+}
+
+/// The shell leads its own process group, so that a server it started in the
+/// background stops with it.
+fn Shell.start() -> Shell needs { std.sys.Process } fails { ToolFailure } {
+    let options = std.sys.SpawnOptions.piped()
+    options.own_group = true
+    Shell { program: Program.start(std.sys.command("/bin/bash"), options)? }
+}
+
+fn Shell.stop(move shell: Shell) needs { std.sys.Process } {
+    let Shell { program, .. } = move shell
+    program.kill()
+}
+
+/// Run a command; its exit code and its output, without final line ends.
+fn Shell.run(mut shell: Shell, command: str, canceled: () -> bool) -> (i64, str) needs { std.sys.Clock } fails { ToolFailure } {
+    if shell.timed_out { fail failure("timed out: shell has not returned in $COMMAND_LIMIT seconds and must be restarted") }
+    if shell.program.ended() is .Some(exit) {
+        let code = match exit {
+            .Code { code } => code.to_i64()
+            _ => -1
+        }
+        fail failure("shell has exited with returncode $code. tool must be restarted.")
+    }
+    shell.program.write("(\n$command\n); echo $SENTINEL$$?$SENTINEL_END\n")?
+
+    let deadline = std.sys.Clock.now() + COMMAND_LIMIT * SECOND
+    let output = ""
+    let code: i64 = 0
+    loop {
+        std.sys.Clock.sleep(std.time.millis(LINE_DELAY))
+        match shell.program.next_line(deadline, canceled) {
+            .Text(line) => {
+                if last_text(line, SENTINEL) is .Some(at) {
+                    output.push(line[..at])
+                    let rest = line[at + SENTINEL.len()..].clone()
+                    if find_text(rest, SENTINEL_END) is .Some(end) { code = std.text.parse_i64(trimmed(rest[..end].clone())) ?? -1 }
+                    shell.program.skip_output()
+                    break
+                }
+                output.push(line)
+            }
+            .End => break
+            .Late => {
+                shell.timed_out = true
+                fail failure("timed out: bash has not returned in $COMMAND_LIMIT seconds and must be restarted")
+            }
+            .Canceled => fail failure("canceled")
+        }
+    }
+    let end = output.len()
+    while end > 0 && output.byte(end - 1) == '\n' { end -= 1 }
+    (code, output[..end].clone())
+}

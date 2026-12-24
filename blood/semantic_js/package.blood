@@ -1,0 +1,13 @@
+Package {
+    name: "semantic_js"
+    deps: [
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true },
+        Dep { name: "flow", source: .Path { path: "../flow" } },
+        Dep { name: "javascript_facts", source: .Path { path: "../javascript_facts" }, allow_ffi: true },
+        Dep { name: "language_core", source: .Path { path: "../language_core" } },
+        Dep { name: "layout", source: .Path { path: "../layout" } },
+        Dep { name: "selection", source: .Path { path: "../selection" } },
+    ]
+    // The tests call the engine library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

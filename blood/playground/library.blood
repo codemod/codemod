@@ -1,0 +1,75 @@
+/// The playground: jssg and ast-grep rules in a web page, as a WebAssembly
+/// module. `js/` has the JavaScript that runs inside of it, and
+/// `playground_npm` the JavaScript around it.
+///
+/// ast-grep, QuickJS and oxc are other people's, in Rust:
+/// `crates/engines/web`. A message to it, or from it, is a line of JSON, and
+/// after its line break whatever text the call is about.
+namespace playground
+
+extern service C {
+    fn answer_size(handle: u64) -> u64 = "codemod_web_answer_size";
+    fn answer_take(handle: u64, mut out: [u8]) = "codemod_web_answer_take";
+    fn room(len: u64) -> u64 = "codemod_web_room";
+    fn hand(message: [u8]) -> u64 = "codemod_web_hand";
+    fn languages(all: [u8]) = "codemod_web_languages";
+    fn parser(names: [u8]) = "codemod_web_parser";
+    fn has_parser() -> u64 = "codemod_web_has_parser";
+    fn tree(text: [u8]) -> u64 = "codemod_web_tree";
+    fn pattern(message: [u8]) -> u64 = "codemod_web_pattern";
+    fn scan(message: [u8]) -> u64 = "codemod_web_scan";
+    fn script(text: [u8]) -> u64 = "codemod_web_script";
+    fn module(name: [u8]) -> u64 = "codemod_web_module";
+    fn js_open(message: [u8]) -> u64 = "codemod_web_js_open";
+    fn js_step(session: u64, message: [u8]) -> u64 = "codemod_web_js_step";
+    fn js_close(session: u64) = "codemod_web_js_close";
+}
+
+struct Message { head: std.json.Value, body: Vec<u8> }
+
+/// Something that cannot be done, for the page.
+struct Refused { why: str }
+
+/// The bytes of a message, or of its answer.
+fn written(head: std.json.Value, body: [u8]) -> Vec<u8> {
+    let out = std.bytes.of_str(head.encode())
+    out.push('\n')
+    out.append_copy(body.to_vec())
+    out
+}
+
+fn read(bytes: [u8]) -> Message {
+    let end = std.bytes.find_byte(bytes, 0, bytes.len(), '\n')
+    let head = std.json.Value.parse(std.text.from_utf8_lossy(bytes[..end])) ?? std.json.Value.Null
+    let from = if end < bytes.len() { end + 1 } else { end }
+    Message { head, body: bytes[from..].to_vec() }
+}
+
+fn Message.text(m: Message) -> str { std.text.from_utf8_lossy(m.body.view_of()) }
+
+/// The answer that a call gave a handle for.
+fn answer(handle: u64) -> Message needs { C } {
+    let bytes: Vec<u8> = Vec.filled(C.answer_size(handle), 0)
+    C.answer_take(handle, mut bytes)
+    read(bytes.view_of())
+}
+
+/// The answer, unless it says that something is wrong.
+fn answered(handle: u64) -> Message needs { C } fails { Refused } {
+    let given = answer(handle)
+    if text_of(given.head, "error") is .Some(why) { fail Refused { why } }
+    given
+}
+
+fn string(text: str) -> std.json.Value { std.json.Value.Str(text.clone()) }
+
+fn list(move values: Vec<std.json.Value>) -> std.json.Value {
+    let Vec { items } = values
+    std.json.Value.List(items)
+}
+
+fn text_of(value: std.json.Value, key: str) -> Option<str> { if value.get_view(key) is .Some(found) { found.as_str() } else { .None } }
+
+fn number_of(value: std.json.Value, key: str) -> u64 { if value.get_view(key) is .Some(found) { found.as_u64() ?? 0 } else { 0 } }
+
+fn flag_of(value: std.json.Value, key: str) -> bool { if value.get_view(key) is .Some(found) { found.as_bool() ?? false } else { false } }

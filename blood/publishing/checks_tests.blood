@@ -1,0 +1,86 @@
+namespace publishing
+
+priv const SKILL: str = "---\nname: \"example\"\ndescription: \"description\"\nallowed-tools:\n  - Bash(codemod *)\n---\ncodemod-compatibility: skill-package-v1\ncodemod-skill-version: 0.1.0\n"
+
+/// The files of a package's own skill.
+priv fn skill_files(name: str, text: str) -> Vec<(str, str)> {
+    let folder = "${layout.SKILL_FOLDER}/${name}"
+    [("${folder}/SKILL.md", text.clone()), ("${folder}/references/index.md", "- [Usage](./usage.md)\n"), ("${folder}/references/usage.md", "# Usage\n")]
+}
+
+priv const RUN: str = "version: \"1\"\nnodes:\n  - id: setup\n    name: Setup\n    type: automatic\n    steps:\n      - id: init\n        name: Initialize\n        run: echo hello\n"
+priv const INSTALL: str = "  - id: install\n    name: Install\n    type: automatic\n    steps:\n      - id: install-skill\n        name: Install skill\n        install-skill:\n          package: \"@codemod/example\"\n"
+priv const ONLY_INSTALL: str = "version: \"1\"\nnodes:\n"
+
+/// What `check_package` says about a package with these files.
+priv fn checked(files: Vec<(str, str)>, m: manifest.Manifest) -> std.Result<Vec<str>, console.Failure>
+    needs { std.sys.Fs, std.sys.Env, std.Log, behavior.Workflows, workflow_build.Builder }
+    fails { std.sys.IoError } {
+    let out: std.Result<Vec<str>, console.Failure> = .Ok([])
+    in_package(files, { root => out = try check_package(root, m) })?
+    out
+}
+
+test "versions are semantic versions" {
+    for good in ["0.0.1-codemod-builder.1", "1.2.3-rc.1+build.42"] { assert is_version(good) }
+    for bad in ["1.2", "01.2.3", "1.2.3-codemod_builder.1"] { assert !is_version(bad) }
+}
+
+test "a package runs a workflow, installs a skill, or both" {
+    provide { Engines } {
+        let m = manifest_with(YAML, "example")
+        assert checked([(YAML, RUN)], m)?.is_ok()
+        let skill = skill_files("example", SKILL)
+        skill.push((YAML, "${ONLY_INSTALL}${INSTALL}"))
+        assert checked(skill, m)?.ok() is .Some(scripts) && scripts.is_empty()
+        assert refusal(checked([(YAML, "${ONLY_INSTALL}${INSTALL}")], m)?).contains("install-skill")
+        assert refusal(checked([(YAML, "version: \"1\"\nnodes: []\n")], m)?).contains("Invalid package structure")
+        let missing = refusal(checked([], m)?)
+        assert missing.contains("Workflow file") && missing.contains("missing")
+
+        let both = skill_files("example", SKILL)
+        both.push((YAML, "${RUN}${INSTALL}"))
+        in_package(both, { root => assert behavior.detect_shape(root, .Some(m.clone())) == .WorkflowAndSkill })?
+
+        let unmarked = skill_files("example", SKILL.replace("codemod-compatibility: skill-package-v1\n", ""))
+        unmarked.push((YAML, "${ONLY_INSTALL}${INSTALL}"))
+        assert refusal(checked(unmarked, m)?).contains("missing compatibility marker")
+    }
+}
+
+test "the name of a package follows the registry's rules" {
+    provide { Engines } {
+        let said: Vec<str> = []
+        for name in ["Invalid Name", std.text.repeat("a", 50 + 1)] {
+            let files = skill_files(name, SKILL)
+            files.push((YAML, "${ONLY_INSTALL}${INSTALL}"))
+            said.push(refusal(checked(files, manifest_with(YAML, name))?))
+        }
+        assert said[0].contains("Invalid package name") && said[0].contains("name must match")
+        assert said[1].contains("Invalid package name") && said[1].contains("characters long")
+        assert said[1].contains("maximum allowed is 50")
+    }
+}
+
+test "the workflows are those the manifest names" {
+    let one = behavior.workflow_files("/tmp/test", manifest_with("custom-workflow.yaml", "example"))
+    assert one.len() == 1 && one[0].path == "/tmp/test/custom-workflow.yaml" && one[0].name == "default"
+    let m = manifest_with(YAML, "example")
+    m.workflow = .None
+    m.workflows = .Some([
+        manifest.Workflow { name: "plain", path: YAML, default: true }
+        manifest.Workflow { name: "sharded", path: "workflows/sharded.yaml", description: .Some("Sharded") }
+    ])
+    assert [file.name.clone() for file in behavior.workflow_files("/tmp/multi", m)] == ["plain", "sharded"]
+}
+
+/// Files that are named, not imported, would be missing from the package.
+test "a workflow.ts that names files by their path is refused" {
+    provide { Engines } {
+        let m = manifest_with("workflow.ts", "example")
+        let rules = "import { forEachFile, step } from \"codemod/workflow\";\nimport { astGrep } from \"codemod/ast-grep\";\nexport default async function main() {\n  await step(forEachFile(astGrep(\"./rules.yml\" as any)));\n}\n"
+        assert refusal(checked([("workflow.ts", rules)], m)?).contains("astGrep takes rules, not a file path")
+        let callback = "import { forEachFile, step } from \"codemod/workflow\";\nexport default async function main() {\n  await step(forEachFile(\"**/*.ts\", \"./transforms/rename.ts\" as any));\n}\n"
+        assert refusal(checked([("workflow.ts", callback)], m)?).contains("forEachFile takes a callback, not a file path")
+    }
+}

@@ -1,0 +1,99 @@
+/// Paths as text, put together and taken apart the way Rust's `Path` does,
+/// because messages show them.
+namespace compat
+
+/// `part` below `base`, or `part` itself when it is absolute.
+priv fn join_path(base: str, part: str) -> str {
+    if part.starts_with("/") || base.is_empty() { return part.clone() }
+    if base.ends_with("/") { "${base}${part}" } else { "${base}/${part}" }
+}
+
+/// The path without the slashes and `/.` that it ends with.
+priv fn without_end(path: str) -> str {
+    let end = path.len()
+    loop {
+        if end > 0 && path.byte(end - 1) == '/' {
+            end -= 1
+        } else if end > 1 && path.byte(end - 1) == '.' && path.byte(end - 2) == '/' {
+            end -= 2
+        } else {
+            return path[..end].clone()
+        }
+    }
+}
+
+/// The directory a path is in: empty for a file name, `.` when there is none.
+priv fn parent_of(path: str) -> str {
+    let inner = without_end(path)
+    if inner.is_empty() { return "." }
+    let .Some(slash) = (try inner.rfind("/")).ok() else { return "" }
+    let parent = without_end(inner[..slash])
+    if parent.is_empty() { "/" } else { parent }
+}
+
+/// What follows the last slash.
+priv fn file_name(path: str) -> str {
+    let inner = without_end(path)
+    let .Some(slash) = (try inner.rfind("/")).ok() else { return inner }
+    inner[slash + 1..].clone()
+}
+
+/// Where the extension's dot is; a dot that a file name starts with is none.
+priv fn extension_dot(path: str) -> Option<u64> {
+    let .Some(dot) = (try path.rfind(".")).ok() else { return .None }
+    if dot == 0 || path[dot..].contains("/") || path.byte(dot - 1) == '/' { .None } else { .Some(dot) }
+}
+
+priv fn without_extension(path: str) -> str {
+    if extension_dot(path) is .Some(dot) { path[..dot].clone() } else { path.clone() }
+}
+
+/// The extension, empty when there is none.
+priv fn extension(path: str) -> str {
+    if extension_dot(path) is .Some(dot) { path[dot + 1..].clone() } else { "" }
+}
+
+/// The parts of a path without `.` and empty ones; an absolute path starts
+/// with an empty one.
+priv fn components(path: str) -> Vec<str> {
+    let parts: Vec<str> = if path.starts_with("/") { [""] } else { [] }
+    for part in std.text.split(path, "/") {
+        if !part.is_empty() && part != "." { parts.push(part.clone()) }
+    }
+    parts
+}
+
+/// The path without `.` parts, `..` taken off the part before it.
+priv fn normalize(path: str) -> str {
+    let kept: Vec<str> = []
+    for part in components(path) {
+        let last = if kept.is_empty() { ".." } else { kept[kept.len() - 1].clone() }
+        if part != ".." {
+            kept.push(part.clone())
+        } else if last == ".." {
+            kept.push("..")
+        } else if !last.is_empty() {
+            kept.truncate(kept.len() - 1)
+        }
+    }
+    if kept.len() == 1 && kept[0].is_empty() { "/" } else { std.text.join(kept, "/") }
+}
+
+/// `path` relative to `base`, empty when they are the same; `None` when it is
+/// not inside it.
+priv fn below(path: str, base: str) -> Option<str> {
+    let parts = components(path)
+    let prefix = components(base)
+    if parts.len() < prefix.len() { return .None }
+    for i in 0..prefix.len() { if parts[i] != prefix[i] { return .None } }
+    .Some(std.text.join(parts.slice(prefix.len(), parts.len()), "/"))
+}
+
+/// `path` relative to `base` for people; `.` for `base` itself.
+priv fn relative(base: str, path: str) -> str {
+    let shown = (below(path, base) ?? path.clone()).replace("\\", "/")
+    if shown.is_empty() { "." } else { shown }
+}
+
+/// By parts, so `a/b` comes before `a-b`.
+priv fn path_order(a: str, b: str) -> Ordering { components(a).cmp(components(b)) }

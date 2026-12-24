@@ -1,0 +1,202 @@
+/// The packages of a workspace by name, as the root's `package.json`
+/// (`workspaces`) or `pnpm-workspace.yaml` (`packages`) list them. With them
+/// `import { Button } from "@acme/ui"` leads to the source of the package on a
+/// fresh clone, that has no `node_modules` and no `dist` yet.
+namespace semantic_js
+
+struct WorkspacePackage { name: str, directory: str }
+
+/// How deep to look below a `**`.
+priv const DEPTH: u64 = 4
+
+/// The packages, the longest name first. `list` has the directories in a
+/// directory.
+fn workspace_packages(root: str, read: (str) -> Option<str>, list: (str) -> Vec<str>) -> Vec<WorkspacePackage> {
+    let packages: Vec<WorkspacePackage> = []
+    for pattern in patterns(root, read) {
+        for directory in directories_of(root, pattern, list) {
+            let .Some(manifest) = parsed(read(layout.join(directory, "package.json"))) else { continue }
+            let .Some(name) = text_in(manifest, "name") else { continue }
+            if !packages.any({ known => known.name == name }) { packages.push(WorkspacePackage { name, directory: directory.clone() }) }
+        }
+    }
+    packages.sort_by { a, b => if a.name.len() == b.name.len() { a.name.cmp(b.name) } else { b.name.len().cmp(a.name.len()) } }
+    packages
+}
+
+/// The directory of the package that a specifier names, and what follows the
+/// name.
+fn package_named(packages: Vec<WorkspacePackage>, specifier: str) -> Option<(str, str)> {
+    for package in packages {
+        if !specifier.starts_with(package.name) { continue }
+        let rest: view str = specifier[package.name.len()..]
+        if rest.is_empty() { return .Some((package.directory.clone(), "")) }
+        if rest.starts_with("/") { return .Some((package.directory.clone(), rest[1..].clone())) }
+    }
+    .None
+}
+
+fn parsed(text: Option<str>) -> Option<std.json.Value> {
+    if text is .Some(json) { (try std.json.Value.parse(json)).ok() } else { .None }
+}
+
+fn text_in(object: std.json.Value, key: str) -> Option<str> { if object.get_view(key) is .Some(value) { value.as_str() } else { .None } }
+
+/// The globs of the workspace's packages.
+priv fn patterns(root: str, read: (str) -> Option<str>) -> Vec<str> {
+    let found: Vec<str> = []
+    if parsed(read(layout.join(root, "package.json"))) is .Some(json) {
+        if json.get_view("workspaces") is .Some(listed) {
+            // Yarn has `{ packages: […], nohoist: […] }` too.
+            if listed.is_array() { add_texts(listed, mut found) } else if listed.get_view("packages") is .Some(packages) { add_texts(packages, mut found) }
+        }
+    }
+    if read(layout.join(root, "pnpm-workspace.yaml")) is .Some(yaml) { add_yaml_packages(yaml, mut found) }
+    [pattern.clone() for pattern in found if !pattern.is_empty() && !pattern.starts_with("!")]
+}
+
+priv fn add_texts(list: std.json.Value, mut found: Vec<str>) {
+    if list is .List(items) { for i in 0..items.len() { if items[i].as_str() is .Some(text) { found.push(text) } } }
+}
+
+priv fn add_yaml_packages(yaml: str, mut found: Vec<str>) {
+    let in_packages = false
+    for line in layout.lines_of(yaml) {
+        let trimmed = layout.trimmed(line)
+        if trimmed.is_empty() || trimmed.starts_with("#") { continue }
+        if !line.starts_with(" ") && !line.starts_with("\t") && !line.starts_with("-") {
+            in_packages = trimmed.starts_with("packages:")
+            continue
+        }
+        if !in_packages || !trimmed.starts_with("-") { continue }
+        let end = std.text.find(trimmed, " #") ?? trimmed.len()
+        found.push(std.text.trim_matches(layout.trimmed(trimmed[1..std.num.max(end, 1)]), "\"'"))
+    }
+}
+
+/// The directories that a glob (`packages/*`, `apps/**`, `tools/cli`) matches.
+priv fn directories_of(root: str, pattern: str, list: (str) -> Vec<str>) -> Vec<str> {
+    let found: Vec<str> = [root.clone()]
+    for segment in std.text.split(without_dots(pattern), "/") {
+        if segment.is_empty() || segment == "." { continue }
+        let next: Vec<str> = []
+        for directory in found {
+            if segment == "**" {
+                next.push(directory.clone())
+                let level: Vec<str> = [directory.clone()]
+                for _ in 0..DEPTH {
+                    let deeper: Vec<str> = []
+                    for above in level { for child in list(above) { if !child.ends_with("/node_modules") { deeper.push(child.clone()) } } }
+                    next.append_cloned(deeper)
+                    level = move deeper
+                }
+            } else if segment.contains("*") {
+                for child in list(directory) {
+                    let name = layout.file_name(child) ?? continue
+                    if name != "node_modules" && matches_segment(segment, name) { next.push(child.clone()) }
+                }
+            } else {
+                next.push(layout.join(directory, segment))
+            }
+        }
+        found = move next
+    }
+    found
+}
+
+/// A path without any `./` it starts with.
+fn without_dots(path: str) -> str {
+    let start: u64 = 0
+    while path[start..].starts_with("./") { start += 2 }
+    path[start..].clone()
+}
+
+/// `*` matches any run of characters.
+priv fn matches_segment(pattern: str, name: str) -> bool {
+    let parts = std.text.split(pattern, "*")
+    let first = parts[0]
+    let last = parts[parts.len() - 1]
+    if !name.starts_with(first) || name.len() < first.len() + last.len() || !name.ends_with(last) { return false }
+    let at = first.len()
+    let end = name.len() - last.len()
+    for part in parts.view_of()[1..parts.len() - 1] {
+        let found = std.text.find_sub_in(name, at, end, part) ?? return false
+        at = found + part.len()
+    }
+    true
+}
+
+/// The paths to try for a subpath of a package, from its directory and without
+/// an extension, the likeliest first: what its `package.json` says, the same
+/// in `src` where that is what a build makes and may not be there yet, then
+/// `src/index` and `index`.
+fn entry_candidates(directory: str, subpath: str, read: (str) -> Option<str>) -> Vec<str> {
+    let targets: Vec<str> = []
+    if parsed(read(layout.join(directory, "package.json"))) is .Some(json) {
+        if json.get_view("exports") is .Some(exports) { add_exported(exports, subpath, mut targets) }
+        if subpath.is_empty() {
+            for field in ["source", "module", "main", "types", "typings"] { if text_in(json, field) is .Some(target) { targets.push(target) } }
+        }
+    }
+    if !subpath.is_empty() { targets.push(subpath.clone()) }
+    let candidates: Set<str> = Set.new()
+    for target in targets {
+        let plain = without_extension(without_dots(target))
+        candidates.insert(plain.clone())
+        candidates.insert(source_of_build(plain))
+        if !subpath.is_empty() { candidates.insert("src/${plain}") }
+    }
+    if subpath.is_empty() {
+        candidates.insert("src/index")
+        candidates.insert("index")
+    }
+    [candidate.clone() for candidate in candidates.items_view() if !candidate.is_empty()]
+}
+
+priv fn add_exported(exports: std.json.Value, subpath: str, mut targets: Vec<str>) {
+    if exports is .Str(target) {
+        if subpath.is_empty() { targets.push(target.clone()) }
+        return
+    }
+    let .Object { keys, .. } = exports else { return }
+    let are_paths = true
+    for i in 0..keys.len() { if !keys[i].starts_with(".") { are_paths = false } }
+    if are_paths {
+        if exports.get_view(if subpath.is_empty() { "." } else { "./${subpath}" }) is .Some(target) { add_all_texts(target, mut targets) }
+    } else if subpath.is_empty() {
+        // `{ "import": …, "require": … }` is for the package itself.
+        add_all_texts(exports, mut targets)
+    }
+}
+
+/// Every text in a value, in order.
+fn add_all_texts(value: std.json.Value, mut out: Vec<str>) {
+    match value {
+        .Str(text) => out.push(text.clone())
+        .List(items) => for i in 0..items.len() { add_all_texts(items[i], mut out) }
+        .Object { values, .. } => for i in 0..values.len() { add_all_texts(values[i], mut out) }
+        _ => {}
+    }
+}
+
+priv const EXTENSIONS: [str; 11] = [".d.ts", ".d.mts", ".d.cts", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"]
+
+priv fn without_extension(path: str) -> str {
+    for extension in EXTENSIONS { if path.ends_with(extension) { return path[..path.len() - extension.len()].clone() } }
+    path.clone()
+}
+
+/// `src/index` for `dist/index`: where the output of a build usually comes
+/// from. Empty for a path that is no such output.
+priv fn source_of_build(path: str) -> str {
+    let slash = std.text.find(path, "/") ?? return ""
+    let is_build = match path[..slash].clone() {
+        "dist" | "lib" | "build" | "out" | "esm" | "cjs" | "es" | "module" | "types" => true
+        _ => false
+    }
+    let rest: view str = path[slash + 1..]
+    if !is_build || rest.is_empty() { return "" }
+    // `dist/esm/index` too.
+    if rest.starts_with("esm/") || rest.starts_with("cjs/") { rest = rest[4..] }
+    "src/${rest}"
+}

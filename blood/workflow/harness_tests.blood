@@ -1,0 +1,165 @@
+/// What the engine's tests share: a target directory, a directory for the
+/// workflow file, and the events of the runs.
+///
+///     test "..." {
+///         provide { Engine, Memory, Events.Kept, Interaction.Fixtures } {
+///             in_harness({ h =>
+///                 let report = h.start("...", .Null)?
+///                 assert output(report)? == json("[1]")
+///             })?
+///         }
+///     }
+namespace workflow
+
+/// Everything a run needs apart from its store, events and answers.
+layer Engine = { Machine, assess.DecisionModel.Missing }
+
+/// The same for a test with a decision model of its own.
+layer Machine = { std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks, Packages.Local, core.NestedRuns.Untold, engines.Http, Skills.Unavailable, std.Log.Null, NoRegistry, engines.Modules.Live, workflow_build.Builder.Live, step_code.LibraryLive, engines.Syntax.Live, engines.TypeScript.Live, Stop.Live }
+
+/// The events so far; taking them forgets them.
+shareable service Said { fn take() -> Vec<Event>; }
+
+layer Events.Kept: Events, Said {
+    let kept: Shared<Mutex<Vec<Event>>> = Shared.new_mutex([])
+
+    fn emit(event: Event) { kept.with_mutex({ mut all => all.push(event.clone()) }) }
+    fn take() -> Vec<Event> { kept.with_mutex({ mut all => std.mem.replace(mut all, []) }) }
+}
+
+/// Approves what the steps of these fixtures run and send (shell commands,
+/// agents, requests, pull requests). Manual approvals stay unanswered, so
+/// tests can pause and resume at them.
+layer Interaction.Fixtures: Interaction {
+    fn ask(_ask: Ask, approval: Approval) -> Decision { if approval.runs_or_sends() { .Approved } else { approval.unanswered() } }
+}
+
+struct Harness { target: str, bundle: str }
+
+fn in_harness(body: Harness -> () fails E) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, E } {
+    std.r#test.with_temp_dir("workflow", { temp =>
+        let base = std.sys.Fs.resolve(temp)?
+        let h = Harness { target: std.path.join(base, "target"), bundle: std.path.join(base, "bundle") }
+        std.sys.Fs.make_dir_all(h.target)?
+        std.sys.Fs.make_dir_all(h.bundle)?
+        body(h)?
+    })?
+}
+
+fn write_file(dir: str, path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let full = std.path.join(dir, path)
+    std.sys.Fs.make_dir_all(workflow_dir(full))?
+    std.sys.Fs.write(full, std.bytes.of_str(text))?
+}
+
+fn Harness.write(h: Harness, path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { write_file(h.target, path, text)? }
+
+/// Write a file next to the workflow (scripts, transforms, rules).
+fn Harness.bundle_file(h: Harness, path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { write_file(h.bundle, path, text)? }
+
+fn Harness.read(h: Harness, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.text.from_utf8_lossy(std.sys.Fs.read(std.path.join(h.target, path))?)
+}
+
+fn Harness.exists(h: Harness, path: str) -> bool needs { std.sys.Fs } { is_there(std.path.join(h.target, path)) }
+
+fn Harness.workflow(h: Harness, source: str) -> Loaded needs { workflow_build.Builder, std.sys.Fs } fails { std.sys.IoError, EngineError } { h.workflow_file("workflow.ts", source)? }
+
+/// A workflow.ts with no codemod.yaml runs in 2.1 compatibility mode: these
+/// tests are about the 2.2 API.
+fn Harness.workflow_file(h: Harness, name: str, source: str) -> Loaded needs { workflow_build.Builder, std.sys.Fs } fails { std.sys.IoError, EngineError } {
+    h.bundle_file(name, source)?
+    if name.ends_with(".ts") && !is_there(std.path.join(h.bundle, "codemod.yaml")) { h.bundle_file("codemod.yaml", "engine: \"2.2\"\n")? }
+    load(std.path.join(h.bundle, name))?
+}
+
+fn Harness.start(h: Harness, source: str, params: std.json.Value) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError } {
+    h.start_loaded(h.workflow(source)?, params, false)?
+}
+
+fn Harness.dry_run(h: Harness, source: str) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError } {
+    h.start_loaded(h.workflow(source)?, .Null, true)?
+}
+
+fn Harness.start_loaded(h: Harness, workflow: Loaded, params: std.json.Value, dry_run: bool) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { EngineError } {
+    start(Start { workflow: workflow.clone(), target: h.target.clone(), params: params.clone(), dry_run })?
+}
+
+/// Run as a test, with steps stopped at or given results by `plan`.
+fn Harness.test(h: Harness, source: str, plan: TestPlan) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError } {
+    start(Start { workflow: h.workflow(source)?, target: h.target.clone(), plan: .Some(plan.clone()) })?
+}
+
+/// Optionally change the workflow, then resume the run.
+fn Harness.resume(h: Harness, report: Report, source: Option<str>) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError } {
+    if source is .Some(text) { h.bundle_file("workflow.ts", text)? }
+    workflow.resume(report.run.id, Resume {})?
+}
+
+struct NoOutput { ending: Ending }
+
+/// The workflow's return value.
+fn output(report: Report) -> std.json.Value fails { NoOutput } {
+    if report.ending is .Succeeded(value) { value.clone() } else { fail NoOutput { ending: report.ending.clone() } }
+}
+
+/// The error a run failed with; how it ended when it did not fail.
+fn error_of(report: Report) -> str {
+    if report.ending is .Failed(why) { why.clone() } else { "it did not fail: ${report.ending.status()}" }
+}
+
+/// JSON written in a test.
+fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? wire.text_value("not JSON: ${text}") }
+
+/// The value at `path` ("changes.written.0").
+fn at(value: std.json.Value, path: str) -> std.json.Value {
+    let found = value.clone()
+    for part in path.split(".") {
+        let next: std.json.Value = if (try std.text.parse_u64(part)).ok() is .Some(index) { if found.at_view(index) is .Some(item) { item.to_owned() } else { .Null } }
+            else if found.get_view(part) is .Some(member) { member.to_owned() } else { .Null }
+        found = next
+    }
+    found
+}
+
+fn found<T: ?Discard>(move value: Option<T>) -> T fails { std.NotFound } {
+    match move value { .Some(value) => value, .None => fail std.NotFound {} }
+}
+
+/// Everything that was reported since the last look, as JSON lines.
+fn reported() -> str needs { Said } { std.text.join([wire.compact(event.to_json()) for event in Said.take()], "\n") }
+
+/// The text of every file in `dir`, such as a store's.
+fn recorded(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = ""
+    for entry in std.sys.Fs.list(dir)? {
+        let path = std.path.join(dir, entry.name)
+        if paths.is_directory(path) { out = "${out}${recorded(path)?}" } else { out = "${out}${std.text.from_utf8_lossy(std.sys.Fs.read(path)?)}\n" }
+    }
+    out
+}
+
+/// Set a variable: the change for `std.sys.Env.Overlay`.
+fn variable(name: str, value: str) -> std.sys.EnvPatch fails { std.Malformed } { std.sys.EnvPatch.new().set(name, value)? }
+
+/// The labels of a run's steps.
+fn labels(report: Report) -> Vec<str> { [step.label.clone() for step in report.steps] }
+
+/// A directory outside the target.
+fn outside_of(h: Harness) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let outside = std.path.join(workflow_dir(h.target), "outside")
+    std.sys.Fs.make_dir_all(outside)?
+    outside
+}
+
+/// The log lines of the steps that contain `part`.
+fn lines(events: Vec<Event>, part: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for event in events { if event is .StepLog { line, .. } && line.contains(part) { out.push(line.clone()) } }
+    out
+}

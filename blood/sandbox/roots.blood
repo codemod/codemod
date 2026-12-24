@@ -1,0 +1,134 @@
+/// What roots of syntax trees do besides ast-grep's own methods: where they
+/// come from, their files, and their edits.
+namespace sandbox
+
+fn Sandbox.root_call(mut s: Sandbox, name: str, args: Args) -> js.Value needs { Machine } fails { js.Throw } {
+    match name {
+        "parse.language" => js.maybe(if s.setting.language is .Some(language) { .Some(language.clone()) } else if args.maybe(0) is .Some(path) { engines.Assets.language_of(path) } else { .None })
+        "parse.path" => {
+            let full = s.full_path(args.text(0))
+            js.Value.List([js.text(full), js.maybe(from_target(s.root, full))])
+        }
+        "parse.read" => js.text(s.read_to_parse(args.text(0))?)
+        "root.rename" => {
+            s.rename(args.root(0), args.text(1))?
+            js.Value.Undefined
+        }
+        "root.write" => {
+            s.write(args.root(0), args.text(1), args.at(2))?
+            js.Value.Undefined
+        }
+        // The same file with another text: the answer to `edited()`.
+        "root.reparsed" => {
+            let old = s.tree(args.root(0))?
+            s.parsed(old.language, args.text(1), old.path, old.relative) catch { why => fail error("Failed to parse: ${why.message}") }
+        }
+        _ => fail error("internal error: nothing answers ${name}")
+    }
+}
+
+fn Sandbox.parsed(s: Sandbox, language: str, text: str, path: Option<str>, relative: Option<str>) -> js.Value needs { engines.Isolates } fails { engines.UnknownLanguage } {
+    js.Value.Root(engines.Isolates.parse(s.isolate.id, language, text, path, relative)?)
+}
+
+priv fn Sandbox.tree(s: Sandbox, root: u32) -> engines.Tree needs { engines.Isolates } fails { js.Throw } {
+    engines.Isolates.tree(s.isolate.id, root) ?? fail error("the root is gone")
+}
+
+/// The path that `parse(file)` was given, from the target when it is not
+/// absolute.
+priv fn Sandbox.full_path(s: Sandbox, path: str) -> str {
+    if layout.is_absolute(path) { return path.clone() }
+    let full = s.root.clone()
+    for part in layout.parts_of(path) { full = layout.join(full, part) }
+    full
+}
+
+/// `path` from the target, for the `relativeFilename()` of a root. A file that
+/// is not there yet is found by its directory.
+fn from_target(root: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    if layout.below(path, root) is .Some(inside) { return .Some(inside.replace("\\", "/")) }
+    let inside = layout.below(without_links(path) ?? return .None, root) ?? return .None
+    .Some(inside.replace("\\", "/"))
+}
+
+/// The path without links; one that is not there has those of its directory
+/// followed.
+priv fn without_links(path: str) -> Option<str> needs { std.sys.Fs } {
+    if (try layout.canonical(path)).ok() is .Some(real) { return .Some(real) }
+    let parent = (try layout.canonical(layout.directory_of(path) ?? return .None)).ok() ?? return .None
+    .Some(layout.join(parent, layout.file_name(path) ?? return .None))
+}
+
+/// Refuse a path that leaves the target, for `caller`.
+fn Sandbox.check_inside(s: Sandbox, path: str, caller: str) needs { std.sys.Fs } fails { js.Throw } {
+    if layout.below(without_links(path) ?? path, s.root).is_none() {
+        fail error("${caller} path '${path}' is outside the target directory '${s.setting.target}'")
+    }
+}
+
+/// `parseFile`: outside of workflows it reads any file.
+priv fn Sandbox.read_to_parse(s: Sandbox, path: str) -> str needs { staging.Staging, std.sys.Fs } fails { js.Throw } {
+    if s.setting.body { fail error("parseFile() is not available in the workflow body; use files.read() inside a callback") }
+    if s.setting.workflow { return s.files.read(path) catch { bad => fail error(bad.why) } }
+    layout.read_text(path) catch { bad => fail error("Failed to read file: ${bad.why}") }
+}
+
+priv fn Sandbox.rename(mut s: Sandbox, root: u32, path: str) needs { engines.Isolates, std.sys.Fs } fails { js.Throw } {
+    if s.setting.workflow && !s.transformed.contains(root) { fail error("root.rename() is for jssg transforms; in a forEachFile callback, call file.rename(path)") }
+    if path.is_empty() { fail error("rename() requires a non-empty path") }
+    let to = path.clone()
+    if !layout.is_absolute(path) && s.tree(root)?.path is .Some(file) {
+        to = layout.directory_of(file) ?? "."
+        for part in layout.parts_of(path) { to = layout.join(to, part) }
+    }
+    s.check_inside(to, "rename()")?
+    if s.renamed.contains(root) { fail error("rename() has already been called for this file. It can only be called once.") }
+    let _ = s.renamed.insert(root, to)
+}
+
+/// Where a root's file is to go, as an absolute path.
+pub fn Sandbox.renamed(s: Sandbox, root: u32) -> Option<str> { if s.renamed.get_view(root) is .Some(to) { .Some(to.to_owned()) } else { .None } }
+
+priv fn Sandbox.write(mut s: Sandbox, root: u32, content: str, check: js.Value) needs { Machine } fails { js.Throw } {
+    let tree = s.tree(root)?
+    let path = tree.path ?? fail error("Cannot write: file has no path")
+    if s.setting.workflow {
+        fail error("root.write() is for files found through symbols(lang).definition or .references, which roots parsed in a forEachFile callback have none of; call file.write(text) for the callback's file")
+    }
+    if s.setting.current_file is .Some(current) && ((try layout.canonical(path)).ok() ?? path) == current {
+        fail error("Cannot call write() on the current file. Return the modified content from transform() instead.")
+    }
+    if s.setting.dry_run { return }
+    // 2.1 did not check.
+    if if check is .Bool(on) { on } else { !s.setting.compat } {
+        if edits.new_syntax_error(s.recent, .Some(tree.language), path, tree.text, content) is .Some(problem) { fail error("${path}: ${problem}") }
+    }
+    // Answers describe the start of the step: take the old text before it is
+    // gone.
+    if s.setting.semantic { let _ = language_core.SemanticProvider.snapshot_content(path) }
+    layout.write_text(path, content) catch { bad => fail error("Failed to write file '${path}': ${wire.io_text(bad.kind)}") }
+}
+
+fn Sandbox.edit_call(mut s: Sandbox, name: str, args: Args) -> js.Value needs { Machine } fails { js.Throw } {
+    try { s.edited(name, args)? } catch { edits.Thrown { message, type_error } => fail js.Throw { class: if type_error { "TypeError" } else { "Error" }, message } }
+}
+
+priv fn Sandbox.edited(mut s: Sandbox, name: str, args: Args) -> js.Value needs { Machine } fails { edits.Thrown } {
+    match name {
+        "edits.commit" => {
+            let made = edits.read_edits(args.json(4) ?? .Null)?
+            js.text(edits.commit_edits(args.text(0), args.number(1), args.flag(2), args.number(3), s.setting.compat, made, args.json(5), mut s.recent)?)
+        }
+        // For `file.write()` of a callback.
+        "edits.problem" => {
+            if s.setting.compat { return js.Value.Null }
+            js.maybe(edits.new_syntax_error(s.recent, args.maybe(0), args.text(1), args.text(2), args.text(3)))
+        }
+        _ => {
+            if !s.setting.commits { fail edits.nowhere_to_commit() }
+            s.effects.committed.append_move(edits.commit(s.setting.target, args.json(0) ?? .Null, args.json(1), mut s.recent)?)
+            js.Value.Undefined
+        }
+    }
+}

@@ -1,0 +1,147 @@
+/// Starting and resuming runs of workflows from the command line: what the
+/// flags say, what a run shows and asks in the terminal, and how it ends.
+/// Every command that runs a workflow goes through [[running.start]] and
+/// [[running.resume]].
+namespace running
+
+/// How runs are shown, asked about and allowed.
+pub struct Settings {
+    pub no_interactive: bool = false
+    pub format: core.OutputFormat = .Text
+    /// Runtime capabilities granted: only by a run that is resumed.
+    pub capabilities: Vec<str> = []
+    /// `--allow-ai`: ask() of codemod/ai may send files to the decision model.
+    pub allow_ai: bool = false
+    pub agent: Option<str> = .None
+    /// The decision model `--model` asked for; filled in from the saved
+    /// settings when the run starts.
+    pub decision_model: Option<settings.DecisionModel> = .None
+    /// Unattended runs install skills only when asked to.
+    pub install_skills: bool = true
+    pub approvals: run_control.Approvals = run_control.Approvals {}
+    /// The workflow is the person's own (a local file or directory), not a
+    /// package from a registry: unattended, its steps run without `--approve`.
+    pub trusted: bool = false
+    /// Let `branch`, `commit` and `pullRequest` steps touch git.
+    pub managed_git: bool = false
+    /// `--compat`: 2.1 compatibility mode for every package, for none, or as
+    /// each package declares.
+    pub compat: Option<bool> = .None
+    /// A preview-only package's dry run.
+    pub skip_shard_steps: bool = false
+    /// Go on although the target has uncommitted changes.
+    pub allow_dirty: bool = false
+    /// The run has a screen of its own.
+    pub launcher: bool = false
+    /// `--no-color`.
+    pub plain: bool = false
+    /// `--control stdio`: another program drives the run.
+    pub control: bool = false
+    /// `workflow resume --force`: continue a canceled or rejected run.
+    pub force: bool = false
+    pub rerun_steps: Vec<u64> = []
+    pub skip_steps: Vec<u64> = []
+    /// `workflow resume --param`: the secret parameters a run does not store.
+    /// An object.
+    pub secret_params: std.json.Value = no_params()
+}
+
+priv fn no_params() -> std.json.Value { std.json.object().finish() }
+
+/// The settings of the flags that every command has which runs or resumes a
+/// workflow.
+pub fn settings_of(typed: args.Typed) -> Settings needs { std.sys.Env, std.sys.Stdio } {
+    let model: Option<settings.DecisionModel> = if typed.one("model") is .Some(text) { (try settings.DecisionModel.parse(text)).ok() } else { .None }
+    let no_interactive = typed.has("no-interactive")
+    Settings {
+        no_interactive
+        format: if typed.text("format") == "jsonl" { .Jsonl } else { .Text }
+        allow_ai: typed.has("allow-ai")
+        agent: typed.one("agent")
+        decision_model: model
+        install_skills: !no_interactive || typed.has("install-skill")
+        control: typed.has("control")
+        launcher: launcher_ui.enabled(launcher_ui.Audience { format: if typed.text("format") == "jsonl" { .Jsonl } else { .Text }, no_interactive, control: typed.has("control") })
+    }
+}
+
+/// With the flags that start a run, as `workflow run` and `run` have them.
+pub fn Settings.with_start_flags(s: Settings, typed: args.Typed) -> Settings fails { console.Failure } {
+    Settings {
+        approvals: run_control.Approvals { all: approves_all(typed), ids: approved_kinds(typed.all("approve"))? }
+        managed_git: typed.has("managed-git")
+        compat: if typed.one("compat") is .Some(mode) { .Some(mode == "2.1") } else { .None }
+        ..s.clone()
+    }
+}
+
+/// `--approve` without kinds.
+pub fn approves_all(typed: args.Typed) -> bool { typed.all("approve").contains(command_line.EVERY_KIND) }
+
+priv const KINDS: [str; 5] = ["shell", "agent", "http", "pull-request", "approval"]
+
+/// The kinds that `--approve=<kinds>` names.
+fn approved_kinds(given: Vec<str>) -> Vec<str> fails { console.Failure } {
+    let kinds = [kind.clone() for kind in given if kind != command_line.EVERY_KIND]
+    for kind in kinds {
+        if !KINDS.to_vec().contains(kind) {
+            fail console.failure("--approve=${kind}: unknown kind of approval; use ${std.text.join(KINDS.to_vec(), ", ")} (or --approve alone for all)")
+        }
+    }
+    kinds
+}
+
+/// The `--allow-*` flags give workflows nothing any more: callbacks are pure,
+/// and reach the network and run commands through declared steps. Says so for
+/// each one given.
+pub fn warn_of_old_flags(typed: args.Typed) needs { std.sys.Stdio, std.sys.Env } {
+    for (flag, instead) in [
+        ("allow-fetch", "callbacks have no network; declare requests as steps: await step(\"label\", http(url))"),
+        ("allow-child-process", "callbacks cannot run commands; run them as steps: await step(\"label\", shell(command))"),
+        ("allow-fs", "callbacks read the target without it and change files with file.write(), file.rename() and file.delete()")
+    ] {
+        if typed.has(flag) { console.warn("${bold(.Yellow, "warning:")} --${flag} is deprecated and does nothing now: ${instead}") }
+    }
+}
+
+/// Note what the package in `dir` asks for in its codemod.yaml and callbacks
+/// do not get, after the warnings of [[runs.warn_of_old_flags]]. `given` is
+/// the package's manifest when it was read already.
+pub fn note_capabilities(typed: args.Typed, given: Option<manifest.Manifest>, dir: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    warn_of_old_flags(typed)
+    if typed.text("format") == "jsonl" { return }
+    let keeps_fs = keeps_v1_fs(given, dir)
+    let asked = [
+        name.clone() for name in manifest.resolve_capabilities(manifest.Allowed {}, given, .Some(dir.clone()))
+        if name == "fetch" || name == "child_process" || (name == "fs" && !keeps_fs)
+    ]
+    if asked.is_empty() { return }
+    asked.sort()
+    console.warn("${bold(.Cyan, "note:")} codemod.yaml asks for ${std.text.join(asked, ", ")}, which workflow callbacks no longer get: steps that need the network or commands use http() and shell()")
+}
+
+/// Whether every workflow the package declares is a workflow.yaml, or a
+/// workflow.ts that `codemod workflow upgrade` wrote: their transforms get
+/// 1.x's `fs` of the target.
+fn keeps_v1_fs(given: Option<manifest.Manifest>, dir: str) -> bool needs { std.sys.Fs } {
+    let .Some(package) = (if given.is_some() { given.clone() } else { package_in(dir) }) else { return false }
+    let workflows = package.resolved_workflows()
+    !workflows.is_empty() && !workflows.any({ entry => !is_v1(layout.join(dir, entry.path)) })
+}
+
+priv fn is_v1(path: str) -> bool needs { std.sys.Fs } {
+    let kind = layout.extension(path) ?? ""
+    kind == "yaml" || kind == "yml" || compat.is_upgraded(path)
+}
+
+fn package_in(dir: str) -> Option<manifest.Manifest> needs { std.sys.Fs } {
+    let text = layout.read_text(layout.join(dir, manifest.FILE)) ?? return .None
+    (try manifest.parse(text)).ok()
+}
+
+/// `text` in bold, and in a color.
+fn bold(color: console.Color, text: str) -> str needs { std.sys.Stdio, std.sys.Env } { console.paint(text, console.Look { color, bold: true }) }
+
+fn dim(text: str) -> str needs { std.sys.Stdio, std.sys.Env } { console.paint(text, console.Look { dim: true }) }
+
+fn tinted(color: console.Color, text: str) -> str needs { std.sys.Stdio, std.sys.Env } { console.paint(text, console.Look { color }) }

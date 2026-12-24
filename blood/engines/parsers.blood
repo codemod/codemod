@@ -1,0 +1,37 @@
+/// The parsers of the languages that ast-grep has none for. Package `grammars`
+/// downloads one when it is first needed, and the library loads it.
+namespace engines
+
+/// There is no such language, or no parser for it. `message` begins with
+/// `Unsupported language`.
+pub struct UnknownLanguage { pub message: str }
+
+/// Have the parser of a language in the library, downloading it when need be.
+/// A download that fails is not tried again.
+pub fn ready(language: str) needs { C, std.sys.Fs, std.sys.Clock } fails { UnknownLanguage } {
+    let .Some(why) = unknown(language) else { return }
+    for grammar in grammars.all() {
+        if grammar.name != language || flag(answer(C.language(std.bytes.of_str(language).view_of())).head, "refused") { continue }
+        add(grammar)
+        if unknown(language) is .Some(why) { fail UnknownLanguage { message: why } }
+        return
+    }
+    fail UnknownLanguage { message: why }
+}
+
+/// Why the library does not have a language, if it does not.
+priv fn unknown(language: str) -> Option<str> needs { C } { maybe_text(answer(C.language(std.bytes.of_str(language).view_of())).head, "unknown") }
+
+priv fn add(grammar: grammars.Grammar) needs { C, std.sys.Fs, std.sys.Clock } {
+    let parser = std.json.object()
+    parser.push("name", string(grammar.name))
+    try {
+        // `std.sys.Env` is not for tasks that run side by side.
+        let dir = grammars.cache_dir({ name => data("variable", name) })?
+        let found = provide { Http } { grammars.prepare([grammar.clone()], dir, data("build", "architecture") ?? "")? }
+        parser.push("library", string(found[0].library))
+        parser.push("symbol", string(grammar.symbol))
+        parser.push("expando", string(grammar.expando))
+    } catch { why => parser.push("refused", string(why.message())) }
+    let _ = answer(C.language_add(message(parser.finish(), [])))
+}

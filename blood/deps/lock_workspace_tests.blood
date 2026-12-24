@@ -1,0 +1,215 @@
+/// Chains that cross from one of the repository's own packages to another.
+namespace deps.lock
+
+/// The Rust crate's fixtures, which this package's tests share.
+priv const FIXTURES: str = "../crates/deps/tests/fixtures"
+
+/// The demo monorepo: web -> @demo/shared -> moment, api -> moment.
+priv fn demo() -> deps.Graph needs { std.sys.Fs } fails { deps.Failed } {
+    let .Some(lock) = deps.files.read("${FIXTURES}/npm-workspaces/package-lock.json") else {
+        fail deps.Failed { message: "cannot read the fixture" }
+    }
+    package_lock(lock, { _ => .None })?
+}
+
+test "a package lock chain crosses a workspace the start depends on" {
+    provide { std.sys.Host } {
+        assert chains_to(demo()?, "moment", []) == [
+            "@demo/api@1.0.0 > moment@2.29.4",
+            "@demo/shared@1.0.0 > moment@2.29.4",
+            "@demo/web@1.0.0 > @demo/shared@1.0.0 > moment@2.29.4",
+        ]
+    }
+}
+
+test "a chain through a workspace keeps to the kinds asked for" {
+    // web -> shared is prod, shared -> moment is dev, api -> moment is prod.
+    let lock = r#"
+lockfileVersion: '9.0'
+importers:
+  .: {}
+  packages/api:
+    dependencies:
+      moment:
+        specifier: ^2.29.4
+        version: 2.29.4
+  packages/shared:
+    devDependencies:
+      moment:
+        specifier: ^2.29.4
+        version: 2.29.4
+  packages/web:
+    dependencies:
+      '@demo/shared':
+        specifier: workspace:*
+        version: link:../shared
+packages:
+  moment@2.29.4: {}
+snapshots:
+  moment@2.29.4: {}
+"#
+    let graph = pnpm(lock, { path => match path {
+            "packages/api/package.json" => .Some(r#"{ "name": "@demo/api" }"#),
+            "packages/shared/package.json" => .Some(r#"{ "name": "@demo/shared" }"#),
+            "packages/web/package.json" => .Some(r#"{ "name": "@demo/web" }"#),
+            _ => .None,
+        } })?
+    assert chains_to(graph, "moment", [.Prod]) == ["@demo/api@0.0.0-use.local > moment@2.29.4"]
+    assert chains_to(graph, "moment", []) == [
+        "@demo/api@0.0.0-use.local > moment@2.29.4",
+        "@demo/shared@0.0.0-use.local > moment@2.29.4",
+        "@demo/web@0.0.0-use.local > @demo/shared@0.0.0-use.local > moment@2.29.4",
+    ]
+}
+
+test "a chain does not cross a workspace link of another kind" {
+    // web -dev-> shared -prod-> moment.
+    let lock = r#"
+lockfileVersion: '9.0'
+importers:
+  .: {}
+  packages/shared:
+    dependencies:
+      moment:
+        specifier: ^2.29.4
+        version: 2.29.4
+  packages/web:
+    devDependencies:
+      '@demo/shared':
+        specifier: workspace:*
+        version: link:../shared
+packages:
+  moment@2.29.4: {}
+snapshots:
+  moment@2.29.4: {}
+"#
+    let graph = pnpm(lock, { path => match path {
+        "packages/shared/package.json" => .Some(r#"{ "name": "@demo/shared" }"#),
+        "packages/web/package.json" => .Some(r#"{ "name": "@demo/web" }"#),
+        _ => .None,
+    } })?
+    assert chains_to(graph, "moment", [.Prod]) == ["@demo/shared@0.0.0-use.local > moment@2.29.4"]
+}
+
+test "chains to nothing are empty" {
+    provide { std.sys.Host } {
+        let walk = deps.Walk.new(demo()?)
+        assert walk.chains(walk.workspaces(), Set.new(), []).is_empty()
+    }
+}
+
+test "a pnpm chain crosses a linked workspace" {
+    let lock = r#"
+lockfileVersion: '9.0'
+importers:
+  .: {}
+  packages/shared:
+    dependencies:
+      moment:
+        specifier: ^2.29.4
+        version: 2.29.4
+  packages/web:
+    dependencies:
+      '@demo/shared':
+        specifier: workspace:*
+        version: link:../shared
+packages:
+  moment@2.29.4: {}
+snapshots:
+  moment@2.29.4: {}
+"#
+    let graph = pnpm(lock, { path => match path {
+        "packages/shared/package.json" => .Some(r#"{ "name": "@demo/shared" }"#),
+        "packages/web/package.json" => .Some(r#"{ "name": "@demo/web" }"#),
+        _ => .None,
+    } })?
+    assert chains_to(graph, "moment", []) == [
+        "@demo/shared@0.0.0-use.local > moment@2.29.4",
+        "@demo/web@0.0.0-use.local > @demo/shared@0.0.0-use.local > moment@2.29.4",
+    ]
+}
+
+test "a yarn chain crosses a workspace protocol dependency" {
+    let lock = r#"
+__metadata:
+  version: 8
+
+"@demo/shared@workspace:*, @demo/shared@workspace:packages/shared":
+  version: 0.0.0-use.local
+  resolution: "@demo/shared@workspace:packages/shared"
+  dependencies:
+    moment: "npm:^2.29.4"
+  languageName: unknown
+  linkType: soft
+
+"@demo/web@workspace:packages/web":
+  version: 0.0.0-use.local
+  resolution: "@demo/web@workspace:packages/web"
+  dependencies:
+    "@demo/shared": "workspace:*"
+  languageName: unknown
+  linkType: soft
+
+"moment@npm:^2.29.4":
+  version: 2.29.4
+  resolution: "moment@npm:2.29.4"
+  languageName: node
+  linkType: hard
+"#
+    let graph = yarn(lock, { path => match path {
+        "packages/shared/package.json" => .Some(r#"{ "name": "@demo/shared", "dependencies": { "moment": "^2.29.4" } }"#),
+        "packages/web/package.json" => .Some(r#"{ "name": "@demo/web", "dependencies": { "@demo/shared": "workspace:*" } }"#),
+        _ => .None,
+    } })?
+    assert chains_to(graph, "moment", []) == [
+        "@demo/shared@0.0.0-use.local > moment@2.29.4",
+        "@demo/web@0.0.0-use.local > @demo/shared@0.0.0-use.local > moment@2.29.4",
+    ]
+}
+
+test "a cargo chain crosses a path dependency on another member" {
+    let lock = "version = 4\n[[package]]\nname = \"web\"\nversion = \"0.1.0\"\ndependencies = [\"shared\"]\n[[package]]\nname = \"shared\"\nversion = \"0.1.0\"\ndependencies = [\"chrono\"]\n[[package]]\nname = \"chrono\"\nversion = \"0.4.38\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+    let manifests = CargoManifests.empty()
+    manifests.add("web", .Some(
+            "[package]\nname = \"web\"\n[dependencies]\nshared = { path = \"../shared\" }\n",
+        ))
+    manifests.add("shared", .Some("[package]\nname = \"shared\"\n[dependencies]\nchrono = \"0.4\"\n"))
+    let graph = cargo(lock, manifests)?
+    assert chains_to(graph, "chrono", []) == [
+        "web@0.1.0 > shared@0.1.0 > chrono@0.4.38",
+        "shared@0.1.0 > chrono@0.4.38",
+    ]
+}
+
+test "a uv chain crosses an editable workspace member" {
+    let lock = r#"
+version = 1
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [{ name = "lib" }]
+
+[package.metadata]
+requires-dist = [{ name = "lib", editable = "packages/lib" }]
+
+[[package]]
+name = "lib"
+version = "0.2.0"
+source = { editable = "packages/lib" }
+dependencies = [{ name = "six" }]
+
+[package.metadata]
+requires-dist = [{ name = "six", specifier = ">=1.16" }]
+
+[[package]]
+name = "six"
+version = "1.16.0"
+source = { registry = "https://pypi.org/simple" }
+"#
+    assert chains_to(uv(lock)?, "six", []) == [
+        "app@0.1.0 > lib@0.2.0 > six@1.16.0",
+        "lib@0.2.0 > six@1.16.0"
+    ]
+}

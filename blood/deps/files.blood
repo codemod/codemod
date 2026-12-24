@@ -1,0 +1,44 @@
+/// Finding files in a repository, leaving out what git ignores.
+namespace deps.files
+
+/// The files under `root` with one of these names, as `/`-separated paths
+/// relative to it, sorted. `skip` names directories (and files) not to enter;
+/// `hidden` also looks in directories whose name starts with a dot, and
+/// `depth` says how many levels to look at, 0 for all of them. `ignore` is
+/// the person's own ignore file: [[walk.resolve_global_ignore_env]].
+pub fn find(root: str, names: Vec<str>, skip: Vec<str>, hidden: bool, depth: u64, ignore: Option<str>) -> Vec<str> needs { std.sys.Fs } {
+    let options = walk.Options.new([root.clone()])
+    options.hidden = hidden
+    options.max_depth = depth
+    // `skip` says whether to enter it.
+    options.enter_git = hidden
+    options.global_ignore = ignore.clone()
+    for name in skip { options.excludes.push(walk.Glob.parse(name)) }
+    let found: Vec<str> = []
+    let entries = walk.Walk.new(options)
+    while entries.next() is .Some(entry) {
+        if entry.kind == .File && names.contains(entry.name) { found.push(entry.rel.replace("\\", "/")) }
+    }
+    found.sort()
+    found
+}
+
+/// The directory a relative path is in, "" for the root.
+pub fn directory(path: str) -> str {
+    let at = path.rfind("/") ?? 0
+    path[0..at].clone()
+}
+
+/// The text of a file, none when it cannot be read as UTF-8 text.
+pub fn read(path: str) -> Option<str> needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() }
+
+/// `path` in the directory `root`; `root` itself for "".
+pub fn within(root: str, path: str) -> str {
+    if path.is_empty() { return root.clone() }
+    if path.starts_with("/") || root.is_empty() { return path.clone() }
+    if root.ends_with("/") { "${root}${path}" } else { "${root}/${path}" }
+}
+
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)) is .Ok(found) { found.kind == .File } else { false }
+}

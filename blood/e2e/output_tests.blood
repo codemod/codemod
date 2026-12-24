@@ -1,0 +1,292 @@
+/// What a run reports: its events, its output, and what `workflow list`,
+/// `status` and `inspect` say, for programs and for people.
+namespace e2e
+
+test "JSONL begins with run_started and ends with run_finished" {
+    provide { Machine } {
+        let p = yaml_place()?
+        defer p.close()
+        let ran = p.run(["--format", "jsonl"])?
+        ran.expect_exit(0)
+        let kinds = [said(event, "event") for event in ran.events()]
+        assert kinds[0] == "run_started"
+        assert kinds.contains("step_finished")
+        assert kinds[kinds.len() - 1] == "run_finished"
+    }
+}
+
+test "run_finished carries the output and the steps' results, in a dry run too" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  const n = await step("Count", () => 2);
+  return { checks: [{ id: "count", n }] };
+}
+"#)?
+        defer p.close()
+        let ways: Vec<Vec<str>> = [[], ["--dry-run"]]
+        for more in ways {
+            let ran = p.run(with(["--format", "jsonl"], more))?
+            ran.expect_exit(0)
+            let finished = ran.event("run_finished")
+            assert json(finished, "output") == r#"{"checks":[{"id":"count","n":2}]}"#
+            assert json(finished, "steps") == r#"[{"position":0,"label":"Count","status":"succeeded","result":2}]"#
+        }
+    }
+}
+
+test "a huge output is left out of run_finished, which says so" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  const big = await step("Big", () => "x".repeat(2 * 1024 * 1024));
+  return { big };
+}
+"#)?
+        defer p.close()
+        let ran = p.run(["--format", "jsonl", "--dry-run"])?
+        ran.expect_exit(0)
+        let finished = ran.event("run_finished")
+        assert json(finished, "output") == "null"
+        assert number(finished, "output_omitted.bytes") > 2 * 1024 * 1024
+        assert json(finished, "steps.0.result") == "null"
+        assert number(finished, "steps.0.result_omitted.bytes") > 2 * 1024 * 1024
+    }
+}
+
+test "a run for people ends with its output, in a dry run too" {
+    provide { Machine } {
+        let p = place_with("export default async function main() { return { ok: true, n: 1 }; }\n")?
+        defer p.close()
+        let ways: Vec<Vec<str>> = [[], ["--dry-run"]]
+        for more in ways {
+            let ran = p.run(more)?
+            ran.expect_exit(0)
+            ran.expect_says(r#"Output: {"ok":true,"n":1}"#)
+        }
+    }
+}
+
+test "a parameter that is declared as a string arrives as text" {
+    provide { Machine } {
+        let p = place_with(r#"
+import type { WorkflowContext } from "codemod/workflow";
+interface Params {
+  version: string;
+  count?: number;
+}
+export default async function main({ params }: WorkflowContext<Params>) {
+  return { version: params.version, count: params.count, extra: params.extra };
+}
+"#)?
+        defer p.close()
+        let ran = p.run(["--format", "jsonl", "--param", "version=4", "--param", "count=4", "--param", "extra=true"])?
+        ran.expect_exit(0)
+        assert json(ran.event("run_finished"), "output") == r#"{"version":"4","count":4,"extra":true}"#
+    }
+}
+
+test "a real run reports each step's diff, key and kind" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { step, forEachFile } from "codemod/workflow";
+import replace from "./scripts/replace.ts";
+export default async function main() {
+  console.log("from the body");
+  await step("Replace", forEachFile("src/**/*.ts", replace));
+}
+"#)?
+        defer p.close()
+        p.put("target/src/b.ts", "var b = 2;\n")?
+        let ran = p.run(["--format", "jsonl", "--param", "level=2"])?
+        ran.expect_exit(0)
+
+        let started = ran.event("run_started")
+        assert json(started, "dry_run") == "false"
+        assert json(started, "params") == r#"{"level":2}"#
+        assert at(started, "settings.capabilities").is_array()
+        assert at(started, "target").is_str()
+
+        let step = ran.event("step_started")
+        assert said(step, "step") == "0"
+        assert json(step, "parent") == "null"
+        assert said(step, "kind") == "forEachFile"
+        assert said(ran.event("step_finished"), "kind") == "forEachFile"
+
+        let log = ran.event("run_log")
+        assert said(log, "line") == "from the body"
+        assert json(log, "step") == "null"
+
+        let diffs = ran.all("step_diff")
+        diffs.sort_by { a, b => said(a, "path").cmp(said(b, "path")) }
+        assert [said(diff, "path") for diff in diffs] == ["src/a.ts", "src/b.ts"]
+        assert said(diffs[0], "step") == "0"
+        assert json(diffs[0], "additions") == "1"
+        assert said(diffs[0], "diff").contains("+let a = 1;")
+        // Before the step finishes.
+        let kinds = [said(event, "event") for event in ran.events()]
+        assert (kinds.find_index({ kind => kind == "step_diff" }) ?? 99) < (kinds.find_index({ kind => kind == "step_finished" }) ?? 0)
+        assert ran.all("run_diff").is_empty()
+    }
+}
+
+test "the steps of a codemod in a step name their parent" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { step, codemod } from "codemod/workflow";
+export default async function main() {
+  await step("Child", codemod("./child"));
+}
+"#)?
+        defer p.close()
+        p.put("package/child/codemod.yaml", "schema_version: \"1.0\"\nname: child\nversion: 0.0.1\nworkflow: workflow.ts\n")?
+        p.put("package/child/workflow.ts", r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  console.log("child body");
+  await step("Inner", () => 1);
+}
+"#)?
+        let ran = p.run(["--format", "jsonl"])?
+        ran.expect_exit(0)
+        let inner = [event.clone() for event in ran.all("step_started") if said(event, "label") == "Inner"]
+        assert inner.len() == 1
+        assert said(inner[0], "step") == "0/0"
+        assert said(inner[0], "parent") == "0"
+        assert [said(event, "step") for event in ran.all("run_log") if said(event, "line") == "child body"] == ["0"]
+
+        // For people, they are shown under the parent step.
+        let shown = p.run([])?
+        shown.expect_exit(0)
+        shown.expect_says("✓ Inner")
+    }
+}
+
+test "list and status say as JSON how a run went" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { step } from "codemod/workflow";
+export default async function main() { return await step("One", () => 1); }
+"#)?
+        defer p.close()
+        p.run([])?.expect_exit(0)
+        let listed = p.runs()?
+        assert said(listed, "0.status") == "succeeded"
+        let status = p.status(said(listed, "0.id"))?
+        assert said(status, "status") == "succeeded"
+        assert json(status, "output") == "1"
+        assert json(status, "exitCode") == "null"
+        assert json(status, "steps.0.result") == "1"
+    }
+}
+
+test "list counts failed files; status counts each step's files and attempts" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { step, forEachFile } from "codemod/workflow";
+import replace from "./scripts/replace.ts";
+export default async function main() {
+  await step("Replace", forEachFile("src/**/*.ts", replace));
+  await step("Picky", forEachFile("src/**/*.ts", (file) => {
+    if (file.path.endsWith("b.ts")) throw new Error("no");
+  }));
+  await step("Count", () => 1);
+}
+"#)?
+        defer p.close()
+        p.put("target/src/c.ts", "const c = 3;\n")?
+        let ran = p.run(["--format", "jsonl"])?
+        ran.expect_exit(2)
+        let id = ran.run_id()
+        let listed = p.runs()?
+        assert said(listed, "0.id") == id
+        assert json(listed, "0.failedFiles") == "1"
+        assert at(listed, "0").get_view("steps").is_none()
+
+        let status = p.status(id)?
+        assert json(status, "steps.0.files") == r#"{"failed":0,"total":3}"#
+        assert json(status, "steps.0.attempts") == "1"
+        assert json(status, "steps.1.files") == r#"{"failed":1,"total":3}"#
+        // A step that is not about files has none.
+        assert json(status, "steps.2.files") == "null"
+        assert json(status, "steps.2.attempts") == "1"
+    }
+}
+
+test "runs that this version cannot read are listed as unreadable" {
+    provide { Machine } {
+        let p = place_of([(
+            "runs/from-the-future/run.json",
+            r#"{"id":"from-the-future","status":"teleported","codemodVersion":"9.9.9","startedAt":"2026-01-01T00:00:00Z"}"#
+        )])?
+        defer p.close()
+        let shown = p.codemod(["workflow", "list"])?
+        shown.expect_exit(0)
+        shown.expect_says("unreadable (made by codemod 9.9.9)")
+        let listed = p.runs()?
+        assert said(listed, "0.status") == "unreadable"
+        assert said(listed, "0.codemodVersion") == "9.9.9"
+        let status = p.codemod(["workflow", "status", "--id", "from-the-future"])?
+        status.expect_failure()
+        status.expect_says("codemod 9.9.9")
+    }
+}
+
+test "inspect calls a step dynamic when the source does not say its kind" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { step, sleep, approval } from "codemod/workflow";
+export default async function main({ params }) {
+  throw new Error("inspect must not run the workflow");
+  await step("Wait", sleep(1));
+  await step("Choose", params.wait ? sleep(1) : approval("Continue?"));
+}
+"#)?
+        defer p.close()
+        let args: Vec<str> = ["workflow", "inspect", "-w", p.path("package/workflow.ts")]
+        let ran = p.codemod(with(args, ["--format", "json"]))?
+        ran.expect_exit(0)
+        assert json(ran.json(), "steps") == r#"[{"label":"Wait","kind":"sleep"},{"label":"Choose","kind":"dynamic"}]"#
+        let shown = p.codemod(args)?
+        shown.expect_exit(0)
+        shown.expect_says("Choose (dynamic)")
+    }
+}
+
+test "inspect tells a setup form all about a workflow" {
+    provide { Machine } {
+        let p = place_with(r#"
+import type { WorkflowContext } from "codemod/workflow";
+import { step, approval, forEachFile } from "codemod/workflow";
+import replace from "./scripts/replace.ts";
+interface Params {
+  /** Only this package. */
+  package?: string;
+  /**
+   * How hard to try.
+   * @default 2
+   */
+  level: number;
+}
+export default async function main({ params }: WorkflowContext<Params>) {
+  await step("Replace", forEachFile("src/**/*.ts", replace));
+  await step(approval("Ship it?"));
+}
+"#)?
+        defer p.close()
+        let ran = p.codemod(["workflow", "inspect", "-w", p.path("package"), "--format", "json"])?
+        ran.expect_exit(0)
+        let inspected = ran.json()
+        assert at(inspected, "params").len() == 2
+        assert json(inspected, "params.0") == r#"{"name":"package","type":"string","optional":true,"description":"Only this package.","default":null,"secret":false}"#
+        assert json(inspected, "params.1") == r#"{"name":"level","type":"number","optional":false,"description":"How hard to try.","default":2,"secret":false}"#
+        assert json(inspected, "steps") == r#"[{"label":"Replace","kind":"forEachFile"},{"label":null,"kind":"approval"}]"#
+        assert at(inspected, "modules").is_array()
+        assert json(inspected, "modules").contains("\"codemod/workflow\"")
+        assert at(inspected, "capabilities").is_array()
+        assert json(inspected, "uses.approval") == "true"
+        assert json(inspected, "uses.agent") == "false"
+    }
+}

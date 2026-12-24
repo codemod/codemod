@@ -1,0 +1,391 @@
+/// The repository's own packages, read from their manifests: no lockfile
+/// needed. npm-family package.json files, the workspaces the root declares,
+/// catalogs (pnpm, bun, yarn) and the package manager.
+///
+/// [[deps.project.read]] only asks its `read` for texts, so it works on a
+/// working tree, a git tree or an in-memory one alike;
+/// [[deps.project.discover]] lists the package.json files of a directory on
+/// disk.
+namespace deps.project
+
+pub struct Manifest {
+    /// Relative to the root, "." for the root.
+    pub dir: str
+    /// The package.json's path, relative to the root.
+    pub manifest: str
+    pub name: Option<str> = .None
+    pub version: Option<str> = .None
+    pub declarations: Vec<deps.Declared> = []
+    /// One of the repository's packages: the root, or a workspace the root
+    /// declares. Other package.json files (fixtures, examples, a repository
+    /// without workspaces) are read too, but are not members.
+    pub member: bool
+}
+
+pub struct Catalog {
+    /// "default" for `catalog:`.
+    pub name: str
+    /// The file that defines it.
+    pub file: str
+    /// Where the catalog sits in that file: JSON keys for package.json.
+    pub path: Vec<str> = []
+    pub entries: Vec<(str, str)>
+}
+
+@derive(Eq, Copy)
+pub enum PackageManagerName { Npm, Pnpm, Yarn, Bun }
+
+pub fn PackageManagerName.as_str(name: PackageManagerName) -> str {
+    match name {
+        .Npm => "npm",
+        .Pnpm => "pnpm",
+        .Yarn => "yarn",
+        .Bun => "bun",
+    }
+}
+
+pub fn PackageManagerName.parse(text: str) -> Option<PackageManagerName> {
+    match text {
+        "npm" => .Some(.Npm),
+        "pnpm" => .Some(.Pnpm),
+        "yarn" => .Some(.Yarn),
+        "bun" => .Some(.Bun),
+        _ => .None,
+    }
+}
+
+pub struct PackageManager {
+    pub name: PackageManagerName
+    /// From `packageManager` in the root package.json.
+    pub version: Option<str> = .None
+    /// The root lockfile it keeps, when there is one.
+    pub lockfile: Option<str> = .None
+    pub detected_from: str
+}
+
+/// Root lockfiles by package manager, in detection order.
+priv fn lockfiles() -> Vec<(str, PackageManagerName)> {
+    [
+        ("pnpm-lock.yaml", .Pnpm), ("bun.lock", .Bun), ("bun.lockb", .Bun), ("yarn.lock", .Yarn),
+        ("package-lock.json", .Npm), ("npm-shrinkwrap.json", .Npm),
+    ]
+}
+
+/// The files besides the workspaces' package.json that [[deps.project.read]]
+/// may ask for.
+pub fn context_files() -> Vec<str> { ["pnpm-workspace.yaml", ".yarnrc.yml", "package.json"] }
+
+pub struct Project {
+    /// The root first, then the rest by dir.
+    pub packages: Vec<Manifest> = []
+    pub catalogs: Vec<Catalog> = []
+    pub package_manager: Option<PackageManager> = .None
+    /// Manifests that could not be read, with why.
+    pub unreadable: Vec<(str, str)> = []
+}
+
+/// What a declaration's range means.
+@derive(Eq)
+pub struct Resolved {
+    pub protocol: str
+    pub resolved: Option<str> = .None
+    /// For a catalog ref: its catalog, as (name, file).
+    pub catalog: Option<(str, str)> = .None
+    /// For a workspace ref: the local package's index.
+    pub local: Option<u64> = .None
+    pub readable: bool
+}
+
+/// Read the project at the root of `paths`: every package.json path
+/// (relative, with `/`) under it. `read` gives a file's text by relative
+/// path. The members are the root package.json and the workspaces its
+/// `workspaces`, or pnpm-workspace.yaml's `packages`, declare; without
+/// either, only the root. Every other path is read too, as a non-member.
+/// `present` are the root lockfiles that exist, for the package manager.
+pub fn read(paths: Vec<str>, present: Vec<str>, read: |str| -> Option<str>) -> Project {
+    let project = Project {}
+    let root_text = read("package.json") ?? ""
+    let root = deps.json.lenient(deps.edit.without_bom(root_text))
+    let pnpm_workspace = read("pnpm-workspace.yaml")
+
+    let globs: Vec<str> = []
+    if pnpm_workspace is .Some(text) { globs = deps.edit.yaml_list(text, "packages") }
+    if globs.is_empty() { globs = deps.lock.workspace_globs(root) }
+
+    let dirs: Vec<str> = []
+    for path in paths {
+        if path == "package.json" { dirs.push(".") }
+        else if path.ends_with("/package.json") { dirs.push(deps.files.directory(path)) }
+    }
+    sort_root_first(mut dirs, ".")
+    dirs.dedup()
+    for dir in dirs {
+        let manifest = manifest_path(dir)
+        let .Some(text) = read(manifest) else {
+            project.unreadable.push((move manifest, "cannot be read as UTF-8 text"))
+            continue
+        }
+        match (try deps.json.document(deps.edit.without_bom(text))) {
+            .Ok(json) => project.packages.push(Manifest {
+                dir: dir.clone(),
+                manifest: move manifest,
+                name: deps.json.str_at(json, "name"),
+                version: deps.json.str_at(json, "version"),
+                declarations: deps.npm_sections(json),
+                member: is_member(globs, dir),
+            }),
+            .Err(deps.Failed { message }) => project.unreadable.push((move manifest, message.clone())),
+        }
+    }
+
+    // Catalogs: pnpm-workspace.yaml, then bun's package.json, then yarn's .yarnrc.yml.
+    if pnpm_workspace is .Some(text) { add_yaml_catalogs(mut project, "pnpm-workspace.yaml", text) }
+    let bases: Vec<Vec<str>> = [[], ["workspaces"]]
+    for base in bases {
+        let path = base.clone()
+        path.push("catalog")
+        let entries = (try deps.edit.json_entries(root_text, path)).ok() ?? []
+        if !entries.is_empty() {
+            project.catalogs.push(Catalog { name: "default", file: "package.json", path: move path, entries: move entries })
+        }
+        let named = base.clone()
+        named.push("catalogs")
+        let members = (try deps.edit.json_members(root_text, named)).ok() ?? []
+        for (name, _) in members {
+            let path = named.clone()
+            path.push(name.clone())
+            let entries = (try deps.edit.json_entries(root_text, path)).ok() ?? []
+            project.catalogs.push(Catalog { name: name.clone(), file: "package.json", path: move path, entries: move entries })
+        }
+    }
+    if read(".yarnrc.yml") is .Some(text) { add_yaml_catalogs(mut project, ".yarnrc.yml", text) }
+
+    project.package_manager = detect_package_manager(root, present, pnpm_workspace.is_some())
+    project
+}
+
+pub fn manifest_path(dir: str) -> str { if dir == "." || dir.is_empty() { "package.json" } else { "${dir}/package.json" } }
+
+priv fn is_member(globs: Vec<str>, dir: str) -> bool {
+    if dir == "." { return true }
+    let included = globs.any({ glob => !glob.starts_with("!") && deps.lock.path_glob_match(package_glob(glob), dir) })
+    included && !globs.any({ glob => glob.starts_with("!") && deps.lock.path_glob_match(package_glob(glob[1..]), dir) })
+}
+
+/// A workspace glob as one over directories.
+priv fn package_glob(glob: str) -> str {
+    let bare = deps.lock.bare_glob(glob)
+    while bare.ends_with("/package.json") { bare = bare[..bare.len() - "/package.json".len()].clone() }
+    bare
+}
+
+priv fn sort_root_first(mut paths: Vec<str>, root: str) {
+    paths.sort_by({ a, b =>
+        if (a == root) == (b == root) { a.cmp(b) } else if a == root { .Less } else { .Greater }
+    })
+}
+
+priv fn add_yaml_catalogs(mut project: Project, file: str, text: str) {
+    for catalog in deps.edit.yaml_catalogs(text) {
+        project.catalogs.push(Catalog { name: catalog.name.clone(), file: file.clone(), entries: catalog.entries.clone() })
+    }
+}
+
+/// The catalog a `catalog:` ref names: "catalog:" and "catalog:default"
+/// name the default one.
+pub fn Project.catalog(project: Project, reference: str) -> Option<Catalog> {
+    if !reference.starts_with("catalog:") { return .None }
+    let name = reference["catalog:".len()..].trim()
+    if name.is_empty() { name = "default" }
+    for catalog in project.catalogs { if catalog.name == name { return .Some(catalog.clone()) } }
+    .None
+}
+
+/// What `range` means for a declaration of `name`.
+pub fn Project.resolve(project: Project, name: str, range: str) -> Resolved {
+    if range.starts_with("catalog:") {
+        let .Some(catalog) = project.catalog(range) else { return Resolved { protocol: "catalog", readable: false } }
+        let resolved = entry(catalog.entries, name)
+        return Resolved {
+            protocol: "catalog",
+            catalog: .Some((catalog.name.clone(), catalog.file.clone())),
+            readable: is_readable(resolved),
+            resolved: move resolved,
+        }
+    }
+    if range.starts_with("workspace:") {
+        let spec = range["workspace:".len()..].clone()
+        let local = project.packages.find_index({ package => package.member && package.name == .Some(name.clone()) })
+        if local.is_none() {
+            // workspace:packages/x names a path.
+            let dir = deps.lock.bare_glob(spec)
+            local = project.packages.find_index({ package => package.dir == dir })
+        }
+        let resolved: Option<str> = .None
+        if local is .Some(index) { resolved = project.packages[index].version.clone() }
+        if spec == "^" || spec == "~" {
+            if resolved is .Some(version) { resolved = .Some("${spec}${version}") }
+        } else if spec != "*" && deps.versions.valid_range(.Npm, spec) {
+            resolved = .Some(move spec)
+        }
+        return Resolved { protocol: "workspace", local, readable: is_readable(resolved), resolved: move resolved }
+    }
+    if range.starts_with("npm:") {
+        let resolved: Option<str> = .None
+        if deps.lock.split_descriptor(range[4..].clone()) is .Some(alias) { resolved = .Some(alias.1.clone()) }
+        return Resolved { protocol: "alias", readable: is_readable(resolved), resolved: move resolved }
+    }
+    let registry = deps.versions.valid_range(.Npm, range)
+    Resolved { protocol: if registry { "registry" } else { "other" }, resolved: .Some(range.clone()), readable: registry }
+}
+
+priv fn is_readable(range: Option<str>) -> bool { if range is .Some(known) { deps.versions.valid_range(.Npm, known) } else { false } }
+
+/// The value of `name` in a catalog's entries.
+pub fn entry(entries: Vec<(str, str)>, name: str) -> Option<str> {
+    for (key, value) in entries { if key == name { return .Some(value.clone()) } }
+    .None
+}
+
+/// The catalog specifiers a root lockfile records, as (catalog, name,
+/// specifier): pnpm-lock.yaml's `catalogs`, bun.lock's `catalog` and
+/// `catalogs`. None when the lockfile records no catalogs or is not one of
+/// those.
+pub fn locked_catalogs(lockfile: str, text: str) -> Option<Vec<(str, str, str)>> {
+    match lockfile {
+        "pnpm-lock.yaml" => pnpm_locked_catalogs(text),
+        "bun.lock" => bun_locked_catalogs(text),
+        _ => .None,
+    }
+}
+
+priv fn pnpm_locked_catalogs(text: str) -> Option<Vec<(str, str, str)>> {
+    let doc = (try deps.yml.documents(text)).ok()?
+    if doc.doc_count() != 1 { return .None }
+    let catalogs = deps.yml.field(doc, doc.doc_root(0)?, "catalogs")?
+    if !deps.yml.is_map(doc, catalogs) { return .None }
+    let found: Vec<(str, str, str)> = []
+    for (key, entries) in deps.yml.entries(doc, catalogs) {
+        let .Some(catalog) = deps.yml.string(doc, key) else { continue }
+        for (key, locked) in deps.yml.entries(doc, entries) {
+            let .Some(name) = deps.yml.string(doc, key) else { continue }
+            let .Some(field) = deps.yml.field(doc, locked, "specifier") else { continue }
+            if deps.yml.is_flag(doc, field) { continue }
+            if deps.yml.text(doc, field) is .Some(specifier) { found.push((catalog.clone(), move name, specifier.clone())) }
+        }
+    }
+    .Some(move found)
+}
+
+priv fn bun_locked_catalogs(text: str) -> Option<Vec<(str, str, str)>> {
+    let doc = (try deps.json.document(deps.lock.without_trailing_commas(text))).ok()?
+    let catalogs: Vec<(str, std.json.Value)> = []
+    if doc.get_view("catalog") is .Some(default) { catalogs.push(("default", default.to_owned())) }
+    if doc.get_view("catalogs") is .Some(named) { for (name, catalog) in deps.json.members(named) { catalogs.push((name.clone(), catalog.clone())) } }
+    if catalogs.is_empty() { return .None }
+    let found: Vec<(str, str, str)> = []
+    for (catalog, entries) in catalogs {
+        for (name, specifier) in deps.json.members(entries) {
+            if specifier.as_str() is .Some(specifier) { found.push((catalog.clone(), name.clone(), specifier.clone())) }
+        }
+    }
+    .Some(move found)
+}
+
+/// `root` is the root package.json, `null` when there is none.
+priv fn detect_package_manager(root: std.json.Value, present: Vec<str>, pnpm_workspace: bool) -> Option<PackageManager> {
+    if deps.json.str_at(root, "packageManager") is .Some(field) {
+        let (written, version) = deps.lock.split_descriptor(field) ?? (field.clone(), "")
+        if PackageManagerName.parse(written) is .Some(name) {
+            let lockfile: Option<str> = .None
+            for (file, owner) in lockfiles() {
+                if owner == name && lockfile.is_none() && present.contains(file) { lockfile = .Some(file.clone()) }
+            }
+            // "pnpm@9.1.0+sha512.abc" keeps the version only.
+            let bare = version[..version.find("+") ?? version.len()].clone()
+            let version: Option<str> = if bare.is_empty() { .None } else { .Some(move bare) }
+            return .Some(PackageManager { name, version: move version, lockfile: move lockfile, detected_from: "packageManager" })
+        }
+    }
+    for (file, name) in lockfiles() {
+        if present.contains(file) { return .Some(PackageManager { name, lockfile: .Some(file.clone()), detected_from: "lockfile" }) }
+    }
+    if pnpm_workspace { return .Some(PackageManager { name: .Pnpm, detected_from: "pnpm-workspace.yaml" }) }
+    if root.is_null() { .None } else { .Some(PackageManager { name: .Npm, detected_from: "default" }) }
+}
+
+/// Every package.json under `root`, relative with `/`, root first:
+/// `.gitignore` is respected and `node_modules` skipped.
+pub fn discover(root: str, ignore: Option<str>) -> Vec<str> needs { std.sys.Fs } {
+    let found = deps.files.find(root, ["package.json"], ["node_modules", ".git", "target"], true, 0, ignore)
+    sort_root_first(mut found, "package.json")
+    found
+}
+
+/// The root files the package manager is detected from that exist.
+pub fn present_root_files(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for (file, _) in lockfiles() { if deps.files.is_file(deps.files.within(root, file)) { out.push(file.clone()) } }
+    out
+}
+
+pub fn Manifest.to_json(manifest: Manifest) -> std.json.Value {
+    let declarations: Vec<std.json.Value> = []
+    for declared in manifest.declarations { declarations.push(declared.to_json()) }
+    let out = std.json.object()
+    out.push("dir", deps.json.text(manifest.dir))
+    out.push("manifest", deps.json.text(manifest.manifest))
+    out.push("name", deps.json.maybe(manifest.name))
+    out.push("version", deps.json.maybe(manifest.version))
+    out.push("declarations", deps.json.list(declarations))
+    out.push("member", .Bool { value: manifest.member })
+    out.finish()
+}
+
+pub fn Catalog.to_json(catalog: Catalog) -> std.json.Value {
+    let out = std.json.object()
+    out.push("name", deps.json.text(catalog.name))
+    out.push("file", deps.json.text(catalog.file))
+    out.push("entries", pairs_json(catalog.entries))
+    out.finish()
+}
+
+pub fn PackageManager.to_json(manager: PackageManager) -> std.json.Value {
+    let out = std.json.object()
+    out.push("name", deps.json.text(manager.name.as_str()))
+    out.push("version", deps.json.maybe(manager.version))
+    out.push("lockfile", deps.json.maybe(manager.lockfile))
+    out.push("detectedFrom", deps.json.text(manager.detected_from))
+    out.finish()
+}
+
+pub fn Project.to_json(project: Project) -> std.json.Value {
+    let packages: Vec<std.json.Value> = []
+    for package in project.packages { packages.push(package.to_json()) }
+    let catalogs: Vec<std.json.Value> = []
+    for catalog in project.catalogs { catalogs.push(catalog.to_json()) }
+    let out = std.json.object()
+    out.push("packages", deps.json.list(packages))
+    out.push("catalogs", deps.json.list(catalogs))
+    out.push("packageManager", if project.package_manager is .Some(manager) { manager.to_json() } else { .Null })
+    out.push("unreadable", pairs_json(project.unreadable))
+    out.finish()
+}
+
+pub fn Resolved.to_json(resolved: Resolved) -> std.json.Value {
+    let out = std.json.object()
+    out.push("protocol", deps.json.text(resolved.protocol))
+    out.push("resolved", deps.json.maybe(resolved.resolved))
+    out.push("catalog", if resolved.catalog is .Some(catalog) {
+        deps.json.list([deps.json.text(catalog.0), deps.json.text(catalog.1)])
+    } else { .Null })
+    out.push("local", if resolved.local is .Some(index) { std.json.Value.from_u64(index) } else { .Null })
+    out.push("readable", .Bool { value: resolved.readable })
+    out.finish()
+}
+
+priv fn pairs_json(pairs: Vec<(str, str)>) -> std.json.Value {
+    let out: Vec<std.json.Value> = []
+    for (a, b) in pairs { out.push(deps.json.list([deps.json.text(a), deps.json.text(b)])) }
+    deps.json.list(out)
+}

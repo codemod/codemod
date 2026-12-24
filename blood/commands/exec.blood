@@ -1,0 +1,48 @@
+/// Becoming another program, as Rust's `CommandExt::exec` does.
+namespace commands
+
+priv const ENOENT: i32 = 2
+priv const ENOEXEC: i32 = 8
+priv const EACCES: i32 = 13
+priv const ENOTDIR: i32 = 20
+
+/// Replaces this process.
+pub layer Exec.Process: Exec needs { std.sys.Env, std.sys.ProcSys } {
+    fn become(program: str, args: Vec<str>) fails { std.sys.IoError } {
+        // As `execvp`: the first of that name on the path that can be run.
+        // One that may not be run is only the reason if there is no other.
+        let code = ENOENT
+        for path in candidates(program) {
+            let why = run_as(path, program, args)
+            if why == EACCES { code = why } else if why != ENOENT && why != ENOTDIR {
+                code = why
+                break
+            }
+        }
+        fail std.sys.io_of(code, program)
+    }
+}
+
+priv fn candidates(program: str) -> Vec<str> needs { std.sys.Env } {
+    if program.contains("/") { return [program.clone()] }
+    if program.is_empty() { return [] }
+    let dirs = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    [if dir.is_empty() { program.clone() } else { "${dir}/${program}" } for dir in dirs.split(":")]
+}
+
+/// Returns only the error.
+priv fn run_as(path: str, name: str, args: Vec<str>) -> i32 needs { std.sys.Env, std.sys.ProcSys } {
+    let argv: Vec<str> = [name.clone()]
+    argv.append_cloned(args)
+    let code = replace(path, argv)
+    if code != ENOEXEC { return code }
+    // A script that does not say what runs it.
+    let script: Vec<str> = ["sh", path.clone()]
+    script.append_cloned(args)
+    replace("/bin/sh", script)
+}
+
+priv fn replace(path: str, argv: Vec<str>) -> i32 needs { std.sys.Env, std.sys.ProcSys } {
+    std.sys.exec_replace(path, argv, std.sys.Env.snapshot()) catch { std.os.Errno { code } => return code }
+    0
+}

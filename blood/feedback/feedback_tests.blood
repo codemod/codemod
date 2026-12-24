@@ -1,0 +1,41 @@
+namespace feedback
+
+test "feedback goes to the registry" {
+    assert endpoint("https://app.codemod.com/") == "https://app.codemod.com/api/v1/ai/feedback"
+}
+
+test "event names keep only what the registry takes" {
+    assert event_name("cli:resource:jssg://instructions") == "cli:resource:jssg:__instructions"
+    assert event_name("  ") == "unknown"
+}
+
+/// Refuses every request with what it was asked.
+priv layer Echo: web.Web {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        let headers = std.text.join(["${name}=${value}" for (name, value) in request.headers], " ")
+        web.Response { status: 418, body: std.bytes.of_str("${request.method} ${request.url} ${headers} ${std.text.from_utf8_lossy(request.body.view_of())}") }
+    }
+}
+
+priv fn outcome() -> str needs { std.sys.Env, std.sys.Fs, web.Web } {
+    match (try submit(Opinion { category: "cli", message: "Good" })) { .Ok(_) => "sent", .Err(why) => why.text() }
+}
+
+test "nothing is sent before the user agreed, or when analytics are off" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test, Echo } {
+        std.r#test.with_temp_dir("feedback", { dir =>
+            std.sys.Env.Test.set("HOME", dir)
+            std.sys.Env.Test.set("XDG_CONFIG_HOME", "")
+            std.sys.Env.Test.set("CODEMOD_REGISTRY_URL", "https://registry.test/")
+            std.sys.Env.Test.set("DISABLE_ANALYTICS", "")
+            assert outcome() == "Anonymous feedback is not enabled. Run this command again after allowing feedback."
+            let at = allow()? ?? ""
+            assert at.ends_with("+00:00")
+            let body = "{\"source\":\"cli-ai\",\"event\":\"feedback\",\"category\":\"cli\",\"message\":\"Good\",\"consentedAt\":\"${at}\",\"cliVersion\":\"2.2.0\",\"os\":\"${telemetry.os_name()}\",\"arch\":\"${telemetry.arch_name()}\",\"metadata\":{}}"
+            assert outcome() == "Failed to submit anonymous feedback: server returned 418 I'm a teapot: POST https://registry.test/api/v1/ai/feedback user-agent=codemod-cli/2.2.0 content-type=application/json ${body}"
+            std.sys.Env.Test.set("DISABLE_ANALYTICS", "1")
+            assert outcome() == "Anonymous feedback is disabled by DISABLE_ANALYTICS."
+            assert client("mcp")?.is_none()
+        })?
+    } }
+}

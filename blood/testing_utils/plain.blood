@@ -1,0 +1,122 @@
+/// Text without terminal escape sequences, as the Rust crate `anstream` cuts
+/// them out when output is not in color. Other control characters go too,
+/// except white space.
+namespace testing_utils
+
+/// What is being read. A sequence may go on in the next text.
+@derive(Copy, Eq)
+priv enum Reading {
+    Text
+    /// After the escape character, and after its intermediate characters.
+    Escape
+    EscapeMiddle
+    /// `ESC [`: a control sequence, its parameters, and what follows them.
+    ControlStart
+    ControlParameters
+    ControlMiddle
+    /// A control sequence that is wrong.
+    ControlIgnored
+    /// `ESC P`: like a control sequence, with a string at the end.
+    DeviceStart
+    DeviceParameters
+    DeviceMiddle
+    /// A string up to the character 0x9C.
+    String
+    /// `ESC ]`: a string up to the bell character.
+    Command
+}
+
+@derive(Copy)
+struct Plain {
+    priv reading: Reading = .Text
+}
+
+/// What stays of `text`.
+fn Plain.of(mut p: Plain, text: str) -> str {
+    let kept = std.bytes.of_str("")
+    // Between two sequences everything printable stays, whatever `reading`
+    // is: a line feed inside a sequence ends the search for its end.
+    let keeping = false
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if !keeping { keeping = p.stays(byte) }
+        if keeping {
+            if byte >= 0xC2 { p.reading = .Text }
+            if byte >= 0x80 || is_shown(byte) {
+                kept.push(byte)
+                continue
+            }
+            keeping = false
+            let _ = p.stays(byte)
+        }
+    }
+    std.text.from_utf8_lossy(kept.view_of())
+}
+
+priv fn is_shown(byte: u8) -> bool { (byte >= 0x20 && byte < 0x7F) || byte is '\t' | '\n' | '\r' | 0x0C }
+
+/// Whether the byte is kept, seen from where the reading is, which it moves.
+priv fn Plain.stays(mut p: Plain, byte: u8) -> bool {
+    if byte == 0x1B {
+        p.reading = .Escape
+        return false
+    }
+    if byte is 0x18 | 0x1A {
+        p.reading = .Text
+        return false
+    }
+    if p.reading == .Text { return is_shown(byte) || byte >= 0xC2 }
+    let blank = byte < 0x20 && is_shown(byte)
+    match p.reading {
+        .Text => ()
+        .String => {
+            if byte == 0x9C { p.reading = .Text }
+            return false
+        }
+        .Command => {
+            if byte == 0x07 { p.reading = .Text }
+            return false
+        }
+        .Escape => {
+            if blank { return true }
+            if byte < 0x20 || byte >= 0x7F { return false }
+            p.reading = match byte {
+                '[' => .ControlStart
+                ']' => .Command
+                'P' => .DeviceStart
+                'X' | '^' | '_' => .String
+                _ => if byte < 0x30 { .EscapeMiddle } else { .Text }
+            }
+        }
+        .EscapeMiddle => {
+            if blank { return true }
+            if byte >= 0x30 && byte < 0x7F { p.reading = .Text }
+        }
+        .ControlStart | .ControlParameters | .ControlMiddle | .ControlIgnored => {
+            if blank { return true }
+            if byte < 0x20 || byte >= 0x7F { return false }
+            if byte >= 0x40 {
+                p.reading = .Text
+            } else {
+                p.reading = after_parameter(byte, p.reading, p.reading == .ControlStart, .ControlParameters, .ControlMiddle, .ControlIgnored)
+            }
+        }
+        .DeviceStart | .DeviceParameters | .DeviceMiddle => {
+            if byte < 0x20 || byte >= 0x7F { return false }
+            if byte >= 0x40 {
+                p.reading = .String
+            } else {
+                p.reading = after_parameter(byte, p.reading, p.reading == .DeviceStart, .DeviceParameters, .DeviceMiddle, .String)
+            }
+        }
+    }
+    false
+}
+
+/// Where a character between 0x20 and 0x3F leads inside a sequence.
+priv fn after_parameter(byte: u8, now: Reading, at_start: bool, parameters: Reading, middle: Reading, wrong: Reading) -> Reading {
+    if now == wrong { return wrong }
+    if byte < 0x30 { return middle }
+    if now == middle { return wrong }
+    if byte < 0x3C || at_start { parameters } else { wrong }
+}

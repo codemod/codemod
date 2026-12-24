@@ -1,0 +1,181 @@
+/// Flow through properties: a read of `o.p` and the places that store `p`
+/// on the same member, across functions and files. Members are the same
+/// when their `MemberKey`s are; what is unknown has no key and gets no edge.
+namespace flow
+
+/// A member, and the name it goes by.
+@derive(Copy, Eq)
+struct Slot { key: MemberKey, name: Name }
+
+/// The member access whose whole expression is the node.
+priv fn access_at(facts: Facts, node: u32) -> Option<MemberAccess> {
+    let Node { range, kind, .. } = facts.nodes[node]
+    if !(kind is .Member) { return .None }
+    for access in facts.member_accesses { if access.range == range { return .Some(access) } }
+    .None
+}
+
+/// Whether a value stored at `store` can be what the read reads, when it is
+/// known which value reaches the read.
+fn reaches_read(p: Program, read: NodeId, store: NodeId) -> bool {
+    let .Some(.Some(value)) = p.at(read.file).registry_reads.lookup(read.node) else { return true }
+    if read.file != store.file { return false }
+    if store.node == value { return true }
+    for edge in p.at(store.file).in_edges.of(store.node) { if edge.node == value && edge.kind is .Store { return true } }
+    false
+}
+
+/// The member that is stored at a node: an `o.p = v` target, a class field
+/// with an initializer, the value of an object literal's property, or a
+/// constructor's parameter property.
+priv fn stored_slot(mut p: Program, id: NodeId) -> Option<Slot> needs { Files, Host } {
+    let facts = p.at(id.file)
+    if access_at(facts, id.node) is .Some(access) {
+        if !facts.is_store_target(id.node) { return .None }
+        return member_key(mut p, NodeId { file: id.file, node: access.receiver }, access.name).map({ move key => Slot { key, name: access.name } })
+    }
+    if field_slot(facts, id) is .Some(slot) { return slot }
+    if property_slot(facts, id) is .Some(slot) { return slot }
+    let node = facts.nodes[id.node]
+    if !(node.kind is .Parameter) || !node.binding { return .None }
+    for declaration in facts.member_declarations.items() {
+        if declaration.range == node.range { return .Some(declared_slot(id.file, declaration)) }
+    }
+    .None
+}
+
+priv fn declared_slot(file: File, declaration: MemberDeclaration) -> Slot {
+    Slot { key: .Declared(Place { file, range: declaration.range }), name: declaration.name }
+}
+
+/// `class C { p = init }`: the field's node spans the whole definition.
+/// None when the node is not a field.
+priv fn field_slot(facts: Facts, id: NodeId) -> Option<Option<Slot>> {
+    let range = facts.nodes[id.node].range
+    for class_node in facts.class_fields.keys() {
+        for field in facts.class_fields.of(class_node) {
+            if field.at != id.node { continue }
+            for declaration in facts.member_declarations.of(class_node) {
+                if declaration.name == field.name && declaration.range.is_within(range) { return .Some(.Some(declared_slot(id.file, declaration))) }
+            }
+            // A Python class attribute declares nothing: it is the class's
+            // undeclared slot, as `self.x` is.
+            if !facts.bound_self { return .Some(.None) }
+            let owner = NodeId { file: id.file, node: class_node }
+            return .Some(.Some(Slot { key: .Undeclared { owner, is_static: false, name: field.name }, name: field.name }))
+        }
+    }
+    .None
+}
+
+/// `{ p: v }`: the declaration is the key just before the value. None when
+/// the node is not such a value.
+priv fn property_slot(facts: Facts, id: NodeId) -> Option<Option<Slot>> {
+    let start = facts.nodes[id.node].range.start
+    for object in facts.object_members.keys() {
+        for member in facts.object_members.of(object) {
+            if member.at != id.node { continue }
+            let found: Option<MemberDeclaration> = .None
+            for declaration in facts.member_declarations.of(object) {
+                if declaration.name != member.name || declaration.range.end > start { continue }
+                if found is .Some(earlier) && declaration.range.end < earlier.range.end { continue }
+                found = .Some(declaration)
+            }
+            return .Some(found.map({ move declaration => declared_slot(id.file, declaration) }))
+        }
+    }
+    .None
+}
+
+/// The members a value is stored in: the node is where one is stored, or
+/// flows there.
+fn stored_slots(mut p: Program, id: NodeId) -> Vec<Slot> needs { Files, Host } {
+    let slots: Vec<Slot> = []
+    if stored_slot(mut p, id) is .Some(slot) { slots.push(slot) }
+    let targets = [edge.node for edge in p.at(id.file).out_edges.of(id.node) if edge.kind is .Store]
+    for node in targets {
+        if stored_slot(mut p, NodeId { file: id.file, node }) is .Some(slot) { if !slots.contains(slot) { slots.push(slot) } }
+    }
+    slots
+}
+
+/// The member that a read `o.p` reads, when it is certain.
+fn read_slot(mut p: Program, id: NodeId) -> Option<Slot> needs { Files, Host } {
+    let facts = p.at(id.file)
+    let .Some(access) = access_at(facts, id.node) else { return .None }
+    if facts.is_store_target(id.node) { return .None }
+    member_key(mut p, NodeId { file: id.file, node: access.receiver }, access.name).map({ move key => Slot { key, name: access.name } })
+}
+
+/// The files that can have accesses: only the one asked about in file scope.
+priv fn files_in_scope(mut p: Program, file: File) -> Vec<File> needs { Host } {
+    if p.rules.single_file { return [file] }
+    let files = p.own_files()
+    if !files.contains(file) { files.push(file) }
+    files
+}
+
+/// The accesses of a member that store it, or those that read it.
+priv fn accesses(mut p: Program, scope: File, slot: Slot, stores: bool) -> Vec<NodeId> needs { Files, Host } {
+    let found: Vec<NodeId> = []
+    for file in files_in_scope(mut p, scope) {
+        if !p.open(file) { continue }
+        let named = [access for access in p.at(file).member_accesses if access.name == slot.name]
+        for access in named {
+            let facts = p.at(file)
+            let .Some(node) = facts.exact(access.range) else { continue }
+            if !(facts.nodes[node].kind is .Member) || facts.is_store_target(node) != stores { continue }
+            if member_key(mut p, NodeId { file, node: access.receiver }, access.name) == .Some(slot.key) { found.push(NodeId { file, node }) }
+        }
+    }
+    found
+}
+
+fn reads_of(mut p: Program, scope: File, slot: Slot) -> Vec<NodeId> needs { Files, Host } { accesses(mut p, scope, slot, false) }
+
+/// The places a member is stored: `o.p = v` targets, and for a declared
+/// member its initializer.
+fn stores_of(mut p: Program, scope: File, slot: Slot) -> Vec<NodeId> needs { Files, Host } {
+    let found = accesses(mut p, scope, slot, true)
+    let file = match slot.key { .Declared(place) => place.file, .Undeclared { owner, .. } => owner.file }
+    if p.rules.single_file && file != scope || !p.open(file) { return found }
+    let facts = p.at(file)
+    let initializers = match slot.key {
+        .Declared(place) => initializers_of(facts, place.range, slot.name)
+        .Undeclared { owner, .. } => class_attributes(facts, owner.node, slot.name)
+    }
+    for node in initializers { found.push(NodeId { file, node }) }
+    found
+}
+
+/// Python class attributes: `x = 0` in the class body.
+priv fn class_attributes(facts: Facts, class_node: u32, name: Name) -> Vec<u32> {
+    if !facts.bound_self { return [] }
+    [field.at for field in facts.class_fields.of(class_node) if field.name == name && access_at(facts, field.at) is .None && facts.is_store_target(field.at)]
+}
+
+priv fn initializers_of(facts: Facts, declared: language_core.ByteRange, name: Name) -> Vec<u32> {
+    let found: Vec<u32> = []
+    if owner_declaring(facts, declared) is .Some(owner) {
+        for field in facts.class_fields.of(owner) {
+            if field.name == name && declared.is_within(facts.nodes[field.at].range) && facts.is_store_target(field.at) { found.push(field.at) }
+        }
+        let value: Option<u32> = .None
+        for member in facts.object_members.of(owner) {
+            let start = facts.nodes[member.at].range.start
+            if member.name != name || start < declared.end { continue }
+            if value is .Some(earlier) && start >= facts.nodes[earlier].range.start { continue }
+            value = .Some(member.at)
+        }
+        if value is .Some(value) { found.push(value) }
+    }
+    if facts.exact(declared) is .Some(node) && facts.nodes[node].kind is .Parameter && facts.nodes[node].binding { found.push(node) }
+    found
+}
+
+priv fn owner_declaring(facts: Facts, declared: language_core.ByteRange) -> Option<u32> {
+    for owner in facts.member_declarations.keys() {
+        for declaration in facts.member_declarations.of(owner) { if declaration.range == declared { return .Some(owner) } }
+    }
+    .None
+}

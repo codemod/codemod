@@ -1,0 +1,122 @@
+namespace harness
+
+test "an agent that is asked for is the one that is used" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        for harness in ALL_HARNESSES { assert resolve_harness(harness, box.runtime).harness == harness }
+    }
+}
+
+test "both scope flags together fail" {
+    assert (try ScopeFlags { project: true, user: true }.scope()) is .Err(_)
+    assert ScopeFlags { project: false, user: false }.scope()? == .Project
+    assert ScopeFlags { project: false, user: true }.scope()? == .User
+}
+
+test "an agent is found by its files" {
+    provide { std.sys.Host } {
+        let cases: Vec<(str, Harness)> = [
+            (".claude", .Claude),
+            (".goose", .Goose),
+            (".opencode", .Opencode),
+            ("opencode.json", .Opencode),
+            ("opencode.jsonc", .Opencode),
+            (".cursor", .Cursor),
+            (".codex", .Codex),
+        ]
+        for (marker, harness) in cases {
+            let box = sandbox()?
+            defer { drop_folder(box.root) }
+            let path = "${box.runtime.cwd}/${marker}"
+            if marker.starts_with(".") { std.sys.Fs.make_dir_all(path)? } else { put_file(path, "{}")? }
+            let found = resolve_harness_in(.Auto, box.runtime)
+            assert found.harness == harness
+            assert found.warnings.is_empty()
+            assert found.detected_by == .Some("found ${marker}")
+        }
+    }
+}
+
+test "Claude comes first when several agents have files" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        std.sys.Fs.make_dir_all("${box.runtime.cwd}/.cursor")?
+        std.sys.Fs.make_dir_all("${box.runtime.cwd}/.claude")?
+        assert resolve_harness_in(.Auto, box.runtime).harness == .Claude
+    }
+}
+
+test "without any sign of an agent there is a warning that names the flag" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let found = resolve_harness_in(.Auto, box.runtime)
+        assert found.harness == .Claude
+        assert found.detected_by == .None
+        assert found.warnings == ["No coding agent detected here, so Codemod was set up for Claude Code. Using a different agent? Run `npx codemod@${TEST_VERSION} ai --harness <cursor|codex|opencode|goose>`."]
+    }
+}
+
+test "the agent that runs the install is found by its environment" {
+    let cases: Vec<(str, Harness)> = [
+        ("CLAUDECODE", .Claude),
+        ("CLAUDE_CODE_ENTRYPOINT", .Claude),
+        ("CLAUDE_CODE_SESSION_ID", .Claude),
+        ("CODEX_THREAD_ID", .Codex),
+        ("CODEX_SESSION_ID", .Codex),
+        ("CODEX_SANDBOX", .Codex),
+        ("CODEX_CI", .Codex),
+        ("CURSOR_AGENT", .Cursor),
+        ("CURSOR_TRACE_ID", .Cursor),
+        ("OPENCODE", .Opencode),
+        ("OPENCODE_SESSION_ID", .Opencode),
+        ("OPENCODE_CLIENT", .Opencode),
+        ("GOOSE_TERMINAL", .Goose),
+        ("ANTIGRAVITY_AGENT", .Antigravity),
+    ]
+    for (variable, harness) in cases {
+        assert harness_from_env({ name => if name == variable { Option<str>.Some("1") } else { .None } }) == .Some(harness)
+    }
+    assert harness_from_env({ _ => Option<str>.Some("") }) == .None
+}
+
+test "every harness belongs to an agent we know" {
+    let found: Vec<Harness> = []
+    for agent in agents.all() {
+        for marker in agent.env_markers {
+            let harness = harness_from_env({ name => if name == marker { Option<str>.Some("1") } else { .None } })
+            if harness is .Some(harness) { if !found.contains(harness) { found.push(harness) } }
+        }
+    }
+    assert found.len() == ALL_HARNESSES.len()
+    for harness in ALL_HARNESSES { assert found.contains(harness) }
+}
+
+test "an agent counts before the editor it runs in, if we support it" {
+    // Gemini has no harness, and does not hide Cursor.
+    assert harness_from_env({ name => if name == "GEMINI_CLI" || name == "CURSOR_TRACE_ID" { Option<str>.Some("1") } else { .None } }) == .Some(.Cursor)
+    assert harness_from_env({ name => if name == "CLAUDECODE" || name == "CURSOR_TRACE_ID" { Option<str>.Some("1") } else { .None } }) == .Some(.Claude)
+}
+
+test "every agent has a directory for skills" {
+    let runtime = Runtime { version: TEST_VERSION, cwd: "/w", home: .Some("/h"), codex_home: .None, executable: .None, path: .None }
+    let cases: Vec<(Harness, str, str)> = [
+        (.Claude, "/w/.claude/skills", "/h/.claude/skills"),
+        (.Goose, "/w/.goose/skills", "/h/.config/goose/skills"),
+        (.Opencode, "/w/.opencode/skills", "/h/.opencode/skills"),
+        (.Cursor, "/w/.cursor/skills", "/h/.cursor/skills"),
+        (.Codex, "/w/.agents/skills", "/h/.agents/skills"),
+        (.Antigravity, "/w/.agents/skills", "/h/.gemini/antigravity/skills"),
+    ]
+    for (harness, project, user) in cases {
+        assert skills_root(harness, .Project, runtime)? == project
+        assert skills_root(harness, .User, runtime)? == user
+    }
+}
+
+test "hints run this version, not latest" {
+    assert hints.npx_codemod(TEST_VERSION, "login") == "npx codemod@${TEST_VERSION} login"
+    assert !hints.npx_codemod(TEST_VERSION, "login").contains("@latest")
+}

@@ -1,0 +1,249 @@
+/// What functions do with their parameters. A summary is made once from the
+/// function's own facts and its callees' summaries, so that answers about a
+/// call never have to go into the callee.
+namespace flow
+
+/// Longer chains of calls are treated as unknown, as recursive ones are.
+priv const MAX_NESTED: u64 = 32
+
+/// What a function does with the value that a parameter gets.
+@derive(Copy, Eq)
+struct ParameterFlow {
+    /// The value, or something made from it, can be the result.
+    returns: bool = false
+    /// The value is stored where it outlives the call: a property of `this`
+    /// or of something the function did not make, or an outer variable.
+    stored: bool = false
+}
+
+/// What is assumed of a call that cannot be seen into.
+priv const UNKNOWN: ParameterFlow = ParameterFlow { returns: true, stored: true }
+
+struct Summary {
+    /// By position.
+    params: Vec<ParameterFlow>
+    /// The function reads `arguments`: any argument may go anywhere.
+    is_opaque: bool
+}
+
+priv fn Summary.param(summary: Summary, position: u32) -> ParameterFlow {
+    if summary.is_opaque { UNKNOWN } else { summary.params.get_cloned(position.to_u64()) ?? ParameterFlow {} }
+}
+
+/// A summary with the contents it was made from: those of the function's
+/// file and of every callee's, through the whole chain of calls.
+struct KnownSummary { summary: Summary, read: Map<File, u64> }
+
+/// The summaries of one question.
+struct Summaries {
+    known: Map<FunctionId, KnownSummary> = Map.new()
+    /// Functions that are being summarized.
+    active: Set<FunctionId> = Set.new()
+    /// The files that each of them has read so far, innermost last.
+    reading: Vec<Map<File, u64>> = []
+}
+
+/// The summary of a function. None while it is being made (recursion), or
+/// when the chain of calls is too long.
+priv fn Summaries.of(mut summaries: Summaries, mut p: Program, id: FunctionId) -> Option<Summary> needs { Files, Host } {
+    if !p.open(id.file) { return .None }
+    if !summaries.known.contains(id) && !summaries.recall(mut p, id) {
+        if summaries.active.contains(id) || summaries.active.len() >= MAX_NESTED { return .None }
+        summaries.make(mut p, id)
+    }
+    let .Some(known) = summaries.known.lookup(id) else { return .None }
+    summaries.note(known.read)
+    .Some(known.summary)
+}
+
+/// Take a summary that an earlier question made, if its files are the same.
+priv fn Summaries.recall(mut summaries: Summaries, mut p: Program, id: FunctionId) -> bool needs { Files } {
+    if !p.rules.keeps_calls { return false }
+    let .Some(kept) = p.common.tables.summaries.with_mutex({ mut kept => kept.lookup(id) }) else { return false }
+    p.catch_up()
+    for file in kept.read.keys() { if !p.open(file) || kept.read.lookup(file) != .Some(p.revision(file)) { return false } }
+    summaries.known.insert(id, kept)
+    true
+}
+
+priv fn Summaries.make(mut summaries: Summaries, mut p: Program, id: FunctionId) needs { Files, Host } {
+    summaries.active.insert(id)
+    let own: Map<File, u64> = Map.new()
+    own.insert(id.file, p.revision(id.file))
+    summaries.reading.push(own)
+    let receiver = p.walk.forget_receiver()
+    let summary = summaries.summarize(mut p, id)
+    p.walk.receiver = receiver
+    let made = KnownSummary { summary, read: summaries.reading.try_pop() ?? Map.new() }
+    summaries.active.remove(id)
+    if p.rules.keeps_calls { p.common.tables.summaries.with_mutex({ mut kept => kept.insert(id, made.clone()) }) }
+    summaries.known.insert(id, made)
+}
+
+/// The summary that is being made depends on these files too.
+priv fn Summaries.note(mut summaries: Summaries, read: Map<File, u64>) {
+    let depth = summaries.reading.len()
+    if depth == 0 { return }
+    for file in read.keys_view() {
+        if !summaries.reading[depth - 1].contains(file) { summaries.reading[depth - 1].insert(file, read.lookup(file) ?? 0) }
+    }
+}
+
+priv fn Summaries.summarize(mut summaries: Summaries, mut p: Program, id: FunctionId) -> Summary needs { Files, Host } {
+    let facts = p.at(id.file)
+    let params: Vec<ParameterFlow> = []
+    if facts.uses_arguments.contains(id.index) { return Summary { params, is_opaque: true } }
+    let bindings = facts.parameters.of(id.index).to_vec()
+    for binding in bindings {
+        let .Some(position) = p.at(id.file).nodes[binding].index else { continue }
+        let found = summaries.follow(mut p, id, binding)
+        while params.len() <= position.to_u64() { params.push(ParameterFlow {}) }
+        let known = params[position]
+        params[position] = ParameterFlow { returns: known.returns || found.returns, stored: known.stored || found.stored }
+    }
+    Summary { params, is_opaque: false }
+}
+
+/// A walk from a parameter through its function, nested ones included.
+priv struct Inside { function: FunctionId, found: ParameterFlow = ParameterFlow {}, seen: Set<u32> = Set.new(), stack: Vec<u32> = [] }
+
+priv fn Inside.push(mut walk: Inside, node: u32) { if walk.seen.insert(node) { walk.stack.push(node) } }
+
+priv fn Summaries.follow(mut summaries: Summaries, mut p: Program, id: FunctionId, start: u32) -> ParameterFlow needs { Files, Host } {
+    let walk = Inside { function: id }
+    walk.push(start)
+    while walk.stack.try_pop() is .Some(current) {
+        let edges = p.at(id.file).out_edges.of(current).to_vec()
+        for edge in edges {
+            match edge.kind {
+                .Return => walk.leave(mut p, edge.node)
+                .Store => walk.store(p.at(id.file), edge.node)
+                .Argument | .Receiver => summaries.pass(mut p, mut walk, current, edge)
+                _ => {
+                    let facts = p.at(id.file)
+                    // Otherwise it is a variable outside of the function.
+                    if facts.is_inside(facts.nodes[edge.node].function, id.index) { walk.push(edge.node) } else { walk.found.stored = true }
+                }
+            }
+        }
+    }
+    walk.found
+}
+
+/// The value is returned, from the function or from a closure in it.
+priv fn Inside.leave(mut walk: Inside, mut p: Program, node: u32) needs { Files, Host } {
+    let Inside { function: id, .. } = walk
+    let facts = p.at(id.file)
+    if node == facts.functions[id.index].node {
+        walk.found.returns = true
+        return
+    }
+    let closure = facts.function_by_node.lookup(node)
+    let .Some(closure) = closure else {
+        walk.found.stored = true
+        return
+    }
+    if !facts.is_inside(facts.functions[closure].parent, id.index) {
+        walk.found.stored = true
+        return
+    }
+    // The closure carries the value, and so does each call to it here.
+    walk.push(node)
+    for index in 0..facts.calls.len().to_u32() {
+        let facts = p.at(id.file)
+        if !facts.is_inside(facts.calls[index].function, id.index) { continue }
+        let call = CallId { file: id.file, index }
+        let calls_it = workspace_targets(mut p, call).any({ target => target.function == (FunctionId { file: id.file, index: closure }) })
+        if !calls_it { continue }
+        let facts = p.at(id.file)
+        if facts.exact(facts.calls[index].range) is .Some(call_node) { walk.push(call_node) }
+    }
+}
+
+/// The value is stored in a local object or a parameter, which then holds
+/// it, or somewhere that outlives the call.
+priv fn Inside.store(mut walk: Inside, facts: Facts, member: u32) {
+    let root = store_root(facts, member)
+    if root is .Some(node) && facts.is_inside(facts.nodes[node].function, walk.function.index) && facts.nodes[node].kind is .Variable | .Parameter {
+        if facts.nodes[node].kind is .Parameter { walk.found.stored = true }
+        walk.push(node)
+    } else {
+        walk.found.stored = true
+    }
+}
+
+/// The value is given to a call.
+priv fn Summaries.pass(mut summaries: Summaries, mut p: Program, mut walk: Inside, current: u32, edge: Edge) needs { Files, Host } {
+    let Inside { function: FunctionId { file, index: function }, .. } = walk
+    let .Some(index) = p.at(file).call_by_node.lookup(edge.node) else {
+        walk.push(edge.node)
+        return
+    }
+    let call = CallId { file, index }
+    let targets = workspace_targets(mut p, call)
+    let argument: Option<u32> = if edge.kind is .Argument { .Some(current) } else { .None }
+    let flows = summaries.through_targets(mut p, call, targets, argument)
+    if flows.stored { walk.found.stored = true }
+    if flows.returns { walk.push(edge.node) }
+    // `out.push(value)` on a method that cannot be seen into: `out` may now
+    // hold the value.
+    if argument.is_some() && targets.is_empty() {
+        let facts = p.at(file)
+        if method_call_root(facts, facts.calls[index].range) is .Some(root) { if facts.is_inside(facts.nodes[root].function, function) { walk.push(root) } }
+    }
+}
+
+/// What a call does with an argument, or with its receiver.
+fn Summaries.through_call(mut summaries: Summaries, mut p: Program, call: CallId, argument: Option<u32>) -> ParameterFlow needs { Files, Host } {
+    let targets = workspace_targets(mut p, call)
+    summaries.through_targets(mut p, call, targets, argument)
+}
+
+priv fn Summaries.through_targets(mut summaries: Summaries, mut p: Program, id: CallId, targets: Vec<Invocation>, argument: Option<u32>) -> ParameterFlow needs { Files, Host } {
+    if targets.is_empty() { return UNKNOWN }
+    let found = ParameterFlow {}
+    for target in targets {
+        if argument.is_some() && argument == target.mode.receiver(p.call(id)) { return UNKNOWN }
+        let .Some(landing) = land(p, id, target) else { return UNKNOWN }
+        let position = landing.receiver
+        if argument is .Some(argument) {
+            position = .None
+            for passed in landing.args { if passed.node == argument { position = passed.position; break } }
+            if position is .None { continue }
+        }
+        // Without a position: a JavaScript receiver, which has no summary.
+        let .Some(position) = position else { return UNKNOWN }
+        let .Some(summary) = summaries.of(mut p, target.function) else { return UNKNOWN }
+        let flows = summary.param(position)
+        found = ParameterFlow { returns: found.returns || flows.returns, stored: found.stored || flows.stored }
+    }
+    // `new C(x)`: the result is the instance, which may hold x.
+    if p.call(id).is_new || targets.any({ target => target.via is .Constructor }) { found.returns = true }
+    found
+}
+
+/// The binding whose object a property write writes into: `o` for `o.p = v`
+/// and `o.a.b = v`. None for `this.p = v` and what is not known.
+priv fn store_root(facts: Facts, member: u32) -> Option<u32> {
+    let range = facts.nodes[member].range
+    let root: Option<u32> = .None
+    let length: u32 = 0
+    for site in facts.mutations {
+        if !(site.kind is .PropertyWrite | .Update) || !range.is_within(site.range) { continue }
+        if root is .None || site.range.len() < length {
+            root = .Some(site.binding)
+            length = site.range.len()
+        }
+    }
+    root
+}
+
+/// The variable that a method call `x.m(…)` may change: x, or for `a.b.m()`
+/// a.
+priv fn method_call_root(facts: Facts, call: language_core.ByteRange) -> Option<u32> {
+    for site in facts.mutations {
+        if !(site.kind is .MethodCall) || site.range != call { continue }
+        return if facts.nodes[site.binding].kind is .Variable | .Parameter { .Some(site.binding) } else { .None }
+    }
+    .None
+}

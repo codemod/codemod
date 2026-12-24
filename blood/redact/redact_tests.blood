@@ -1,0 +1,340 @@
+/// Every value here is a made-up sentinel.
+namespace redact
+
+const SENTINEL: str = "SENTINEL-not-a-real-token-1234"
+const PEM: str = "-----BEGIN SENTINEL KEY-----\nU0VOVElORUwtbGluZS1vbmUtMDAwMQ==\nU0VOVElORUwtbGluZS10d28tMDAwMg==\nAB==\n-----END SENTINEL KEY-----"
+
+priv fn step_with(label: str, key: str, result: Option<std.json.Value>) -> state.StepRecord {
+    state.StepRecord { position: 0, label: label.clone(), key: key.clone(), status: .Succeeded, result: result.clone() }
+}
+
+priv fn run_with(params: std.json.Value) -> state.RunRecord {
+    state.RunRecord { id: "r", workflow_path: "w.ts", target: ".", params: params.clone(), status: .Running, started_at: std.time.Timestamp { ns: 0 } }
+}
+
+/// The key of a step that runs the command `text`.
+priv fn key_of(text: str) -> str {
+    let task = std.json.object()
+    task.push("command", wire.text_value(text))
+    "[null,${wire.compact(task.finish())}]"
+}
+
+priv fn knowing(source: str, value: str) -> Secrets {
+    let out = Secrets {}
+    out.add(source, value)
+    out
+}
+
+priv fn json(text: str) -> std.json.Value fails { wire.BadJson } { wire.parse(std.bytes.of_str(text), { mut r => r.value()? })? }
+
+priv fn written(step: state.StepRecord) -> str { wire.compact(step.to_json()) }
+
+/// Why `step` is not read back; empty when it is.
+priv fn refusal(s: Secrets, step: state.StepRecord) -> str {
+    match (try s.restore_step(step)) {
+        .Ok(_) => ""
+        .Err(e) => e.reason
+    }
+}
+
+priv fn sources_of(redactions: Option<state.Redactions>) -> Vec<str> { if redactions is .Some(r) { r.sources.clone() } else { ["no redactions"] } }
+
+test "fingerprints are HMAC-SHA-256" {
+    // RFC 4231, test cases 2 and 6 (a key longer than a block).
+    assert fingerprint(b"Jefe", "what do ya want for nothing?") == "hmac-sha256:5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    let long: Vec<u8> = Vec.filled(131, 0xaa)
+    assert fingerprint(long, "Test Using Larger Than Block-Size Key - Hash Key First") == "hmac-sha256:60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+}
+
+test "a step stays matched when another secret that shared its value changes" {
+    let first = Secrets {}
+    first.set_key(b"local key")
+    first.add_params(["a", "b"], json(r#"{"a":"tok-SAME-1234","b":"tok-SAME-1234"}"#)?)
+    let uses_b = key_of("deploy --token tok-SAME-1234")
+    let stored = first.step(step_with("deploy", uses_b, .None))
+
+    let resumed = Secrets {}
+    resumed.set_key(b"local key")
+    resumed.add_params(["a", "b"], json(r#"{"a":"tok-CHANGED-5678","b":"tok-SAME-1234"}"#)?)
+    assert resumed.restore_step(stored)?.key == uses_b
+}
+
+test "known values become markers and come back" {
+    let secrets = knowing("param.token", SENTINEL)
+    let text = "curl -H 'Authorization: Bearer ${SENTINEL}' https://example.test"
+    let redacted = secrets.text(text)
+    assert !redacted.contains(SENTINEL)
+    assert redacted.contains("[redacted:param.token]")
+    let stored = secrets.step(step_with(text, key_of(text), .None))
+    assert !written(stored).contains(SENTINEL)
+    assert sources_of(stored.redactions) == ["param.token"]
+    let back = secrets.restore_step(stored)?
+    assert back.label == text
+    assert back.key == key_of(text)
+    assert back.redactions.is_none()
+}
+
+test "values with JSON escapes are found in keys" {
+    let secret = "quote\"and\\slash-SENTINEL"
+    let secrets = knowing("param.token", secret)
+    let key = key_of("x ${secret}")
+    let stored = secrets.step(step_with("l", key, .None))
+    assert !stored.key.contains("SENTINEL")
+    let _ = json(stored.key)?
+    assert secrets.restore_step(stored)?.key == key
+}
+
+test "text that looks like a marker comes back as the text it was" {
+    // A run's own text, known sources included.
+    let secrets = knowing("env.SYNTHETIC_TOKEN", SENTINEL)
+    secrets.add("param.token", "SENTINEL-param-value-9999")
+    let literal = "see [redacted:env.SYNTHETIC_TOKEN] and [redacted:param.token], [redacted!x, [redacted"
+    let result = json("{\"out\":\"${literal}\",\"${literal}\":[\"${literal}\"]}")?
+    let stored = secrets.step(step_with(literal, key_of(literal), .Some(result.clone())))
+    assert sources_of(stored.redactions).is_empty()
+    assert !stored.label.contains("[redacted:")
+    let back = secrets.restore_step(stored)?
+    assert back.label == literal
+    assert back.key == key_of(literal)
+    assert back.result == .Some(result)
+    assert !written(back).contains(SENTINEL)
+    // Stored once more (as the store would after reading), it is kept as it is.
+    assert secrets.step(stored) == stored
+}
+
+test "a replaced value next to text that looks like its marker comes back alone" {
+    let secrets = knowing("env.SYNTHETIC_TOKEN", SENTINEL)
+    let text = "${SENTINEL} [redacted:env.SYNTHETIC_TOKEN]"
+    let stored = secrets.step(step_with(text, key_of(text), .None))
+    assert sources_of(stored.redactions) == ["env.SYNTHETIC_TOKEN"]
+    let back = secrets.restore_step(stored)?
+    assert back.label == text
+    assert back.key == key_of(text)
+}
+
+test "a resume without the value refuses instead of guessing" {
+    let stored = knowing("env.SYNTHETIC_TOKEN", SENTINEL).step(step_with(SENTINEL, key_of(SENTINEL), .None))
+    let why = refusal(Secrets {}, stored)
+    assert why.contains("env.SYNTHETIC_TOKEN")
+    assert !why.contains(SENTINEL)
+}
+
+test "only markers the record lists are read, and others are refused" {
+    let secrets = knowing("env.SYNTHETIC_TOKEN", SENTINEL)
+    let stored = secrets.step(step_with("plain", key_of("plain"), .None))
+    // Marker text the engine did not record replacing.
+    stored.label = "[redacted:env.SYNTHETIC_TOKEN]"
+    assert refusal(secrets, stored).contains("not among")
+    for malformed in ["[redacted", "[redacted:env.X", "[redacted:bad source]", "[redactedz"] {
+        stored.label = malformed.clone()
+        assert refusal(secrets, stored) != ""
+    }
+    stored.label = "plain"
+    stored.redactions = .Some(state.Redactions { format: state.REDACTIONS_FORMAT + 1 })
+    assert refusal(secrets, stored).contains("another version")
+}
+
+test "a record without provenance is literal or refused" {
+    let secrets = knowing("env.SYNTHETIC_TOKEN", SENTINEL)
+    let plain = step_with("plain", key_of("plain"), .Some(wire.text_value("ok")))
+    assert secrets.restore_step(plain)? == plain
+    let why = refusal(secrets, step_with("[redacted:env.SYNTHETIC_TOKEN]", key_of("x"), .None))
+    assert why.contains("without the provenance")
+    assert !why.contains(SENTINEL)
+}
+
+test "a value that is not kept stays a marker and is flagged in a key" {
+    let secrets = knowing("agent.apiKey", SENTINEL)
+    let text = "use ${SENTINEL}"
+    let stored = secrets.step(step_with("l", key_of(text), .Some(wire.text_value(text))))
+    let resumed = Secrets {}
+    assert resumed.restore_step(stored)?.result == .Some(wire.text_value("use [redacted:agent.apiKey]"))
+    assert unkept_in_key(stored) == ["agent.apiKey"]
+    // The orchestrator's own placeholder text in a key is literal.
+    let placeholder = key_of("[redacted:agent.apiKey]")
+    let kept = secrets.step(step_with("l", placeholder, .None))
+    assert unkept_in_key(kept).is_empty()
+    assert resumed.restore_step(kept)?.key == placeholder
+}
+
+test "parameters keep secret ones by name and literal text apart" {
+    let secrets = Secrets {}
+    let params = json("{\"token\":\"${SENTINEL}\",\"note\":\"[redacted:param.token]\",\"uses\":\"x ${SENTINEL}\"}")?
+    secrets.add_params(["token"], params)
+    let stored = secrets.run(run_with(params))
+    assert !wire.compact(stored.params).contains(SENTINEL)
+    assert stored.redactions is .Some(r) && r.params == ["token"] && r.sources == ["param.token"]
+    // Read back: the literal note is literal, the secret one stays for the resume to give.
+    let resumed = knowing("param.token", SENTINEL)
+    assert resumed.restore_params(stored)? == json("{\"token\":\"[redacted:param.token]\",\"note\":\"[redacted:param.token]\",\"uses\":\"x ${SENTINEL}\"}")?
+    // Stored again as read, it is kept.
+    assert secrets.run(stored).params == stored.params
+    // Without provenance, marker-shaped parameters are refused.
+    assert (try resumed.restore_params(run_with(json(r#"{"token":"[redacted:param.token]"}"#)?))).is_err()
+}
+
+test "credential-like variables are known and others are not" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("GITHUB_TOKEN", SENTINEL)
+        std.sys.Env.Test.set("MY_SERVICE_API_KEY", "key-SENTINEL-5678")
+        std.sys.Env.Test.set("GIT_AUTHOR_NAME", "Some Author Name")
+        std.sys.Env.Test.set("SSH_AUTH_SOCK", "/tmp/agent.sock.123")
+        std.sys.Env.Test.set("SHORT_TOKEN", "1")
+        let secrets = Secrets.of_env()
+        assert secrets.value_of("env.GITHUB_TOKEN") == .Some(SENTINEL.clone())
+        assert secrets.value_of("env.MY_SERVICE_API_KEY").is_some()
+        assert secrets.value_of("env.GIT_AUTHOR_NAME").is_none()
+        assert secrets.value_of("env.SSH_AUTH_SOCK").is_none()
+        assert secrets.value_of("env.SHORT_TOKEN").is_none()
+        assert secrets.text("Some Author Name") == "Some Author Name"
+    }
+}
+
+test "recorded variables come back whatever their name or length" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("PLAIN_NAME", SENTINEL)
+        std.sys.Env.Test.set("SHORT_TOKEN", "ab12")
+        let secrets = Secrets.of_env()
+        assert secrets.value_of("env.PLAIN_NAME").is_none()
+        assert secrets.value_of("env.SHORT_TOKEN").is_none()
+        secrets.add_env_sources(["env.PLAIN_NAME", "env.SHORT_TOKEN#2", "param.x"])
+        assert secrets.value_of("env.PLAIN_NAME") == .Some(SENTINEL.clone())
+        assert secrets.value_of("env.SHORT_TOKEN") == .Some("ab12")
+        assert secrets.value_of("param.x").is_none()
+    }
+}
+
+test "a secret parameter is replaced by name and others stay" {
+    let secrets = Secrets {}
+    let params = json(r#"{"token":"ab","name":"api"}"#)?
+    secrets.add_params(["token"], params)
+    assert secrets.params(params) == json(r#"{"token":"[redacted:param.token]","name":"api"}"#)?
+    // Too short to search for in text, where it would match too much.
+    assert secrets.text("about") == "about"
+}
+
+test "nothing known changes nothing" {
+    let secrets = Secrets {}
+    assert secrets.is_empty()
+    assert secrets.text("hello") == "hello"
+    let plain = step_with("hello", key_of("hello"), .None)
+    // No stored form needed.
+    assert secrets.step(plain) == plain
+}
+
+test "a value on several lines is found a line at a time" {
+    let secrets = knowing("param.key", PEM)
+    let lines = PEM.split("\n")
+    // Output is reported a line at a time.
+    for i in 0..lines.len() {
+        // The short one is not searched for.
+        let expected = if lines[i].len() >= MIN_FRAGMENT_LEN { marker("param.key#${i + 1}") } else { lines[i].clone() }
+        assert secrets.text(lines[i]) == expected
+    }
+    // Whole, it is one marker.
+    assert secrets.text("x${PEM}x") == "x[redacted:param.key]x"
+    // A record holding part of it reads back as that part.
+    let part = std.text.join(lines.slice(1, lines.len()), "\n")
+    let stored = secrets.step(step_with("l", key_of("k"), .Some(wire.text_value(part))))
+    assert !written(stored).contains("U0VOVElORUwtbGluZS1vbmUtMDAwMQ")
+    assert knowing("param.key", PEM).restore_step(stored)?.result == .Some(wire.text_value(part))
+    // Without the value, the resume names the parameter, not the line.
+    assert Secrets {}.missing_for_resume(run_with(.Null), .Null, [stored]).sources == ["param.key"]
+}
+
+test "a short value that is not kept is not searched for" {
+    let secrets = knowing("http.header", "test")
+    secrets.add("agent.apiKey", "abc12")
+    let key = key_of("npm test; echo abc12")
+    let stored = secrets.step(step_with("npm test", key, .None))
+    assert stored.key == key
+    assert unkept_in_key(stored).is_empty()
+    // Long enough, it is.
+    secrets.add("http.header", "Bearer SENTINEL-header")
+    assert secrets.text("Bearer SENTINEL-header") == "[redacted:http.header]"
+    // A restorable source of the same value comes first.
+    secrets.add("env.SOME_VAR", "Bearer SENTINEL-header")
+    assert secrets.text("Bearer SENTINEL-header") == "[redacted:env.SOME_VAR]"
+    assert secrets.value_of("http.header").is_some()
+}
+
+test "a value known from two sources is known from both" {
+    let secrets = knowing("env.GITHUB_TOKEN", SENTINEL)
+    secrets.add("env.GH_PAT", SENTINEL)
+    assert secrets.text(SENTINEL) == "[redacted:env.GITHUB_TOKEN]"
+    // A record that named the other one reads back.
+    let stored = knowing("env.GH_PAT", SENTINEL).step(step_with(SENTINEL, key_of(SENTINEL), .None))
+    assert secrets.restore_step(stored)?.label == SENTINEL
+}
+
+test "output cut inside a secret loses its part" {
+    let secrets = knowing("param.token", SENTINEL)
+    assert secrets.without_cut_secret("${SENTINEL[7..]} rest") == " rest"
+    assert secrets.without_cut_secret("plain rest") == "plain rest"
+}
+
+test "the stored form is shown as the run produced it" {
+    assert shown("a [redacted!:x] [redacted!! [redacted:param.y]") == "a [redacted:x] [redacted! [redacted:param.y]"
+    let secrets = knowing("param.token", SENTINEL)
+    let literal = "print [redacted:x]"
+    let stored = secrets.step(step_with(literal, key_of(literal), .Some(json("{\"${literal}\":\"${SENTINEL}\"}")?)))
+    assert stored.label != literal
+    let step = shown_step(stored)
+    assert step.label == literal
+    assert step.result == .Some(json("{\"${literal}\":\"[redacted:param.token]\"}")?)
+    // Shown once: showing it again changes nothing.
+    assert shown_step(step) == step
+}
+
+test "markers name their sources" {
+    assert sources_in("a [redacted:param.token] b [redacted:env.NPM_TOKEN] [redacted:bad source]") == ["env.NPM_TOKEN", "param.token"]
+}
+
+test "events, questions and endings have markers in place of secrets, and keep their other fields" {
+    let secrets = Secrets {}
+    secrets.add_params(["token"], json("{\"token\":\"${SENTINEL}\"}")?)
+    let line = json("{\"event\":\"step_log\",\"position\":0,\"step\":\"${SENTINEL}\",\"parent\":null,\"line\":\"x ${SENTINEL}\"}")?
+    assert secrets.event(line) == json("{\"event\":\"step_log\",\"position\":0,\"step\":\"${SENTINEL}\",\"parent\":null,\"line\":\"x [redacted:param.token]\"}")?
+    let question = json("{\"event\":\"question\",\"message\":\"${SENTINEL}?\",\"approval\":{\"kind\":\"shell-command\",\"command\":\"echo ${SENTINEL}\"}}")?
+    assert secrets.event(question) == json(r#"{"event":"question","message":"[redacted:param.token]?","approval":{"kind":"shell-command","command":"echo [redacted:param.token]"}}"#)?
+    // A kind of event that came later than this list.
+    assert secrets.event(json("{\"event\":\"new\",\"text\":\"${SENTINEL}\"}")?) == json(r#"{"event":"new","text":"[redacted:param.token]"}"#)?
+    let failed = json("{\"status\":\"failed-with-output\",\"detail\":{\"error\":\"${SENTINEL}\",\"output\":[\"${SENTINEL}\"],\"exitCode\":3}}")?
+    assert secrets.ending(failed) == json(r#"{"status":"failed-with-output","detail":{"error":"[redacted:param.token]","output":["[redacted:param.token]"],"exitCode":3}}"#)?
+}
+
+test "what a store is given has no secret in it, also while more are added" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let secrets = Shared.new_mutex(Secrets {})
+        defer Shared.release_mutex(move secrets)
+        secrets.with_mutex { mut s => s.add_params(["key"], json("{\"key\":${wire.compact(wire.text_value(PEM))}}") ?? .Null) }
+        provide { state.RunStore.At(.Memory), Secrets.Store(secrets.share()) } {
+            let run = run_with(json("{\"key\":${wire.compact(wire.text_value(PEM))},\"name\":\"api\"}")?)
+            state.RunStore.put_run(run)?
+            let _ = all { log_all(secrets, 0)?, log_all(secrets, 1)?, log_all(secrets, 2)?, log_all(secrets, 3)? }
+            run.error = .Some("failed: ${SENTINEL}")
+            state.RunStore.put_run(run)?
+            state.RunStore.put_step("r", step_with(SENTINEL, key_of(PEM), .Some(wire.text_value(PEM))))?
+            let kept = state.RunStore.get_run("r")? ?? run
+            let texts = wire.compact(kept.to_json())
+            for step in state.RunStore.load_steps("r")? { texts.push(written(step)) }
+            let journal = state.RunStore.read_journal("r", 0)?.lines
+            assert journal.len() == 400
+            for line in journal { texts.push(line) }
+            for secret in [SENTINEL, "U0VOVElORUwtbGluZS1vbmUtMDAwMQ", "SENTINEL-worker"] { assert !texts.contains(secret) }
+            assert texts.contains("\"name\":\"api\"") && texts.contains("[redacted:param.key]") && texts.contains("[redacted:env.WORKER_3]")
+        }
+    }
+}
+
+/// Meet a secret, then log it, many times over.
+priv fn log_all(secrets: Shared<Mutex<Secrets>>, worker: u64) needs { state.RunStore } fails { state.StoreError } {
+    for n in 0..100u64 {
+        let value = "SENTINEL-worker-${worker}-${n}"
+        secrets.with_mutex { mut s =>
+            s.add("env.WORKER_${worker}", value)
+            s.add("env.SYNTHETIC_TOKEN", SENTINEL)
+        }
+        state.RunStore.append_journal("r", "{\"line\":\"${value} ${SENTINEL}\"}")?
+    }
+}

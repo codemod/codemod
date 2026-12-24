@@ -1,0 +1,260 @@
+/// What the code of steps may not reach: the network, processes, the
+/// environment, and files that are not the target's.
+namespace workflow
+
+/// What a callback may not use fails at run time with the step to use
+/// instead (`globalThis.` gets past the build's check).
+test "callbacks cannot reach the network processes or other files" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let cases = [
+                (
+                    "await globalThis.fetch(\"https://example.com\")",
+                    "fetch is not available in workflow callbacks",
+                    "http(url, options)"),
+                (
+                    "globalThis.setTimeout(() => {}, 1)",
+                    "setTimeout is not available in workflow callbacks",
+                    "sleep("),
+                (
+                    "(await import(\"child_process\")).execSync(\"echo hi\")",
+                    "child_process.execSync is not available in workflow callbacks",
+                    "shell(\"command\")"),
+                (
+                    "(await import(\"fs\")).writeFileSync(\"other.txt\", \"x\")",
+                    "fs is not available in 2.0 workflows",
+                    "codemod/files"),
+                (
+                    "{ process.env.FOO = \"bar\"; }",
+                    "process.env cannot be changed in workflow callbacks",
+                    "shell(command, { env })"),
+            ]
+            for (code, message, hint) in cases {
+                h.write("a.txt", "a\n")?
+                let source = r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  return step("Side effect", async () => { @code@; return "ran"; });
+}
+"#.replace("@code@", code)
+                let error = error_of(h.start(source, .Null)?)
+                assert error.contains(message)
+                assert error.contains(hint)
+                assert !h.exists("other.txt")
+            }
+        })?
+    }
+}
+
+/// Callbacks get none of the machine's environment: what a callback reads it
+/// can write into the files it changes, and return to the body.
+test "a callback has no ambient environment or process" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            assert std.sys.Env.var("PATH").is_some()
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  return step("Keys", async () => {
+    let imported;
+    try { await import("process"); imported = true; } catch { imported = false; }
+    let exit;
+    try { process.exit(0); exit = "exited"; } catch (error) { exit = String(error.message).includes("process.exit is not available"); }
+    return {
+      keys: Object.keys(process.env).length,
+      secret: process.env.PATH ?? null,
+      exit,
+      imported,
+      // What 1.x transforms read that is no secret is still there.
+      cwd: typeof process.cwd(),
+      argv: Array.isArray(process.argv),
+      platform: typeof process.platform,
+    };
+  });
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "keys": 0, "secret": null, "exit": true, "imported": false, "cwd": "string", "argv": true, "platform": "string" }"#)
+        })?
+    }
+}
+
+/// Imports load code from anywhere, but data (a YAML file loads as its
+/// content) only from the workflow's package.
+test "a yaml file outside the package cannot be imported" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let secret = std.path.join(outside_of(h)?, "hosts.yml")
+            std.sys.Fs.write(secret, std.bytes.of_str("token: s3cret\n"))?
+            h.bundle_file("rules.yaml", "id: mine\n")?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import rules from "./rules.yaml";
+export default async function main() {
+  let body;
+  try { body = (await import("@path@")).default; } catch { body = "refused"; }
+  const callback = await step("Read", async () => {
+    try { return (await import("@path@")).default; } catch { return "refused"; }
+  });
+  return { own: rules.id, body, callback };
+}
+"#.replace("@path@", secret), .Null)?
+            assert output(report)? == json(r#"{ "own": "mine", "body": "refused", "callback": "refused" }"#)
+        })?
+    }
+}
+
+/// The same in a `forEachFile` callback: the file fails, with the hint.
+test "a for each file callback that fetches fails its file with the hint" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  return step(forEachFile("*.txt", async (file) => {
+    await globalThis.fetch("https://example.com");
+    file.write("changed");
+  }));
+}
+"#, .Null)?
+            let error = error_of(report)
+            assert error.contains("fetch is not available in workflow callbacks")
+            assert error.contains("http(url, options)")
+            assert h.read("a.txt")? == "a\n"
+        })?
+    }
+}
+
+/// Callbacks can read and create target files without a capability.
+test "callbacks read and create target files" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a\n")?
+            h.write("data.txt", "data\n")?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { files } from "codemod/files";
+export default async function main({ target }) {
+  return step("Read", () => {
+    let outside;
+    try { files.read("../outside.txt"); } catch (error) { outside = error.message.includes("inside the target"); }
+    files.create("dir/new.txt", "new\n");
+    return {
+      data: files.read(`${target}/data.txt`).trim(),
+      relative: files.read("data.txt").trim(),
+      exists: files.exists("a.txt"),
+      listed: files.list("**/*.txt"),
+      created: files.read("dir/new.txt").trim(),
+      outside,
+    };
+  });
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "data": "data", "relative": "data", "exists": true, "listed": ["a.txt", "data.txt", "dir/new.txt"], "created": "new", "outside": true }"#)
+            assert h.read("dir/new.txt")? == "new\n"
+        })?
+    }
+}
+
+/// Capabilities a selector asks for are not given: the step's log says so,
+/// and the callback still cannot write.
+test "capabilities a selector asks for are not given" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a\n")?
+            let workflow = h.workflow(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main({ target }) {
+  return step(forEachFile({ include: "a.txt", capabilities: ["fs", "fetch"] }, async (file) => {
+    const fs = await import("fs");
+    fs.writeFileSync(`${target}/b.txt`, "x");
+  }));
+}
+"#)?
+            // The run's own do not reach callbacks either.
+            let report = start(Start { workflow, target: h.target.clone(), allowed: Allowed { capabilities: ["fs"] } })?
+            let error = error_of(report)
+            assert error.contains("codemod/files")
+            assert !h.exists("b.txt")
+            assert Said.take().any({ event => event is Event.StepLog { line, .. } && line.contains("capabilities (fs, fetch) are no longer given to callbacks") })
+
+            let error = error_of(h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  return step(forEachFile({ include: "a.txt", capabilities: ["disk"] }, () => {}));
+}
+"#, .Null)?)
+            assert error.contains("capabilities must be an array")
+        })?
+    }
+}
+
+/// `fetch` and timers written in a workflow file fail its build, in the
+/// body and in callbacks, before any run is saved.
+test "fetch and timers in a workflow file are build errors" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let error = load_error(h, r#"
+export default async function main() {
+  const response = await fetch("https://example.com");
+  return response.status;
+}
+"#)?
+            assert error.contains("fetch is not available in the workflow body")
+            assert error.contains("http(url, options)")
+
+            let error = load_error(h, r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  return step("Wait", () => new Promise((resolve) => setTimeout(resolve, 1)));
+}
+"#)?
+            assert error.contains("setTimeout is not available in workflow callbacks")
+            assert error.contains("sleep(")
+        })?
+    }
+}
+
+/// Answers when asked about an interrupted step, after another process asked to
+/// cancel the run.
+priv layer Interaction.CanceledWhileAsked: Interaction needs { state.RunStore, std.sys.Clock, std.sys.Fs } {
+    fn is_interactive() -> bool { true }
+    fn ask(_ask: Ask, approval: Approval) -> Decision {
+        if !(approval is .InterruptedStep { .. }) { return .Approved }
+        for run in (try state.RunStore.list_runs(1)).ok() ?? [] {
+            if (try cancel(run.id)) is .Ok(.Requested) { return .Deferred }
+        }
+        .Denied
+    }
+}
+
+/// A `workflow cancel` while the resume asks about an interrupted step is
+/// not lost when the answer is "Decide later": the run ends canceled, and
+/// the next resume does not clear the request and run it.
+test "a cancel while asked about an interrupted step is kept" {
+    provide { Engine, Events.Kept } {
+        in_harness({ h =>
+            let runs = std.path.join(h.bundle, "runs")
+            provide { state.RunStore.At(.Local { root: runs.clone() }), Interaction.CanceledWhileAsked } {
+                let report = h.start(r#"
+import { step, shell } from "codemod/workflow";
+export default async function main({ target }) {
+  await step("Run", shell(`echo x >> ${target}/ran.txt`));
+  throw new Error("stop here");
+}
+"#, .Null)?
+                assert error_of(report).contains("stop here")
+                // As if the process died while the step ran: only its start is saved.
+                let log = "${runs}/${report.run.id}/steps.jsonl"
+                let records = std.sys.Fs.read_text(log)?
+                std.sys.Fs.write(log, std.bytes.of_str("${records.split("\n")[0]}\n"))?
+
+                assert (try resume(report.run.id, Resume {})) is .Err(.Ended { status: .Canceled, .. })
+                assert found(state.RunStore.get_run(report.run.id)?)?.status == .Canceled
+                assert !state.RunStore.cancel_requested(report.run.id)?
+                assert (try resume(report.run.id, Resume {})) is .Err(.Ended { .. })
+                assert h.read("ran.txt")? == "x\n"
+            }
+        })?
+    }
+}

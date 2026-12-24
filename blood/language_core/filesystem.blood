@@ -1,0 +1,85 @@
+/// Files below a root directory, for providers that must not see past it.
+///
+/// Which files these are is up to the `std.sys.Fs` layer: the disk
+/// (`std.sys.SystemFs`), or memory (`std.sys.MemFs`) for unsaved text.
+namespace language_core
+
+/// A path that starts at `root` and cannot leave it.
+@derive(Eq)
+pub struct VfsPath {
+    pub root: str
+    /// Where it is below the root: empty for the root itself, otherwise
+    /// `/`-separated with a leading `/`.
+    pub path: str = ""
+}
+
+/// The root of the files below directory `root`.
+pub fn physical_path(root: str) -> VfsPath { VfsPath { root: root.clone() } }
+
+/// The root of everything: with `std.sys.MemFs`, an empty tree to fill.
+pub fn memory_fs() -> VfsPath { VfsPath { root: "/" } }
+
+/// What went wrong with a `VfsPath`, and at which path below the root.
+pub struct VfsError {
+    pub context: str = "An error occured"
+    pub path: str
+    pub problem: str
+}
+
+pub fn VfsError.message(e: VfsError) -> str { "${e.context} for '${e.path}': ${e.problem}" }
+
+priv fn problem_of(kind: std.sys.IoKind) -> str {
+    if kind is .NotFound { "The file or directory could not be found" } else { "IO error: ${wire.io_text(kind)}" }
+}
+
+/// `child` below this path. A leading `/` starts at the root again, and `..`
+/// stops there.
+pub fn VfsPath.join(p: VfsPath, child: str) -> VfsPath fails { VfsError } {
+    if child.len > 1 && child.ends_with("/") { fail VfsError { path: child.clone(), problem: "The path is invalid" } }
+    let path = if child.starts_with("/") { "" } else { p.path.clone() }
+    for part in std.text.split(child, "/") {
+        if part.is_empty() || part == "." { continue }
+        path = if part == ".." { above(path) } else { "${path}/${part}" }
+    }
+    VfsPath { root: p.root.clone(), path }
+}
+
+priv fn above(path: str) -> str { path[0..(std.text.rfind(path, "/") ?? 0)].clone() }
+
+/// The directory this path is in; the root is in itself.
+pub fn VfsPath.parent(p: VfsPath) -> VfsPath { VfsPath { root: p.root.clone(), path: above(p.path) } }
+
+/// The path to give `std.sys.Fs`.
+pub fn VfsPath.real(p: VfsPath) -> str {
+    if p.path.is_empty() { return p.root.clone() }
+    let below = p.path[1..p.path.len].clone()
+    std.path.join(p.root, below)
+}
+
+/// What is there, following links; `None` when nothing is.
+pub fn VfsPath.kind(p: VfsPath) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(p.real()))).ok() is .Some(stat) { .Some(stat.kind) } else { .None }
+}
+
+/// The entries of this directory.
+pub fn VfsPath.read_dir(p: VfsPath) -> Vec<VfsPath> needs { std.sys.Fs } fails { VfsError } {
+    let entries = std.sys.Fs.list(p.real()) catch {
+        e => fail VfsError { context: "Could not read directory", path: p.path.clone(), problem: problem_of(e.kind) }
+    }
+    [VfsPath { root: p.root.clone(), path: "${p.path}/${entry.name}" } for entry in entries]
+}
+
+/// A file that opens but cannot be read. Its path has never been in this
+/// message: the callers name the file themselves.
+priv fn failed_read(problem: str) -> VfsError { VfsError { path: "PATH NOT FILLED BY VFS LAYER", problem: problem.clone() } }
+
+/// The text of this file.
+pub fn VfsPath.read_to_string(p: VfsPath) -> str needs { std.sys.Fs } fails { VfsError } {
+    std.sys.Fs.read_text(p.real()) catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .IsDir { fail failed_read(problem_of(kind)) }
+            fail VfsError { context: "Could not open file", path: p.path.clone(), problem: problem_of(kind) }
+        }
+        std.Malformed { .. } => fail failed_read("IO error: stream did not contain valid UTF-8")
+    }
+}

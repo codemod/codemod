@@ -1,0 +1,41 @@
+/// What the packages that this one is made of need from others.
+namespace sandbox
+
+/// The engine library, for running code and rules.
+pub bundle Library = { engines.Isolates, engines.Resolver, engines.Assets, engines.JavaScript, engines.script.Oxc, engines.Python, engines.Rust, engines.Rules, edits.Parser }
+
+pub layer LibraryLive = { engines.Isolates.Live, engines.Resolver.Live, engines.Assets.Live, engines.JavaScript.Live, engines.script.Oxc.Live, engines.Python.Live, engines.Rust.Live, engines.Rules.Live, Grammars }
+
+/// What to use instead of a deprecated API.
+pub fn instead_of(api: str) -> Option<str> {
+    match api {
+        "codemod/main" => .Some("codemod/ast-grep")
+        "codemod/langs/*" => .Some("codemod/ast-grep/langs/*")
+        "files.create" => .Some("commitChanges([createFile(path, text)]) from codemod/files + codemod/workflow")
+        _ => .None
+    }
+}
+
+/// The parser is the engine library's.
+pub layer Grammars: edits.Parser needs { engines.Syntax } {
+    fn faults(language: str, text: str) -> Option<Vec<edits.Fault>> {
+        let all = engines.Syntax.faults(language, text) ?? return .None
+        let found: Vec<edits.Fault> = []
+        for one in all {
+            let first = number_in(one, 0)
+            let kind: Option<str> = if one.at_view(1) is .Some(second) { second.as_str() } else { .None }
+            found.push(if kind is .Some(kind) { .Missing { at: first, kind } } else { .Unexpected { start: first, end: number_in(one, 1) } })
+        }
+        .Some(found)
+    }
+}
+
+priv fn number_in(list: std.json.Value, i: u64) -> u64 {
+    let at = list.at_view(i) ?? return 0
+    at.as_u64() ?? 0
+}
+
+/// Files as the step started are what `Staging` says they were.
+pub layer AtStepStart: edits.StepStart needs { staging.Staging } {
+    fn text(path: str) -> Option<str> { (try staging.Staging.text_at_step_start(path)).ok() }
+}

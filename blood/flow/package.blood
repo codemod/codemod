@@ -1,0 +1,1 @@
+Package { name: "flow", deps: [Dep { name: "language_core", source: .Path { path: "../language_core" } }] }

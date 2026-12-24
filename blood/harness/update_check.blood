@@ -1,0 +1,296 @@
+/// The periodic update check: a script that runs `codemod ai` at most every
+/// six hours, and the agent's own hook, plugin or hints that start it.
+namespace harness
+
+priv const CHECK_FOLDER: str = "codemod/periodic-update"
+priv const RUNNER_FILE: str = "check-updates.sh"
+priv const STATE_FILE: str = "last-check-epoch-secs"
+priv const CHECK_BEGIN: str = "<!-- codemod-periodic-update:begin -->"
+priv const CHECK_END: str = "<!-- codemod-periodic-update:end -->"
+
+/// What installing the update check did.
+pub struct UpdateCheck {
+    /// The files that make up the check.
+    pub tracked_paths: Vec<str>
+    /// Those that changed.
+    pub updated_paths: Vec<str>
+    pub notes: Vec<str>
+}
+
+/// Installs the update check, or brings it up to date.
+pub fn install_update_check(harness: Harness, scope: Scope, policy: UpdatePolicy, runtime: Runtime) -> UpdateCheck needs { std.sys.Fs } fails { HarnessError } {
+    let root = harness_root(harness, scope, runtime)?
+    let trigger = trigger_path(harness, scope, runtime)?
+    let folder = std.path.join(root, CHECK_FOLDER)
+    let runner = std.path.join(folder, RUNNER_FILE)
+    let updated: Vec<str> = []
+    let notes: Vec<str> = []
+
+    let runner_updated = write_if_changed(runner, runner_script(harness, scope, policy, std.path.join(folder, STATE_FILE), runtime))?
+    make_executable(runner)?
+    if runner_updated { updated.push(runner.clone()) }
+
+    let trigger_updated = false
+    if shadowed_codex_notify(harness, scope, runtime) is .Some(user_config) {
+        // Earlier installs wrote the runner into the project's config even when
+        // the user's had its own `notify`. Without that entry the user's
+        // applies again.
+        if remove_codex_notify(trigger, runner)? {
+            trigger_updated = true
+            notes.push("Removed Codemod-managed `notify` from ${trigger} so the user-level `notify` in ${user_config} applies again.")
+        }
+        notes.push("Skipped Codex periodic update notify: ${user_config} already defines `notify`, and a project-level `notify` in ${trigger} would override it. Run `codemod ai update` manually to check for updates.")
+    } else {
+        trigger_updated = match harness {
+            .Claude => add_claude_hook(trigger, runner, scope)?,
+            .Cursor => add_cursor_hook(trigger, runner)?,
+            .Opencode => write_if_changed(trigger, opencode_plugin(runner))?,
+            .Codex => add_codex_notify(trigger, runner)?,
+            .Goose => add_hint(trigger, "Goose hints file", "${CHECK_BEGIN}\nRun this command once when a session starts to keep codemod-managed assets fresh (the command has cooldown + no-update quiet behavior):\n`${runner}`\n${CHECK_END}")?,
+            _ => add_hint(trigger, "Antigravity periodic guidance", "${CHECK_BEGIN}\nRun this command when a session starts to keep codemod-managed assets fresh (cooldown + quiet no-update behavior):\n`${runner}`\n${CHECK_END}\n")?,
+        }
+    }
+    if trigger_updated { updated.push(trigger.clone()) }
+
+    if runner_updated {
+        notes.push("Installed periodic update runner: ${runner}")
+        notes.push("Periodic update manifest signature verification is enforced (`--require-signed-manifest` is baked into periodic runner command).")
+    }
+    if trigger_updated {
+        let kind = match harness {
+            .Claude => "hook",
+            .Cursor => "hook",
+            .Opencode => "plugin",
+            .Codex => "notify",
+            _ => "guidance",
+        }
+        notes.push("Updated periodic update ${kind}: ${trigger}")
+    }
+    UpdateCheck { tracked_paths: [runner, trigger], updated_paths: updated, notes }
+}
+
+/// The agent's file that starts the check.
+priv fn trigger_path(harness: Harness, scope: Scope, runtime: Runtime) -> str fails { HarnessError } {
+    let base = base_dir(scope, runtime)?
+    let user = scope == .User
+    let name = match harness {
+        .Claude => ".claude/settings.json",
+        .Goose => return goose_hints(scope, runtime)?,
+        .Opencode => if user { ".config/opencode/plugins/codemod-periodic-update.js" } else { ".opencode/plugins/codemod-periodic-update.js" },
+        .Cursor => ".cursor/hooks.json",
+        .Codex => ".codex/config.toml",
+        .Antigravity => if user { ".gemini/antigravity/CODEMOD_PERIODIC_UPDATE.md" } else { ".agents/CODEMOD_PERIODIC_UPDATE.md" },
+        .Auto => fail unsupported("auto"),
+    }
+    std.path.join(base, name)
+}
+
+priv fn goose_hints(scope: Scope, runtime: Runtime) -> str fails { HarnessError } {
+    std.path.join(base_dir(scope, runtime)?, if scope == .User { ".config/goose/.goosehints" } else { ".goosehints" })
+}
+
+priv fn add_hint(path: str, what: str, block: str) -> bool needs { std.sys.Fs } fails { HarnessError } {
+    let existing = read_text_if_present(path, "${what} ")? ?? ""
+    let updated = with_managed_block(existing, ManagedBlock { begin: CHECK_BEGIN, end: CHECK_END, text: block.clone() })
+    if updated == existing { return false }
+    write_if_changed(path, updated)?
+}
+
+/// After the lines that say where the script's state is.
+priv const RUNNER_CHECK: str = r#"INTERVAL=21600
+
+NOW="$(date +%s 2>/dev/null || printf '0')"
+if [ "$NOW" = "0" ]; then
+  exit 0
+fi
+
+LAST=0
+if [ -f "$STATE_FILE" ]; then
+  LAST="$(cat "$STATE_FILE" 2>/dev/null || printf '0')"
+  case "$LAST" in
+    ''|*[!0-9]*) LAST=0 ;;
+  esac
+fi
+
+if [ "$LAST" -gt 0 ] && [ $((NOW - LAST)) -lt "$INTERVAL" ]; then
+  exit 0
+fi
+
+mkdir -p "$(dirname "$STATE_FILE")"
+printf '%s\n' "$NOW" > "$STATE_FILE"
+
+OUTPUT="$(
+{
+"#
+
+/// After the lines that run the first launcher there is.
+priv const RUNNER_REPORT: str = r#"
+  exit 127
+} 2>&1 || true
+)"
+if printf '%s' "$OUTPUT" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"update_available"|"rolled_back"[[:space:]]*:[[:space:]]*true|"failed"[[:space:]]*:[[:space:]]*[1-9]'; then
+  printf '%s\n' "$OUTPUT"
+fi
+"#
+
+/// A project's script may be committed, cloned or moved: it finds its state
+/// file and the project from where it is.
+priv const PROJECT_LOCATION: str = r#"SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+STATE_FILE="$SCRIPT_DIR"/'last-check-epoch-secs'
+cd "$SCRIPT_DIR/../../.." || exit 0"#
+
+priv fn runner_script(harness: Harness, scope: Scope, policy: UpdatePolicy, state: str, runtime: Runtime) -> str {
+    let location = if scope == .User { "STATE_FILE=${shell_quote(state)}" } else { PROJECT_LOCATION }
+    let args: Vec<str> = ["ai", "--harness", harness.as_str(), "--${scope.as_str()}", "--update-policy", policy.as_str(), "--require-signed-manifest", "--format", "json"]
+    let attempts = launchers(scope, runtime).map { launcher => shell_attempt(launcher, args) }
+    "#!/bin/sh\nset -eu\n${location}\n${RUNNER_CHECK}${std.text.join(attempts, "\n\n")}${RUNNER_REPORT}"
+}
+
+priv fn make_executable(path: str) needs { std.sys.Fs } fails { HarnessError } {
+    if std.os.target() is .Windows { return }
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer { std.sys.close_quiet(fd) }
+        std.sys.set_file_mode(fd, 0o755)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail io_failed("Failed to set executable permissions on ${path}", kind),
+    }
+}
+
+priv fn opencode_plugin(runner: str) -> str {
+    let literal = std.json.Value.Str(runner.clone()).encode()
+    "export async function CodemodPeriodicUpdate() {\n  const runnerPath = ${literal};\n${PLUGIN_BODY}"
+}
+
+priv const PLUGIN_BODY: str = r#"  return {
+    event: async ({ event, $ }) => {
+      if (event?.type !== "session.idle") {
+        return;
+      }
+
+      try {
+        await $`sh ${runnerPath}`;
+      } catch {
+        // Best-effort only: keep startup non-blocking.
+      }
+    },
+  };
+}
+"#
+
+/// Changes the list of hooks for `event` in a JSON file, which is made when it
+/// is missing.
+priv fn change_hooks(path: str, what: str, event: str, change: Vec<std.json.Value> -> Vec<std.json.Value>) -> bool needs { std.sys.Fs } fails { HarnessError } {
+    let text = read_text_if_present(path, "${what} ")? ?? "{}"
+    let root = try { parse_json(text)? } catch {
+        wire.BadJson { message } => fail HarnessError.InstallFailed("${what} ${path} are not valid JSON: ${message}"),
+    }
+    if !root.is_object() { fail HarnessError.InstallFailed("${what} ${path} must contain a top-level JSON object") }
+    if what == "Cursor hooks" && member(root, "version").is_none() { root = with_member(root, "version", std.json.Value.from_u64(1)) }
+    let hooks = member(root, "hooks") ?? std.json.object().finish()
+    if !hooks.is_object() { fail HarnessError.InstallFailed("${what} ${path} have non-object `hooks` entry") }
+    let .Some(items) = list_items(member(hooks, event) ?? wire.list_value([])) else {
+        fail HarnessError.InstallFailed("${what} ${path} have non-array `hooks.${event}` entry")
+    }
+    hooks = with_member(hooks, event, json_list(change(items)))
+    write_if_changed(path, pretty_json(with_member(root, "hooks", hooks)))?
+}
+
+priv fn has_text(value: std.json.Value, key: str, text: str) -> bool {
+    let .Some(found) = member(value, key) else { return false }
+    (found.as_str() ?? "") == text && found.is_str()
+}
+
+priv fn add_cursor_hook(path: str, runner: str) -> bool needs { std.sys.Fs } fails { HarnessError } {
+    change_hooks(path, "Cursor hooks", "afterAgentResponse", { hooks => cursor_hooks(hooks, runner) })?
+}
+
+priv fn cursor_hooks(hooks: Vec<std.json.Value>, runner: str) -> Vec<std.json.Value> {
+    let out = hooks.clone()
+    if !hooks.any({ hook => has_text(hook, "command", runner) }) {
+        let hook = std.json.object()
+        hook.push("command", std.json.Value.Str(runner.clone()))
+        out.push(hook.finish())
+    }
+    out
+}
+
+/// Claude Code's hook for the start of a session. A project's settings are
+/// shared through version control, so theirs finds the runner through
+/// `CLAUDE_PROJECT_DIR`, and replaces what earlier installs wrote with a full
+/// path, from this or any other checkout.
+priv fn add_claude_hook(path: str, runner: str, scope: Scope) -> bool needs { std.sys.Fs } fails { HarnessError } {
+    let relative = ".claude/${CHECK_FOLDER}/${RUNNER_FILE}"
+    let command = if scope == .User { runner.clone() } else { "\"$$CLAUDE_PROJECT_DIR\"/${relative}" }
+    let old_runner = if scope == .User { Option<str>.None } else { Option<str>.Some(relative) }
+    change_hooks(path, "Claude settings", "SessionStart", { entries => claude_entries(entries, command, old_runner) })?
+}
+
+priv fn claude_entries(entries: Vec<std.json.Value>, command: str, old_runner: Option<str>) -> Vec<std.json.Value> {
+    let present = false
+    // An old hook goes only when the new command already runs in every session:
+    // a matcher covers just some.
+    let always = false
+    for entry in entries {
+        if runs_command(entry, command) {
+            present = true
+            if member(entry, "matcher").is_none() { always = true }
+        }
+    }
+    // Only the exact shape earlier installs wrote is ours: an entry with just
+    // `hooks`, and hooks with just `type` and `command`. The first old hook is
+    // rewritten in its place, the rest go, with the entries that leaves empty.
+    let out: Vec<std.json.Value> = []
+    for entry in entries {
+        let hooks = if entry.is_object() && entry.len() == 1 { list_items(member(entry, "hooks") ?? .Null) } else { Option<Vec<std.json.Value>>.None }
+        let .Some(hooks) = hooks else {
+            out.push(entry.clone())
+            continue
+        }
+        let kept: Vec<std.json.Value> = []
+        for hook in hooks {
+            if !is_old_hook(hook, command, old_runner) {
+                kept.push(hook.clone())
+            } else if !always {
+                kept.push(with_member(hook, "command", std.json.Value.Str(command.clone())))
+                present = true
+                always = true
+            }
+        }
+        if !kept.is_empty() || hooks.is_empty() { out.push(with_member(entry, "hooks", json_list(kept))) }
+    }
+    if !present {
+        let hook = std.json.object()
+        hook.push("type", std.json.Value.Str("command"))
+        hook.push("command", std.json.Value.Str(command.clone()))
+        let entry = std.json.object()
+        entry.push("hooks", json_list([hook.finish()]))
+        out.push(entry.finish())
+    }
+    out
+}
+
+priv fn runs_command(entry: std.json.Value, command: str) -> bool {
+    let .Some(hooks) = list_items(member(entry, "hooks") ?? .Null) else { return false }
+    hooks.any { hook => has_text(hook, "type", "command") && has_text(hook, "command", command) }
+}
+
+priv fn is_old_hook(hook: std.json.Value, command: str, old_runner: Option<str>) -> bool {
+    let .Some(relative) = old_runner else { return false }
+    if !hook.is_object() || hook.len() != 2 || !has_text(hook, "type", "command") { return false }
+    let .Some(existing) = (member(hook, "command") ?? .Null).as_str() else { return false }
+    existing != command && is_project_runner(existing, relative)
+}
+
+/// Whether a command is exactly a full path, in Unix or Windows form, to the
+/// project's runner. One with quotes, spaces or anything else a shell acts on
+/// is the user's.
+priv fn is_project_runner(command: str, relative: str) -> bool {
+    let path = command.replace("\\", "/")
+    let .Some(root) = (try path.strip_suffix("/${relative}")).ok() else { return false }
+    if !is_full_path(path) { return false }
+    for c in root.chars() {
+        if std.text.is_whitespace(c) || has_char("'\"`$$;&|<>()*?[]{}", c) { return false }
+    }
+    true
+}

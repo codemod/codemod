@@ -1,0 +1,58 @@
+/// Commands that are given too little to go on, without a terminal to ask.
+namespace e2e
+
+test "--help prints the commands and asks nothing" {
+    provide { Machine } {
+        let p = place_of([])?
+        defer p.close()
+        let ran = p.codemod(["--help"])?
+        ran.expect_exit(0)
+        assert ran.out.contains("Usage: codemod [OPTIONS] [COMMAND]")
+        assert ran.out.contains("Commands:")
+        assert !ran.out.contains("What would you like to do?")
+        assert ran.err == ""
+    }
+}
+
+test "without a command, it prints what to do next" {
+    provide { Machine } {
+        let p = place_of([])?
+        defer p.close()
+        let version = p.codemod(["--version"])?.out.trim().replace("codemod ", "")
+        let ran = p.codemod([])?
+        ran.expect_exit(1)
+        assert times(ran.out, "      __                  __") == 1
+        assert !ran.out.contains("What would you like to do?")
+        // Pinned to this version: a bare `npx codemod` is 1.x while 2.x is on `next`.
+        for line in [
+            "No command provided."
+            "1. Install Master Codemod Skills: npx codemod@${version} ai"
+            "2. Create a new codemod package: npx codemod@${version} init"
+            "3. Run a published package: npx codemod@${version} <package>"
+        ] { expect_has(ran.err, line) }
+    }
+}
+
+test "unpublish without a terminal needs --yes" {
+    provide { Machine } {
+        let p = place_of([])?
+        defer p.close()
+        let ran = p.codemod(["unpublish", "@codemod/nope", "--version", "1.0.0"])?
+        ran.expect_exit(1)
+        assert ran.err.contains("pass --yes to confirm")
+    }
+}
+
+test "init without a terminal names the missing argument and makes nothing" {
+    provide { Machine } {
+        let p = place_of([("empty/file", "")])?
+        defer p.close()
+        p.remove("empty/file")?
+        let ran = p.order(Order { args: ["init"], folder: "empty" })?
+        ran.expect_exit(1)
+        // As with --no-interactive: a missing argument, not a failed prompt.
+        assert ran.err.contains("Path argument is required")
+        assert !ran.err.contains("not a TTY")
+        assert p.files("empty")?.is_empty()
+    }
+}

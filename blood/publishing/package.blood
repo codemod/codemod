@@ -1,0 +1,30 @@
+Package {
+    name: "publishing"
+    deps: [
+        Dep { name: "hints", source: .Path { path: "../hints" } }
+        Dep { name: "auth", source: .Path { path: "../auth" } }
+        Dep { name: "behavior", source: .Path { path: "../behavior" } }
+        Dep { name: "compat", source: .Path { path: "../compat" }, allow_ffi: true }
+        Dep { name: "console", source: .Path { path: "../console" } }
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "manifest", source: .Path { path: "../manifest" } }
+        Dep { name: "models", source: .Path { path: "../models" } }
+        Dep { name: "selection", source: .Path { path: "../selection" } }
+        Dep { name: "semver", source: .Blood }
+        Dep { name: "tar", source: .Blood }
+        Dep { name: "telemetry", source: .Path { path: "../telemetry" } }
+        Dep { name: "web", source: .Path { path: "../web" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+    ]
+    test_deps: [
+        Dep { name: "behavior_live", source: .Path { path: "../behavior_live" }, caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "assess", source: .Path { path: "../assess" }, caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "core", source: .Path { path: "../core" } }
+        Dep { name: "state", source: .Path { path: "../state" } }
+        Dep { name: "workflow", source: .Path { path: "../workflow" }, caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "workflow_build", source: .Path { path: "../workflow_build" }, allow_ffi: true }
+    ]
+    // The tests call the engine library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

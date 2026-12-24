@@ -1,0 +1,60 @@
+namespace run_control
+
+/// Follow the commands on standard input until it ends, which pauses the run,
+/// or until the task that listens is canceled. Meant for a task of its own.
+pub fn listen() needs { Control, std.sys.Stdio, std.os.Libc } {
+    let commands = CommandLines {}
+    let input = std.bytes.Bytes.new()
+    while !std.tasks.scope_cancelled() {
+        // In turns, to notice that the run is over.
+        if std.os.term_poll(0, POLL_IN, 100) == 0 { continue }
+        input.clear()
+        let got = std.sys.Stdio.read_in(mut input) catch { why => if why.is_interrupted() { continue } else { 0 } }
+        if got == 0 {
+            commands.finish()
+            Control.halt(.Pause, .Eof)
+            return
+        }
+        commands.feed(input.view_of())
+    }
+}
+
+priv const POLL_IN: i16 = 1
+
+/// Cuts what comes in into lines, and follows each.
+struct CommandLines { left: Vec<u8> = [] }
+
+fn CommandLines.feed(mut c: CommandLines, bytes: [u8]) needs { Control } {
+    for i in 0..bytes.len() { if bytes[i] == '\n' { c.finish() } else { c.left.push(bytes[i]) } }
+}
+
+/// The line is over. One that is not UTF-8 is a `control_error`, not the end.
+fn CommandLines.finish(mut c: CommandLines) needs { Control } {
+    let bytes = std.mem.replace(mut c.left, [])
+    while !bytes.is_empty() && bytes[bytes.len() - 1] == '\r' { bytes.truncate(bytes.len() - 1) }
+    let line = std.text.from_utf8_lossy(bytes)
+    let fault = why_not_utf8(bytes)
+    if !fault.is_empty() { Control.refuse("not a command: the line is not UTF-8 (${fault})", line) } else if !layout.trimmed(line).is_empty() { Control.follow(line) }
+}
+
+/// What Rust says of bytes that are not UTF-8; nothing for those that are.
+priv fn why_not_utf8(bytes: Vec<u8>) -> str {
+    let at: u64 = 0
+    while at < bytes.len() {
+        let first = bytes[at]
+        let more: u64 = if first < 0x80 { 0 } else if first >= 0xC2 && first < 0xE0 { 1 } else if first >= 0xE0 && first < 0xF0 { 2 } else if first >= 0xF0 && first < 0xF5 { 3 } else {
+            return "invalid utf-8 sequence of 1 bytes from index ${at}"
+        }
+        for i in 1..more + 1 {
+            if at + i >= bytes.len() { return "incomplete utf-8 byte sequence from index ${at}" }
+            let next = bytes[at + i]
+            // Overlong forms, surrogates and what is past the last character
+            // show in the second byte.
+            let low: u8 = if i > 1 { 0x80 } else if first == 0xE0 { 0xA0 } else if first == 0xF0 { 0x90 } else { 0x80 }
+            let high: u8 = if i > 1 { 0xBF } else if first == 0xED { 0x9F } else if first == 0xF4 { 0x8F } else { 0xBF }
+            if next < low || next > high { return "invalid utf-8 sequence of ${i} bytes from index ${at}" }
+        }
+        at += 1 + more
+    }
+    ""
+}

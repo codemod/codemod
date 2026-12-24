@@ -1,0 +1,83 @@
+namespace skill_install
+
+/// Someone at a full-screen interface.
+pub service Panel {
+    /// The value of the chosen option, or none when the question was closed.
+    fn select(question: Selection) -> Option<str> fails { NotSelected };
+}
+
+/// `core.SelectionPrompt`.
+pub struct Selection {
+    pub title: str
+    pub options: Vec<SelectionOption>
+    pub default_index: u64 = 0
+}
+
+pub struct SelectionOption {
+    pub value: str
+    pub label: str
+}
+
+pub enum NotSelected {
+    /// The question cannot be answered now, but may be later.
+    Later { message: str }
+    Failed { message: str }
+}
+
+/// A question that cannot be answered now; the caller may ask again later.
+pub struct Deferred { pub message: str }
+
+priv const HARNESSES: [harness.Harness; 6] = [.Claude, .Goose, .Opencode, .Cursor, .Codex, .Antigravity]
+priv const SCOPES: [harness.Scope; 2] = [.Project, .User]
+
+/// The agent that `--harness auto` would be for.
+priv fn detected(request: Request, cli_version: str) -> Option<harness.Harness> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let runtime = (try harness.runtime(cli_version, .Some(request.directory.clone() ?? "."), .None)).ok()
+    if runtime is .Some(found) { .Some(harness.resolve_harness(.Auto, found).harness) } else { .None }
+}
+
+priv fn ask_harness(start: Option<harness.Harness>, in_panel: bool) -> harness.Harness needs { console.Prompts, Panel } fails { harness.HarnessError } {
+    let options: Vec<SelectionOption> = [SelectionOption { value: agent.as_str(), label: agent.as_str() } for agent in HARNESSES]
+    let at = if start is .Some(agent) { HARNESSES.find_index({ other => other == agent }) ?? 0 } else { 0 }
+    HARNESSES[ask("harness", "Choose harness", options, at, in_panel)?]
+}
+
+priv fn ask_scope(agent: harness.Harness, in_panel: bool) -> harness.Scope needs { console.Prompts, Panel } fails { harness.HarnessError } {
+    SCOPES[ask("scope", "Choose install scope", scope_options(agent), 0, in_panel)?]
+}
+
+priv fn scope_options(agent: harness.Harness) -> Vec<SelectionOption> {
+    let place = (try harness.skill_root_hint(agent, .User)).ok() ?? "~/.claude/skills"
+    [SelectionOption { value: "project", label: "project" }, SelectionOption { value: "user", label: "user (${place})" }]
+}
+
+/// The position of the chosen option.
+priv fn ask(what: str, title: str, options: Vec<SelectionOption>, start: u64, in_panel: bool) -> u64
+    needs { console.Prompts, Panel }
+    fails { harness.HarnessError } {
+    if !in_panel {
+        let labels: Vec<str> = [option.label.clone() for option in options]
+        return match (try console.Prompts.select(console.Choice { message: "${title}:", options: labels, start })) {
+            .Ok(at) => at
+            .Err(why) => fail harness.HarnessError.InstallFailed { reason: "interactive ${what} prompt failed: ${why.text()}" }
+        }
+    }
+    let selected = match (try Panel.select(Selection { title: title.clone(), options: options.clone(), default_index: start })) {
+        .Ok(value) => value
+        .Err(.Later { message }) => fail harness.HarnessError.Deferred { reason: message.clone() }
+        .Err(.Failed { message }) => fail harness.HarnessError.InstallFailed { reason: message.clone() }
+    }
+    if selected is .Some(value) {
+        if options.find_index({ option => option.value == value }) is .Some(at) { return at }
+    }
+    fail harness.HarnessError.InstallFailed { reason: "interactive ${what} selection was canceled" }
+}
+
+/// Whether to overwrite skill files that are there. Not answering is a no.
+priv fn ask_overwrite() -> bool needs { console.Prompts } fails { harness.HarnessError } {
+    match (try console.Prompts.confirm(console.YesNo { message: "Codemod skill files already exist here. Overwrite them?" })) {
+        .Ok(yes) => yes
+        .Err(.Canceled) | .Err(.Interrupted) => false
+        .Err(why) => fail harness.HarnessError.InstallFailed { reason: "interactive overwrite prompt failed: ${why.text()}" }
+    }
+}

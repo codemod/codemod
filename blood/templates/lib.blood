@@ -1,0 +1,13 @@
+/// The files `codemod init` and `codemod manifest` write, as text in the
+/// program: Blood cannot embed files. They are edited in
+/// `crates/cli/src/templates`; `UPDATE_TEMPLATES=1 blood test templates`
+/// then writes `files.blood` again, and without it that test says when the
+/// two differ.
+namespace templates
+
+/// The text of a template that is known to be there.
+pub fn text(path: str) -> str {
+    let found = find(path)
+    assert found.is_some()
+    found ?? ""
+}

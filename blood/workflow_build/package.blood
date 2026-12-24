@@ -1,0 +1,12 @@
+Package {
+    name: "workflow_build"
+    deps: [
+        Dep { name: "capabilities", source: .Path { path: "../capabilities" } }
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "target_fs", source: .Path { path: "../target_fs" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+    ]
+    // The tests call the engines library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

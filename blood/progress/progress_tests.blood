@@ -1,0 +1,36 @@
+namespace progress
+
+test "a bar is as full as the work is done" {
+    assert filled(0, 4, 8) == "        "
+    assert filled(1, 4, 8) == "━━╸     "
+    assert filled(4, 4, 8) == "━━━━━━━━"
+    assert filled(0, 0, 3) == "━━━"
+}
+
+test "times, sizes and names take the same room" {
+    assert clock_text(65_000_000_000) == "00:01:05" && clock_text(172_865_000_000_000) == "2d 00:01:05"
+    assert bytes_text(512) == "512 B" && bytes_text(1_572_864) == "1.50 MiB"
+    assert name_in("src/app.ts", 10) == "app.ts    "
+    assert name_in("src/components/Primary.tsx", 10) == "...ary.tsx"
+    // A name can have wide characters where it is cut.
+    assert std.text.str_width(name_in("画面の部品一覧.tsx", 10)) == 10
+}
+
+test "a bar is drawn in place, and only on a terminal" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let quiet = Files.start(2)
+        quiet.finish()
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        std.sys.Stdio.Capture.set_tty(true)
+        let bar = Files.start(2)
+        bar.at("src/app.ts")
+        bar.advance()
+        bar.finish()
+        let drawn = std.sys.Stdio.Capture.stderr_text()?
+        assert drawn.starts_with("\r\u{1b}[2K") && drawn.contains("      0/2") && drawn.contains("      2/2") && drawn.ends_with("\n")
+        let download = Download.new()
+        download.at(10, 0)
+        download.at(3_145_728, 3_145_728)
+        assert std.sys.Stdio.Capture.stderr_text()?.ends_with("] 3.00 MiB/3.00 MiB (0.0s)\n")
+    } }
+}

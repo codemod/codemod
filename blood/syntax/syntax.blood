@@ -1,0 +1,21 @@
+/// What other packages want to know about syntax, from the grammars of the
+/// engine library.
+namespace syntax
+
+pub layer Native: ai.Syntax needs { engines.Syntax } {
+    fn declarations(language: str, kinds: Vec<str>, text: str) -> Vec<ai.Declaration> fails { ai.Unparsed } {
+        let .Some(found) = engines.Syntax.declarations(language, [kind.clone() for kind in kinds], text) else { fail ai.Unparsed {} }
+        [ai.Declaration {
+            kind: one.kind.clone()
+            name: one.name.clone()
+            start_line: one.start_line
+            end_line: one.end_line
+            start: one.start
+            end: one.end
+        } for one in found]
+    }
+}
+
+pub layer NativeTrees: strictness.Trees needs { engines.Syntax } {
+    fn parse(language: str, text: str) -> strictness.Tree fails { strictness.NoTree } { strictness.Tree.from_json(engines.Syntax.tree(language, text))? }
+}

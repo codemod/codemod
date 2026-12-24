@@ -1,0 +1,48 @@
+namespace grep_proxy
+
+priv fn parsed(script: str) -> Vec<SimpleCommand> { commands(script, "/work", "/home/me") }
+
+priv fn words(script: str) -> Vec<Vec<str>> { parsed(script).map { command => command.words.clone() } }
+
+test "operators split commands and redirections are not words" {
+    let expected: Vec<Vec<str>> = [["rg", "-n", "a b", "/home/me/x"], ["head", "-5"], ["ls"], ["wc", "-l"]]
+    assert words("rg -n 'a b' ~/x 2>&1 | head -5 && FOO=1 command ls >out.txt; wc -l <in &") == expected
+}
+
+test "redirections are reads and writes" {
+    let found = parsed("cat < ~/a 2>/dev/null >> out; sort <>both &> log")
+    assert found[0].reads == ["/home/me/a"]
+    assert found[0].writes == ["/dev/null", "out"]
+    assert found[1].writes == ["both", "log"]
+}
+
+test "only unquoted wildcards are globs" {
+    assert parsed(r#"cat src/*.ts 'b*' "c?" d\[e"#)[0].globs == ["src/*.ts"]
+}
+
+test "home is expanded and other variables are kept" {
+    let expected: Vec<Vec<str>> = [["cat", "/home/me/a", "/home/me/b", "$$DIR/c", "~/d", "~/e"]]
+    assert words(r#"cat "$HOME/a" ${HOME}/b "$DIR/c" '~/d' \~/e"#) == expected
+}
+
+test "variables a command only assigns are expanded later" {
+    let found = parsed(r#"S=/tmp/s; export D=~/cgcode; mkdir -p $S; X=1 rg a "$D/x" > $S/hits 2>${S}/err; echo $X"#)
+    assert found[0].words == ["mkdir", "-p", "/tmp/s"]
+    assert found[1].words == ["rg", "a", "/home/me/cgcode/x"]
+    assert found[1].writes == ["/tmp/s/hits", "/tmp/s/err"]
+    assert found[2].words == ["echo", "$$X"]
+}
+
+test "comments and here documents are not commands but substitutions are" {
+    let expected: Vec<Vec<str>> = [["find", ".", "-name", "y"], ["grep", "x", "$(...)"], ["cat"]]
+    assert words("grep x $(find . -name y) # rg z\ncat <<EOF\nrg not-a-command\nEOF") == expected
+}
+
+test "commands in loops and substitutions run where the loop does" {
+    let found = parsed(r#"cd /m/vercel && for r in */; do n=$(ast-grep run -p 'a($$$)' -l $l "$PWD/$r" | wc -l); done"#)
+    assert found[0].words == ["ast-grep", "run", "-p", r"a($$$)", "-l", r"$l", r"/m/vercel/$r"]
+    assert found[0].cwd == "/m/vercel"
+    let vague: Vec<Vague> = [Vague { text: r"$l", known: "" }, Vague { text: r"/m/vercel/$r", known: "/m/vercel/" }]
+    assert found[0].vague == vague
+    assert found[1].words == ["wc", "-l"]
+}

@@ -1,0 +1,576 @@
+/// `dependencyGraph(...)` and the lookups of `codemod/deps`.
+namespace workflow
+
+priv const YARN_LOCK: str = r#"
+"app@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "app@workspace:."
+
+"table@npm:^3.0.0":
+  version: 3.2.5
+  resolution: "table@npm:3.2.5"
+  dependencies:
+    dnd: "npm:^13.0.0"
+
+"dnd@npm:^13.0.0":
+  version: 13.0.0
+  resolution: "dnd@npm:13.0.0"
+  peerDependencies:
+    react: ^16.8.5 || ^17.0.0 || ^18.0.0
+"#
+
+priv fn Harness.write_yarn(h: Harness) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.write("yarn.lock", YARN_LOCK)?
+    h.write("package.json", r#"{ "name": "app", "dependencies": { "table": "^3.0.0" } }"#)?
+}
+
+/// The demo monorepo: web -> @demo/shared -> moment, api -> moment.
+priv fn Harness.write_workspaces(h: Harness) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(std.path.join(h.target, "package-lock.json"), std.sys.Fs.read("../crates/deps/tests/fixtures/npm-workspaces/package-lock.json")?)?
+}
+
+/// How often the registry was asked.
+priv shareable service AskedRegistry { fn times() -> u64; }
+
+/// Has the releases of dnd.
+priv layer Dnd: deps.Registry, AskedRegistry {
+    let asked: Shared<Mutex<u64>> = Shared.new_mutex(0)
+
+    fn releases(_ecosystem: deps.Ecosystem, names: Vec<str>) -> Map<str, Vec<deps.Release>> fails { deps.Failed } {
+        asked.with_mutex({ mut n => { n += 1 } })
+        let out: Map<str, Vec<deps.Release>> = Map.new()
+        for name in names {
+            out.insert(name.clone(), if name == "dnd" {
+                [
+                    dnd_release("13.0.0", "^16.8.5 || ^17.0.0 || ^18.0.0")
+                    dnd_release("13.1.0", "^16.8.5 || ^17.0.0 || ^18.0.0")
+                    dnd_release("14.0.0", "^18.0.0 || ^19.0.0")
+                ].to_vec()
+            } else { [] })
+        }
+        out
+    }
+
+    fn times() -> u64 { asked.with_mutex({ n => n }) }
+}
+
+priv fn dnd_release(version: str, react: str) -> deps.Release {
+    deps.Release { version: version.clone(), dependencies: [deps.Declared { name: "react", range: react.clone(), kind: .Peer }].to_vec() }
+}
+
+/// Answers only when its lookup is canceled.
+priv layer Hanging: deps.Registry needs { std.sys.Clock } {
+    fn releases(_ecosystem: deps.Ecosystem, _names: Vec<str>) -> Map<str, Vec<deps.Release>> fails { deps.Failed } {
+        let started = std.sys.Clock.now()
+        while !std.tasks.scope_cancelled() {
+            if std.sys.Clock.now() - started > 20_000_000_000 { fail deps.Failed { message: "never canceled" } }
+            std.sys.Clock.sleep(std.time.millis(10))
+        }
+        fail deps.Failed { message: "the registry lookup was canceled" }
+    }
+}
+
+test "who uses a package follows workspace to workspace links" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write_workspaces()?
+            // The "who uses a package" example in docs/community/workflows/reference.mdx.
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+export default async function main() {
+  return await step(dependencyGraph((g) => {
+    const installed = g.nodes("moment");
+    return {
+      installed: installed.map((node) => node.version),
+      declaredBy: g.dependents("moment")
+        .map((edge) => ({ dir: edge.from.dir, range: edge.range, kind: edge.kind })),
+      reachedBy: g.chains({ to: installed })
+        .filter((chain) => chain.length > 2)
+        .map((chain) => ({ dir: chain[0].dir, via: chain.slice(1, -1).map((node) => node.name) })),
+    };
+  }));
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "installed": ["2.29.4"], "declaredBy": [ { "dir": "packages/api", "range": "^2.29.4", "kind": "prod" }, { "dir": "packages/shared", "range": "^2.29.4", "kind": "prod" } ], "reachedBy": [{ "dir": "packages/web", "via": ["@demo/shared"] }] }"#)
+        })?
+    }
+}
+
+test "a node knows its directory and what installed it" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write_workspaces()?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+export default async function main() {
+  return await step(dependencyGraph((g) => {
+    const shared = g.node("@demo/shared");
+    return {
+      shared: [shared.dir, shared.local],
+      moment: [g.node("moment").dir, g.node("moment").local],
+      installedBy: shared.installedBy().map((edge) => edge.from.dir),
+    };
+  }));
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "shared": ["packages/shared", true], "moment": [null, false], "installedBy": ["packages/api", "packages/web"] }"#)
+        })?
+    }
+}
+
+test "dependents are the repositorys own packages unless third party ones are asked for" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write_workspaces()?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+export default async function main() {
+  return await step(dependencyGraph((g) => ({
+    shared: g.dependents("@demo/shared").map((e) => e.from.dir),
+    undici: g.dependents("undici-types").map((e) => e.from),
+    undiciAll: g.dependents("undici-types", { includeThirdParty: true }).map((e) => e.from),
+    installedBy: g.node("undici-types").installedBy().map((e) => e.from),
+    installedByAll: g.node("undici-types").installedBy({ includeThirdParty: true, kinds: "prod" }).map((e) => e.from),
+    // The root package dev-depends on @types/node; codemod optionally depends on its binaries.
+    typesNode: g.node("@types/node").installedBy().map((e) => e.kind),
+    declaresTypesNode: g.dependents("@types/node").map((e) => [e.from.dir, e.kind]),
+    declaresTypesNodeProd: g.dependents("@types/node", { kinds: "prod" }).map((e) => e.from.dir),
+    typesNodeProd: g.node("@types/node").installedBy({ kinds: "prod" }).map((e) => e.from),
+    binary: g.node("@codemod.com/cli-linux-x64-gnu").installedBy({ includeThirdParty: true }).map((e) => e.kind),
+    binaryProd: g.node("@codemod.com/cli-linux-x64-gnu").installedBy({ includeThirdParty: true, kinds: "prod" }).map((e) => e.from),
+  })));
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "shared": ["packages/api", "packages/web"], "undici": [], "undiciAll": ["@types/node@22.20.5"], "installedBy": [], "installedByAll": ["@types/node@22.20.5"], "typesNode": ["dev"], "declaresTypesNode": [[".", "dev"]], "declaresTypesNodeProd": [], "typesNodeProd": [], "binary": ["optional"], "binaryProd": [] }"#)
+        })?
+    }
+}
+
+test "node by name alone fails when several versions are installed" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("package-lock.json", r#"{
+          "lockfileVersion": 3,
+          "packages": {
+            "": { "name": "app", "dependencies": { "a": "^1.0.0", "b": "^2.0.0" } },
+            "node_modules/a": { "version": "1.0.0", "dependencies": { "b": "^1.0.0" } },
+            "node_modules/a/node_modules/b": { "version": "1.5.0" },
+            "node_modules/b": { "version": "2.1.0" }
+          }
+        }"#)?
+            let report = h.start(graph_workflow(r#"g.node("b", "1.5.0")"#), .Null)?
+            assert output(report)? == wire.text_value("b@1.5.0")
+            let report = h.start(graph_workflow(r#"g.node("b", "2.1.0")"#), .Null)?
+            assert output(report)? == wire.text_value("b@2.1.0")
+            let report = h.start(graph_workflow(r#"g.node("b")"#), .Null)?
+            let error = error_of(report)
+            assert error.contains(r#"g.node("b"): 2 versions are installed (1.5.0, 2.1.0); use g.nodes("b") or pass a version"#)
+        })?
+    }
+}
+
+priv fn graph_workflow(body: str) -> str { """
+import { step } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+export default async function main() { return await step("B", dependencyGraph((g) => ${body})); }
+""" }
+
+test "a dependency graph callback walks the targets lockfiles through a live handle" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write_yarn()?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+export default async function main() {
+  return await step(dependencyGraph({}, (g) => g.chains({ to: g.node("dnd") })));
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[["app@0.0.0-use.local", "table@3.2.5", "dnd@13.0.0"]]"#)
+        })?
+    }
+}
+
+test "node releases keep newer versions whose ranges accept the asked version" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false) } {
+        provide { Dnd } {
+            in_harness({ h =>
+                h.write_yarn()?
+                let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+export default async function main() {
+  return await step(dependencyGraph({}, async (g) => {
+    const releases = await g.node("dnd").releases({ accepting: { react: "19.0.0" }, newerThanMine: true });
+    return releases.map((r) => `${r.version}${r.breaking ? " breaking" : ""}`);
+  }));
+}
+"#, .Null)?
+                assert output(report)? == json(r#"["14.0.0 breaking"]"#)
+            })?
+        }
+    }
+}
+
+test "a resumed run replays a dependency graph step without asking the registry again" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false) } {
+        provide { Dnd } {
+            in_harness({ h =>
+                h.write_yarn()?
+                let failed = h.start(resumed_workflow(r#"throw new Error("not yet");"#), .Null)?
+                h.resume(failed, .Some(resumed_workflow("return 1;")))?
+                assert AskedRegistry.times() == 1
+            })?
+        }
+    }
+}
+
+priv fn resumed_workflow(later: str) -> str { """
+import { step } from "codemod/workflow";
+import { dependencyGraph, registry } from "codemod/deps";
+export default async function main() {
+  const dnd = await step(dependencyGraph({}, async () => (await registry.npm("dnd")).versions.length));
+  await step("Later", () => { ${later} });
+  return dnd;
+}
+""" }
+
+test "a function step can await a registry lookup" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false) } {
+        provide { Dnd } {
+            in_harness({ h =>
+                let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { registry } from "codemod/deps";
+export default async function main() {
+  return await step("Look up dnd", async () => (await registry.npm("dnd")).versions.length);
+}
+"#, .Null)?
+                assert output(report)? == json(r#"3"#)
+            })?
+        }
+    }
+}
+
+test "a registry lookup outside a step fails because it would not be recorded" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false) } {
+        provide { Dnd } {
+            in_harness({ h =>
+                let report = h.start(r#"
+import { registry } from "codemod/deps";
+export default async function main() { await registry.npm("dnd"); }
+"#, .Null)?
+                let error = error_of(report)
+                assert error.contains("must run inside a step")
+            })?
+        }
+    }
+}
+
+test "a dependency graph of a target without lockfiles is empty" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("package.json", r#"{ "name": "app" }"#)?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+export default async function main() {
+  return await step("Deps", dependencyGraph((g) => ({ read: g.lockfiles, skipped: g.skipped, nodes: g.nodes().length })));
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "read": [], "skipped": [], "nodes": 0 }"#)
+        })?
+    }
+}
+
+test "a dependency graph step fails when its lockfiles glob matches none" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write_yarn()?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+export default async function main() { await step("Deps", dependencyGraph({ lockfiles: "**/pnpm-lock.yaml" }, (g) => g.workspaces())); }
+"#, .Null)?
+            let error = error_of(report)
+            assert error.contains("step 'Deps' failed: no lockfile")
+        })?
+    }
+}
+
+test "a dependency graph whose only lockfile cannot be read lists it as skipped" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("package.json", r#"{ "name": "app" }"#)?
+            h.write("pnpm-lock.yaml", "lockfileVersion: [\n")?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+export default async function main() {
+  return await step(dependencyGraph((g) => ({ read: g.lockfiles, skipped: g.skipped.map((s) => s.lockfile) })));
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "read": [], "skipped": ["pnpm-lock.yaml"] }"#)
+        })?
+    }
+}
+
+test "a dependency graph reads a yarn 1 lockfile" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("package.json", r#"{ "name": "app", "dependencies": { "left-pad": "^1.3.0" } }"#)?
+            h.write("yarn.lock", "# THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIRECTLY.\n# yarn lockfile v1\n\n\nleft-pad@^1.3.0:\n  version \"1.3.0\"\n  resolved \"https://registry.yarnpkg.com/left-pad/-/left-pad-1.3.0.tgz\"\n")?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+export default async function main() {
+  return await step(dependencyGraph((g) => ({ read: g.lockfiles, leftPad: g.dependents("left-pad").map((e) => [e.from.name, e.range, e.to.version]) })));
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "read": ["yarn.lock"], "leftPad": [["app", "^1.3.0", "1.3.0"]] }"#)
+        })?
+    }
+}
+
+test "a dependency graph reads only root lockfiles and lists ones it could not read" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write_yarn()?
+            h.write("pnpm-lock.yaml", "lockfileVersion: [\n")?
+            h.write("examples/old/yarn.lock", "# yarn lockfile v1\n\na@^1:\n  version \"1.0.0\"\n")?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+export default async function main() {
+  return await step(dependencyGraph({}, (g) => ({ read: g.lockfiles, skipped: g.skipped.map((s) => [s.lockfile, typeof s.error === "string" && s.error.length > 0]) })));
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "read": ["yarn.lock"], "skipped": [["pnpm-lock.yaml", true]] }"#)
+        })?
+    }
+}
+
+test "a dependency graph reads the lockfiles its options select" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            // The root lockfile has moment; the selected nested one has table instead.
+            h.write_workspaces()?
+            h.write("examples/app/yarn.lock", YARN_LOCK)?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+export default async function main() {
+  return await step(dependencyGraph({ lockfiles: "examples/app/yarn.lock" }, (g) => ({
+    read: g.lockfiles,
+    table: g.nodes("table").length > 0,
+    moment: g.nodes("moment").length,
+  })));
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "read": ["examples/app/yarn.lock"], "table": true, "moment": 0 }"#)
+        })?
+    }
+}
+
+test "a helper file a step imports can use registry and semver" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false) } {
+        provide { Dnd } {
+            in_harness({ h =>
+                h.bundle_file("lib/releases.ts", r#"
+import { registry, semver } from "codemod/deps";
+import { step } from "codemod/workflow";
+export async function newest(name: string) {
+  const { versions } = await registry.npm(name);
+  return versions.map((r) => r.version).sort((a, b) => semver.compare(a, b)).at(-1);
+}
+// Shared with the workflow body: importing body-only functions still works.
+export const run = (name: string) => step(name, async () => newest(name));
+"#)?
+                let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { newest } from "./lib/releases.ts";
+export default async function main() {
+  return await step("Newest dnd", async () => newest("dnd"));
+}
+"#, .Null)?
+                assert output(report)? == wire.text_value("14.0.0")
+            })?
+        }
+    }
+}
+
+test "a body only function called inside a step says so" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.bundle_file("lib/nested.ts", r#"
+import { step, shell } from "codemod/workflow";
+export const nested = () => step("Inner", shell("true"));
+"#)?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { nested } from "./lib/nested.ts";
+export default async function main() {
+  await step("Outer", async () => nested());
+}
+"#, .Null)?
+            let error = error_of(report)
+            assert error.contains("shell() can only be called in the workflow body")
+        })?
+    }
+}
+
+test "a step that runs out of time stops its registry lookup" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false) } {
+        provide { Hanging } {
+            in_harness({ h =>
+                let started = std.sys.Clock.now()
+                let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { registry } from "codemod/deps";
+export default async function main() {
+  await step("Look up", async () => (await registry.npm("dnd")).versions.length, { timeout: "300ms" });
+}
+"#, .Null)?
+                let error = error_of(report)
+                assert error.contains("timed out")
+                assert std.sys.Clock.now() - started < 10_000_000_000
+            })?
+        }
+    }
+}
+
+test "a dependency graph result keeps a proto key as data" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write_yarn()?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+export default async function main() {
+  return await step(dependencyGraph({}, () => JSON.parse('{"__proto__": {"a": 1}, "b": 2}')));
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "__proto__": { "a": 1 }, "b": 2 }"#)
+        })?
+    }
+}
+
+test "work a function step leaves running does not crash the run" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write_yarn()?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+export default async function main() {
+  const a = await step("Pending", () => { (async () => { for (let i = 0; i < 1000; i++) await null; })(); return 1; });
+  const b = await step(dependencyGraph({}, (g) => { (async () => { for (let i = 0; i < 1000; i++) await null; })(); return g.node("dnd").name; }));
+  return [a, b];
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[1, "dnd"]"#)
+        })?
+    }
+}
+
+test "a for each file callback can await a registry lookup" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false) } {
+        provide { Dnd } {
+            in_harness({ h =>
+                h.write("a.txt", "dnd")?
+                let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { registry } from "codemod/deps";
+export default async function main() {
+  const found = await step(forEachFile("*.txt", async (file) => (await registry.npm(file.text)).versions.length));
+  return found.outputs;
+}
+"#, .Null)?
+                assert output(report)? == json(r#"[3]"#)
+            })?
+        }
+    }
+}
+
+test "callbacks wrapped in type assertions are extracted" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("package-lock.json", r#"{ "name": "app", "lockfileVersion": 3, "packages": { "": { "name": "app", "version": "1.0.0" } } }"#)?
+            h.write("a.ts", "a\n")?
+            h.write("b.ts", "b\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+type Graph = { workspaces(): unknown[] };
+export default async function main() {
+  const roots = await step("Graph", dependencyGraph(((g: Graph) => g.workspaces().length) satisfies (g: Graph) => number));
+  const lengths = await step("Lengths", forEachFile(
+    "*.ts",
+    ((file: { text: string }) => file.text.length) as (file: { text: string }) => number,
+    ((total: number, length: number) => total + length)!,
+    0,
+  ));
+  const cast = await step("Cast", forEachFile("*.ts", <(file: { path: string }) => string>((file) => file.path)));
+  const inline = await step("Inline", ((() => 7) as () => number));
+  return [roots, lengths.reduced, cast.outputs, inline];
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[1, 4, ["a.ts", "b.ts"], 7]"#)
+        })?
+    }
+}
+
+test "jssg transform is removed from typescript workflows" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for given in [
+                "import { jssgTransform } from \"codemod/ast-grep\";",
+                "import { jssgTransform as edit } from \"codemod:ast-grep\";",
+            ] {
+                let error = build_error("import { step } from \"codemod/workflow\";\n${given}\nexport default async function main() {}\n")
+                assert error.contains("'jssgTransform' was removed in codemod 2.0") && error.contains("codemod/compat")
+            }
+
+            h.bundle_file("helper.ts", "import { jssgTransform } from \"codemod:ast-grep\";\nexport const edit = (path: string) => jssgTransform((root: any) => root.root().text().replace(\"1\", \"2\"), path, \"typescript\");\n")?
+            h.write_yarn()?
+            let edit = "(root) => root.root().text().replace(\"1\", \"2\")"
+            for call in [
+                "await sg.jssgTransform(${edit}, `$${target}/a.ts`, \"typescript\")",
+                "await sgDefault.jssgTransform(${edit}, `$${target}/a.ts`, \"typescript\")",
+                "await edit(`$${target}/a.ts`)",
+            ] {
+                h.write("a.ts", "const a = 1;\n")?
+                let report = h.start(
+                    """
+import { step, forEachFile } from "codemod/workflow";
+import { dependencyGraph } from "codemod/deps";
+import * as sg from "codemod/ast-grep";
+import sgDefault from "codemod/ast-grep";
+import { edit } from "./helper.ts";
+async function attempt(run) {
+  try { await run(); return "ran"; } catch (error) { return String(error.message); }
+}
+export default async function main({ target }) {
+  const errors = [];
+  errors.push(await step("Function", () => attempt(async () => { ${call}; })));
+  errors.push(await step(dependencyGraph({}, () => attempt(async () => { ${call}; }))));
+  errors.push((await step("Callback", forEachFile("a.ts", () => attempt(async () => { ${call}; })))).outputs[0]);
+  errors.push(await attempt(async () => { ${call}; }));
+  return errors;
+}
+""", .Null)?
+                let errors = output(report)?
+                let errors = deps.json.items(errors)
+                assert errors.len() == 4
+                for error in errors {
+                    let error = found(error.as_str())?
+                    assert error.starts_with("jssgTransform() was removed in codemod 2.0") && error.contains("codemod/compat")
+                }
+                assert h.read("a.ts")? == "const a = 1;\n"
+            }
+        })?
+    }
+}

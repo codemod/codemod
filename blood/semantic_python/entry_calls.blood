@@ -1,0 +1,69 @@
+/// Entry points that do not depend on the object a framework made.
+namespace semantic_python
+
+/// `Depends(f)`: FastAPI calls `f` to make an argument, or `__init__` when
+/// `f` is a class, or `__call__` when it is an instance.
+fn EntrySearch.mark_dependencies(mut search: EntrySearch, tree: Tree) needs { std.sys.Fs, engines.Python } {
+    for file in search.own.clone() {
+        for python_facts.MarkedCall { scope, call, context } in search.at(file).marked_calls.clone() {
+            let name = search.external(tree, file, scope, search.at(file).callee(call)) ?? continue
+            if !is_dependency(name) { continue }
+            let dependency = search.at(file).param(call, 0, "dependency") ?? continue
+            let made: Option<u32> = if search.at(file).exprs[dependency] is .Call(call) { .Some(call.callee) } else { .None }
+            let target: Option<Def> = .None
+            if search.resolve(tree, file, scope, made ?? dependency) is .Def(def) {
+                target = if made.is_some() { search.method(tree, def, "__call__") } else if search.def(def).is_class { search.method(tree, def, "__init__") } else { .Some(def) }
+            }
+            if target is .Some(target) { search.emit(target, "dependency", "Depends ${module_name(search.path(file))}:$context") }
+        }
+    }
+}
+
+/// What a module calls when it is run: in its `if __name__ == "__main__":`,
+/// or anywhere at the top level of a `__main__.py`.
+fn EntrySearch.mark_main_calls(mut search: EntrySearch, tree: Tree) needs { std.sys.Fs, engines.Python } {
+    for file in search.own.clone() {
+        let path = search.path(file)
+        let is_main = layout.file_name(path) == .Some("__main__.py")
+        let calls = if is_main { search.at(file).module_calls.clone() } else { search.at(file).main_guard_calls.clone() }
+        if calls.is_empty() { continue }
+        let label = tree.run_command(path)
+        for callee in calls {
+            let target = search.resolve(tree, file, 0, callee)
+            if search.function(target) is .Some(def) { search.emit(def, "main", label) }
+        }
+    }
+}
+
+/// How a file is run: `python -m package.module`, or `python script.py`
+/// outside of any package.
+priv fn Tree.run_command(tree: Tree, path: str) -> str needs { std.sys.Fs } {
+    let module = module_name(path)
+    if (try module.strip_suffix(".__main__")).ok() is .Some(package) { return "python -m $package" }
+    if has_file(layout.directory_of(path) ?? "/", "__init__.py") { "python -m $module" } else { "python ${tree.relative(path)}" }
+}
+
+/// Methods in place of those that a framework's base class calls.
+fn EntrySearch.mark_overrides(mut search: EntrySearch, tree: Tree) needs { std.sys.Fs, engines.Python } {
+    let table = overrides()
+    for file in search.own.clone() {
+        for at in 0..search.at(file).defs.len().to_u32() {
+            let class = Def { file, at }
+            if !search.def(class).is_class || search.def(class).methods.is_empty() { continue }
+            let bases = search.external_bases(tree, class)
+            for Overrides { bases: prefixes, methods } in table {
+                let base = [base.clone() for base in bases if prefixes.any({ prefix => base.starts_with(prefix) })].get_cloned(0) ?? continue
+                for method in search.def(class).methods.clone() {
+                    let def = Def { file, at: method }
+                    let name = search.def(def).name.clone()
+                    if methods.any({ known => is_like(name, known) }) { search.emit(def, "hook", "$name of $base") }
+                }
+            }
+        }
+    }
+}
+
+/// `clean_*` is any name that goes on after `clean_`.
+priv fn is_like(name: str, pattern: str) -> bool {
+    if (try pattern.strip_suffix("*")).ok() is .Some(start) { name.starts_with(start) && name.len() > start.len() } else { name == pattern }
+}

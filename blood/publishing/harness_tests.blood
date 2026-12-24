@@ -1,0 +1,69 @@
+/// What the tests share: a package on disk, and the real engine library.
+namespace publishing
+
+layer Engines = { std.sys.Host, engines.C, workflow_build.Builder.Live, step_code.LibraryLive, behavior_live.Engine, engines.Bundler.Live, std.Log.Null, Machine }
+
+/// What the engine needs from outside of a run, without the network.
+layer Machine = { std.sys.ProcSys, std.tasks.PoolTasks, workflow.Packages.Local, core.NestedRuns.Untold, Offline, workflow.Skills.Unavailable, workflow.NoRegistry, assess.DecisionModel.Missing, engines.Modules.Live, engines.Syntax.Live, engines.TypeScript.Live, workflow.Stop.Live }
+
+layer Offline: web.Web {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } { fail web.Unreachable { url: request.url.clone(), reason: "offline" } }
+}
+
+priv const YAML: str = "workflow.yaml"
+
+fn manifest_with(workflow: str, name: str) -> manifest.Manifest {
+    manifest.Manifest { schema_version: "1", name: name.clone(), version: "1.0.0", description: "description", author: "author", workflow: .Some(workflow.clone()) }
+}
+
+/// `body` gets the directory of a package with these files.
+fn in_package(files: Vec<(str, str)>, body: str -> () fails E) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, E } {
+    std.r#test.with_temp_dir("publishing", { temp =>
+        let root = std.sys.Fs.resolve(temp)?
+        for (name, text) in files { put_file(root, name, text)? }
+        body(root)?
+    })?
+}
+
+fn put_file(root: str, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = layout.join(root, name)
+    layout.make_dirs(layout.directory_of(path) ?? root)?
+    layout.write_text(path, text)?
+}
+
+/// Why something was refused, or that it was not.
+fn refusal<T>(outcome: std.Result<T, console.Failure>) -> str { match outcome { .Ok(_) => "", .Err(why) => why.message.clone() } }
+
+/// What is in an archive: names and contents, in order.
+fn unpacked(archive: Vec<u8>) -> Vec<(str, str)> fails { std.compress.gzip.Error, tar.Error } {
+    let out: Vec<(str, str)> = []
+    for (header, content) in entries_of(archive)? { out.push((header.path.clone(), std.text.from_utf8_lossy(content))) }
+    out
+}
+
+fn entries_of(archive: Vec<u8>) -> Vec<(tar.Header, Vec<u8>)> fails { std.compress.gzip.Error, tar.Error } {
+    let reader = tar.Reader.with_options(tar.Options.raw())
+    reader.push(std.compress.gzip.decompress(archive, 100_000_000)?)
+    reader.finish()
+    let out: Vec<(tar.Header, Vec<u8>)> = []
+    loop {
+        match reader.next()? {
+            .Entry { header } => out.push((header, []))
+            .Data { at, len } => {
+                let last = out.len() - 1
+                out[last].1.append_copy(reader.buffer()[at..at + len].to_vec())
+            }
+            .EntryEnd => ()
+            .End | .NeedMore => return out
+        }
+    }
+}
+
+/// Run a workflow file on a directory, as someone who installed it would.
+fn run_workflow(file: str, target: str) -> workflow.Ending
+    needs { workflow.System, workflow_build.Builder, engines.Syntax, engines.TypeScript, workflow.Stop, std.sys.ProcSys, std.tasks.Tasks }
+    fails { workflow.EngineError } {
+    provide { state.RunStore.At(.Memory), workflow.Events.None, workflow.Interaction.Unattended(false) } {
+        workflow.start(workflow.Start { workflow: workflow.load(file)?, target: target.clone() })?.ending
+    }
+}

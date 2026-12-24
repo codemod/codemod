@@ -1,0 +1,38 @@
+/// JSON values with their numbers written one way, whatever way they were
+/// typed: `1.50` is `1.5`. They end up in templates and in saved runs.
+namespace models
+
+pub fn parse_json(text: str) -> std.json.Value fails { std.json.Bad } { plain_numbers(std.json.Value.parse(text)?) }
+
+fn plain_numbers(v: std.json.Value) -> std.json.Value {
+    match v {
+        .Number(n) => {
+            let text = n.text
+            let whole = !text.contains(".") && !text.contains("e") && !text.contains("E") && text != "-0"
+            if whole && (v.as_i64().is_some() || v.as_u64().is_some()) { return v.clone() }
+            float_json(v.as_f64() ?? 0.0)
+        },
+        .List(items) => {
+            let out: Vec<std.json.Value> = []
+            for i in 0..items.len() { out.push(plain_numbers(items[i])) }
+            list_json(move out)
+        },
+        .Object { keys, values } => {
+            let out = std.json.object()
+            for i in 0..keys.len() { out.push(keys[i], plain_numbers(values[i])) }
+            out.finish()
+        },
+        _ => v.clone(),
+    }
+}
+
+/// JSON has no infinity and no NaN; they are `null`.
+fn float_json(x: f64) -> std.json.Value {
+    if !x.is_finite() { return std.json.Value.Null }
+    std.json.Value.Number(std.json.Number { text: expr.short_float(x, 0.00001) })
+}
+
+pub fn list_json(move values: Vec<std.json.Value>) -> std.json.Value {
+    let Vec { items } = values
+    std.json.Value.List(items)
+}

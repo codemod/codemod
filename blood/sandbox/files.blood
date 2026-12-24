@@ -1,0 +1,74 @@
+/// `codemod/files`, and the two kinds of `fs`.
+namespace sandbox
+
+fn Sandbox.files_call(mut s: Sandbox, name: str, args: Args) -> js.Value needs { staging.Staging, std.sys.Fs } fails { js.Throw } {
+    try { s.target_file(name, args)? } catch { target_fs.Failed { why } => fail error(why) }
+}
+
+priv fn Sandbox.target_file(s: Sandbox, name: str, args: Args) -> js.Value needs { staging.Staging, std.sys.Fs } fails { target_fs.Failed } {
+    let path = args.text(0)
+    match name {
+        "files.read" => return js.text(s.files.read(path)?)
+        "files.exists" => return js.Value.Bool(s.files.exists(path)?)
+        "files.kind" => return js.text(s.files.kind(path)?.name())
+        "files.list" => return js.Value.List([js.text(found) for found in s.files.list(path)?])
+        "files.entries" => return js.Value.List([js.Value.List([js.text(entry.name), js.text(entry.kind.name())]) for entry in s.files.entries(path)?])
+        "files.create" => s.files.create(path, args.text(1))?
+        "files.write" => s.files.write(path, args.text(1))?
+        "files.remove" => s.files.remove(path)?
+        "files.mkdir" => s.files.make_directory(path)?
+        _ => fail target_fs.Failed { why: "internal error: nothing answers ${name}" }
+    }
+    js.Value.Undefined
+}
+
+fn Sandbox.fs_call(mut s: Sandbox, name: str, args: Args) -> js.Value needs { std.sys.Fs } fails { js.Throw } {
+    curated_call(mut s.fs, name, args) catch { bad => {
+        let fields = js.fields()
+        fields.push("code", js.text(bad.code))
+        fields.push("syscall", js.text(bad.syscall))
+        fields.push("path", js.text(bad.path))
+        fail js.Throw { message: bad.message, fields }
+    } }
+}
+
+priv fn curated_call(mut fs: target_fs.Curated, name: str, args: Args) -> js.Value needs { std.sys.Fs } fails { target_fs.FsError } {
+    let path = args.text(0)
+    let answer = js.fields()
+    match name {
+        "fs.text" => return js.text(std.text.from_utf8_lossy(fs.read(path)?.view_of()))
+        "fs.bytes" => return js.text(latin(fs.read(path)?))
+        "fs.write" => fs.write(path, args.text(1))?
+        "fs.exists" => return js.Value.Bool(fs.exists(path))
+        "fs.access" => fs.access(path)?
+        "fs.list" => {
+            answer.push("names", js.Value.List([js.text(name) for name in fs.list(path)?.names]))
+            return answer.done()
+        }
+        "fs.kinds" => {
+            let listing = fs.list(path)?
+            let listed = fs.kinds(listing)?
+            answer.push("path", js.text(listing.path))
+            answer.push("names", js.Value.List([js.text(one.name) for one in listed]))
+            answer.push("directories", js.Value.List([js.Value.Bool(one.directory) for one in listed]))
+            return answer.done()
+        }
+        "fs.stat" => {
+            let found = fs.stat(path)?
+            answer.push("size", js.number(found.size))
+            answer.push("directory", js.Value.Bool(found.directory))
+            return answer.done()
+        }
+        "fs.mkdir" => fs.make_directory(path, args.flag(1))?
+        "fs.unlink" => fs.remove(path)?
+        _ => fail target_fs.FsError { message: "internal error: nothing answers ${name}", code: "", syscall: "", path }
+    }
+    js.Value.Undefined
+}
+
+/// Bytes as text with one character for each.
+priv fn latin(bytes: Vec<u8>) -> str {
+    let text = ""
+    for byte in bytes { text.push_scalar(byte.to_u32()) }
+    text
+}

@@ -1,0 +1,158 @@
+/// What `codemod/semantic` answers after earlier steps changed files.
+namespace workflow
+priv fn write_helper_call(h: Harness) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.write("src/lib.ts", "export function helper() {}\n")?
+    h.write("src/a.ts", "import { helper } from \"./lib\";\nhelper();\n")?
+}
+
+/// Step 1 adds a second call to `helper` in a.ts; step 2 asks for its callers.
+priv const CALLERS_AFTER_AN_EDIT: str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
+export default async function main() {
+  await step("Add a call", forEachFile({ include: "src/a.ts" }, (file) => {
+    file.write(file.text + "helper();\n");
+  }));
+  const found = await step("Callers", forEachFile({ include: "src/lib.ts" }, (file) => {
+    const name = parse(file).root().find({ rule: { kind: "identifier", inside: { kind: "function_declaration" } } });
+    return callGraph("typescript").callers.get(name)?.length ?? 0;
+  }));
+  return found.outputs;
+}
+"#
+
+/// Step 1 puts a line above the code in a.ts; step 2 asks a file-scope
+/// question whose answer depends on byte offsets.
+priv const DEFINITION_AFTER_AN_EDIT: str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  await step("Add a header", forEachFile({ include: "src/b.ts" }, (file) => {
+    file.write("// a header that moves every offset\n" + file.text);
+  }));
+  const found = await step("Definition", forEachFile({ include: "src/b.ts" }, (file) => {
+    const use = parse(file).root().find({ rule: { pattern: "console.log($A)" } }).getMatch("A");
+    return symbols("typescript").definition.get(use)?.[0]?.node.text() ?? null;
+  }));
+  return found.outputs;
+}
+"#
+
+test "a step sees the previous steps edits" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper_call(h)?
+            assert output(h.start(CALLERS_AFTER_AN_EDIT, .Null)?)? == json(r#"[2]"#)
+        })?
+    }
+}
+
+test "a dry run sees the previous steps edits" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper_call(h)?
+            assert output(h.dry_run(CALLERS_AFTER_AN_EDIT)?)? == json(r#"[2]"#)
+        })?
+    }
+}
+
+test "a dry run file scope answer uses the previous steps text" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper_call(h)?
+            h.write("src/b.ts", "const value = 1;\nconsole.log(value);\n")?
+            assert output(h.dry_run(DEFINITION_AFTER_AN_EDIT)?)? == json(r#"["value"]"#)
+        })?
+    }
+}
+
+/// Step 1 asks for a callee in lib.ts, step 2 rewrites lib.ts, step 3 asks
+/// again: the answer comes from the new text, not step 1's parse of it.
+test "a callee in a file an earlier step rewrote has the new text" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/lib.ts", "export function helper() {}\n")?
+            h.write("src/a.ts", "import { helper } from \"./lib\";\nexport function run() { helper(); }\n")?
+            let workflow = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
+export default async function main() {
+  const before = await step("Ask", forEachFile({ include: "src/a.ts" }, (file) => {
+    const run = parse(file).root().find({ rule: { kind: "function_declaration" } });
+    return callGraph("typescript").callees.get(run).map((edge) => edge.node.text());
+  }));
+  await step("Rewrite", forEachFile({ include: "src/lib.ts" }, (file) => {
+    file.write("// moved down a line\nexport function helper() { return 2; }\n");
+  }));
+  const after = await step("Ask again", forEachFile({ include: "src/a.ts" }, (file) => {
+    const run = parse(file).root().find({ rule: { kind: "function_declaration" } });
+    return callGraph("typescript").callees.get(run).map((edge) => edge.node.text());
+  }));
+  return [...before.outputs, ...after.outputs];
+}
+"#
+            assert output(h.start(workflow, .Null)?)? == json(r#"[ ["function helper() {}"], ["function helper() { return 2; }"] ]"#)
+        })?
+    }
+}
+
+test "a node from text this step produced throws" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper_call(h)?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/lib.ts" }, (file) => {
+    const edited = parse({ path: file.path, text: "// moved\n" + file.text, language: "typescript" });
+    try {
+      callGraph("typescript").callers.get(edited.root().find({ rule: { kind: "identifier", inside: { kind: "function_declaration" } } }));
+      return "answered";
+    } catch (error) {
+      return String(error.message ?? error);
+    }
+  }));
+  return found.outputs;
+}
+"#, .Null)?
+            let message = found(at(output(report)?, "0").as_str())?
+            assert message.contains("changed in this step")
+        })?
+    }
+}
+
+/// Step 1 changes a declared type; step 2 asks the checker for it. In a dry
+/// run step 1's edit is only in memory, so the checker has to get it from
+/// the run, not the disk.
+test "types see the previous steps edits in a dry run" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper_call(h)?
+            h.write("src/c.ts", "const value: number = 1;\nconsole.log(value);\n")?
+            let workflow = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { types } from "codemod/semantic";
+export default async function main() {
+  await step("Retype", forEachFile({ include: "src/c.ts" }, (file) => {
+    file.write(file.text.replace("const value: number = 1;", "const value: string = \"1\";"));
+  }));
+  const found = await step("Type", forEachFile({ include: "src/c.ts" }, (file) => {
+    const value = parse(file).root().find({ rule: { pattern: "console.log($A)" } }).getMatch("A");
+    return types("typescript").typeOf.get(value) ?? null;
+  }));
+  return found.outputs;
+}
+"#
+            assert output(h.start(workflow, .Null)?)? == json(r#"["string"]"#)
+            write_helper_call(h)?
+            h.write("src/c.ts", "const value: number = 1;\nconsole.log(value);\n")?
+            assert output(h.dry_run(workflow)?)? == json(r#"["string"]"#)
+        })?
+    }
+}

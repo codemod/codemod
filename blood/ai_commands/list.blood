@@ -1,0 +1,78 @@
+/// `codemod ai list`.
+namespace ai_commands
+
+@derive(Copy)
+pub struct List {
+    pub harness: harness.Harness = .Auto
+    pub format: harness.OutputFormat = .Logs
+}
+
+/// The exit code. Whatever goes wrong is printed.
+pub fn List.run(o: List, sender: telemetry.Sender) -> u8
+    needs { std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, web.Web } {
+    let found = o.find() catch { why => return say_error(why, o.format) }
+    match o.format {
+        .Logs => console.say(found.logs())
+        .Table => console.say(found.table())
+        .Json => console.say(wire.pretty(found.to_json()))
+        .Yaml => console.say(yaml_text(found.to_json()))
+    }
+    send_logged(sender, event_of("aiSkillsListed", [
+        ("commandName", "codemod.ai.list"), ("requestedHarness", o.harness.as_str()), ("resolvedHarness", found.agent.harness.as_str())
+        ("format", o.format.as_str()), ("listedCount", "${found.skills.len()}"), ("warningsCount", "${found.agent.warnings.len()}")
+    ]))
+    0
+}
+
+struct Listed {
+    agent: harness.Resolved
+    skills: Vec<harness.InstalledSkill>
+}
+
+fn List.find(o: List) -> Listed needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { harness.HarnessError } {
+    let runtime = harness.runtime(auth.VERSION, .None, .None)?
+    let agent = harness.resolve_harness(o.harness, runtime)
+    Listed { skills: harness.list_skills(agent.harness, runtime)?, agent }
+}
+
+fn Listed.to_json(l: Listed) -> std.json.Value needs { std.sys.Env, std.sys.Fs } {
+    let skills: Vec<std.json.Value> = []
+    for skill in l.skills {
+        let out = std.json.object()
+        out.push("name", wire.text_value(skill.name))
+        out.push("scope", wire.text_value(skill.scope.as_str()))
+        out.push("path", wire.text_value(console.shown_path(skill.path)))
+        out.push("version", wire.opt_value(skill.version))
+        skills.push(out.finish())
+    }
+    let out = std.json.object()
+    out.push("ok", .Bool(true))
+    out.push("harness", wire.text_value(l.agent.harness.as_str()))
+    out.push("skills", list_of(skills))
+    out.push("warnings", wire.list_value(l.agent.warnings))
+    out.finish()
+}
+
+fn Listed.logs(l: Listed) -> str needs { std.sys.Env, std.sys.Fs } {
+    let lines: Vec<str> = ["Found ${l.skills.len()} codemod skill(s) for `${l.agent.harness.as_str()}`"]
+    if l.skills.is_empty() { lines.push("No codemod skills found.") }
+    for skill in l.skills { lines.push("  - ${skill.name}@${skill.version.clone() ?? "n/a"} [${skill.scope.as_str()}] -> ${console.shown_path(skill.path)}") }
+    lines.append_cloned(l.warnings())
+    std.text.join(lines, "\n")
+}
+
+fn Listed.table(l: Listed) -> str needs { std.sys.Env, std.sys.Fs } {
+    let lines: Vec<str> = ["Harness: ${l.agent.harness.as_str()}"]
+    lines.append_cloned(l.warnings())
+    lines.push(if l.skills.is_empty() { "No codemod skills found." } else {
+        round_table(["Skill", "Scope", "Version", "Path"], [[skill.name.clone(), skill.scope.as_str(), skill.version.clone() ?? "n/a", console.shown_path(skill.path)] for skill in l.skills])
+    })
+    std.text.join(lines, "\n")
+}
+
+fn Listed.warnings(l: Listed) -> Vec<str> {
+    if l.agent.warnings.is_empty() { return [] }
+    let lines: Vec<str> = ["Warnings:"]
+    for warning in l.agent.warnings { lines.push("  - ${warning}") }
+    lines
+}

@@ -1,0 +1,225 @@
+/// Calls whose function depends on what they are called on.
+namespace semantic_js
+
+// Call sites use the getter, which returns a class that a private field keeps.
+test "a getter that returns a kept class is the callee" {
+    provide { Machine } {
+        let text = r#"function make() {
+  return class Box {
+    sign(key) { return lib.sign(key); }
+    static check(key) { return lib.verify(key); }
+  };
+}
+class Provider {
+  #Box;
+  get Box() {
+    this.#Box ||= make();
+    return this.#Box;
+  }
+  mint(secret) {
+    return new this.Box().sign(secret);
+  }
+  audit(secret) {
+    return this.Box.check(secret);
+  }
+}
+export function fromNew(secret) {
+  const provider = new Provider();
+  return new provider.Box().sign(secret);
+}
+"#
+        in_workspace([("prov.js", text.clone())], { t =>
+            for (name, wanted) in [("fromNew", "sign"), ("mint", "sign"), ("audit", "check")] { assert entry_names(t.callees("prov.js", range_of(text, name))?).contains(wanted) }
+        })?
+    }
+}
+
+priv const DESCRIPTORS: str = r#"
+class Base { execute() { return 42; } }
+class Child extends Base {}
+class Other { execute() { return 99; } }
+function invoke(receiver) { return receiver.execute(); }
+function forward(receiver) { return invoke(receiver); }
+
+class Data {
+  constructor() { Object.defineProperty(this, "slot", { value: new Child() }); }
+}
+new Data().slot.execute();
+class Getter {
+  constructor() { Object.defineProperty(this, "slot", { get() { return new Child(); } }); }
+}
+new Getter().slot.execute();
+class Arrow {
+  constructor() { Object.defineProperty(this, "slot", { get: () => new Child() }); }
+}
+new Arrow().slot.execute();
+
+function install(unused, target) {
+  Object.defineProperty(target, "slot", {
+    configurable: true,
+    get() {
+      const slot = new Child();
+      Object.defineProperty(this, "slot", { value: slot });
+      return this.slot;
+    }
+  });
+}
+class Lazy { constructor() { install(null, this); } }
+new Lazy().slot.execute();
+forward(new Lazy().slot);
+
+class StaticOnly {}
+Object.defineProperty(StaticOnly, "slot", { value: new Child() });
+new StaticOnly().slot.execute();
+Lazy.slot.execute();
+class Unrelated { constructor() { install(this, {}); } }
+new Unrelated().slot.execute();
+class Dynamic {
+  constructor(name) { Object.defineProperty(this, name, { value: new Other() }); }
+}
+new Dynamic(configuredName).slot.execute();
+class Shadowed {
+  constructor(Object) { Object.defineProperty(this, "slot", { value: new Other() }); }
+}
+new Shadowed(customObject).slot.execute();
+class WrongReturn {
+  constructor() {
+    Object.defineProperty(this, "slot", {
+      configurable: true,
+      get() {
+        Object.defineProperty(this, "different", { value: new Other() });
+        return this.slot;
+      }
+    });
+  }
+}
+new WrongReturn().slot.execute();
+class NonConfigurable {
+  constructor() {
+    Object.defineProperty(this, "slot", {
+      get() {
+        Object.defineProperty(this, "slot", { value: new Other() });
+        return this.slot;
+      }
+    });
+  }
+}
+new NonConfigurable().slot.execute();
+"#
+
+test "properties that a constructor defines lead to their class" {
+    provide { Machine } {
+        in_workspace([("descriptors.js", DESCRIPTORS), ("descriptors.ts", DESCRIPTORS)], { t =>
+            for file in ["descriptors.js", "descriptors.ts"] {
+                for call in ["new Data().slot.execute()", "new Getter().slot.execute()", "new Arrow().slot.execute()", "new Lazy().slot.execute()", "receiver.execute()"] {
+                    let found = [piece(DESCRIPTORS, entry.range) for entry in entries_of(t.callees(file, range_of(DESCRIPTORS, call))?) if entry.resolved]
+                    std.r#test.assert_eq("$file: $call", found, ["() { return 42; }"])
+                }
+                for call in ["new StaticOnly().slot.execute()", "Lazy.slot.execute()", "new Unrelated().slot.execute()", "new Dynamic(configuredName).slot.execute()", "new Shadowed(customObject).slot.execute()", "new WrongReturn().slot.execute()", "new NonConfigurable().slot.execute()"] {
+                    std.r#test.assert_msg(entries_of(t.callees(file, range_of(DESCRIPTORS, call))?).all({ entry => !entry.resolved }), "$file: $call")
+                }
+            }
+        })?
+    }
+}
+
+priv const RECEIVERS: str = r#"
+function make() { return class { static check() { return 42; } }; }
+const provider = { get Token() { return make(); } };
+const direct = { oidc: { provider } };
+direct.oidc.provider.Token.check();
+const ctx = {};
+const alias = ctx;
+Object.defineProperty(alias, 'oidc', { get: () => direct.oidc });
+ctx.oidc.provider.Token.check();
+const other = {};
+other.oidc.provider.Token.check();
+let changed = {};
+Object.defineProperty(changed, 'oidc', { get: () => direct.oidc });
+changed = {};
+changed.oidc.provider.Token.check();
+
+function respond() {
+    const { Token } = this;
+    return Token.check();
+}
+const run = respond;
+run.call(provider);
+function arrowOwner() {
+    const nested = () => this.Token.check();
+    return nested();
+}
+arrowOwner.apply(provider, []);
+const lexical = () => this.Token.check('lexical');
+lexical.call(provider);
+"#
+
+test "local descriptors and an explicit this lead through nested objects" {
+    provide { Machine } {
+        let calls = [
+            ("direct.oidc.provider.Token.check()", true), ("ctx.oidc.provider.Token.check()", true), ("other.oidc.provider.Token.check()", false)
+            ("changed.oidc.provider.Token.check()", false), ("Token.check()", true), ("this.Token.check()", true), ("this.Token.check('lexical')", false)
+        ]
+        in_workspace([("receivers.js", RECEIVERS), ("receivers.ts", RECEIVERS)], { t =>
+            for file in ["receivers.js", "receivers.ts"] {
+                for (call, leads) in calls {
+                    let range = if call == "Token.check()" { range_in(RECEIVERS, "return Token.check()", call) } else { range_of(RECEIVERS, call) }
+                    let callees = entries_of(t.callees(file, range)?)
+                    std.r#test.assert_eq("$file: $call", callees.any({ entry => entry.resolved && entry.name == .Some("check") }), leads)
+                    let steps = steps_of(t.flow(file, range, language_core.FlowOptions { one_hop: true, call_steps: true })?)
+                    std.r#test.assert_eq("$file: the value of $call", steps.any({ step => step.via == .Return && step.text == "42" }), leads)
+                }
+            }
+        })?
+    }
+}
+
+/// The parameters and arguments that a step into or out of a function meets:
+/// their text, position and kind of edge.
+priv fn crossings(t: Trial, text: str, at: str, direction: language_core.FlowDirection, crossing: language_core.Crossing) -> Vec<str> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let steps = steps_of(t.flow("call.js", range_of(text, at), language_core.FlowOptions { direction, one_hop: true, call_steps: true })?)
+    ["${step.text} ${shown_index(step.index)} ${step.via.as_str()}" for step in steps if step.crossing == .Some(crossing)]
+}
+
+priv fn shown_index(index: Option<u32>) -> str { if index is .Some(at) { "$at" } else { "-" } }
+
+test "call and apply pass their arguments to the right parameters" {
+    provide { Machine } {
+        let text = r#"
+function f(first, second) { return this; }
+f(directArg);
+f.call(callReceiver, callFirst, callSecond);
+f.apply(applyReceiver, [applyFirst, applySecond]);
+f.apply(unknownReceiver, unknownList);
+f.call(spreadReceiver, ...spreadArgs);
+const ordinary = { call(methodFirst) {}, apply(methodArray, methodSecond) {} };
+ordinary.call(normalArg);
+ordinary.apply(normalFirst, [normalElement]);
+"#
+        let passes = [
+            ("directArg", "first", "0 parameter"), ("callFirst", "first", "0 parameter"), ("callSecond", "second", "1 parameter")
+            ("applyFirst", "first", "0 parameter"), ("applySecond", "second", "1 parameter"), ("normalArg", "methodFirst", "0 parameter")
+            ("[normalElement]", "methodSecond", "1 parameter"), ("callReceiver", "this", "- receiver"), ("applyReceiver", "this", "- receiver"), ("unknownReceiver", "this", "- receiver")
+        ]
+        in_workspace([("call.js", text.clone())], { t =>
+            for (source, target, how) in passes {
+                std.r#test.assert_eq(source, crossings(t, text, source, .Forward, .Into)?, ["$target $how"])
+                std.r#test.assert_msg(crossings(t, text, target, .Backward, .Out)?.contains("$source $how"), "$target comes from $source")
+            }
+            for source in ["unknownList", "spreadArgs", "normalElement"] { assert crossings(t, text, source, .Forward, .Into)?.is_empty() }
+        })?
+    }
+}
+
+// Each call's receiver may be the result of every other one.
+test "callers through a query builder that is assigned again and again" {
+    provide { Machine } {
+        let wheres = std.text.join(["  q = q.where(1);\n" for _ in 0..30], "")
+        let text = "class Done { finish() {} }\nclass Query {\n  where(x) { return this; }\n  done() { return new Done(); }\n}\nexport function build() {\n  let q = new Query();\n${wheres}  const d = q.done();\n  d.finish();\n}\n"
+        in_workspace([("query.js", text.clone())], { t =>
+            assert entries_of(t.callers("query.js", range_of(text, "where"))?).len() == 30
+            assert entries_of(t.callers("query.js", range_of(text, "done"))?).len() == 1
+            assert entries_of(t.callers("query.js", range_of(text, "finish"))?).len() == 1
+        })?
+    }
+}

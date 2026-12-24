@@ -1,0 +1,244 @@
+/// Django: URLconfs, REST routers, views and `manage.py` commands. Routes
+/// are followed from the root URLconf through `include()`, so that labels
+/// have all of the path. A URLconf that nothing includes has only its own.
+namespace semantic_python
+
+struct Urls {
+    /// `router = DefaultRouter()`
+    routers: Set<NamedValue> = Set.new()
+    /// `router.register("orders", OrderViewSet)`
+    registered: Vec<Registered> = []
+    /// URLconfs that something led to.
+    reached: Set<u32> = Set.new()
+    /// The same with the path before them: one can be included twice.
+    visited: Set<(u32, str)> = Set.new()
+    /// Those that are being read, to stop at a cycle.
+    open: Set<u32> = Set.new()
+    reached_routers: Set<NamedValue> = Set.new()
+    /// Views that have a route.
+    routed: Set<Def> = Set.new()
+}
+
+struct Registered { router: NamedValue, file: u32, scope: u32, call: u32 }
+
+fn EntrySearch.mark_django(mut search: EntrySearch, tree: Tree) needs { std.sys.Fs, engines.Python } {
+    let urls = Urls {}
+    urls.find_routers(tree, mut search)
+    for root in search.root_urlconfs(tree) { urls.read(tree, mut search, root, "") }
+    for file in search.own.clone() { if search.at(file).scopes[0].names.contains("urlpatterns") && !urls.reached.contains(file) { urls.read(tree, mut search, file, "") } }
+    for router in urls.routers.items_view().to_vec() { if !urls.reached_routers.contains(router) { urls.mark_router(tree, mut search, router, "") } }
+    urls.mark_unrouted(tree, mut search)
+    search.mark_commands(tree)
+}
+
+priv fn Urls.find_routers(mut urls: Urls, tree: Tree, mut search: EntrySearch) needs { std.sys.Fs, engines.Python } {
+    for file in search.own.clone() {
+        for scope in 0..search.at(file).scopes.len().to_u32() {
+            for (name, call) in search.made_in(file, scope) {
+                match search.external(tree, file, scope, search.at(file).callee(call)) ?? "" {
+                    "rest_framework.routers.DefaultRouter" | "rest_framework.routers.SimpleRouter" => { urls.routers.insert(NamedValue { file, scope, name: name.clone() }) }
+                    _ => {}
+                }
+            }
+        }
+    }
+    for file in search.own.clone() {
+        for python_facts.ScopedCall { scope, call } in search.at(file).statement_calls.clone() {
+            let (object, method) = search.at(file).split_method(search.at(file).callee(call)) ?? continue
+            if method != "register" { continue }
+            if search.resolve(tree, file, scope, object) is .Bound(router) && urls.routers.contains(router) { urls.registered.push(Registered { router, file, scope, call }) }
+        }
+    }
+}
+
+/// What settings call `ROOT_URLCONF`.
+priv fn EntrySearch.root_urlconfs(mut search: EntrySearch, tree: Tree) -> Vec<u32> needs { std.sys.Fs, engines.Python } {
+    let roots: Vec<u32> = []
+    for file in search.own.clone() {
+        let .Some(.Value(ex)) = search.at(file).scopes[0].names.lookup("ROOT_URLCONF") else { continue }
+        let module = search.string_of(tree, file, 0, ex, 0) ?? continue
+        if search.module_path(tree, search.path(file), module) is .Some(root) { roots.push(root) }
+    }
+    roots
+}
+
+priv fn Urls.read(mut urls: Urls, tree: Tree, mut search: EntrySearch, file: u32, prefix: str) needs { std.sys.Fs, engines.Python } {
+    if urls.open.contains(file) || !urls.visited.insert((file, prefix.clone())) { return }
+    urls.reached.insert(file)
+    if !search.read(tree, file) { return }
+    let .Some(.Value(patterns)) = search.at(file).scopes[0].names.lookup("urlpatterns") else { return }
+    urls.open.insert(file)
+    urls.follow(tree, mut search, file, 0, patterns, prefix, 0)
+    let _ = urls.open.remove(file)
+}
+
+/// A list of patterns, or a name or a sum of such lists, or one pattern.
+priv fn Urls.follow(mut urls: Urls, tree: Tree, mut search: EntrySearch, file: u32, scope: u32, ex: u32, prefix: str, steps: u32) needs { std.sys.Fs, engines.Python } {
+    if steps > MAX_STEPS { return }
+    match search.at(file).exprs[ex].clone() {
+        .List(items) => { for item in items { urls.follow(tree, mut search, file, scope, item, prefix, steps + 1) } }
+        .Add(left, right) => {
+            urls.follow(tree, mut search, file, scope, left, prefix, steps + 1)
+            urls.follow(tree, mut search, file, scope, right, prefix, steps + 1)
+        }
+        .Name(_) | .Attr { .. } => {
+            if !search.at(file).is_dotted(ex) { return }
+            if search.at(file).split_method(ex) is .Some((object, last)) && last == "urls" && search.resolve(tree, file, scope, object) is .Bound(router) && urls.routers.contains(router) {
+                urls.mark_router(tree, mut search, router, prefix)
+                return
+            }
+            if search.resolve(tree, file, scope, ex) is .Bound(value) && search.bound(value) is .Some(bound) { urls.follow(tree, mut search, value.file, value.scope, bound, prefix, steps + 1) }
+        }
+        .Call(_) => urls.follow_pattern(tree, mut search, file, scope, ex, prefix, steps)
+        _ => {}
+    }
+}
+
+/// `path("orders/", view)`
+priv fn Urls.follow_pattern(mut urls: Urls, tree: Tree, mut search: EntrySearch, file: u32, scope: u32, call: u32, prefix: str, steps: u32) needs { std.sys.Fs, engines.Python } {
+    let is_regex = match search.external(tree, file, scope, search.at(file).callee(call)) ?? "" {
+        "django.urls.path" | "django.urls.conf.path" => false
+        "django.urls.re_path" | "django.urls.conf.re_path" | "django.conf.urls.url" | "django.conf.urls.re_path" => true
+        _ => return
+    }
+    let written = search.at(file).param(call, 0, "route") ?? return
+    let route = search.piece(tree, file, scope, written)
+    if is_regex { route = without_anchors(route) }
+    let full = "$prefix$route"
+    let view = search.at(file).param(call, 1, "view") ?? return
+    if !search.is_include(tree, file, scope, view) {
+        urls.mark_view(tree, mut search, file, scope, view, full)
+        return
+    }
+    let included = search.at(file).arg(view, 0) ?? return
+    match search.at(file).exprs[included].clone() {
+        .Str(module) => if search.module_path(tree, search.path(file), module) is .Some(target) { urls.read(tree, mut search, target, full) }
+        // `include((patterns, "app"))`
+        .List(items) => if items.get_cloned(0) is .Some(patterns) { urls.follow(tree, mut search, file, scope, patterns, full, steps + 1) }
+        _ => urls.follow(tree, mut search, file, scope, included, full, steps + 1)
+    }
+}
+
+/// `^orders/$` as a path: `orders/`.
+priv fn without_anchors(regex: str) -> str {
+    let end = regex.len()
+    while end > 0 && regex.byte(end - 1) == '$' { end -= 1 }
+    let start: u64 = if end > 0 && regex.starts_with("^") { 1 } else { 0 }
+    regex[start..end].clone()
+}
+
+priv fn EntrySearch.is_include(mut search: EntrySearch, tree: Tree, file: u32, scope: u32, view: u32) -> bool needs { std.sys.Fs, engines.Python } {
+    let .Call(call) = search.at(file).exprs[view] else { return false }
+    let callee = call.callee
+    match search.external(tree, file, scope, callee) ?? "" {
+        "django.urls.include" | "django.urls.conf.include" | "django.conf.urls.include" => true
+        _ => false
+    }
+}
+
+/// The view of a route: a function, `View.as_view()`, or
+/// `ViewSet.as_view({"get": "list"})`.
+priv fn Urls.mark_view(mut urls: Urls, tree: Tree, mut search: EntrySearch, file: u32, scope: u32, view: u32, path: str) needs { std.sys.Fs, engines.Python } {
+    let route = shown_route(path)
+    if search.view_class(tree, file, scope, view) is .Some(class) {
+        urls.routed.insert(class)
+        if search.at(file).arg(view, 0) is .Some(first) && search.at(file).exprs[first] is .Dict(entries) {
+            let actions = string_pairs(search.at(file), entries)
+            let methods = search.methods(tree, class)
+            for (method, action) in actions {
+                for found in methods { if found.name == action { search.emit(found.def, "http", "${std.text.upper(method)} $route") } }
+            }
+            return
+        }
+        for View { method, def } in search.view_handlers(tree, class) { search.emit(def, "http", "${method ?? "path"} $route") }
+        return
+    }
+    let value = search.resolve(tree, file, scope, view)
+    let def = search.function(value) ?? return
+    urls.routed.insert(def)
+    let methods = search.api_methods(tree, def)
+    if methods.is_empty() { search.emit(def, "http", "path $route") }
+    for method in methods { search.emit(def, "http", "$method $route") }
+}
+
+priv fn string_pairs(s: python_facts.Summary, entries: Vec<(u32, u32)>) -> Vec<(str, str)> {
+    let found: Vec<(str, str)> = []
+    for (key, value) in entries { if s.exprs[key] is .Str(name) && s.exprs[value] is .Str(text) { found.push((name.clone(), text.clone())) } }
+    found
+}
+
+/// The routes of a REST router below `prefix`.
+priv fn Urls.mark_router(mut urls: Urls, tree: Tree, mut search: EntrySearch, router: NamedValue, prefix: str) needs { std.sys.Fs, engines.Python } {
+    urls.reached_routers.insert(router.clone())
+    for Registered { file, scope, call, router: on } in urls.registered.clone() {
+        if on != router { continue }
+        let viewset = search.at(file).param(call, 1, "viewset") ?? continue
+        let .Def(class) = search.resolve(tree, file, scope, viewset) else { continue }
+        let name = ""
+        if search.at(file).param(call, 0, "prefix") is .Some(ex) { name = search.piece(tree, file, scope, ex) }
+        let all = "$prefix$name/"
+        urls.routed.insert(class)
+        search.mark_viewset(tree, class, all, "$all<${search.lookup_field(tree, class)}>/")
+    }
+}
+
+/// What names one object of a viewset in its path.
+priv fn EntrySearch.lookup_field(mut search: EntrySearch, tree: Tree, class: Def) -> str needs { std.sys.Fs, engines.Python } {
+    let .Bound(value) = search.class_attr(tree, class, "lookup_field", 0) else { return "pk" }
+    let ex = search.bound(value) ?? return "pk"
+    search.string_of(tree, value.file, value.scope, ex, 0) ?? "pk"
+}
+
+/// Views without a route: the framework would call them if they had one, so
+/// they are entry points under their own names.
+priv fn Urls.mark_unrouted(urls: Urls, tree: Tree, mut search: EntrySearch) needs { std.sys.Fs, engines.Python } {
+    let extended: Set<Def> = Set.new()
+    for def in search.own_defs() {
+        if !search.def(def).is_class { continue }
+        let scope = search.def(def).scope
+        for base in search.def(def).bases.clone() { if search.resolve(tree, def.file, scope, base) is .Def(base) { extended.insert(base) } }
+    }
+    for def in search.own_defs() {
+        if urls.routed.contains(def) || extended.contains(def) { continue }
+        let name = "(unrouted) ${module_name(search.path(def.file))}.${search.def(def).qualname}"
+        if !search.def(def).is_class {
+            for method in search.api_methods(tree, def) { search.emit(def, "http", "$method $name") }
+        } else if search.inherits(tree, def, ["rest_framework.viewsets."]) {
+            search.mark_viewset(tree, def, "$name ", name)
+        } else if search.inherits(tree, def, ["django.views.", "rest_framework.views.", "rest_framework.generics.", "flask.views."]) {
+            for View { method, def } in search.view_handlers(tree, def) { search.emit(def, "http", "${method ?? "path"} $name") }
+        }
+    }
+}
+
+priv fn EntrySearch.own_defs(search: EntrySearch) -> Vec<Def> {
+    let found: Vec<Def> = []
+    for file in search.own { for def in search.defs_in(file) { found.push(def) } }
+    found
+}
+
+priv fn EntrySearch.defs_in(search: EntrySearch, file: u32) -> Vec<Def> { [Def { file, at } for at in 0..search.at(file).defs.len().to_u32()] }
+
+/// `management/commands/<name>.py`: `manage.py <name>` runs its `Command`.
+priv fn EntrySearch.mark_commands(mut search: EntrySearch, tree: Tree) needs { std.sys.Fs, engines.Python } {
+    for file in search.own.clone() {
+        let command = command_of(tree.relative(search.path(file))) ?? continue
+        let class: Option<Def> = .None
+        for def in search.defs_in(file) { if class.is_none() && search.def(def).is_class && search.def(def).scope == 0 && search.def(def).name == "Command" { class = .Some(def) } }
+        let .Some(class) = class else { continue }
+        if !search.inherits(tree, class, ["django.core.management."]) { continue }
+        for Method { name, def } in search.methods(tree, class) {
+            match name {
+                "handle" | "add_arguments" | "handle_label" | "handle_app_config" => search.emit(def, "cli", "manage.py $command")
+                _ => {}
+            }
+        }
+    }
+}
+
+priv fn command_of(path: str) -> Option<str> {
+    let place = "management/commands/"
+    let at = (try path.find(place)).ok()?
+    let command = (try path[at + place.len()..].strip_suffix(".py")).ok()?
+    if command.contains("/") || command.starts_with("_") { .None } else { .Some(command) }
+}

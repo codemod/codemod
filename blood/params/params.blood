@@ -1,0 +1,82 @@
+/// Which parameters of a workflow are secret or text, and what it imports.
+namespace params
+
+/// Whether every value of the type is text: `string`, a string literal, or a
+/// union of those. A `--param` for such a parameter is kept as given rather
+/// than read as JSON, so `--param version=4` stays `"4"`.
+pub fn is_string_type(type_text: str) -> bool {
+    let whole = without_leading(layout.trimmed(type_text), '|')
+    for part in whole.split("|") {
+        let member = layout.trimmed(part)
+        let quoted = false
+        for quote in ["\"", "'", "`"] { if member.len() >= 2 && member.starts_with(quote) && member.ends_with(quote) { quoted = true } }
+        if !quoted && member != "string" { return false }
+    }
+    true
+}
+
+/// The names of the parameters `source` declares as text (see
+/// `is_string_type`).
+pub fn string_params(source: str) -> Vec<str> needs { engines.TypeScript } {
+    [param.name.clone() for param in declared_params(source) if is_string_type(param.type_text)]
+}
+
+/// Whether the workflow is code: a `workflow.ts` rather than a
+/// workflow.yaml.
+pub fn is_typescript(path: str) -> bool {
+    let written = extension(path)
+    written == "ts" || written == "mts" || written == "js" || written == "mjs"
+}
+
+/// The names of the parameters a workflow file marks as secret: `@secret` in
+/// a `workflow.ts` parameter's doc comment, `secret: true` on a workflow.yaml
+/// string parameter. None when the file cannot be read.
+pub fn secret_params(workflow: str) -> Vec<str> needs { engines.TypeScript, std.sys.Fs } {
+    let source = std.sys.Fs.read_text(workflow) catch { std.sys.IoError { .. } => return [], Malformed { .. } => return [] }
+    if is_typescript(workflow) { secret_names(declared_params_in(workflow, source)) } else { yaml_secrets(source) }
+}
+
+/// A doc comment is tagged `@secret`, and which parameter it is about cannot
+/// be told.
+pub struct UntoldSecret { pub message: str }
+
+/// Like `secret_params`, but fails when the workflow file has a doc comment
+/// tagged `@secret` that is not a parameter's codemod can tell (on a type it
+/// cannot find: one from a package, an interface's `extends`, JSDoc in a
+/// `.js` file): the run would store that value as given.
+pub fn checked_secret_params(workflow: str) -> Vec<str> needs { engines.TypeScript, std.sys.Fs } fails { UntoldSecret } {
+    let source = std.sys.Fs.read_text(workflow) catch { std.sys.IoError { .. } => return [], Malformed { .. } => return [] }
+    if !is_typescript(workflow) { return yaml_secrets(source) }
+    let outline = engines.TypeScript.outline(source)
+    let declared = read_params(workflow, source, outline)
+    for comment in outline.comments {
+        if declared.comments.contains(comment.from) || !read_doc(source[comment.from..comment.to]).secret { continue }
+        let line: u64 = 1
+        for at in 0..comment.from { if source.byte(at) == '\n' { line += 1 } }
+        fail UntoldSecret { message: "${workflow}:${line} marks a parameter @secret, but codemod cannot tell which parameter it is, so its value would be stored as given. Declare the parameter in the type the workflow's context names (`WorkflowContext<Params>` or `{ params: { ... } }`), written in the workflow file or imported from a relative path, or remove the tag" }
+    }
+    secret_names(declared.params)
+}
+
+priv fn secret_names(params: Vec<DeclaredParam>) -> Vec<str> { [param.name.clone() for param in params if param.secret] }
+
+priv fn yaml_secrets(source: str) -> Vec<str> {
+    let workflow = models.parse_yaml(source) catch { models.Bad { .. } => return [] }
+    let names: Vec<str> = []
+    if workflow.params is .Some(params) {
+        params.properties.for_each { name, property => if property.kind is .Text { secret, .. } && (secret ?? false) { names.push(name.clone()) } }
+    }
+    names.sort()
+    names
+}
+
+/// The modules `source` imports, as written, in source order without
+/// repeats: `codemod/workflow`, `./scripts/migrate.ts`, ... Static imports
+/// and re-exports only.
+pub fn imported_modules(source: str) -> Vec<str> needs { engines.TypeScript } {
+    let modules: Vec<str> = []
+    for item in engines.TypeScript.outline(source).items {
+        if item is .Module { module, .. } && !modules.contains(module) { modules.push(module.clone()) }
+    }
+    modules
+}

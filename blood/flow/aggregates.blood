@@ -1,0 +1,172 @@
+/// Copied objects and tuples. These need one known local shape; what an
+/// opaque spread could overwrite is not guessed.
+namespace flow
+
+const MAX_COPY_DEPTH: u32 = 20
+
+/// Follow the one value a node is made with, not a join of possible values.
+fn local_value(facts: Facts, node: u32, depth: u32) -> Option<u32> {
+    if depth == 0 || facts.rebound_bindings.contains(node) { return .None }
+    let source: Option<u32> = .None
+    for edge in facts.in_edges.of(node) {
+        if !is_copy(edge.kind) { continue }
+        if source.is_some() { return .None }
+        source = .Some(edge.node)
+    }
+    if source is .Some(source) { local_value(facts, source, depth - 1) } else { .Some(node) }
+}
+
+/// The object literal a node is made with.
+fn local_object(facts: Facts, node: u32) -> Option<u32> {
+    let .Some(value) = local_value(facts, node, MAX_COPY_DEPTH) else { return .None }
+    if facts.nodes[value].kind is .Object { .Some(value) } else { .None }
+}
+
+/// The value of a property of a copied object.
+fn copied_member(p: Program, object: NodeId, key: Name) -> Option<u32> {
+    if slot(p, p.at(object.file), object.node, key, false, MAX_COPY_DEPTH) is .Present(value) { .Some(value) } else { .None }
+}
+
+@derive(Copy)
+priv enum Property { Present(u32), Absent, Unknown }
+
+priv fn slot(p: Program, facts: Facts, node: u32, key: Name, awaited: bool, depth: u32) -> Property {
+    if key == PROTO || depth == 0 { return .Unknown }
+    let .Some(node) = local_value(facts, node, depth) else { return .Unknown }
+    if facts.unstable_shapes.contains(node) { return .Unknown }
+    if facts.object_copies.has(node) { return copied_slot(p, facts, facts.object_copies.of(node), key, depth) }
+    if facts.nodes[node].kind is .Object && !facts.open_objects.contains(node) {
+        let .Some(value) = facts.object_entry(node, key) else { return .Absent }
+        return if is_accessor(facts, value) { .Unknown } else { .Present(value) }
+    }
+    if facts.nodes[node].kind is .Call {
+        let .Some(result) = local_return(facts, node) else { return .Unknown }
+        return if result.awaited && !awaited { .Unknown } else { slot(p, facts, result.value, key, awaited, depth - 1) }
+    }
+    // The value can come out of a tuple, such as the one an awaited
+    // Promise.all makes.
+    let .Some((tuple, value)) = tuple_projection(p, facts, node) else { return .Unknown }
+    slot(p, facts, value, key, facts.nodes[tuple].kind is .Expression, depth - 1)
+}
+
+/// The last part that has the property gives it.
+priv fn copied_slot(p: Program, facts: Facts, parts: [ObjectPart], key: Name, depth: u32) -> Property {
+    let at = parts.len
+    while at > 0 {
+        at -= 1
+        let found: Property = match parts[at] {
+            .Member(member) => if member.name == key { .Present(member.at) } else { .Absent }
+            .Spread(source) => slot(p, facts, source, key, false, depth - 1)
+            .Arguments(tuple) => arguments_slot(p, facts, tuple, key, depth - 1)
+            .Unknown => .Unknown
+        }
+        if !(found is .Absent) { return found }
+    }
+    .Absent
+}
+
+priv fn arguments_slot(p: Program, facts: Facts, tuple: u32, key: Name, depth: u32) -> Property {
+    let .Some(tuple) = local_value(facts, tuple, depth) else { return .Unknown }
+    if !(facts.nodes[tuple].kind is .Expression) || facts.unstable_shapes.contains(tuple) || !facts.array_elements.has(tuple) { return .Unknown }
+    let elements = facts.array_elements.of(tuple)
+    let at = elements.len
+    while at > 0 {
+        at -= 1
+        let .Some(value) = elements[at] else { return .Unknown }
+        let found = slot(p, facts, value, key, true, depth - 1)
+        if !(found is .Absent) { return found }
+    }
+    .Absent
+}
+
+/// What a call of a local function returns, when that is one expression.
+priv fn local_return(facts: Facts, node: u32) -> Option<SimpleReturn> {
+    let .Some(index) = facts.call_by_node.lookup(node) else { return .None }
+    let call = facts.calls[index]
+    let .Node(callee) = call.callee else { return .None }
+    if call.is_new || !call.arg_names.is_empty() { return .None }
+    let .Some(function) = local_value(facts, callee, MAX_COPY_DEPTH) else { return .None }
+    facts.simple_returns.lookup(function)
+}
+
+/// The tuple a node is an element of, and the value it has there.
+priv fn tuple_projection(p: Program, facts: Facts, node: u32) -> Option<(u32, u32)> {
+    let source: Option<u32> = .None
+    for edge in facts.in_edges.of(node) {
+        if !(edge.kind is .Element) { continue }
+        if source.is_some() { return .None }
+        source = .Some(edge.node)
+    }
+    let .Some(from) = source else { return .None }
+    let position = facts.element_index.lookup(Pair { from, to: node })
+    if position is .None && facts.nodes[node].name is .Some(name) { position = p.position(name) }
+    let .Some(position) = position else { return .None }
+    let .Some(tuple) = local_value(facts, from, MAX_COPY_DEPTH) else { return .None }
+    let elements = facts.array_elements.of(tuple)
+    if position.to_u64() >= elements.len { return .None }
+    elements[position].map({ move value => (tuple, value) })
+}
+
+/// Note, for each read of a member that a copied object has or an awaited
+/// tuple gives, the value it leads to. So nobody has to search the file for
+/// the uses of a copied value.
+fn Facts.trace_copies(mut facts: Facts, p: Program) {
+    let copies = !facts.object_copies.is_empty()
+    let tuples = facts.array_elements.keys().any({ node => facts.nodes[node].kind is .Expression })
+    if !copies && !tuples { return }
+    if copies { facts.unstable_shapes = changed_shapes(facts, tuples) }
+    let reads: Map<u32, Vec<u32>> = Map.new()
+    for at in 0..facts.nodes.len() {
+        let node = at.to_u32()
+        if facts.in_edges.of(node).any({ edge => edge.kind is .Store }) { continue }
+        let found: Option<u32> = if copies { copied_value(p, facts, node) } else { .None }
+        if found.is_none() && tuples { found = awaited_value(p, facts, node) }
+        let value = found ?? continue
+        facts.aggregate_sources.insert(node, value)
+        reads.push_entry(value, node)
+    }
+    facts.aggregate_reads = Lists.from_map(move reads)
+}
+
+/// The values that something may have changed after they were made.
+priv fn changed_shapes(facts: Facts, tuples: bool) -> Set<u32> {
+    let copying: Set<language_core.ByteRange> = Set.new()
+    for node in facts.object_copies.keys() { if facts.nodes[node].kind is .Call { copying.insert(facts.nodes[node].range) } }
+    let changed: Set<u32> = Set.new()
+    for mutation in facts.mutations {
+        let is_uncertain = match mutation.kind {
+            .PropertyWrite | .Update | .Delete => true
+            .Escape => !copying.contains(mutation.range)
+            // A method can reorder or extend a borrowed tuple, even when its
+            // binding is not assigned again.
+            .MethodCall => tuples
+            .Reassign => false
+        }
+        if !is_uncertain { continue }
+        let value = local_value(facts, mutation.binding, MAX_COPY_DEPTH) ?? continue
+        let is_tuple = facts.nodes[value].kind is .Expression && facts.array_elements.has(value)
+        if !(mutation.kind is .MethodCall) || is_tuple { changed.insert(value) }
+    }
+    changed
+}
+
+/// The value of a node that reads a member of a copied object.
+priv fn copied_value(p: Program, facts: Facts, node: u32) -> Option<u32> {
+    let source: Option<u32> = .None
+    for edge in facts.in_edges.of(node) {
+        if !(edge.kind is .Property) { continue }
+        if source.is_some() { return .None }
+        source = .Some(edge.node)
+    }
+    let from = source ?? return .None
+    let key = (if facts.nodes[node].kind is .Member { facts.nodes[node].name } else { facts.property_keys.lookup(Pair { from, to: node }) }) ?? return .None
+    let object = local_value(facts, from, MAX_COPY_DEPTH) ?? return .None
+    if !facts.object_copies.has(object) { return .None }
+    if slot(p, facts, object, key, false, MAX_COPY_DEPTH) is .Present(value) { .Some(value) } else { .None }
+}
+
+/// The value of a node that is an element of an awaited tuple.
+priv fn awaited_value(p: Program, facts: Facts, node: u32) -> Option<u32> {
+    let (tuple, value) = tuple_projection(p, facts, node) ?? return .None
+    if facts.nodes[tuple].kind is .Expression { .Some(value) } else { .None }
+}

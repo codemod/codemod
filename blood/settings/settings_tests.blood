@@ -1,0 +1,179 @@
+namespace settings
+
+priv const REGISTRY: str = "https://app.codemod.com"
+
+/// `body` with the path of a configuration file in a directory of its own.
+priv fn with_file(body: (str) -> () fails E) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, E } {
+    let dir = std.r#test.TempDir.with_prefix("codemod-settings")?
+    defer dir.close_quiet()
+    std.sys.Fs.make_dir_all("${dir.path()}/codemod")?
+    body("${dir.path()}/codemod/config.json")?
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+
+priv fn saved(path: str) -> str needs { std.sys.Fs } fails { auth.Failed, wire.BadJson } { wire.compact(parse_json(auth.read_text(path)?)?) }
+
+priv fn model(text: str) -> str { try { DecisionModel.parse(text)?.id() } catch { e => e.message } }
+
+test "a file that is missing or of another shape says nothing" {
+    provide { std.sys.Host } {
+        with_file({ path =>
+            assert load_from(path) == Settings {}
+            for text in ["", "[]", "not json", r#"{"agent": 3, "decisionModel": "jev"}"#, r#"{"decisionModel": {"provider": "openai"}}"#] {
+                put(path, text)?
+                assert load_from(path) == Settings {}
+            }
+        })?
+    }
+}
+
+test "saving keeps the other keys, and can be read back" {
+    provide { std.sys.Host } {
+        with_file({ path =>
+            put(path, r#"{"default_registry":"https://app.codemod.com","registries":{}}"#)?
+            let settings = Settings { agent: .Some("codex"), decision_model: .Some(DecisionModel.parse("systemone/jev-preview")?) }
+            settings.save(path)?
+            assert saved(path)? == r#"{"default_registry":"https://app.codemod.com","registries":{},"agent":"codex","decisionModel":{"provider":"systemone","model":"jev-preview"}}"#
+            assert load_from(path) == settings
+        })?
+    }
+}
+
+test "a new file gets the registries that older versions need" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        with_file({ path =>
+            let settings = Settings { decision_model: .Some(DecisionModel {}) }
+            settings.save(path)?
+            let file = parse_json(auth.read_text(path)?)?
+            assert file.get("default_registry")? == .Str(REGISTRY)
+            assert file.get("registries")?.get(REGISTRY)?.get("token_url")? == .Str("https://app.codemod.com/api/auth/oauth2/token")
+            assert load_from(path) == settings
+            // Those that are there stay.
+            put(path, r#"{"default_registry":"https://registry.example","registries":{"https://registry.example":{}}}"#)?
+            settings.save(path)?
+            assert saved(path)?.starts_with(r#"{"default_registry":"https://registry.example","registries":{"https://registry.example":{}},"#)
+        })?
+    } }
+}
+
+test "saving nothing removes the keys" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        with_file({ path =>
+            Settings { agent: .Some("codex") }.save(path)?
+            Settings {}.save(path)?
+            let .Object { keys, .. } = parse_json(auth.read_text(path)?)? else { fail NotFound {} }
+            assert keys.len() == 2 && saved(path)?.contains("\"default_registry\":") && saved(path)?.contains("\"registries\":")
+        })?
+    } }
+}
+
+test "a file that is no object is not written over" {
+    provide { std.sys.Host } {
+        with_file({ path =>
+            for text in ["not json", "[1]", ""] {
+                put(path, text)?
+                let said = try { Settings {}.save(path)?; "" } catch { e => e.text() }
+                assert said == "${path} is not a JSON object; not saving preferences"
+                assert auth.read_text(path)? == text
+            }
+        })?
+    }
+}
+
+test "flags win over what is saved, which wins over the defaults" {
+    let settings = Settings { agent: .Some("codex"), decision_model: .Some(DecisionModel.parse("systemone/jev-preview")?) }
+    assert settings.agent_for(.Some("claude")) == .Some("claude")
+    assert settings.agent_for(.None) == .Some("codex")
+    assert settings.agent_for(.Some(" ")).is_none()
+    assert Settings {}.agent_for(.None).is_none()
+    assert settings.model_for(.Some(DecisionModel.parse("other/m1")?)).id() == "other/m1"
+    assert settings.model_for(.None).id() == "systemone/jev-preview"
+    assert Settings {}.model_for(.None).id() == "systemone/jev-latest"
+}
+
+test "a bare model belongs to the default provider" {
+    assert model("jev-1.14.0") == "systemone/jev-1.14.0"
+    assert model("SystemOne/jev") == "systemone/jev"
+    assert model("typesafe/jev") == "systemone/jev"
+    assert model(" system-one / jev ") == "systemone/jev"
+    assert model("openai/gpt-6-luna") == "openai/gpt-6-luna"
+    assert model("openai/a/b") == "openai/a/b"
+    assert model("systemone/") == "invalid model 'systemone/': use <provider>/<model>, e.g. systemone/jev-latest"
+    assert model("").starts_with("invalid model ''")
+}
+
+/// As the assessments' settings: System One's own key and address first, then
+/// those of `DECISION_*` if these are for System One.
+layer FromEnv: ModelApis needs { std.sys.Env } {
+    fn listing(chosen: DecisionModel) -> Option<ModelApi> {
+        if chosen.provider != "systemone" { return .None }
+        let ours = (std.sys.Env.var("DECISION_PROVIDER") ?? "systemone") == "systemone"
+        let shared = ours && std.sys.Env.var("DECISION_BASE_URL").is_some()
+        let root = if shared { std.sys.Env.var("DECISION_BASE_URL") ?? "" } else { "https://api.typesafe.ai" }
+        let own = std.sys.Env.var("TYPESAFE_API_KEY")
+        .Some(ModelApi { root: if root.ends_with("/") { root[..root.len() - 1].clone() } else { root }, key: if own.is_some() || !ours { own } else { std.sys.Env.var("DECISION_API_KEY") } })
+    }
+}
+
+/// The address and the header with the key that the models are asked for with.
+priv fn asked(model: str) -> (str, str) needs { ModelApis } fails { BadModel } {
+    let .Some(api) = ModelApis.listing(DecisionModel.parse(model)?) else { return ("", "") }
+    let request = listing_request(api)
+    (request.url, if request.headers.is_empty() { "" } else { "${request.headers[0].0}: ${request.headers[0].1}" })
+}
+
+test "the models are asked for with the key of the chosen provider only" {
+    provide { std.sys.Env.Test } { provide { FromEnv } {
+        assert asked("jev-latest")? == ("https://api.typesafe.ai/v1/models", "")
+        // An Azure OpenAI key, named as such, stays with OpenAI.
+        std.sys.Env.Test.set("DECISION_PROVIDER", "openai")
+        std.sys.Env.Test.set("DECISION_API_KEY", "azure-key")
+        std.sys.Env.Test.set("DECISION_BASE_URL", "https://example.openai.azure.com")
+        std.sys.Env.Test.set("DECISION_AUTH_HEADER", "api-key")
+        assert asked("jev-latest")? == ("https://api.typesafe.ai/v1/models", "")
+        std.sys.Env.Test.set("TYPESAFE_API_KEY", "ts-key")
+        assert asked("jev-latest")? == ("https://api.typesafe.ai/v1/models", "authorization: Bearer ts-key")
+    } }
+    provide { std.sys.Env.Test } { provide { FromEnv } {
+        // For System One, through a proxy.
+        std.sys.Env.Test.set("DECISION_API_KEY", "proxy-key")
+        std.sys.Env.Test.set("DECISION_BASE_URL", "https://proxy.example/")
+        assert asked("jev-latest")? == ("https://proxy.example/v1/models", "authorization: Bearer proxy-key")
+        // OpenAI has no list to fetch: nothing is sent.
+        assert asked("openai/gpt-6-luna")? == ("", "")
+    } }
+    let request = listing_request(ModelApi { root: "https://x", key_header: "api-key", key: .Some("raw") })
+    assert request.headers == [("api-key", "raw")]
+}
+
+test "lists of models are read in either shape" {
+    assert model_names(parse_json(r#"{"data":[{"id":"jev-latest"},{"id":"jev-preview"}]}"#)?) == ["jev-latest", "jev-preview"]
+    assert model_names(parse_json(r#"{"models":[{"name":"clef","displayName":"Clef"}]}"#)?) == ["clef"]
+    assert model_names(parse_json(r#"{"data":[{"id":"a"},{"id":"a"},{"id":7},3,{"name":"b"}]}"#)?) == ["a", "b"]
+    assert model_names(parse_json(r#"{"error":"nope"}"#)?).is_empty()
+}
+
+layer OneRoot: ModelApis { fn listing(chosen: DecisionModel) -> Option<ModelApi> { .Some(ModelApi { root: "http://api" }) } }
+
+test "a provider that does not answer with models has no list" {
+    provide { OneRoot } {
+        for (status, body) in [(200u16, r#"{"models":[]}"#), (500, r#"{"models":[{"name":"clef"}]}"#), (200, "nope")] {
+            provide { web.Web.Script([web.Response { status, body: std.bytes.of_str(body) }]) } { assert fetch_models(DecisionModel {}).is_none() }
+        }
+        provide { web.Web.Script([web.Response { status: 200, body: std.bytes.of_str(r#"{"models":[{"name":"clef"}]}"#) }]) } {
+            assert fetch_models(DecisionModel {}) == .Some(["clef"])
+        }
+    }
+    assert known_models("systemone") == ["jev-latest", "jev-preview"] && known_models("other").is_empty()
+}
+
+test "the settings are still there after the registry settings are saved" {
+    provide { std.sys.Host } {
+        with_file({ path =>
+            put(path, r#"{ "decisionModel": { "provider": "openai", "model": "gpt-6-luna" }, "agent": "claude-code", "launcher": { "lastRun": 1 } }"#)?
+            let _ = auth.store_at(std.path.parent(path) ?? "")?.enable_feedback()?
+            assert load_from(path) == Settings { agent: .Some("claude-code"), decision_model: .Some(DecisionModel.parse("openai/gpt-6-luna")?) }
+        })?
+    }
+}

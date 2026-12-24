@@ -1,0 +1,166 @@
+/// ast-grep rules over the text of a file: every rule of each language that
+/// the file is in, once or until nothing changes.
+namespace rules
+
+/// The rules of one language.
+pub struct Group {
+    /// As the engine names it.
+    pub language: str
+    /// `.ts`, ...: lowercase.
+    pub extensions: Vec<str>
+}
+
+/// The languages of the rules, in the order they first come.
+pub fn groups(of: Vec<str>) -> Vec<Group> {
+    let out: Vec<Group> = []
+    for language in of {
+        if out.any({ group => group.language == language }) { continue }
+        let known: Vec<str> = if selection.language(language) is .Some(found) { found.extensions.clone() } else { [] }
+        out.push(Group { language: language.clone(), extensions: [std.text.lower(extension) for extension in known] })
+    }
+    out
+}
+
+/// The groups for a file. A `typescript` rule also runs on `.js` files, as
+/// TypeScript.
+pub fn covering(all: Vec<Group>, file: str) -> Vec<Group> {
+    let name = std.text.lower(layout.file_name(file) ?? "")
+    [group.clone() for group in all if group.extensions.any({ end => name.ends_with(end) })]
+}
+
+@derive(Copy, Eq)
+pub struct Counts {
+    /// Matches in the first pass.
+    pub matched: u64 = 0
+    /// Fixes applied in all passes.
+    pub fixed: u64 = 0
+}
+
+/// One match in one pass.
+pub struct Finding {
+    pub pass: u64
+    pub language: str
+    pub start: u64
+    pub end: u64
+    pub rule: str
+    /// `fixed`, `detected` or `skipped`.
+    pub outcome: str
+    /// Why it was skipped.
+    pub reason: Option<str>
+}
+
+pub struct Scanned {
+    /// With one pass, every match. With more, the fixes of the passes that
+    /// changed the text, and the matches of the last.
+    pub matches: u64 = 0
+    /// The new text, when it changed.
+    pub content: Option<str> = .None
+    pub counts: std.BTreeMap<str, Counts> = std.BTreeMap.new()
+    pub findings: Vec<Finding> = []
+    /// How many there were in all.
+    pub found: u64 = 0
+}
+
+pub struct Failed { pub why: str }
+
+pub struct Scan {
+    /// One of `engines.Rules`.
+    pub rules: u64
+    /// Passes over each file at most: the rules run again on the text that the
+    /// last pass fixed, until it no longer changes.
+    pub passes: u64 = 1
+    /// How many matches of a file to list.
+    pub findings: u64 = 0
+}
+
+/// One language's rules within a pass.
+priv struct Step {
+    language: str
+    /// In the order of their ranges.
+    matches: Vec<(engines.RuleMatch, Outcome)>
+    /// Its fixes changed the text it was given.
+    changed: bool
+}
+
+priv struct Pass {
+    steps: Vec<Step>
+    /// The new text, when the pass changed it.
+    content: Option<str>
+}
+
+priv fn Pass.count(p: Pass, all: bool) -> u64 {
+    let count = 0u64
+    for step in p.steps { for (_, outcome) in step.matches { if all || outcome == .Fixed { count += 1 } } }
+    count
+}
+
+/// Scan a file's text with the rules that cover it.
+pub fn Scan.on(s: Scan, covering: Vec<Group>, file: str, text: str) -> Scanned needs { engines.Rules } fails { Failed } {
+    let out = Scanned {}
+    for number in 1..s.passes + 1 {
+        let pass = s.pass(covering, file, out.content ?? text)?
+        s.record(mut out, number, pass)
+        // Of overlapping matches a pass fixes the outer one, and the next
+        // finds the inner.
+        let last = s.passes == 1 || pass.content.is_none()
+        out.matches += pass.count(last)
+        if pass.content is .Some(content) { out.content = .Some(content.clone()) }
+        if last { return out }
+    }
+    // Every pass changed the text: one more, which is not applied, says
+    // whether it is done.
+    let last = s.pass(covering, file, out.content ?? text)?
+    if last.content.is_some() {
+        fail Failed { why: "the rules still change this file after ${s.passes} passes, so it was left as it was; a fix may match its own output (give repeat a higher number, or change the rule)" }
+    }
+    out.matches += last.count(true)
+    s.record(mut out, s.passes + 1, last)
+    out
+}
+
+/// One pass of every covering language's rules, one language after another on
+/// the text that the last one fixed.
+priv fn Scan.pass(s: Scan, covering: Vec<Group>, file: str, text: str) -> Pass needs { engines.Rules } fails { Failed } {
+    let now = text.clone()
+    let steps: Vec<Step> = []
+    let changed = false
+    for group in covering {
+        let matches = engines.Rules.matches(s.rules, group.language, file, now) catch { bad => fail Failed { why: bad.message.clone() } }
+        let done = applied(now, matches)
+        let told = [(matches[i].clone(), done.outcomes[i]) for i in 0..matches.len()]
+        // Rules without a fix come in no order of their own.
+        told.sort_by { a, b => a.0.start.cmp(b.0.start).then(a.0.end.cmp(b.0.end)).then(a.0.rule.cmp(b.0.rule)) }
+        let step = Step { language: std.text.lower(group.language), matches: told, changed: done.text != now }
+        changed = changed || step.changed
+        steps.push(step)
+        now = done.text.clone()
+    }
+    if changed && now == text && covering.len() > 1 {
+        fail Failed { why: "rules of different languages undo each other's fixes on this file, so it was left as it was" }
+    }
+    Pass { steps, content: if now != text { .Some(now) } else { .None } }
+}
+
+priv fn Scan.record(s: Scan, mut out: Scanned, number: u64, pass: Pass) {
+    for step in pass.steps {
+        for (one, outcome) in step.matches {
+            let (told, reason): (str, Option<str>) = match outcome {
+                // A fix that left the text as it was changed nothing.
+                .Fixed => if step.changed { ("fixed", .None) } else { ("skipped", .Some("no-change")) }
+                .Detected => ("detected", .None)
+                .Overlapping => ("skipped", .Some("overlapping-edit"))
+            }
+            let fixed = told == "fixed"
+            if number == 1 || fixed {
+                let counts = out.counts.get_cloned(one.rule) ?? Counts {}
+                if number == 1 { counts.matched += 1 }
+                if fixed { counts.fixed += 1 }
+                out.counts.insert(one.rule.clone(), counts)
+            }
+            out.found += 1
+            if out.findings.len() < s.findings {
+                out.findings.push(Finding { pass: number, language: step.language.clone(), start: one.start, end: one.end, rule: one.rule.clone(), outcome: told, reason })
+            }
+        }
+    }
+}

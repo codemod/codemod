@@ -1,0 +1,169 @@
+/// What the adapters share for building prompts and reading output.
+namespace agents
+
+/// The prompt with extra instructions in front, for agents without a flag
+/// for them.
+pub fn with_instructions(prompt: str, system_prompt: Option<str>) -> str {
+    let instructions = (system_prompt.clone() ?? "").trim()
+    if instructions.is_empty() { return prompt.clone() }
+    "<instructions>\n${instructions}\n</instructions>\n\n${prompt}"
+}
+
+/// A prompt that goes on the command line as an argument of its own, for
+/// agents not known to take `flag=value` or `--`: one that starts with `-`
+/// gets a space in front, so it is not read as a flag.
+pub fn not_a_flag(prompt: str) -> str {
+    if prompt.starts_with("-") { " ${prompt}" } else { prompt.clone() }
+}
+
+/// The value at a JSON pointer whose segments need no escaping.
+pub fn value_at(value: std.json.Value, pointer: str) -> Option<view std.json.Value> from { value } {
+    let from: u64 = 1
+    let slash = pointer.find_from("/", from) ?? pointer.len()
+    let key = pointer[from..slash]
+    let .Some(inner) = value.get_view(key) else { return .None }
+    if slash == pointer.len() { return .Some(inner) }
+    let rest = pointer[slash..]
+    value_at(inner, rest)
+}
+
+/// The string at a JSON pointer.
+pub fn str_at(value: std.json.Value, pointer: str) -> Option<str> {
+    if value_at(value, pointer) is .Some(found) { found.as_str() } else { .None }
+}
+
+pub fn u64_at(value: std.json.Value, pointer: str) -> Option<u64> {
+    if value_at(value, pointer) is .Some(found) { found.as_u64() } else { .None }
+}
+
+pub fn i64_at(value: std.json.Value, pointer: str) -> Option<i64> {
+    if value_at(value, pointer) is .Some(found) { found.as_i64() } else { .None }
+}
+
+pub fn f64_at(value: std.json.Value, pointer: str) -> Option<f64> {
+    if value_at(value, pointer) is .Some(found) { found.as_f64() } else { .None }
+}
+
+/// Whether the value at a pointer is `true`.
+pub fn true_at(value: std.json.Value, pointer: str) -> bool {
+    if value_at(value, pointer) is .Some(found) { found.as_bool() ?? false } else { false }
+}
+
+/// Whether a pointer leads to anything but nothing or `null`.
+pub fn some_at(value: std.json.Value, pointer: str) -> bool {
+    if value_at(value, pointer) is .Some(found) { !found.is_null() } else { false }
+}
+
+/// A copy of the value at a pointer, `null` when there is none.
+pub fn copy_at(value: std.json.Value, pointer: str) -> std.json.Value {
+    if value_at(value, pointer) is .Some(found) { found.to_owned() } else { std.json.Value.Null }
+}
+
+/// The text form of the value at a pointer, empty when there is none.
+pub fn text_at(value: std.json.Value, pointer: str) -> str {
+    if value_at(value, pointer) is .Some(found) { text_of(found) } else { "" }
+}
+
+/// The first of two answers that is one.
+pub fn or_else(move first: Option<str>, move second: Option<str>) -> Option<str> {
+    if first.is_some() { move first } else { move second }
+}
+
+/// A line as JSON, when it is a JSON object.
+pub fn json_line(line: str) -> Option<std.json.Value> {
+    let trimmed = line.trim()
+    if !trimmed.starts_with("{") { return .None }
+    (try std.json.Value.parse(trimmed)).ok()
+}
+
+/// The agent says it started: note its session and model.
+pub fn started(mut transcript: Transcript, session: Option<str>, model: Option<str>) -> AgentEvent {
+    if session is .Some(id) { transcript.session(id) }
+    if model is .Some(name) { transcript.model(name) }
+    AgentEvent.Started { session_id: session.clone(), model: model.clone() }
+}
+
+/// The `input_tokens` and `output_tokens` of the usage object at a pointer.
+pub fn token_usage(value: std.json.Value, pointer: str) -> Usage {
+    Usage {
+        input_tokens: u64_at(value, "${pointer}/input_tokens"),
+        output_tokens: u64_at(value, "${pointer}/output_tokens"),
+    }
+}
+
+/// Tool arguments, which some agents send as a JSON string.
+pub fn arguments(value: std.json.Value, pointer: str) -> std.json.Value {
+    let given = copy_at(value, pointer)
+    if given.as_str() is .Some(text) { std.json.Value.parse(text) ?? given.clone() } else { given.clone() }
+}
+
+/// A tool's output as text: a string, the text of content blocks, an
+/// object's `content` or `message`, or JSON.
+pub fn text_of(value: std.json.Value) -> str {
+    if value.is_null() { return "" }
+    if value.as_str() is .Some(text) { return text.clone() }
+    if value.is_array() {
+        let parts: Vec<str> = []
+        for i in 0..value.len() {
+            if value.at_view(i) is .Some(block) && str_at(block, "/text") is .Some(text) { parts.push(text.clone()) }
+        }
+        return std.text.join(parts, "\n")
+    }
+    or_else(str_at(value, "/content"), str_at(value, "/message")) ?? value.encode()
+}
+
+/// A tool call, with the file changes its input describes.
+pub fn tool_call(id: Option<str>, name: Option<str>, move input: std.json.Value) -> AgentEvent {
+    let changes = file_changes(input)
+    AgentEvent.ToolCall { id: id.clone(), name: name.clone() ?? "tool", input: move input, changes: move changes }
+}
+
+priv fn first_of(value: std.json.Value, keys: [str]) -> Option<str> {
+    for key in keys {
+        if str_at(value, "/${key}") is .Some(text) { return .Some(text.clone()) }
+    }
+    .None
+}
+
+priv fn replacement(path: str, edit: std.json.Value) -> Option<FileChange> {
+    let .Some(old) = first_of(edit, ["old_string", "oldString", "old_str"]) else { return .None }
+    let .Some(new) = first_of(edit, ["new_string", "newString", "new_str"]) else { return .None }
+    .Some(FileChange { path: path.clone(), kind: .Update, old: .Some(old), new: .Some(new) })
+}
+
+/// The file changes in a tool call's input. Agents name their file tools and
+/// the fields differently, but the inputs come in the same shapes: a path
+/// with the file's whole content, with a text and its replacement, or with a
+/// list of such `edits`.
+pub fn file_changes(input: std.json.Value) -> Vec<FileChange> {
+    let changes: Vec<FileChange> = []
+    let .Some(path) = first_of(input, ["file_path", "filePath", "path"]) else { return changes }
+    if input.get_view("edits") is .Some(edits) && edits.is_array() {
+        for i in 0..edits.len() {
+            if edits.at_view(i) is .Some(edit) && replacement(path, edit) is .Some(change) { changes.push(change.clone()) }
+        }
+        return changes
+    }
+    if replacement(path, input) is .Some(change) {
+        changes.push(change.clone())
+    } else if first_of(input, ["content", "file_text", "fileText"]) is .Some(content) {
+        changes.push(FileChange { path: path.clone(), kind: .Write, new: .Some(content.clone()) })
+    }
+    changes
+}
+
+/// Each element of the array at a pointer, none when it is not an array.
+pub fn each_at(value: std.json.Value, pointer: str, visit: std.json.Value -> ()) {
+    if value_at(value, pointer) is .Some(list) && list.is_array() {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(item) { visit(item) }
+        }
+    }
+}
+
+/// `text` without any `suffix` at its end, however often it is repeated.
+pub fn without_suffix(text: str, suffix: str) -> str {
+    let end = text.len()
+    while end >= suffix.len() && text.matches_at(end - suffix.len(), suffix) { end -= suffix.len() }
+    text[0..end].clone()
+}

@@ -1,0 +1,104 @@
+/// What the page, and the library, can call.
+namespace playground
+
+/// Get ready. Before anything else, once.
+@export("playground_start")
+pub fn playground_start() { provide { C } { C.languages(std.bytes.of_str(all_languages()).view_of()) } }
+
+/// Room for a message or an answer of the page, as an address.
+@export("playground_room")
+pub fn playground_room(len: u64) -> u64 { provide { C } { C.room(len) } }
+
+/// Do what a message asks. Returns the address of the answer in the upper
+/// half, and its size in the lower one; it is there until the next call. An
+/// answer with `error` says what is wrong.
+@export("playground_ask")
+pub fn playground_ask(message: [u8]) -> u64 {
+    provide { C } {
+        let given = read(message)
+        let answer = done(text_of(given.head, "do") ?? "", given) catch { Refused { why } => refusal("error", why) }
+        C.hand(written(answer.head, answer.body.view_of()).view_of())
+    }
+}
+
+/// What code asks of the program: a name, and after its line break a text.
+@export("playground_host")
+pub fn playground_host(message: [u8]) -> u64 {
+    provide { C } {
+        let end = std.bytes.find_byte(message, 0, message.len(), '\n')
+        let name = std.text.from_utf8_lossy(message[..end])
+        let text = std.text.from_utf8_lossy(message[std.num.min(end + 1, message.len())..])
+        let answer = said(answer_code(name, text)) catch {
+            Refused { why } => refusal("error", why)
+            edits.Thrown { message: why, type_error } => refusal(if type_error { "type_error" } else { "error" }, why)
+        }
+        C.hand(written(answer.head, answer.body.view_of()).view_of())
+    }
+}
+
+priv fn refusal(kind: str, why: str) -> Message {
+    let head = std.json.object()
+    head.push(kind, string(why))
+    Message { head: head.finish(), body: [] }
+}
+
+priv fn said(text: str) -> Message { Message { head: std.json.object().finish(), body: std.bytes.of_str(text) } }
+
+priv fn done(what: str, given: Message) -> Message needs { C } fails { Refused } {
+    let language = text_of(given.head, "language") ?? ""
+    match what {
+        "language" => {
+            check_language(language)?
+            said("")
+        }
+        "parser" => {
+            C.parser(given.body.view_of())
+            said("")
+        }
+        "nodes" => {
+            check_parser()?
+            said(nodes(given.text())?)
+        }
+        "pattern" => {
+            check_parser()?
+            said(pattern_tree(language, given.text(), text_of(given.head, "selector"))?)
+        }
+        "find" => {
+            check_parser()?
+            said(find(language, given.text(), given.head.get("rules") ?? .Null)?.encode())
+        }
+        "fix" => {
+            check_parser()?
+            said(fix(language, given.text(), given.head.get("rules") ?? .Null)?)
+        }
+        "run" => start(read_run(given))?
+        "wake" => resume(number_of(given.head, "session"), number_of(given.head, "call"), flag_of(given.head, "worked"), given.text())
+        "close" => {
+            C.js_close(number_of(given.head, "session"))
+            said("")
+        }
+        _ => fail Refused { why: "internal error: nothing does ${what}" }
+    }
+}
+
+priv fn check_parser() needs { C } fails { Refused } {
+    if C.has_parser() == 0 { fail Refused { why: "Tree-sitter parser not initialized. Call setupParser() first before using any parsing functions." } }
+}
+
+priv fn read_run(given: Message) -> Run {
+    let modules: Vec<(str, str)> = []
+    if given.head.get_view("modules") is .Some(all) {
+        for i in 0..all.len() {
+            let .Some(one) = all.at_view(i) else { continue }
+            modules.push((if one.at_view(0) is .Some(name) { name.as_str() ?? "" } else { "" }, if one.at_view(1) is .Some(source) { source.as_str() ?? "" } else { "" }))
+        }
+    }
+    Run {
+        invocation: text_of(given.head, "invocation") ?? ""
+        name: text_of(given.head, "name") ?? ""
+        code: given.text()
+        method: text_of(given.head, "method") ?? ""
+        input: text_of(given.head, "input") ?? ""
+        modules
+    }
+}

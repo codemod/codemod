@@ -1,0 +1,45 @@
+/// Files and directories by their text.
+namespace workflow
+
+priv fn followed(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } { (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() }
+
+struct Unread { text: str }
+
+/// The text of a file.
+fn read_text(path: str) -> str needs { std.sys.Fs } fails { Unread } {
+    let bytes = std.sys.Fs.read(path) catch { why => fail Unread { text: wire.io_text(why.kind) } }
+    std.text.from_utf8(bytes) catch { _ => fail Unread { text: "stream did not contain valid UTF-8" } }
+}
+
+fn is_file(path: str) -> bool needs { std.sys.Fs } { if followed(path) is .Some(stat) { stat.kind is .File } else { false } }
+
+/// Whether something stands at `path`, links followed.
+fn is_there(path: str) -> bool needs { std.sys.Fs } { followed(path).is_some() }
+
+/// `path` with its links followed, or as it is when there is nothing.
+fn absolute(path: str) -> str needs { std.sys.Fs } { if is_there(path) { std.sys.Fs.resolve(path) ?? path.clone() } else { path.clone() } }
+
+/// `path` and the directories it is in, from the inside out.
+fn ancestors(path: str) -> Vec<str> {
+    let out = [path.clone()].to_vec()
+    loop {
+        let .Some(parent) = (try std.path.parent(out[out.len() - 1])).ok() else { return out }
+        if parent == out[out.len() - 1] || parent.is_empty() { return out }
+        out.push(parent)
+    }
+}
+
+/// The directory a workflow file is in.
+fn workflow_dir(workflow: str) -> str { (try std.path.parent(workflow)).ok() ?? "." }
+
+/// The package a workflow belongs to: the nearest directory with a
+/// `codemod.yaml`, from the workflow's own up, without leaving the repository
+/// it is in. The workflow's directory when there is none.
+fn package_dir(workflow: str) -> str needs { std.sys.Fs } {
+    let dir = workflow_dir(workflow)
+    for above in ancestors(absolute(dir)) {
+        if is_file(std.path.join(above, "codemod.yaml")) { return above.clone() }
+        if is_there(std.path.join(above, ".git")) { break }
+    }
+    dir
+}

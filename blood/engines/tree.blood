@@ -1,0 +1,580 @@
+/// The syntax tree of a script, with what its names mean, as
+/// `crates/engines/src/script.rs` writes it. A node is a number: its place in
+/// `nodes`, where each comes before its children and those in the order that
+/// they are written, but for a few that oxc visits otherwise.
+namespace engines.script
+
+/// A part of a text, in bytes.
+@derive(Copy, Eq, Hash)
+pub struct Span { pub start: u64, pub end: u64 }
+
+pub fn Span.holds(outer: Span, inner: Span) -> bool { outer.start <= inner.start && inner.end <= outer.end }
+
+/// oxc's name for a node, of those that anything asks about.
+@derive(Copy, Eq)
+pub enum Kind {
+    Hashbang
+    Directive
+    ImportDeclaration
+    ImportSpecifier
+    ImportDefaultSpecifier
+    ImportNamespaceSpecifier
+    ExportNamedDeclaration
+    ExportAllDeclaration
+    ExportDefaultDeclaration
+    ExportSpecifier
+    VariableDeclaration
+    VariableDeclarator
+    Function
+    FormalParameters
+    FormalParameter
+    FunctionBody
+    ReturnStatement
+    ArrowFunctionExpression
+    Class
+    ClassBody
+    Decorator
+    StaticBlock
+    MethodDefinition
+    PropertyDefinition
+    AccessorProperty
+    BindingIdentifier
+    ObjectPattern
+    ArrayPattern
+    AssignmentPattern
+    BindingProperty
+    BindingRestElement
+    IdentifierName
+    IdentifierReference
+    StringLiteral
+    TemplateLiteral
+    TemplateElement
+    ObjectExpression
+    ObjectProperty
+    SpreadElement
+    CallExpression
+    ImportExpression
+    StaticMemberExpression
+    ComputedMemberExpression
+    LogicalExpression
+    ConditionalExpression
+    AwaitExpression
+    ParenthesizedExpression
+    TSAsExpression
+    TSSatisfiesExpression
+    TSNonNullExpression
+    TSInstantiationExpression
+    TSTypeAssertion
+    TSTypeAnnotation
+    TSTypeReference
+    TSTypeParameterDeclaration
+    TSTypeParameterInstantiation
+    TSClassImplements
+    Program
+    AssignmentExpression
+    ArrayExpression
+    Elision
+    ThisExpression
+    Super
+    PrivateFieldExpression
+    PrivateIdentifier
+    NewExpression
+    TaggedTemplateExpression
+    UpdateExpression
+    UnaryExpression
+    BinaryExpression
+    ArrayAssignmentTarget
+    ObjectAssignmentTarget
+    AssignmentTargetRest
+    AssignmentTargetWithDefault
+    AssignmentTargetPropertyIdentifier
+    AssignmentTargetPropertyProperty
+    SequenceExpression
+    ChainExpression
+    YieldExpression
+    BlockStatement
+    ExpressionStatement
+    IfStatement
+    DoWhileStatement
+    WhileStatement
+    ForStatement
+    ForInStatement
+    ForOfStatement
+    BooleanLiteral
+    NullLiteral
+    NumericLiteral
+    BigIntLiteral
+    RegExpLiteral
+    JSXElement
+    JSXOpeningElement
+    JSXFragment
+    JSXNamespacedName
+    JSXMemberExpression
+    JSXExpressionContainer
+    JSXAttribute
+    JSXSpreadAttribute
+    JSXIdentifier
+    TSImportEqualsDeclaration
+    TSExternalModuleReference
+    TSExportAssignment
+    TSImportType
+    TSLiteralType
+    TSUnionType
+    TSParenthesizedType
+    TSNullKeyword
+    TSUndefinedKeyword
+    TSVoidKeyword
+    TSThisType
+    TSFunctionType
+    TSConstructorType
+    TSTypeLiteral
+    TSTypeAliasDeclaration
+    TSInterfaceDeclaration
+    TSInterfaceBody
+    TSInterfaceHeritage
+    TSEnumDeclaration
+    TSPropertySignature
+    TSMethodSignature
+    TSCallSignatureDeclaration
+    TSConstructSignatureDeclaration
+    Other
+}
+
+priv fn kind_of(name: str) -> Kind {
+    match name {
+        "Hashbang" => .Hashbang
+        "Directive" => .Directive
+        "ImportDeclaration" => .ImportDeclaration
+        "ImportSpecifier" => .ImportSpecifier
+        "ImportDefaultSpecifier" => .ImportDefaultSpecifier
+        "ImportNamespaceSpecifier" => .ImportNamespaceSpecifier
+        "ExportNamedDeclaration" => .ExportNamedDeclaration
+        "ExportAllDeclaration" => .ExportAllDeclaration
+        "ExportDefaultDeclaration" => .ExportDefaultDeclaration
+        "ExportSpecifier" => .ExportSpecifier
+        "VariableDeclaration" => .VariableDeclaration
+        "VariableDeclarator" => .VariableDeclarator
+        "Function" => .Function
+        "FormalParameters" => .FormalParameters
+        "FormalParameter" => .FormalParameter
+        "FunctionBody" => .FunctionBody
+        "ReturnStatement" => .ReturnStatement
+        "ArrowFunctionExpression" => .ArrowFunctionExpression
+        "Class" => .Class
+        "ClassBody" => .ClassBody
+        "Decorator" => .Decorator
+        "StaticBlock" => .StaticBlock
+        "MethodDefinition" => .MethodDefinition
+        "PropertyDefinition" => .PropertyDefinition
+        "AccessorProperty" => .AccessorProperty
+        "BindingIdentifier" => .BindingIdentifier
+        "ObjectPattern" => .ObjectPattern
+        "ArrayPattern" => .ArrayPattern
+        "AssignmentPattern" => .AssignmentPattern
+        "BindingProperty" => .BindingProperty
+        "BindingRestElement" => .BindingRestElement
+        "IdentifierName" => .IdentifierName
+        "IdentifierReference" => .IdentifierReference
+        "StringLiteral" => .StringLiteral
+        "TemplateLiteral" => .TemplateLiteral
+        "TemplateElement" => .TemplateElement
+        "ObjectExpression" => .ObjectExpression
+        "ObjectProperty" => .ObjectProperty
+        "SpreadElement" => .SpreadElement
+        "CallExpression" => .CallExpression
+        "ImportExpression" => .ImportExpression
+        "StaticMemberExpression" => .StaticMemberExpression
+        "ComputedMemberExpression" => .ComputedMemberExpression
+        "LogicalExpression" => .LogicalExpression
+        "ConditionalExpression" => .ConditionalExpression
+        "AwaitExpression" => .AwaitExpression
+        "ParenthesizedExpression" => .ParenthesizedExpression
+        "TSAsExpression" => .TSAsExpression
+        "TSSatisfiesExpression" => .TSSatisfiesExpression
+        "TSNonNullExpression" => .TSNonNullExpression
+        "TSInstantiationExpression" => .TSInstantiationExpression
+        "TSTypeAssertion" => .TSTypeAssertion
+        "TSTypeAnnotation" => .TSTypeAnnotation
+        "TSTypeReference" => .TSTypeReference
+        "TSTypeParameterDeclaration" => .TSTypeParameterDeclaration
+        "TSTypeParameterInstantiation" => .TSTypeParameterInstantiation
+        "TSClassImplements" => .TSClassImplements
+        "Program" => .Program
+        "AssignmentExpression" => .AssignmentExpression
+        "ArrayExpression" => .ArrayExpression
+        "Elision" => .Elision
+        "ThisExpression" => .ThisExpression
+        "Super" => .Super
+        "PrivateFieldExpression" => .PrivateFieldExpression
+        "PrivateIdentifier" => .PrivateIdentifier
+        "NewExpression" => .NewExpression
+        "TaggedTemplateExpression" => .TaggedTemplateExpression
+        "UpdateExpression" => .UpdateExpression
+        "UnaryExpression" => .UnaryExpression
+        "BinaryExpression" => .BinaryExpression
+        "ArrayAssignmentTarget" => .ArrayAssignmentTarget
+        "ObjectAssignmentTarget" => .ObjectAssignmentTarget
+        "AssignmentTargetRest" => .AssignmentTargetRest
+        "AssignmentTargetWithDefault" => .AssignmentTargetWithDefault
+        "AssignmentTargetPropertyIdentifier" => .AssignmentTargetPropertyIdentifier
+        "AssignmentTargetPropertyProperty" => .AssignmentTargetPropertyProperty
+        "SequenceExpression" => .SequenceExpression
+        "ChainExpression" => .ChainExpression
+        "YieldExpression" => .YieldExpression
+        "BlockStatement" => .BlockStatement
+        "ExpressionStatement" => .ExpressionStatement
+        "IfStatement" => .IfStatement
+        "DoWhileStatement" => .DoWhileStatement
+        "WhileStatement" => .WhileStatement
+        "ForStatement" => .ForStatement
+        "ForInStatement" => .ForInStatement
+        "ForOfStatement" => .ForOfStatement
+        "BooleanLiteral" => .BooleanLiteral
+        "NullLiteral" => .NullLiteral
+        "NumericLiteral" => .NumericLiteral
+        "BigIntLiteral" => .BigIntLiteral
+        "RegExpLiteral" => .RegExpLiteral
+        "JSXElement" => .JSXElement
+        "JSXOpeningElement" => .JSXOpeningElement
+        "JSXFragment" => .JSXFragment
+        "JSXNamespacedName" => .JSXNamespacedName
+        "JSXMemberExpression" => .JSXMemberExpression
+        "JSXExpressionContainer" => .JSXExpressionContainer
+        "JSXAttribute" => .JSXAttribute
+        "JSXSpreadAttribute" => .JSXSpreadAttribute
+        "JSXIdentifier" => .JSXIdentifier
+        "TSImportEqualsDeclaration" => .TSImportEqualsDeclaration
+        "TSExternalModuleReference" => .TSExternalModuleReference
+        "TSExportAssignment" => .TSExportAssignment
+        "TSImportType" => .TSImportType
+        "TSLiteralType" => .TSLiteralType
+        "TSUnionType" => .TSUnionType
+        "TSParenthesizedType" => .TSParenthesizedType
+        "TSNullKeyword" => .TSNullKeyword
+        "TSUndefinedKeyword" => .TSUndefinedKeyword
+        "TSVoidKeyword" => .TSVoidKeyword
+        "TSThisType" => .TSThisType
+        "TSFunctionType" => .TSFunctionType
+        "TSConstructorType" => .TSConstructorType
+        "TSTypeLiteral" => .TSTypeLiteral
+        "TSTypeAliasDeclaration" => .TSTypeAliasDeclaration
+        "TSInterfaceDeclaration" => .TSInterfaceDeclaration
+        "TSInterfaceBody" => .TSInterfaceBody
+        "TSInterfaceHeritage" => .TSInterfaceHeritage
+        "TSEnumDeclaration" => .TSEnumDeclaration
+        "TSPropertySignature" => .TSPropertySignature
+        "TSMethodSignature" => .TSMethodSignature
+        "TSCallSignatureDeclaration" => .TSCallSignatureDeclaration
+        "TSConstructSignatureDeclaration" => .TSConstructSignatureDeclaration
+        _ => .Other
+    }
+}
+
+@derive(Copy)
+pub struct Node {
+    pub kind: Kind
+    pub span: Span
+    pub parent: Option<u64>
+    /// The number after the last node inside.
+    pub after: u64
+    /// Where its name or value is in the texts of the tree.
+    pub text: Option<u64>
+    /// What it declares or refers to; none for a global.
+    pub symbol: Option<u64>
+    /// An import or export of types only.
+    pub is_type: bool
+    /// Its key is in brackets.
+    pub is_computed: bool
+    pub is_static: bool
+    /// `{ name }`.
+    pub is_shorthand: bool
+    /// `?.` stands before it.
+    pub is_optional: bool
+    pub is_async: bool
+    /// An import with a clause, if only an empty one: `import {} from`.
+    pub has_clause: bool
+    /// A reference to a value, not a type.
+    pub is_value: bool
+    /// A reference that assigns.
+    pub is_write: bool
+    /// All of the above, and what else a `Detailed` tree says.
+    flags: u32
+}
+
+pub struct Symbol {
+    pub name: str
+    /// Where the name is in the texts of the tree.
+    pub text: u64
+    /// Its name, where it is declared first.
+    pub span: Span
+    /// Not inside a function or block.
+    pub is_top_level: bool
+    pub is_function: bool
+    pub is_class: bool
+    flags: u32
+}
+
+pub struct Tree {
+    pub nodes: Vec<Node>
+    /// In the order that they are declared.
+    pub symbols: Vec<Symbol>
+    pub texts: Vec<str>
+}
+
+fn Tree.decode(bytes: [u8]) -> Tree {
+    if bytes.len() < 8 { return Tree { nodes: [], symbols: [], texts: [] } }
+    let words = Words.new(bytes)
+    let symbols: Vec<Symbol> = []
+    for _ in 0..words.next() { symbols.push(words.symbol()) }
+    let nodes = words.nodes()
+    Tree { nodes, symbols, texts: std.mem.take(mut words.texts) }
+}
+
+/// The words of an encoded tree, read one after the other.
+struct Words {
+    words: Vec<u32>
+    at: u64 = 0
+    texts: Vec<str>
+    /// The kinds that texts name, as far as nodes have them.
+    kinds: Vec<Option<Kind>>
+}
+
+fn Words.new(bytes: [u8]) -> Words {
+    let count = std.bytes.load_u32_le(bytes, 0).to_u64()
+    let start = 8 + count * 4
+    let end = start + std.bytes.load_u32_le(bytes, 4).to_u64() * 4
+    let texts: Vec<str> = Vec.with_capacity(count)
+    let at = end
+    for text in 0..count {
+        let next = at + std.bytes.load_u32_le(bytes, 8 + text * 4).to_u64()
+        texts.push(std.text.from_utf8_lossy(bytes[at..next]))
+        at = next
+    }
+    let words = [std.bytes.load_u32_le(bytes, start + word * 4) for word in 0..(end - start) / 4]
+    Words { words, texts, kinds: Vec.filled(count, .None) }
+}
+
+fn Words.next(mut w: Words) -> u64 {
+    let word = w.words[w.at].to_u64()
+    w.at += 1
+    word
+}
+
+fn Words.span(mut w: Words) -> Span { Span { start: w.next(), end: w.next() } }
+
+fn Words.option(mut w: Words) -> Option<u64> {
+    let word = w.next()
+    if word == 0 { .None } else { .Some(word - 1) }
+}
+
+fn Words.symbol(mut w: Words) -> Symbol {
+    let text = w.next()
+    let span = w.span()
+    let scope = w.next()
+    let flags = w.next().to_u32()
+    Symbol { name: w.texts[text].clone(), text, span, is_top_level: scope == 0, is_function: flags & 1 != 0, is_class: flags & 2 != 0, flags }
+}
+
+fn Words.nodes(mut w: Words) -> Vec<Node> {
+    let count = w.next()
+    let nodes: Vec<Node> = Vec.with_capacity(count)
+    for at in 0..count { nodes.push(w.node(at)) }
+    let back = nodes.len()
+    while back > 0 {
+        back -= 1
+        let after = nodes[back].after
+        if nodes[back].parent is .Some(parent) && nodes[parent].after < after { nodes[parent].after = after }
+    }
+    nodes
+}
+
+priv fn Words.kind(mut w: Words) -> Kind {
+    let name = w.next()
+    if w.kinds[name] is .Some(kind) { return kind }
+    let kind = kind_of(w.texts[name])
+    w.kinds[name] = .Some(kind)
+    kind
+}
+
+priv fn Words.node(mut w: Words, at: u64) -> Node {
+    let kind = w.kind()
+    let span = w.span()
+    let parent = w.option()
+    let text = w.option()
+    let flags = w.next().to_u32()
+    Node {
+        kind, span, parent, after: at + 1, text, symbol: w.option(), flags
+        is_type: flags & 1 != 0
+        is_computed: flags & 2 != 0
+        is_static: flags & 4 != 0
+        is_shorthand: flags & 8 != 0
+        is_optional: flags & 16 != 0
+        is_async: flags & 32 != 0
+        has_clause: flags & 64 != 0
+        is_value: flags & 128 != 0
+        is_write: flags & 256 != 0
+    }
+}
+
+pub fn Tree.kind(t: Tree, node: u64) -> Kind { t.nodes[node].kind }
+
+pub fn Tree.span(t: Tree, node: u64) -> Span { t.nodes[node].span }
+
+/// The name of an identifier, or the value of a string. Of a piece of a
+/// template there is none when it has an escape that means nothing.
+pub fn Tree.text(t: Tree, node: u64) -> Option<str> { if t.nodes[node].text is .Some(at) { .Some(t.texts[at].clone()) } else { .None } }
+
+pub fn Tree.name(t: Tree, node: u64) -> str { t.text(node) ?? "" }
+
+pub fn Tree.children(t: Tree, node: u64) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let child = node + 1
+    while child < t.nodes[node].after {
+        found.push(child)
+        child = t.nodes[child].after
+    }
+    found
+}
+
+/// The first of the children, which most expressions are about: what a call
+/// calls, the object of a member, the key of a property, the name of a
+/// specifier in its module.
+pub fn Tree.first(t: Tree, node: u64) -> Option<u64> { if t.nodes[node].after > node + 1 { .Some(node + 1) } else { .None } }
+
+pub fn Tree.child(t: Tree, node: u64, kind: Kind) -> Option<u64> {
+    let child = node + 1
+    while child < t.nodes[node].after {
+        if t.nodes[child].kind == kind { return .Some(child) }
+        child = t.nodes[child].after
+    }
+    .None
+}
+
+/// The statements of the module.
+pub fn Tree.body(t: Tree) -> Vec<u64> { if t.nodes.is_empty() { [] } else { t.statements(0) } }
+
+/// The statements of the module or of a function's body.
+pub fn Tree.statements(t: Tree, node: u64) -> Vec<u64> {
+    t.children(node).filter { child => !(t.kind(child) is .Hashbang | .Directive) }
+}
+
+/// What is inside of parentheses.
+pub fn Tree.without_parentheses(t: Tree, node: u64) -> u64 {
+    let at = node
+    while t.kind(at) is .ParenthesizedExpression { at += 1 }
+    at
+}
+
+/// The expression inside of parentheses and what only says its type.
+pub fn Tree.inner(t: Tree, node: u64) -> u64 {
+    let at = node
+    loop {
+        match t.kind(at) {
+            .ParenthesizedExpression | .TSAsExpression | .TSSatisfiesExpression | .TSNonNullExpression | .TSInstantiationExpression => { at += 1 }
+            // `<T>value`: the type comes first.
+            .TSTypeAssertion => { at = t.nodes[at + 1].after }
+            _ => return at
+        }
+    }
+}
+
+/// Whether the expression is a function, written as one.
+pub fn Tree.is_function(t: Tree, node: u64) -> bool { t.kind(node) is .Function | .ArrowFunctionExpression }
+
+/// What a call is given, spreads included.
+pub fn Tree.arguments(t: Tree, call: u64) -> Vec<u64> {
+    let given = t.children(call)
+    let from: u64 = if t.has_type_arguments(call) { 2 } else { 1 }
+    [given[i] for i in from..given.len()]
+}
+
+pub fn Tree.has_type_arguments(t: Tree, call: u64) -> bool {
+    let second = t.nodes[call + 1].after
+    second < t.nodes[call].after && t.kind(second) is .TSTypeParameterInstantiation
+}
+
+/// The name of an identifier that refers to something.
+pub fn Tree.reference(t: Tree, node: u64) -> Option<str> { if t.kind(node) is .IdentifierReference { t.text(node) } else { .None } }
+
+/// What stands after the dot of `object.name`.
+pub fn Tree.member_name(t: Tree, member: u64) -> str { t.name(t.nodes[member].after - 1) }
+
+/// The value of a string, or of a template without expressions.
+pub fn Tree.string(t: Tree, node: u64) -> Option<str> {
+    match t.kind(node) {
+        .StringLiteral => t.text(node)
+        .TemplateLiteral => {
+            let pieces = t.children(node)
+            if pieces.is_empty() || pieces.any({ piece => !(t.kind(piece) is .TemplateElement) }) { .None } else { t.text(pieces[0]) }
+        }
+        _ => .None
+    }
+}
+
+/// The string that names the module of an import or export.
+pub fn Tree.module(t: Tree, statement: u64) -> Option<u64> {
+    let found: Option<u64> = .None
+    for child in t.children(statement) { if t.kind(child) is .StringLiteral { found = .Some(child) } }
+    found
+}
+
+/// What an import or export has between its braces, and `* as name`.
+pub fn Tree.specifiers(t: Tree, statement: u64) -> Vec<u64> {
+    t.children(statement).filter { child => t.kind(child) is .ImportSpecifier | .ImportDefaultSpecifier | .ImportNamespaceSpecifier | .ExportSpecifier }
+}
+
+/// What an export declares in place.
+pub fn Tree.declaration(t: Tree, statement: u64) -> Option<u64> {
+    let first = t.first(statement) ?? return .None
+    if t.kind(first) is .StringLiteral | .ExportSpecifier { .None } else { .Some(first) }
+}
+
+/// The name that an import gives to what it imports.
+pub fn Tree.local(t: Tree, specifier: u64) -> u64 { t.nodes[specifier].after - 1 }
+
+/// The symbols that a pattern declares.
+pub fn Tree.bindings(t: Tree, pattern: u64) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let open: Vec<u64> = [pattern]
+    while (try open.pop()).ok() is .Some(at) {
+        match t.kind(at) {
+            .BindingIdentifier => if t.nodes[at].symbol is .Some(symbol) { found.push(symbol) }
+            .AssignmentPattern | .BindingRestElement => open.push(at + 1)
+            .BindingProperty => open.push(t.nodes[at + 1].after)
+            .ObjectPattern | .ArrayPattern => open.append_move(t.children(at))
+            _ => ()
+        }
+    }
+    found
+}
+
+/// The one name that a pattern declares, with or without a default.
+pub fn Tree.binding(t: Tree, pattern: u64) -> Option<u64> {
+    let at = if t.kind(pattern) is .AssignmentPattern { pattern + 1 } else { pattern }
+    if t.kind(at) is .BindingIdentifier { .Some(at) } else { .None }
+}
+
+/// The value that a declarator starts with.
+pub fn Tree.init(t: Tree, declarator: u64) -> Option<u64> {
+    let children = t.children(declarator)
+    let last = children[children.len() - 1]
+    if children.len() == 1 || t.kind(last) is .TSTypeAnnotation { .None } else { .Some(last) }
+}
+
+/// The property of an object that is written with this name.
+pub fn Tree.property(t: Tree, object: u64, name: str) -> Option<u64> { t.children(object).find({ property => (t.key(property) ?? return false) == name }) }
+
+/// The name of a property, quoted or not; none for a computed one and a
+/// spread.
+pub fn Tree.key(t: Tree, property: u64) -> Option<str> {
+    if t.nodes[property].is_computed { return .None }
+    t.key_text(property)
+}
+
+/// The same, but `["name"]` counts too.
+pub fn Tree.key_text(t: Tree, property: u64) -> Option<str> {
+    if !(t.kind(property) is .ObjectProperty) { return .None }
+    if t.kind(property + 1) is .IdentifierName | .StringLiteral { t.text(property + 1) } else { .None }
+}
+
+pub fn Tree.value(t: Tree, property: u64) -> u64 { t.nodes[property + 1].after }

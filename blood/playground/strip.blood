@@ -1,0 +1,446 @@
+/// TypeScript to JavaScript by blanking: types become spaces, so every token
+/// keeps its line and column and errors point into the source as written.
+///
+/// The rules (where a `;` or a parenthesis has to stand in for the type that
+/// was there) are those of SWC's `swc_ts_fast_strip`, over the ESTree of oxc.
+namespace playground
+
+@derive(Copy)
+struct Span { start: u64, end: u64 }
+
+priv struct Strip {
+    text: str
+    /// In the order of the text.
+    comments: Vec<Span>
+    /// Where the first token can start: after a `#!` line.
+    code_start: u64
+    blanks: Vec<Span> = []
+    /// Bytes to put in place once everything is blanked.
+    overwrites: Vec<(u64, u8)> = []
+    /// Where syntax that needs code generated is, and what it is; the first.
+    unsupported: Option<(u64, str)> = .None
+}
+
+/// `source` without its types.
+fn strip(source: str) -> str needs { C } fails { Refused } {
+    let text = without_mark(source)
+    let read = answered(C.script(std.bytes.of_str(text).view_of()))?
+    if text_of(read.head, "unparsed") is .Some(why) {
+        let place = if read.head.get_view("at") is .Some(at) && at.as_u64() is .Some(offset) { " (line ${line_of(text, offset)})" } else { "" }
+        fail Refused { why: "${why}${place}" }
+    }
+    let program = std.json.Value.parse_bytes(read.body.view_of()) catch { std.json.Bad { .. } => fail Refused { why: "internal error: oxc's tree is no JSON" } }
+    let comments: Vec<Span> = []
+    if read.head.get_view("comments") is .Some(all) {
+        for i in 0..all.len() { if all.at_view(i) is .Some(one) { comments.push(Span { start: number_at(one, 0), end: number_at(one, 1) }) } }
+    }
+    let code_start = if program.get_view("hashbang") is .Some(line) { number_of(line, "end") } else { 0 }
+    let s = Strip { text, comments, code_start }
+    s.any(program)
+    if s.unsupported is .Some((at, what)) {
+        fail Refused { why: "${what} (line ${line_of(s.text, at)}): only TypeScript that erases to JavaScript is supported" }
+    }
+    s.done()
+}
+
+priv fn without_mark(source: str) -> str { if source.starts_with("\u{feff}") { source[3..].clone() } else { source.clone() } }
+
+priv fn number_at(value: std.json.Value, i: u64) -> u64 { if value.at_view(i) is .Some(n) { n.as_u64() ?? 0 } else { 0 } }
+
+priv fn line_of(text: str, offset: u64) -> u64 {
+    let line: u64 = 1
+    for i in 0..std.num.min(offset, text.len()) { if text.byte(i) == '\n' { line += 1 } }
+    line
+}
+
+priv fn is_line_end(c: std.text.Char) -> bool { c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029 }
+
+/// ECMAScript's white space and line terminators.
+priv fn is_space(c: std.text.Char) -> bool { c == 0xfeff || (c != 0x85 && std.text.is_whitespace(c)) }
+
+priv fn Strip.done(s: Strip) -> str {
+    let code = std.bytes.of_str(s.text)
+    for span in s.blanks { blank_out(s.text, span, mut code) }
+    for (at, byte) in s.overwrites { code[at] = byte }
+    std.text.from_utf8_lossy(code.view_of())
+}
+
+/// Replace each character that isn't white space by white space of the same
+/// length in UTF-8.
+priv fn blank_out(text: str, span: Span, mut code: Vec<u8>) {
+    let at = span.start
+    while at < span.end {
+        let c = std.text.decode_char(text, at)
+        if !is_space(c.c) {
+            let space = match c.len {
+                1 => " "
+                2 => "\u{a0}"
+                3 => "\u{2002}"
+                _ => " \u{feff}"
+            }
+            for i in 0..space.len() { code[at + i] = space.byte(i) }
+        }
+        at += c.len
+    }
+}
+
+priv fn Strip.blank(mut s: Strip, start: u64, end: u64) { s.blanks.push(Span { start, end }) }
+
+priv fn Strip.overwrite(mut s: Strip, at: u64, byte: u8) { s.overwrites.push((at, byte)) }
+
+priv fn Strip.refuse(mut s: Strip, node: std.json.Value, what: str) { if s.unsupported.is_none() { s.unsupported = .Some((start_of(node), what.clone())) } }
+
+/// Where the first token at or after `from` starts.
+priv fn Strip.next(s: Strip, from: u64) -> u64 {
+    let at = from
+    let comment = s.comments.view_of().partition_point({ c => c.start < from })
+    loop {
+        while at < s.text.len() {
+            let c = std.text.decode_char(s.text, at)
+            if !is_space(c.c) { break }
+            at += c.len
+        }
+        if comment >= s.comments.len() || s.comments[comment].start != at { return at }
+        at = s.comments[comment].end
+        comment += 1
+    }
+}
+
+/// Where the last token before `from` ends.
+priv fn Strip.previous_end(s: Strip, from: u64) -> u64 {
+    let at = from
+    let comment = s.comments.view_of().partition_point({ c => c.end <= from })
+    loop {
+        while at > 0 {
+            let before = s.text.floor_char_boundary(at - 1)
+            if !is_space(std.text.decode_char(s.text, before).c) { break }
+            at = before
+        }
+        if comment == 0 || s.comments[comment - 1].end != at { return at }
+        comment -= 1
+        at = s.comments[comment].start
+    }
+}
+
+/// The byte at `at`, or 0 after the end.
+priv fn Strip.byte(s: Strip, at: u64) -> u8 { if at < s.text.len() { s.text.byte(at) } else { 0 } }
+
+priv fn Strip.has_line_end(s: Strip, start: u64, end: u64) -> bool {
+    let at = start
+    while at < end {
+        let c = std.text.decode_char(s.text, at)
+        if is_line_end(c.c) { return true }
+        at += c.len
+    }
+    false
+}
+
+/// The keyword or name at `at`.
+priv fn Strip.word(s: Strip, at: u64) -> str {
+    let end = at
+    while std.text.is_ascii_alnum(s.byte(end)) || s.byte(end) == '_' || s.byte(end) == '$' { end += 1 }
+    s.text[at..end].clone()
+}
+
+/// Blank those of `keywords` among the words from `start` to `end`. Says
+/// whether there was one.
+priv fn Strip.blank_keywords(mut s: Strip, start: u64, end: u64, keywords: [str]) -> bool {
+    let found = false
+    let at = s.next(start)
+    while at < end {
+        let word = s.word(at)
+        if word.is_empty() { break }
+        if keywords.any({ one => one == word }) {
+            s.blank(at, at + word.len())
+            found = true
+        }
+        at = s.next(at + word.len())
+    }
+    found
+}
+
+/// Blank the `?` or `!` at `at`.
+priv fn Strip.blank_mark(mut s: Strip, at: u64) { if s.byte(at) == '?' || s.byte(at) == '!' { s.blank(at, at + 1) } }
+
+/// Blank the `?` or `!` of a binding, the last token before its type. The
+/// binding's end covers both.
+priv fn Strip.blank_binding_mark(mut s: Strip, binding: std.json.Value) {
+    let end = if member(binding, "typeAnnotation") is .Some(annotation) { s.previous_end(start_of(annotation)) } else { end_of(binding) }
+    s.blank_mark(end - 1)
+}
+
+/// Blank an item of a list, with the comma after it.
+priv fn Strip.blank_item(mut s: Strip, node: std.json.Value) {
+    let comma = s.next(end_of(node))
+    s.blank(start_of(node), if s.byte(comma) == ',' { comma + 1 } else { end_of(node) })
+}
+
+/// Blank a statement. The lines around it may now read as one statement: a
+/// `;` keeps them apart.
+priv fn Strip.blank_statement(mut s: Strip, node: std.json.Value) {
+    let start = start_of(node)
+    let end = end_of(node)
+    s.blank(start, end)
+    let next = s.next(end)
+    let previous = s.previous_end(start)
+    if previous <= s.code_start || s.byte(previous - 1) == ';' || !s.has_line_end(end, next) { return }
+    if s.byte(next) is '(' | '[' | '`' | '+' | '-' | '/' { s.overwrite(start, ';') }
+}
+
+/// Blank a class member, like a statement.
+priv fn Strip.blank_member(mut s: Strip, node: std.json.Value) {
+    s.blank(start_of(node), end_of(node))
+    let next = s.next(end_of(node))
+    if s.byte(next) is '[' | '*' || s.word(next) is "in" | "instanceof" { s.overwrite(start_of(node), ';') }
+}
+
+/// Blank the type of `expression as T` or `expression satisfies T`.
+priv fn Strip.blank_as(mut s: Strip, node: std.json.Value, expression: std.json.Value) {
+    s.blank(end_of(expression), end_of(node))
+    let next = s.next(end_of(node))
+    if s.byte(next) is '(' | '[' | '`' && s.has_line_end(end_of(node), next) {
+        let keyword = s.next(end_of(expression))
+        s.overwrite(keyword, ';')
+    }
+}
+
+/// No line may end between `async`, `return`, `yield` or `throw` and an arrow
+/// function's `(`. When its type parameters contain one, the `(` moves to
+/// where they start.
+priv fn Strip.move_paren(mut s: Strip, arrow: std.json.Value) {
+    let .Some(parameters) = member(arrow, "typeParameters") else { return }
+    let paren = s.next(end_of(parameters))
+    if s.has_line_end(start_of(parameters), paren) {
+        s.overwrite(paren, ' ')
+        s.overwrite(start_of(parameters), '(')
+    }
+}
+
+priv fn Strip.move_paren_of(mut s: Strip, node: std.json.Value) {
+    if member(node, "argument") is .Some(argument) && type_of(argument) == "ArrowFunctionExpression" && !flag_of(argument, "async") { s.move_paren(argument) }
+}
+
+/// No line may end between `)` and `=>`. When the return type contains one,
+/// the `)` moves to where it ends.
+priv fn Strip.move_closing_paren(mut s: Strip, arrow: std.json.Value) {
+    let .Some(returns) = member(arrow, "returnType") else { return }
+    let paren = s.previous_end(start_of(returns)) - 1
+    if !s.has_line_end(paren, s.next(end_of(returns))) { return }
+    s.blank(paren, paren + 1)
+    let last = s.text.floor_char_boundary(end_of(returns) - 1)
+    s.overwrite(last, ')')
+    for rest in last + 1..end_of(returns) { s.overwrite(rest, ' ') }
+}
+
+/// The modifiers, `?` and `!` of a class member.
+priv fn Strip.member_marks(mut s: Strip, node: std.json.Value) {
+    let .Some(key) = member(node, "key") else { return }
+    let decorators_end = decorators_end(node)
+    let start = s.next(std.num.max(start_of(node), decorators_end))
+    let has_modifier = s.blank_keywords(start, start_of(key), ["public", "private", "protected", "readonly", "override"])
+
+    let computed = flag_of(node, "computed")
+    let key_end = if computed { s.next(end_of(key)) + 1 } else { end_of(key) }
+    let after = s.next(key_end)
+    if flag_of(node, "optional") || flag_of(node, "definite") { s.blank_mark(after) }
+
+    let name = if !computed && type_of(key) == "Identifier" { text_of(key, "name") ?? "" } else { "" }
+    // `private [key]` would read on from the member before it.
+    let is_generator = if member(node, "value") is .Some(value) { type_of(node) == "MethodDefinition" && flag_of(value, "generator") } else { false }
+    if has_modifier && !flag_of(node, "static") && decorators_end == 0 && (computed || is_generator || name is "in" | "instanceof") { s.overwrite(start, ';') }
+    // `get: T` would make the next member a getter.
+    let is_bare = type_of(node) == "PropertyDefinition" && member(node, "value").is_none()
+    if is_bare && name is "get" | "set" | "static" && s.byte(after) is ':' | '?' | '!' { s.overwrite(after, ';') }
+}
+
+/// A type declaration as the body of `if`, `for` or `while`: an empty
+/// statement.
+priv fn Strip.body(mut s: Strip, node: std.json.Value, key: str) {
+    if member(node, key) is .Some(body) && is_type_only(body) { s.overwrite(start_of(body), ';') }
+}
+
+/// What is in a list, or a node.
+priv fn Strip.any(mut s: Strip, value: std.json.Value) {
+    match value {
+        .List { items } => for i in 0..items.len() { s.any(items[i]) }
+        .Object { .. } => s.node(value)
+        _ => {}
+    }
+}
+
+priv fn Strip.member(mut s: Strip, node: std.json.Value, key: str) { if node.get_view(key) is .Some(value) { s.any(value) } }
+
+/// Whatever is in a node, except for one member.
+priv fn Strip.members(mut s: Strip, node: std.json.Value, except: str) {
+    if node is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != except { s.any(values[i]) } } }
+}
+
+priv fn Strip.node(mut s: Strip, node: std.json.Value) {
+    if is_type_only(node) {
+        s.blank_statement(node)
+        return
+    }
+    let type = type_of(node)
+    match type {
+        "TSTypeAnnotation" | "TSTypeParameterDeclaration" | "TSTypeParameterInstantiation" => s.blank(start_of(node), end_of(node))
+
+        // Expressions.
+        "TSAsExpression" | "TSSatisfiesExpression" => {
+            if member(node, "expression") is .Some(expression) {
+                s.blank_as(node, expression)
+                s.any(expression)
+            }
+        }
+        "TSInstantiationExpression" => {
+            if member(node, "expression") is .Some(expression) {
+                s.blank(end_of(expression), end_of(node))
+                s.any(expression)
+            }
+        }
+        "TSNonNullExpression" => {
+            s.blank(end_of(node) - 1, end_of(node))
+            s.member(node, "expression")
+        }
+        "TSTypeAssertion" => s.refuse(node, "`<T>value`, write `value as T`")
+        "ArrowFunctionExpression" => {
+            if flag_of(node, "async") { s.move_paren(node) }
+            s.members(node, "")
+            s.move_closing_paren(node)
+        }
+        "ReturnStatement" | "YieldExpression" | "ThrowStatement" => {
+            s.members(node, "")
+            s.move_paren_of(node)
+        }
+
+        // Bindings.
+        "Identifier" | "ObjectPattern" | "ArrayPattern" | "AssignmentPattern" => {
+            if flag_of(node, "optional") { s.blank_binding_mark(node) }
+            s.members(node, "")
+        }
+        "VariableDeclarator" => {
+            if flag_of(node, "definite") && member(node, "id") is .Some(id) { s.blank_binding_mark(id) }
+            s.members(node, "")
+        }
+        "FunctionDeclaration" | "FunctionExpression" => {
+            if member(node, "params") is .Some(params) {
+                for i in 0..params.len() {
+                    if params.at_view(i) is .Some(param) { if i == 0 && text_of(param, "name") == .Some("this") { s.blank_item(param) } else { s.any(param) } }
+                }
+            }
+            s.members(node, "params")
+        }
+        "TSParameterProperty" => s.refuse(node, "a parameter property")
+
+        // Classes.
+        "ClassDeclaration" | "ClassExpression" => {
+            s.class_head(node)
+            s.members(node, "")
+        }
+        "MethodDefinition" | "PropertyDefinition" | "AccessorProperty" => {
+            let has_no_body = if member(node, "value") is .Some(value) { type_of(value) == "TSEmptyBodyFunctionExpression" } else { false }
+            if flag_of(node, "declare") || has_no_body {
+                s.blank_member(node)
+            } else {
+                s.member_marks(node)
+                s.members(node, "")
+            }
+        }
+        "TSAbstractMethodDefinition" | "TSAbstractPropertyDefinition" | "TSAbstractAccessorProperty" | "TSIndexSignature" => s.blank_member(node)
+
+        // Statements.
+        "ImportDeclaration" => if is_type(node, "importKind") { s.blank_statement(node) } else { s.specifiers(node, "ImportSpecifier", "importKind") }
+        "ExportNamedDeclaration" => {
+            if is_type(node, "exportKind") || (if member(node, "declaration") is .Some(declaration) { is_type_only(declaration) } else { false }) {
+                s.blank_statement(node)
+            } else {
+                s.specifiers(node, "ExportSpecifier", "exportKind")
+                s.member(node, "declaration")
+            }
+        }
+        "ExportAllDeclaration" => if is_type(node, "exportKind") { s.blank_statement(node) }
+        "ExportDefaultDeclaration" => {
+            let is_type = if member(node, "declaration") is .Some(declaration) { type_of(declaration) is "TSInterfaceDeclaration" | "TSDeclareFunction" } else { false }
+            if is_type { s.blank_statement(node) } else { s.members(node, "") }
+        }
+        "TSNamespaceExportDeclaration" => s.blank_statement(node)
+        "TSEnumDeclaration" => s.refuse(node, "an enum")
+        "TSModuleDeclaration" => s.refuse(node, "a namespace with values")
+        "TSImportEqualsDeclaration" => s.refuse(node, "`import x = ...`")
+        "TSExportAssignment" => s.refuse(node, "`export = ...`")
+        "IfStatement" => {
+            s.members(node, "")
+            s.body(node, "consequent")
+            s.body(node, "alternate")
+        }
+        "ForStatement" | "ForInStatement" | "ForOfStatement" | "WhileStatement" | "DoWhileStatement" => {
+            s.members(node, "")
+            s.body(node, "body")
+        }
+        _ => s.members(node, "")
+    }
+}
+
+/// The `abstract` and `implements` of a class.
+priv fn Strip.class_head(mut s: Strip, node: std.json.Value) {
+    if flag_of(node, "abstract") && member(node, "body") is .Some(body) {
+        let _ = s.blank_keywords(std.num.max(start_of(node), decorators_end(node)), start_of(body), ["abstract"])
+    }
+    let .Some(implements) = member(node, "implements") else { return }
+    if implements.len() > 0 && implements.at_view(0) is .Some(first) && implements.at_view(implements.len() - 1) is .Some(last) {
+        let keyword = s.previous_end(start_of(first)) - "implements".len()
+        s.blank(keyword, end_of(last))
+    }
+}
+
+/// Blank the names of types that a statement imports or exports.
+priv fn Strip.specifiers(mut s: Strip, node: std.json.Value, type: str, kind: str) {
+    let .Some(all) = member(node, "specifiers") else { return }
+    for i in 0..all.len() { if all.at_view(i) is .Some(one) && type_of(one) == type && is_type(one, kind) { s.blank_item(one) } }
+}
+
+priv fn type_of(node: std.json.Value) -> str { text_of(node, "type") ?? "" }
+
+priv fn start_of(node: std.json.Value) -> u64 { number_of(node, "start") }
+
+priv fn end_of(node: std.json.Value) -> u64 { number_of(node, "end") }
+
+/// A member that is there and not null.
+priv fn member(node: std.json.Value, key: str) -> Option<view std.json.Value> from { node } { if node.get_view(key) is .Some(value) && !value.is_null() { .Some(value) } else { .None } }
+
+priv fn is_type(node: std.json.Value, kind: str) -> bool { text_of(node, kind) == .Some("type") }
+
+/// Where the decorators of a class or member end; 0 without any.
+priv fn decorators_end(node: std.json.Value) -> u64 {
+    if member(node, "decorators") is .Some(all) && all.len() > 0 && all.at_view(all.len() - 1) is .Some(last) { end_of(last) } else { 0 }
+}
+
+/// Declarations with nothing left at run time.
+priv fn is_type_only(node: std.json.Value) -> bool {
+    match type_of(node) {
+        "TSInterfaceDeclaration" | "TSTypeAliasDeclaration" | "TSDeclareFunction" => true
+        "VariableDeclaration" | "FunctionDeclaration" | "ClassDeclaration" | "TSEnumDeclaration" => flag_of(node, "declare")
+        "TSModuleDeclaration" => flag_of(node, "declare") || flag_of(node, "global") || (if member(node, "id") is .Some(id) { type_of(id) == "Literal" } else { false }) || is_type_only_module(node)
+        "TSImportEqualsDeclaration" => is_type(node, "importKind")
+        _ => false
+    }
+}
+
+/// A namespace of types only.
+priv fn is_type_only_module(module: std.json.Value) -> bool {
+    let .Some(block) = member(module, "body") else { return false }
+    let .Some(body) = member(block, "body") else { return false }
+    for i in 0..body.len() {
+        let .Some(statement) = body.at_view(i) else { return false }
+        let is_type = if type_of(statement) == "ExportNamedDeclaration" { if member(statement, "declaration") is .Some(declaration) { is_only_types(declaration) } else { false } } else { is_only_types(statement) }
+        if !is_type { return false }
+    }
+    true
+}
+
+priv fn is_only_types(node: std.json.Value) -> bool {
+    match type_of(node) {
+        "TSInterfaceDeclaration" | "TSTypeAliasDeclaration" => true
+        "TSModuleDeclaration" => is_type_only_module(node)
+        _ => false
+    }
+}

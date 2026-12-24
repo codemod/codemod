@@ -1,0 +1,130 @@
+/// Skills that come with a codemod package.
+namespace harness
+
+/// A package's skill, ready to install.
+pub struct SkillPackage {
+    pub id: str
+    pub version: str
+    pub description: str
+    /// The directory with the skill's `SKILL.md`.
+    pub source: str
+}
+
+/// Copies a package's skill to where the agent looks for skills. A directory
+/// with other content stays unless `force`.
+pub fn install_package_skill(harness: Harness, package: SkillPackage, scope: Scope, force: bool, runtime: Runtime) -> InstalledSkill needs { std.sys.Fs } fails { HarnessError } {
+    check_package(package)?
+    let target = package_target(harness, package, scope, runtime)?
+    if paths.is_there(target) {
+        if !force {
+            if !same_files(package.source, target)? {
+                fail bad_package("Skill directory already exists at ${target} with different content. Re-run with --force to overwrite.")
+            }
+        } else {
+            try { std.sys.Fs.remove_tree(target)? } catch {
+                std.sys.IoError { kind, .. } => fail package_io("Failed to remove existing skill directory ${target}", kind),
+            }
+            copy_folder(package.source, target)?
+        }
+    } else {
+        copy_folder(package.source, target)?
+    }
+    InstalledSkill { name: package.id.clone(), path: std.path.join(target, SKILL_FILE), version: .Some(package.version.clone()), scope }
+}
+
+/// Whether installing the package would overwrite other content.
+pub fn package_requires_force(harness: Harness, package: SkillPackage, scope: Scope, runtime: Runtime) -> bool needs { std.sys.Fs } fails { HarnessError } {
+    check_package(package)?
+    let target = package_target(harness, package, scope, runtime)?
+    paths.is_there(target) && !same_files(package.source, target)?
+}
+
+/// `@scope/name` goes into `scope__name`.
+priv fn package_target(harness: Harness, package: SkillPackage, scope: Scope, runtime: Runtime) -> str fails { HarnessError } {
+    let name = package.id.clone()
+    while name.starts_with("@") { name = name[1..].clone() }
+    std.path.join(skills_root(harness, scope, runtime)?, name.replace("/", "__").replace("\\", "__"))
+}
+
+priv fn bad_package(reason: str) -> HarnessError { HarnessError.SkillPackageInstallFailed(reason.clone()) }
+
+priv fn package_io(what: str, kind: std.sys.IoKind) -> HarnessError { bad_package("${what}: ${wire.io_text(kind)}") }
+
+priv fn check_package(package: SkillPackage) needs { std.sys.Fs } fails { HarnessError } {
+    let id = layout.trimmed(package.id)
+    if id.is_empty() { fail bad_package("Skill package id cannot be empty") }
+    for c in id.chars() { if std.text.is_whitespace(c) { fail bad_package("Skill package id cannot contain whitespace") } }
+    if layout.trimmed(package.version).is_empty() { fail bad_package("Skill package version cannot be empty") }
+    if layout.trimmed(package.description).is_empty() { fail bad_package("Skill package description cannot be empty") }
+    if !paths.is_directory(package.source) { fail bad_package("Authored skill directory is missing: ${package.source}") }
+    let path = std.path.join(package.source, SKILL_FILE)
+    if !paths.is_file(path) { fail bad_package("Authored skill file is missing: ${path}") }
+    let content = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => fail package_io("Failed to read authored skill file ${path}", kind),
+        std.Malformed { .. } => fail bad_package("Failed to read authored skill file ${path}: stream did not contain valid UTF-8"),
+    }
+    check_package_skill(content)?
+}
+
+priv fn check_package_skill(content: str) fails { HarnessError } {
+    let .Some(front) = frontmatter(content) else { fail bad_package("Authored package SKILL.md is missing YAML frontmatter") }
+    if missing_key(front) is .Some(key) { fail bad_package("Authored package SKILL.md is missing required frontmatter key: ${key}") }
+    try { let _ = read_yaml(front)? } catch {
+        yaml.Error { kind, line, col, offset, msg } => fail bad_package("Authored package SKILL.md frontmatter is invalid YAML: ${yaml_trouble(yaml.Error { kind, line, col, offset, msg })}"),
+    }
+    let .Some(marker) = marker_line(content, COMPATIBILITY) else { fail bad_package("Authored package SKILL.md is missing compatibility marker") }
+    if marker != PACKAGE_MARKER { fail bad_package("Authored package SKILL.md has unsupported compatibility marker `${marker}`; expected `${PACKAGE_MARKER}`") }
+    if !content.contains(VERSION) { fail bad_package("Authored package SKILL.md is missing skill version marker") }
+}
+
+priv fn copy_folder(source: str, target: str) needs { std.sys.Fs } fails { HarnessError } {
+    try { make_folders(target)? } catch {
+        std.sys.IoError { kind, .. } => fail package_io("Failed to create destination skill directory ${target}", kind),
+    }
+    for entry in list_folder(source, "source skill")? {
+        let (from, to) = (std.path.join(source, entry), std.path.join(target, entry))
+        if paths.is_directory(from) {
+            copy_folder(from, to)?
+        } else if paths.is_file(from) {
+            // What a link leads to is copied, not the link.
+            try { let _ = std.sys.Fs.copy_file(std.sys.Fs.resolve(from)?, to)? } catch {
+                std.sys.IoError { kind, .. } => fail package_io("Failed to copy skill file ${from} -> ${to}", kind),
+            }
+        }
+    }
+}
+
+priv fn list_folder(path: str, what: str) -> Vec<str> needs { std.sys.Fs } fails { HarnessError } {
+    let entries = try { std.sys.Fs.list(path)? } catch {
+        std.sys.IoError { kind, .. } => fail package_io("Failed to read ${what} directory ${path}", kind),
+    }
+    entries.map { entry => entry.name.clone() }
+}
+
+/// Whether two directories have the same files with the same content.
+priv fn same_files(source: str, target: str) -> bool needs { std.sys.Fs } fails { HarnessError } {
+    let files = files_below(source, "")?
+    if files != files_below(target, "")? { return false }
+    for file in files {
+        if read_skill_bytes(std.path.join(source, file), "source")? != read_skill_bytes(std.path.join(target, file), "destination")? { return false }
+    }
+    true
+}
+
+priv fn read_skill_bytes(path: str, what: str) -> Vec<u8> needs { std.sys.Fs } fails { HarnessError } {
+    try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { kind, .. } => fail package_io("Failed to read ${what} skill file ${path}", kind),
+    }
+}
+
+/// Every file below `root`, relative to it, sorted.
+priv fn files_below(root: str, folder: str) -> Vec<str> needs { std.sys.Fs } fails { HarnessError } {
+    let files: Vec<str> = []
+    for entry in list_folder(if folder.is_empty() { root } else { std.path.join(root, folder) }, "skill")? {
+        let inner = std.path.join(folder, entry)
+        let path = std.path.join(root, inner)
+        if paths.is_directory(path) { files.append_move(files_below(root, inner)?) } else if paths.is_file(path) { files.push(inner) }
+    }
+    files.sort_by_key({ file => file.clone() })
+    files
+}

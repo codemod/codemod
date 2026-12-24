@@ -1,0 +1,274 @@
+namespace behavior
+
+/// The engine, except for what takes a build. A TypeScript workflow calls the
+/// functions its source names, one on a line.
+layer Engine: Workflows needs { std.sys.Fs } {
+    fn parse(path: str) -> models.Workflow fails { models.Error } {
+        let text = try { layout.read_text(path)? } catch { layout.Unreadable { why } => fail models.Error.Io(why) }
+        try { models.parse_yaml(text)? } catch { why => fail models.Error.Other(why.text()) }
+    }
+    fn check(workflow: models.Workflow, directory: str) fails { models.Error } {
+        if workflow.nodes.any({ node => node.id == "bad" }) { fail models.Error.WorkflowValidation("bad node") }
+    }
+    fn locate(source: str) -> str fails { manifest.Problem } { layout.join(source, "workflow.yaml") }
+    fn inspect(file: str, source: str) -> Inspection fails { manifest.Problem } {
+        if source.contains("broken") { fail manifest.Problem { message: "unexpected token" } }
+        let lines = layout.lines_of(source)
+        let skills: Vec<SkillStep> = if lines.contains("installSkill") { [SkillStep { package: "example", path: .Some("s/a.md") }] } else { [] }
+        Inspection { calls: lines, skills }
+    }
+    fn load(path: str) -> u64 fails { manifest.Problem } { 3 }
+    fn translate(path: str) -> Translation fails { manifest.Problem } { Translation { source: "", warnings: ["`x` does nothing"] } }
+    fn build(file: str, source: str) fails { manifest.Problem } {}
+}
+
+priv fn example(name: str) -> manifest.Manifest {
+    manifest.Manifest { schema_version: "1.0", name: name.clone(), version: "1.0.0", description: "description", author: "author", workflow: .Some("workflow.yaml") }
+}
+
+priv const SKILL: str = "---\nname: \"example\"\ndescription: \"description\"\nallowed-tools:\n  - Bash(codemod *)\n---\ncodemod-compatibility: skill-package-v1\ncodemod-skill-version: 0.1.0\n"
+
+priv fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(layout.directory_of(path) ?? "")?
+    std.sys.write_text(path, text)?
+}
+
+/// The files of a good skill, whose index has these links.
+priv fn skill_files(folder: str, index: str) -> Vec<(str, str)> {
+    [("${folder}/SKILL.md", SKILL), ("${folder}/references/index.md", index.clone()), ("${folder}/references/usage.md", "# Usage\n")]
+}
+
+priv const USAGE: str = "- [Usage](./usage.md)\n"
+priv const RUN: str = "      - {name: setup, run: echo hello}\n"
+
+priv fn install(package: str, path: str) -> str {
+    let at = if path.is_empty() { "" } else { ", path: \"${path}\"" }
+    "      - {name: install, install-skill: {package: \"${package}\"${at}}}\n"
+}
+
+/// A workflow of one node with these steps.
+priv fn workflow(steps: str) -> str {
+    "version: \"1\"\nnodes:\n  - id: a\n    name: A\n    type: automatic\n    steps:${if steps.is_empty() { " []" } else { "" }}\n${steps}"
+}
+
+priv const MANIFEST: str = "schema_version: \"1.0\"\nversion: \"1.0.0\"\ndescription: \"description\"\nauthor: \"author\"\nlicense: \"MIT\"\nworkflow: \"workflow.yaml\"\ncapabilities: []\n"
+
+/// What is asked about a package.
+priv enum Ask {
+    Skill
+    File
+    Structure
+    Shape
+    Validate(str)
+}
+
+priv fn answer(dir: str, m: Option<manifest.Manifest>, ask: Ask) -> str
+    needs { std.sys.Fs, std.sys.Stdio, Workflows }
+    fails { console.Failure } {
+    match ask {
+        .Skill => checked(check_skill(dir, m.clone() ?? example("example"))?)
+        .File => {
+            let found = skill_file(dir, m.clone(), if m is .Some(known) { known.name.clone() } else { "example" })?
+            "${found.path} ${found.explicit}"
+        }
+        .Structure => {
+            check_structure(dir, m.clone() ?? example("example"))?
+            "ok"
+        }
+        .Shape => detect_shape(dir, m).name()
+        .Validate(target) => {
+            validate(layout.join(dir, target))?
+            "ok"
+        }
+    }
+}
+
+/// The answer for a package with these files, after what is printed; `@` is
+/// the package's directory.
+priv fn said(files: Vec<(str, str)>, m: Option<manifest.Manifest>, ask: Ask) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, Workflows }
+    fails { std.sys.IoError } {
+    std.r#test.with_temp_dir("behavior", { dir =>
+        for (path, text) in files { write("${dir}/${path}", text)? }
+        let given = try { answer(dir, m.clone(), ask)? } catch { why => why.text() }
+        given.replace(dir, "@")
+    })?
+}
+
+priv fn checked(skill: CheckedSkill) -> str { "${skill.directory} ${skill.links}" }
+
+test "a skill is good when what it links to is there" {
+    provide { std.sys.Host, Engine } {
+        let cases = [
+            (USAGE, "@/agents/skill/example 1"), ("- [Missing](./missing.md)\n", "links missing path: @/agents/skill/example/references/missing.md")
+            ("[escape](../outside.md)\n", "has invalid relative link target `../outside.md`. Links must stay within @/agents/skill/example/references.")
+            ("[a](https://x.y) [b](#c) [d]( usage.md#e ) [f]() [g](", "@/agents/skill/example 3")
+        ]
+        for (index, wanted) in cases {
+            assert said(skill_files("agents/skill/example", index), .Some(example("@codemod/example")), .Skill)?.ends_with(wanted)
+        }
+    }
+}
+
+test "a skill needs its header and markers" {
+    provide { std.sys.Host, Engine } {
+        let cases = [
+            ("# Skill", "is missing YAML frontmatter."), (SKILL.replace("name:", "title:"), "is missing required frontmatter key: name:")
+            (SKILL.replace("\"example\"", "[a"), "frontmatter is invalid YAML: ")
+            (SKILL.replace("codemod-compatibility:", ""), "is missing compatibility marker (`codemod-compatibility`).")
+            (SKILL.replace("codemod-skill-version:", ""), "is missing version marker (`codemod-skill-version`).")
+            (SKILL.clone(), "Skill references directory is missing at @/agents/skill/x/references.")
+        ]
+        for (text, wanted) in cases {
+            assert said([("agents/skill/x/SKILL.md", text.clone())], .None, .Skill)?.contains(wanted)
+        }
+        assert said([], .None, .Skill)? == "Skill behavior is missing. Expected authored skill at @/agents/skill/example/SKILL.md."
+    }
+}
+
+test "a workflow can name another path for the skill" {
+    provide { std.sys.Host, Engine } {
+        let m = example("@codemod/example")
+        let files = skill_files("skills/agents/example", USAGE)
+        files.push(("workflow.yaml", workflow(install("@codemod/example", "./skills/agents/example/SKILL.md"))))
+        assert said(files, .Some(m.clone()), .Structure)? == "ok"
+        assert said(files, .Some(m.clone()), .Skill)? == "@/skills/agents/example 1"
+    }
+}
+
+/// Where the skill of `@codemod/example` is, by the steps of its workflow.
+priv fn named(steps: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, Workflows } fails { std.sys.IoError } {
+    said([("workflow.yaml", workflow(steps))], .Some(example("@codemod/example")), .File)?
+}
+
+test "the named path is of this package and inside it" {
+    provide { std.sys.Host, Engine } {
+        let ours = "@codemod/example"
+        assert named(install(ours, "../outside/SKILL.md"))?.contains("parent-directory traversal in `path` value")
+        assert named(install(ours, "/a"))?.contains("absolute `path` value `/a`")
+        assert named(install(ours, " "))?.contains("an empty `path` value")
+        let other = install("@other/example", "./skills/agents/other/SKILL.md")
+        assert named("${other}${install(ours, "./skills/agents/exact/SKILL.md")}")? == "@/skills/agents/exact/SKILL.md true"
+        assert named(other)? == "@/agents/skill/example/SKILL.md false"
+        assert named("${install(ours, "a.md")}${install(ours, "b.md")}")?.contains("has conflicting install-skill `path` values")
+        assert named("${install(ours, "a")}${install(" @Codemod/Example ", "./a/SKILL.md")}")? == "@/a/SKILL.md true"
+        let two = example(ours)
+        two.workflow = .None
+        two.workflows = .Some([manifest.Workflow { name: "a", path: "a.yaml" }, manifest.Workflow { name: "b", path: "b.yaml" }])
+        assert said([("a.yaml", workflow(install(ours, "a.md"))), ("b.yaml", workflow(install(ours, "b.md")))], .Some(two), .File)?
+            .contains("declare conflicting install-skill `path` values (last seen in @/b.yaml)")
+    }
+}
+
+/// The shape of a package with this workflow, with and without a manifest.
+priv fn shape(steps: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, Workflows } fails { std.sys.IoError } {
+    let given = said([("workflow.yaml", workflow(steps))], .Some(example("example")), .Shape)?
+    if said([("workflow.yaml", workflow(steps))], .None, .Shape)? == given { given } else { "differs without a manifest" }
+}
+
+test "what a package does is read from its workflows" {
+    provide { std.sys.Host, Engine } {
+        let skill = install("@codemod/example", "")
+        assert shape(RUN)? == "workflow-only"
+        assert shape(skill)? == "skill-only"
+        assert shape("${RUN}${skill}")? == "workflow-and-skill"
+        assert shape("")? == "missing-behavior"
+        assert shape("oops")? == "missing-behavior"
+        // Steps in templates count, however templates use each other.
+        let templates = "templates:\n  - {id: t, name: T, steps: [{name: a, use: {template: t}}, {name: b, use: {template: u}}]}\n  - id: u\n    name: U\n    steps:\n${skill}"
+        assert shape("      - {name: s, use: {template: t}}\n${templates}")? == "skill-only"
+        assert shape("      - {name: s, use: {template: no}}\n${templates}")? == "missing-behavior"
+    }
+}
+
+test "the workflow of the manifest is the one that counts" {
+    provide { std.sys.Host, Engine } {
+        let skill = install("@codemod/example", "")
+        let m = example("example")
+        m.workflow = .Some("custom-workflow.yaml")
+        let files = [("custom-workflow.yaml", workflow("${RUN}${skill}")), ("agents/skill/example/SKILL.md", "# Skill\n")]
+        assert said(files.to_vec(), .Some(m.clone()), .Shape)? == "workflow-and-skill"
+        m.workflow = .None
+        assert said([("workflow.yaml", workflow(skill)), ("agents/skill/example/SKILL.md", "# Skill\n")], .Some(m.clone()), .Shape)? == "skill-only"
+    }
+}
+
+test "a TypeScript workflow is read without running it" {
+    provide { std.sys.Host, Engine } {
+        let m = example("example")
+        m.workflow = .Some("src/workflow.ts")
+        for (source, wanted) in [("step\nshell", "workflow-only"), ("installSkill", "skill-only"), ("approval", "missing-behavior"), ("broken", "missing-behavior")] {
+            assert said([("src/workflow.ts", source.clone())], .Some(m.clone()), .Shape)? == wanted
+        }
+        assert said([("src/workflow.ts", "installSkill")], .None, .File)? == "@/s/a.md true"
+        assert said([("src/workflow.ts", "broken")], .None, .File)? == "Failed to parse workflow file @/src/workflow.ts: unexpected token"
+    }
+}
+
+test "a package does something, and has a skill just when it installs one" {
+    provide { std.sys.Host, Engine } {
+        let skill = install("@codemod/example", "")
+        let cases = [
+            (RUN, true, "no workflow contains any `install-skill` steps"), (skill.clone(), false, "Workflow contains `install-skill` step(s)")
+            ("", false, "does not define runnable behavior"), (RUN, false, "ok"), (skill.clone(), true, "ok")
+        ]
+        for (steps, with_skill, wanted) in cases {
+            let files: Vec<(str, str)> = [("workflow.yaml", workflow(steps))]
+            if with_skill { files.push(("agents/skill/example/SKILL.md", SKILL)) }
+            assert said(files, .None, .Structure)?.contains(wanted)
+        }
+        assert said([], .None, .Structure)? == "Workflow file `default` is missing at @/workflow.yaml."
+    }
+}
+
+/// A package's `codemod.yaml`.
+priv fn declared(name: str) -> (str, str) { ("codemod.yaml", "name: \"${name}\"\n${MANIFEST}") }
+
+/// What `codemod workflow validate` says of `target` in a directory with these
+/// files.
+priv fn validated(files: Vec<(str, str)>, target: str) -> str needs { std.sys.Fs, std.sys.Env, Workflows } fails { std.sys.IoError } {
+    provide { std.sys.Stdio.Capture } {
+        let end = said(files, .None, .Validate(target.clone()))?
+        "${std.text.from_utf8_lossy(std.sys.Stdio.Capture.stdout_bytes().view_of())}${end}"
+    }
+}
+
+test "a package that installs its skill is valid" {
+    provide { std.sys.Host, Engine } {
+        let files = skill_files("agents/skill/sample-skill", USAGE)
+        files.push(declared("sample-skill"))
+        files.push(("workflow.yaml", workflow(install("@codemod/sample-skill", ""))))
+        let given = validated(files, "")?
+        assert given.ends_with("✅ Skill references: Valid (1 links checked)\n✅ Package validation successful\nok")
+        assert given.starts_with("─── Workflow `default` (/")
+        files.push(("workflow.yaml", workflow("${RUN}${install("@codemod/sample-skill", "")}")))
+        assert validated(files, "")?.ends_with("\nok")
+        files.push(("agents/skill/sample-skill/references/index.md", "- [Missing](./missing.md)\n"))
+        assert validated(files, "workflow.yaml")?.contains("links missing path")
+    }
+}
+
+test "a package with its skill elsewhere is valid" {
+    provide { std.sys.Host, Engine } {
+        let files = skill_files("skills/agents/sample-skill", USAGE)
+        files.push(declared("@codemod/sample-skill"))
+        files.push(("workflow.yaml", workflow(install("@codemod/sample-skill", "./skills/agents/sample-skill/SKILL.md"))))
+        assert validated(files, "")?.ends_with("\nok")
+    }
+}
+
+test "a workflow outside a package is checked by itself" {
+    provide { std.sys.Host, Engine } {
+        let good = "✅ Workflow definition is valid\n✅ Schema validation: Passed\n✅ Node dependencies: Valid (1 nodes, 0 dependency relationships)\n✅ Template references: Valid (0 templates, 0 references)\n✅ Matrix strategies: Valid (0 matrix nodes)\n✅ Runs on the TypeScript engine\n⚠️  `x` does nothing\n"
+        assert validated([("workflow.yaml", workflow(RUN))], "")? == "${good}💡 Convert it with: codemod workflow upgrade\nok"
+        assert validated([("a.json", workflow(RUN))], "a.json")? == "${good}ok"
+        assert validated([("a.ts", "")], "a.ts")? == "✅ Workflow builds\n✅ forEachFile callbacks: Valid (3 extracted)\nok"
+        assert validated([("a.yaml", workflow(RUN).replace("id: a", "id: bad"))], "a.yaml")? == "❌ Workflow validation failed: Workflow validation error: bad node"
+        assert validated([], "no.yaml")?
+            == "❌ Failed to parse workflow file: @/no.yaml: IO error: No such file or directory (os error 2): No such file or directory (os error 2)"
+    }
+}
+
+test "a skill file by itself cannot be checked" {
+    provide { std.sys.Host, Engine } { assert validated([("SKILL.md", "# Skill\n")], "SKILL.md")?.contains("package context") }
+}

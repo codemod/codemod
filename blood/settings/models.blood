@@ -1,0 +1,67 @@
+/// The models there are to choose from.
+namespace settings
+
+/// Where a provider's models are listed, and what to say there.
+pub struct ModelApi {
+    /// The root of the provider's API, without a slash at its end.
+    pub root: str
+    /// The header for the key, in lower case; `authorization` gets
+    /// `Bearer <key>`.
+    pub key_header: str = "authorization"
+    pub key: Option<str> = .None
+}
+
+/// Finds out how to reach a provider, as `ask` of `codemod/ai` does for the
+/// model the user chose: the key is that provider's own, or `DECISION_API_KEY`
+/// when the `DECISION_*` variables are for that provider.
+pub service ModelApis {
+    /// `.None` for a provider that has no list of its models. Only System One
+    /// has one.
+    fn listing(chosen: DecisionModel) -> Option<ModelApi>;
+}
+
+/// The models a provider is known to serve, for when it cannot be asked.
+pub fn known_models(provider: str) -> Vec<str> {
+    match provider {
+        "systemone" => ["jev-latest", "jev-preview"]
+        "openai" => ["gpt-6-luna"]
+        _ => []
+    }
+}
+
+priv fn listing_request(api: ModelApi) -> web.Request {
+    let request = web.get("${api.root}/v1/models")
+    request.timeout_ns = 3_000_000_000
+    if api.key is .Some(key) {
+        request.headers.push(if api.key_header == "authorization" { ("authorization", "Bearer ${key}") } else { (api.key_header.clone(), key.clone()) })
+    }
+    request
+}
+
+/// The models the provider of `chosen` lists, if it can be asked.
+pub fn fetch_models(chosen: DecisionModel) -> Option<Vec<str>> needs { ModelApis, web.Web } {
+    let .Some(api) = ModelApis.listing(chosen) else { return .None }
+    let response = web.Web.send(listing_request(api)) ?? return .None
+    if response.status >= 400 { return .None }
+    let body = wire.parse<std.json.Value>(response.body, { mut r => r.value()? }) ?? return .None
+    let names = model_names(body)
+    if names.is_empty() { .None } else { .Some(names) }
+}
+
+/// The names in a list of models: OpenAI's `{ "data": [{ "id" }] }` or System
+/// One's `{ "models": [{ "name" }] }`.
+pub fn model_names(body: std.json.Value) -> Vec<str> {
+    let names: Vec<str> = []
+    let list = either(body, "data", "models")
+    if list is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let name = either(items.get(i), "id", "name")
+            if name is .Some(.Str(name)) && (names.is_empty() || names[names.len() - 1] != name) { names.push(name.clone()) }
+        }
+    }
+    names
+}
+
+priv fn either(from: std.json.Value, first: str, second: str) -> Option<std.json.Value> {
+    if (try from.get(first)) is .Ok(value) { .Some(value) } else { (try from.get(second)).ok() }
+}

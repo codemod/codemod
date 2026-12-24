@@ -1,0 +1,13 @@
+Package {
+    name: "run_control"
+    deps: [
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        // Its tests print events with it.
+        Dep { name: "run_events", source: .Path { path: "../run_events" }, caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "state", source: .Path { path: "../state" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+        Dep { name: "workflow", source: .Path { path: "../workflow" }, caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+    ]
+    // `listen` waits for standard input.
+    ffi: Ffi { symbols: ["poll"] }
+}

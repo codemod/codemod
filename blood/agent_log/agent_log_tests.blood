@@ -1,0 +1,82 @@
+namespace agent_log
+
+priv fn shown(activity: agents.AgentEvent) -> str needs { std.sys.Stdio, std.sys.Env } {
+    match render_agent_activity(activity, false) { .Some(.Line(line)) => agents.strip_ansi(line), .Some(.Fragment(_)) => "a fragment", .None => "nothing" }
+}
+
+priv fn change(path: str, kind: agents.FileChangeKind) -> agents.FileChange { agents.FileChange { path: path.clone(), kind, old: .None, new: .None, diff: .None } }
+
+/// A tool call by an agent whose tool names and input mean nothing here.
+priv fn tool_call(changes: Vec<agents.FileChange>) -> str needs { std.sys.Stdio, std.sys.Env } {
+    let input = std.json.object()
+    input.push("target", wire.text_value("package.json"))
+    shown(.ToolCall { id: .None, name: "some_agents_file_tool", input: input.finish(), changes: changes.clone() })
+}
+
+test "text in pieces keeps its line, with one mark" {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let first = render_agent_activity(.Text { text: "Ren", delta: true }, false)
+        assert first is .Some(.Fragment(text)) && text.contains("Ren") && text.contains("›")
+        let second = render_agent_activity(.Text { text: "amed to `calcom`.", delta: true }, true)
+        assert second is .Some(.Fragment(text)) && text == "amed to `calcom`."
+        assert shown(.Text { text: "One\n\nTwo\n", delta: false }) == "  › One\n\n  › Two"
+    }
+}
+
+test "a replacement renders as a compact diff" {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let edit = change("package.json", .Update)
+        edit.old = .Some("\"name\": \"calcom-monorepo\"")
+        edit.new = .Some("\"name\": \"calcom\"")
+        let line = tool_call([edit])
+        assert line.contains("diff package.json")
+        assert line.contains("-\"name\": \"calcom-monorepo\"")
+        assert line.contains("+\"name\": \"calcom\"")
+    }
+}
+
+test "written and created files render with their size" {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let written = change("src/lib/new.ts", .Write)
+        written.new = .Some("a\nb\n")
+        assert tool_call([written]).contains("writes src/lib/new.ts (2 lines)")
+        let made = change("new.ts", .Create)
+        made.new = .Some("first line\n")
+        let line = tool_call([made])
+        assert line.contains("creates new.ts (+1 lines)") && line.contains("+first line")
+    }
+}
+
+test "a unified diff renders as given" {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let edit = change("/work/x.ts", .Update)
+        edit.diff = .Some("--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-old\n+new\n")
+        let line = tool_call([edit])
+        assert line.contains("diff x.ts") && line.contains("-old") && line.contains("+new")
+    }
+}
+
+test "changes without content and lists of changes render as a summary" {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        assert tool_call([change("old.ts", .Delete)]).contains("deletes old.ts")
+        assert tool_call([change("a.ts", .Update)]).contains("changed a.ts")
+        assert tool_call([change("a.ts", .Update), change("b.ts", .Create)]).contains("2 files, first a.ts")
+        assert tool_call([change("a.ts", .Update), change("a.ts", .Update)]).contains("2 edits in a.ts")
+    }
+}
+
+test "a tool call that changes no file renders on one line" {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let input = std.json.object()
+        input.push("command", wire.text_value("ls"))
+        assert shown(.ToolCall { id: .None, name: "Bash", input: input.finish(), changes: [] }) == "  • Bash command=ls"
+    }
+}
+
+test "failures and errors render, successful results do not" {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        assert shown(.ToolResult { id: .None, output: "permission denied\nmore", is_error: true }).contains("permission denied")
+        assert shown(.ToolResult { id: .None, output: "ok", is_error: false }) == "nothing"
+        assert shown(.Error { message: "rate limited" }).contains("rate limited")
+    }
+}

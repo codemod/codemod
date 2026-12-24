@@ -1,0 +1,146 @@
+/// Files in a new directory, and a provider to ask about them.
+namespace semantic_js
+
+layer Machine = { std.sys.Host, engines.C, engines.JavaScript.Live, std.tasks.PoolTasks }
+
+struct Trial { directory: str, provider: view Provider }
+
+/// What the files of a test are to the provider.
+@derive(Copy, Eq)
+enum Ground {
+    /// Each file is on its own.
+    Files
+    Workspace
+    /// A workspace with TypeScript's checker.
+    Typed
+}
+
+/// Ask about these files, by path and text.
+fn try_out(files: [(str, str)], ground: Ground, ask: (Trial) -> () fails E) needs { engines.JavaScript, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, E } {
+    std.r#test.with_temp_dir("javascript", { made =>
+        let directory = layout.canonical(made)?
+        for (name, text) in files {
+            let path = layout.join(directory, name)
+            layout.make_dirs(layout.directory_of(path) ?? "/")?
+            layout.write_text(path, text)?
+        }
+        let provider = Provider.new(Scope { workspace: if ground == .Files { .None } else { .Some(directory.clone()) }, types: ground != .Workspace })
+        defer provider.release()
+        ask(Trial { directory, provider })?
+    })?
+}
+
+/// The same with the directory as the workspace.
+fn in_workspace(files: [(str, str)], ask: (Trial) -> () fails E) needs { engines.JavaScript, std.sys.Fs, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, E } {
+    try_out(files, .Workspace, ask)?
+}
+
+fn Trial.path(t: Trial, name: str) -> str { layout.join(t.directory, name) }
+
+fn Trial.text(t: Trial, name: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(t.path(name)) ?? "" }
+
+/// Write a file and tell that a step did.
+fn Trial.change(t: Trial, name: str, text: str) needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, language_core.SemanticError } {
+    layout.write_text(t.path(name), text)?
+    t.provider.notify_file_processed(t.path(name), text)?
+}
+
+fn Trial.definition(t: Trial, name: str, range: language_core.ByteRange) -> Option<language_core.DefinitionResult> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    t.provider.get_definition(t.path(name), range, language_core.DefinitionOptions {})?
+}
+
+fn Trial.references(t: Trial, name: str, range: language_core.ByteRange) -> language_core.ReferencesResult needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    t.provider.find_references(t.path(name), range)?
+}
+
+fn Trial.calls(t: Trial, name: str, range: language_core.ByteRange, options: language_core.CallGraphOptions) -> language_core.CallGraphResult needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    t.provider.get_call_graph(t.path(name), range, options)?
+}
+
+fn Trial.callees(t: Trial, name: str, range: language_core.ByteRange) -> language_core.CallGraphResult needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    t.calls(name, range, language_core.CallGraphOptions {})?
+}
+
+fn Trial.callers(t: Trial, name: str, range: language_core.ByteRange) -> language_core.CallGraphResult needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    t.calls(name, range, language_core.CallGraphOptions { direction: .Callers })?
+}
+
+fn Trial.flow(t: Trial, name: str, range: language_core.ByteRange, options: language_core.FlowOptions) -> language_core.FlowResult needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    t.provider.get_data_flow(t.path(name), range, options)?
+}
+
+fn range_at(start: u64, len: u64) -> language_core.ByteRange { language_core.ByteRange { start: start.to_u32(), end: (start + len).to_u32() } }
+
+/// The first place that has these words.
+fn range_of(text: str, words: str) -> language_core.ByteRange { range_at(std.text.find(text, words) ?? 0, words.len()) }
+
+/// `words` inside the first `context`.
+fn range_in(text: str, context: str, words: str) -> language_core.ByteRange { range_at((std.text.find(text, context) ?? 0) + (std.text.find(context, words) ?? 0), words.len()) }
+
+/// Every place where this name stands on its own.
+fn names_of(text: str, name: str) -> Vec<language_core.ByteRange> {
+    let found: Vec<language_core.ByteRange> = []
+    let from: u64 = 0
+    while (try std.text.find_from(text, name, from)).ok() is .Some(at) {
+        from = at + name.len()
+        if (at == 0 || !is_name_byte(text.byte(at - 1))) && (from >= text.len() || !is_name_byte(text.byte(from))) { found.push(range_at(at, name.len())) }
+    }
+    found
+}
+
+fn piece(text: str, range: language_core.ByteRange) -> str { text[range.start.to_u64()..range.end.to_u64()].clone() }
+
+fn file_name(path: str) -> str { layout.file_name(path) ?? "" }
+
+/// Where a definition is, as `file:name`.
+fn landed(found: Option<language_core.DefinitionResult>) -> str {
+    if found is .Some(definition) { "${file_name(definition.location.file_path)}:${definition.location.name}" } else { "nowhere" }
+}
+
+fn entries_of(found: language_core.CallGraphResult) -> Vec<language_core.CallGraphEntry> {
+    let all: Vec<language_core.CallGraphEntry> = []
+    for file in found.files { all.append_move(file.entries.clone()) }
+    all
+}
+
+/// The names of the functions in an answer.
+fn entry_names(found: language_core.CallGraphResult) -> Vec<str> { [entry.name.clone() ?? "" for entry in entries_of(found) if entry.name.is_some()] }
+
+/// A step of value flow with its text.
+struct Step {
+    file: str
+    text: str
+    kind: language_core.FlowNodeKind
+    via: language_core.FlowEdgeKind
+    index: Option<u32>
+    crossing: Option<language_core.Crossing>
+    range: language_core.ByteRange
+}
+
+fn steps_of(found: language_core.FlowResult) -> Vec<Step> {
+    let all: Vec<Step> = []
+    for file in found.files {
+        for step in file.steps { all.push(Step { file: file_name(file.file_path), text: piece(file.content, step.range), kind: step.kind, via: step.via, index: step.index, crossing: step.crossing, range: step.range }) }
+    }
+    all
+}
+
+/// One hop into, out of and inside of functions.
+fn Trial.hop(t: Trial, name: str, range: language_core.ByteRange, direction: language_core.FlowDirection) -> Vec<Step> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    steps_of(t.flow(name, range, language_core.FlowOptions { direction, one_hop: true, call_steps: true })?)
+}
+
+/// The calls in an answer about callers, as `file:text`.
+fn call_sites(found: language_core.CallGraphResult) -> Vec<str> {
+    let sites: Vec<str> = []
+    for entry in entries_of(found) {
+        let call = entry.call_site ?? continue
+        for file in found.files { if file.file_path == call.file_path { sites.push("${file_name(call.file_path)}:${piece(file.content, call.range)}") } }
+    }
+    sorted(move sites)
+}
+
+fn sorted(move texts: Vec<str>) -> Vec<str> {
+    texts.sort()
+    texts
+}

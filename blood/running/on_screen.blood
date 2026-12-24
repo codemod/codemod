@@ -1,0 +1,90 @@
+/// Runs that have a screen of their own: the launcher.
+namespace running
+
+struct OnScreen {
+    outcome: Outcome
+    /// The person wants this dry run for real.
+    again: bool
+}
+
+/// Run `job` on the launcher's screen. `locked`: it cannot be made again for
+/// real there.
+fn on_screen(title: str, settings: Settings, job: Job, models: assess.Models, locked: bool) -> OnScreen needs { World } fails { workflow.EngineError, console.Failure } {
+    let begun = std.sys.Clock.now()
+    let dry_run = if job is .Start(run) { run.dry_run } else { false }
+    let look = look_of(settings.plain)
+    let shown = launcher_ui.Shown { title: title.clone(), dry_run, dry_run_locked: locked, own_workflow: settings.trusted, agent: settings.agent.clone(), model: settings.decision_model.clone() }
+    let closed = provide { workflow.Stop.Live, launcher_ui.Desk.Live, Desk.Live, std.sys.Env.Fixed(look.clone()) } {
+        provide { InstallsSkills, Engine(settings.clone(), job.clone(), models.clone(), std.sys.Env.snapshot()) } { launcher_ui.show_run(shown)? }
+    }
+    let outcome = Outcome { report: closed.report, duration: std.sys.Clock.now() - begun, dry_run, format: settings.format }
+    provide { std.sys.Env.Fixed(look.clone()) } { say_ending(outcome, !dry_run) }
+    OnScreen { outcome, again: closed.apply }
+}
+
+/// Installs skills without asking: the screen is in the way of the questions.
+priv layer InstallsSkills: launcher_ui.Chores needs { Desk, Installer } {
+    fn look() {
+        let .Some(posted) = Desk.waiting() else { return }
+        let told: Told = if posted.asked is .Install(request) {
+            match (try Installer.install(core.InstallSkillRequest { no_interactive: true, ..request.clone() }, true)) {
+                .Ok(output) => .Text(output)
+                .Err(why) => .NotInstalled(why.message.clone())
+            }
+        } else { .Nothing(.Closed) }
+        Desk.answer(posted.id, told)
+    }
+}
+
+/// The engine, in the task that the screen starts for it.
+priv layer Engine(move settings: Settings, move job: Job, move models: assess.Models, move environment: std.sys.EnvMap): launcher_ui.Engine
+    needs { Common, launcher_ui.Desk, workflow.Stop, workflow.Skills, Desk } {
+    fn run() -> workflow.Report fails { workflow.EngineError } {
+        provide {
+            launcher_ui.EventsOnScreen, launcher_ui.AskOnScreen(settings.approvals.clone()), launcher_ui.ConsentOnScreen, assess.DecisionModel.Run(models.clone())
+            run_events.Recorder(job.journal()), std.sys.Env.Fixed(environment.clone())
+        } {
+            if settings.install_skills { execute(job)? } else { provide { workflow.Skills.Unavailable } { execute(job)? } }
+        }
+    }
+}
+
+/// How the setup screen reaches the provider of the chosen model: as `ask` of
+/// `codemod/ai` does when the person chose that model.
+layer ModelLists: settings.ModelApis needs { std.sys.Env } {
+    fn listing(chosen: settings.DecisionModel) -> Option<settings.ModelApi> {
+        let user = assess.ModelPreference { provider: .Some(chosen.provider.clone()), model: .Some(chosen.model.clone()) }
+        let found = (try assess.resolve(assess.ModelPreference {}, assess.Layers { user }, environment())).ok()?
+        if found.provider != .SystemOne { return .None }
+        .Some(settings.ModelApi { root: found.root.clone(), key_header: found.auth_header.clone(), key: found.api_key.clone() })
+    }
+}
+
+/// Let the person change what is about to run, when it gets a screen. None
+/// when they quit.
+pub fn Request.settled(request: Request) -> Option<Request> needs { World } fails { console.Failure } {
+    if !request.settings.launcher { return .Some(request.clone()) }
+    let locked = request.settings.skip_shard_steps
+    let given: Map<str, std.json.Value> = Map.new()
+    if request.params is .Object { keys, values } { for i in 0..keys.len() { given.insert(keys[i].clone(), values[i].clone()) } }
+    let plan = launcher_ui.Plan {
+        title: request.name.clone() ?? request.workflow
+        workflow: request.workflow.clone()
+        target: request.target.clone()
+        params: given
+        dry_run: request.dry_run
+        dry_run_locked: locked
+        agent: request.settings.agent.clone()
+        model: request.settings.decision_model.clone()
+    }
+    let choices = provide { ModelLists } { launcher_ui.choose(plan)? }?
+    let all = std.json.object()
+    for (name, value) in choices.params.entries() { all.push(name, value) }
+    .Some(Request {
+        target: choices.target.clone()
+        params: all.finish()
+        dry_run: choices.dry_run || locked
+        settings: Settings { agent: choices.agent.clone(), decision_model: .Some(choices.decision_model.clone()), ..request.settings.clone() }
+        ..request.clone()
+    })
+}

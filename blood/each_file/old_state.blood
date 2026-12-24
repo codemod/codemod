@@ -1,0 +1,164 @@
+/// `__codemodV1Host`: the state and metrics that 1.x transforms share with the
+/// other files of their step (`js/v1.ts`), in runs of a workflow.yaml.
+///
+/// What they set and counted is part of the step's result, from where the
+/// translated workflow copies it into its `state`; so it replays on resume.
+namespace each_file
+
+pub shareable service OldState {
+    /// `{ value }` or `{ unset: true }` when a transform of this step set or
+    /// unset `name`; `None` when none did (the state from earlier steps
+    /// applies).
+    fn get(name: str) -> Option<std.json.Value>;
+    /// Set `name`, or unset it with `None`. With `persist` it outlives the
+    /// step.
+    fn set(name: str, value: Option<std.json.Value>, persist: bool);
+    /// Wait until no other holder has `name`, then take it. False when the run
+    /// is canceled first.
+    fn acquire(name: str, canceled: || -> bool) -> bool;
+    fn release(name: str);
+    fn increment(name: str, cardinality: std.json.Value, amount: f64);
+    /// `getEntries()`: this step's counts for `name`.
+    fn entries(name: str) -> std.json.Value;
+    /// What the step set and counted, for its result; `None` when nothing.
+    fn result() -> Option<std.json.Value>;
+}
+
+priv struct Kept { value: Option<std.json.Value>, persist: bool }
+
+priv struct Count { cardinality: std.json.Value, count: f64 }
+
+priv linear struct Old {
+    state: Map<str, Kept>
+    /// `acquireLock` names held now.
+    held: Set<str>
+    /// By metric name, then by cardinality, as JSON.
+    metrics: Map<str, Map<str, Count>>
+    /// Rung when a lock is released.
+    bell: bell.Bell
+}
+
+pub layer OldState.InMemory: OldState {
+    let old: Shared<Mutex<Old>> = Shared.new_mutex(Old { state: Map.new(), held: Set.new(), metrics: Map.new(), bell: bell.Bell.new() })
+    defer release_old(move old)
+
+    fn get(name: str) -> Option<std.json.Value> { old.with_mutex { mut all => known(all, name) } }
+    fn set(name: str, value: Option<std.json.Value>, persist: bool) {
+        old.with_mutex { mut all => let _ = all.state.insert(name.clone(), Kept { value: value.clone(), persist }) }
+    }
+    fn acquire(name: str, canceled: || -> bool) -> bool {
+        loop {
+            match old.with_mutex({ mut all => try_acquire(mut all, name) }) {
+                .Now(_) => return true
+                .Later(listener) => {
+                    if canceled() {
+                        listener.wait(0)
+                        return false
+                    }
+                    listener.wait(LOOK)
+                }
+            }
+        }
+    }
+    fn release(name: str) {
+        old.with_mutex { mut all =>
+            let _ = all.held.remove(name)
+            all.bell.ring()
+        }
+    }
+    fn increment(name: str, cardinality: std.json.Value, amount: f64) {
+        old.with_mutex { mut all =>
+            let counts = all.metrics.remove(name) ?? Map.new()
+            let key = wire.compact(cardinality)
+            let had = if counts.get_view(key) is .Some(count) { count.count } else { 0.0 }
+            let _ = counts.insert(key, Count { cardinality: cardinality.clone(), count: had + amount })
+            let _ = all.metrics.insert(name.clone(), counts)
+        }
+    }
+    fn entries(name: str) -> std.json.Value { old.with_mutex { mut all => entries_of(all, name) } }
+    fn result() -> Option<std.json.Value> { old.with_mutex { mut all => result_of(all) } }
+}
+
+priv fn release_old(move old: Shared<Mutex<Old>>) {
+    Shared.release_mutex_with(move old) { move all =>
+        let Old { bell: rung, .. } = all
+        rung.close()
+    }
+}
+
+priv fn known(old: Old, name: str) -> Option<std.json.Value> {
+    let kept = old.state.get_view(name) ?? return .None
+    let found = std.json.object()
+    if kept.value is .Some(value) { found.push("value", value) } else { found.push("unset", .Bool { value: true }) }
+    .Some(found.finish())
+}
+
+priv fn try_acquire(mut old: Old, name: str) -> Answer<bool> { if old.held.insert(name.clone()) { .Now(true) } else { .Later(old.bell.listen()) } }
+
+priv fn result_of(old: Old) -> Option<std.json.Value> {
+    let set = std.json.object()
+    let unset: Vec<str> = []
+    let any_set = false
+    for name in sorted(old.state.keys()) {
+        let kept = old.state.get_view(name) ?? continue
+        if !kept.persist { continue }
+        if kept.value is .Some(value) {
+            set.push(name, value)
+            any_set = true
+        } else { unset.push(name.clone()) }
+    }
+    let result = std.json.object()
+    let state = std.json.object()
+    state.push("set", set.finish())
+    state.push("unset", wire.list_value(unset))
+    if any_set || !unset.is_empty() { result.push("state", state.finish()) }
+    let metrics = std.json.object()
+    for name in sorted(old.metrics.keys()) { metrics.push(name, entries_of(old, name)) }
+    if !old.metrics.is_empty() { result.push("metrics", metrics.finish()) }
+    if any_set || !unset.is_empty() || !old.metrics.is_empty() { .Some(result.finish()) } else { .None }
+}
+
+/// A metric's entries as `getEntries()` gives them: whole counts as integers.
+priv fn entries_of(old: Old, name: str) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    if old.metrics.get_view(name) is .Some(counts) {
+        for key in sorted(counts.keys()) {
+            let count = counts.get_view(key) ?? continue
+            let entry = std.json.object()
+            entry.push("cardinality", count.cardinality)
+            entry.push("count", number(count.count))
+            items.push(entry.finish())
+        }
+    }
+    .List { items: move items }
+}
+
+priv fn number(count: f64) -> std.json.Value {
+    if count.abs() < 9_007_199_254_740_992.0 && count.floor() == count { std.json.Value.from_i64(count.to_i64()) } else { std.json.Value.from_f64(count) }
+}
+
+priv fn sorted(names: Vec<str>) -> Vec<str> {
+    let out = names.clone()
+    out.sort()
+    out
+}
+
+/// The locks one isolate holds. They are released after each file
+/// (`releaseAll`), so a transform that throws while holding one does not stall
+/// the others.
+pub struct Locks { priv held: Set<str> = Set.new() }
+
+pub fn Locks.new() -> Locks { Locks {} }
+
+pub fn Locks.lock(mut locks: Locks, name: str, canceled: || -> bool) needs { OldState } fails { Refused } {
+    if locks.held.contains(name) { fail Refused { why: "acquireLock('${name}'): this file holds it already; release it first" } }
+    if !OldState.acquire(name, canceled) { fail Refused { why: "canceled" } }
+    let _ = locks.held.insert(name.clone())
+}
+
+pub fn Locks.unlock(mut locks: Locks, name: str) needs { OldState } { if locks.held.remove(name) { OldState.release(name) } }
+
+pub fn Locks.release_all(mut locks: Locks) needs { OldState } {
+    for name in locks.held.items() { OldState.release(name) }
+    locks.held.clear()
+}

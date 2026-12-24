@@ -1,0 +1,321 @@
+/// Starts, resumes and cancels runs.
+namespace workflow
+
+/// This engine's own JavaScript runtime, as recorded in a run's settings.
+const QUICKJS_HOST: str = "quickjs"
+
+pub struct Start {
+    /// The new run's id; one is made up when it has none. A host that announces
+    /// the run before it starts (the CLI's control channel) picks it.
+    pub id: Option<str> = .None
+    pub workflow: Loaded
+    pub target: str
+    pub params: std.json.Value = .Null
+    /// Display name, e.g. the package's.
+    pub name: Option<str> = .None
+    /// Run every step but change nothing on disk and persist nothing.
+    pub dry_run: bool = false
+    /// Run as a test: steps may be stopped at or given results, and nothing is
+    /// persisted (changes on disk are made, in the target the test set up).
+    pub plan: Option<TestPlan> = .None
+    /// Before the run first changes the target, check that it has no
+    /// uncommitted changes (and is in a git repository), and ask
+    /// (`Approval.UncommittedChanges`) when it does. A run that never changes
+    /// anything is never checked. Ignored for dry runs and tests.
+    pub check_uncommitted: bool = false
+    /// The workflow is the person's own (a local file or directory), not a
+    /// package from a registry (see `Ask.trusted`).
+    pub trusted: bool = false
+    pub allowed: Allowed = Allowed {}
+}
+
+pub struct Resume {
+    /// Skip the check for uncommitted changes that a run which has not written
+    /// yet makes before its first write (`--allow-dirty`).
+    pub allow_dirty: bool = false
+    /// Continue a run that was canceled or rejected, or one that another
+    /// codemod version made whose finished function steps would run again
+    /// (`--force`).
+    pub force: bool = false
+    /// Explicit choices for steps whose outcome was not recorded.
+    pub rerun_steps: Vec<u64> = []
+    pub skip_steps: Vec<u64> = []
+    /// Secret parameters given again (`--param`): a run records them as
+    /// `[redacted:param.<name>]`, so resuming one needs them. An object.
+    pub params: std.json.Value = no_results()
+    pub allowed: Allowed = Allowed {}
+}
+
+/// What a run ended as.
+pub struct Report {
+    pub run: state.RunRecord
+    pub ending: Ending
+    /// Every recorded step, by position.
+    pub steps: Vec<state.StepRecord>
+    /// What its steps did to files.
+    pub changed: Changed = Changed {}
+}
+
+/// How many files failed in the run's steps.
+pub fn Report.failed_files(r: Report) -> u64 {
+    let failed = 0u64
+    for step in r.steps { failed += step.failed_files() }
+    failed
+}
+
+/// The report as the `codemod/testing` helpers and the Node.js host return it.
+pub fn Report.to_json(r: Report) -> std.json.Value {
+    let error: Option<str> = match r.ending { .Failed(why) | .FailedWithOutput { error: why, .. } | .Rejected(why) => .Some(why.clone()), _ => .None }
+    // Paused at a question, the run still waits for it.
+    let awaiting: Option<str> = match r.ending { .Paused => r.run.awaiting.clone(), .AwaitingApproval(message) => .Some(message.clone()), _ => .None }
+    record([
+        ("runId", wire.text_value(r.run.id))
+        ("status", wire.text_value(r.ending.status()))
+        ("output", r.ending.output())
+        ("error", wire.opt_value(error))
+        ("awaiting", wire.opt_value(awaiting))
+        ("stoppedAt", if r.ending is .Stopped(label) { wire.text_value(label) } else { .Null })
+        ("exitCode", if r.ending is .FailedWithOutput { exit_code, .. } { std.json.Value.from_i64(exit_code.to_i64()) } else { .Null })
+        ("steps", list_value([
+            record([
+                ("position", std.json.Value.from_u64(step.position))
+                ("label", wire.text_value(step.label))
+                ("status", wire.text_value(step.status.as_str()))
+                ("result", step.result.clone() ?? .Null)
+                ("error", wire.opt_value(step.error))
+                ("given", std.json.Value.Bool(step.given))
+            ]) for step in r.steps
+        ]))
+    ])
+}
+
+/// Start a run and execute it until it ends or waits.
+pub fn start(request: Start) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { EngineError } {
+    provide { Body.Engine } { start_in_store(request)? }
+}
+
+/// Dry runs and tests leave no run behind.
+fn start_in_store(request: Start) -> Report
+    needs { Body, workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { EngineError } {
+    if request.dry_run || request.plan.is_some() {
+        provide { state.RunStore.At(.Memory) } { start_stored(request)? }
+    } else { start_stored(request)? }
+}
+
+priv fn start_stored(request: Start) -> Report
+    needs { Body, workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { EngineError } {
+    let persists = !request.dry_run && request.plan.is_none()
+    let capabilities = request.allowed.capabilities.clone()
+    capabilities.sort()
+    let started = state.RunRecord {
+        id: if request.id is .Some(id) { id.clone() } else { new_id()? }
+        name: request.name.clone()
+        workflow_path: absolute(request.workflow.path)
+        target: absolute(request.target)
+        params: request.params.clone()
+        status: .Running
+        started_at: std.sys.Clock.wall()
+        settings: state.RunSettings {
+            capabilities
+            managed_git: request.allowed.managed_git
+            agent: request.allowed.agent.clone()
+            host: .Some(Body.host())
+            check_uncommitted: request.check_uncommitted && persists
+            trusted: request.trusted
+        }
+        codemod_version: .Some(VERSION)
+    }
+    let known = redact.Secrets.of_env()
+    known.set_key(local_key()?)
+    // A parameter marked secret that cannot be told is refused, rather than
+    // stored as given.
+    let secret = params.checked_secret_params(started.workflow_path) catch { why => fail EngineError.UndetectedSecret(why.message.clone()) }
+    known.add_params(secret, started.params)
+    // Before the run is saved: a run refused here leaves nothing behind.
+    let on_target: Option<state.RunLease> = if persists { .Some(lock_target(started.target, started.id)?) } else { .None }
+    defer release(move on_target)
+    let shared = Shared.new_mutex(move known)
+    provide { redact.Secrets.Store(shared.share()), Secrets.Of(move shared) } {
+        let on_run = save_new(started)?
+        defer state.RunStore.release(move on_run)
+        perform_run(started, request.workflow.built, Started { allowed: request.allowed.clone(), dry_run: request.dry_run, plan: request.plan.clone() })?
+    }
+}
+
+priv fn local_key() -> Vec<u8> needs { state.RunStore } fails { EngineError } { state.RunStore.local_key() catch { why => fail EngineError.Store(why) } }
+
+priv fn new_id() -> str needs { std.sys.Random } fails { EngineError } {
+    let id = std.Uuid.v4() catch { why => fail EngineError.Store(.Io { path: "random", reason: "${why}" }) }
+    "${id}"
+}
+
+/// Failures of the store as the engine's.
+priv fn stored<T>(move given: Result<T, state.StoreError>) -> T fails { EngineError } {
+    match move given {
+        .Ok(value) => value
+        .Err(why) => fail EngineError.Store(why)
+    }
+}
+
+priv fn release(move lease: Option<state.RunLease>) needs { state.RunStore } {
+    match move lease {
+        .Some(held) => state.RunStore.release(move held)
+        .None => {}
+    }
+}
+
+/// Save a run that is new, and take it.
+priv fn save_new(run: state.RunRecord) -> state.RunLease needs { state.RunStore } fails { EngineError } {
+    let state_lock = stored_lease(try state.RunStore.lock_run_state(run.id))?
+    defer state.RunStore.release(move state_lock)
+    if stored(try state.RunStore.get_run(run.id))?.is_some() { fail EngineError.Exists(run.id.clone()) }
+    stored(try state.RunStore.put_run(run))?
+    take(run.id)?
+}
+
+priv fn stored_lease(move given: Result<state.RunLease, state.StoreError>) -> state.RunLease fails { EngineError } {
+    match move given {
+        .Ok(lease) => lease
+        .Err(why) => fail EngineError.Store(why)
+    }
+}
+
+/// Take the run for this process.
+priv fn take(run: str) -> state.RunLease needs { state.RunStore } fails { EngineError } {
+    match move (try state.RunStore.acquire(run)) {
+        .Ok(.Some(lease)) => lease
+        .Ok(.None) => fail EngineError.Busy(run.clone())
+        .Err(why) => fail EngineError.Store(why)
+    }
+}
+
+/// Hold the repository that `target` is in (or `target` itself, outside one)
+/// for the run: one run changes a repository at a time.
+priv fn lock_target(target: str, run: str) -> state.RunLease needs { state.RunStore, std.sys.Fs } fails { EngineError } {
+    let within = absolute(target)
+    let repository = within.clone()
+    for dir in ancestors(within) {
+        if is_there(std.path.join(dir, ".git")) {
+            repository = dir.clone()
+            break
+        }
+    }
+    match move (try state.RunStore.lock_target(repository, run)) {
+        .Ok(.Ok(lease)) => lease
+        .Ok(.Err(holder)) => fail EngineError.TargetBusy(holder)
+        .Err(why) => fail EngineError.Store(why)
+    }
+}
+
+/// How this process executes a run.
+priv struct Started {
+    resumed: bool = false
+    allowed: Allowed
+    dry_run: bool = false
+    plan: Option<TestPlan> = .None
+}
+
+/// Announce a run that this process holds, execute it, and record how it
+/// ended.
+priv fn perform_run(record: state.RunRecord, built: workflow_build.Built, how: Started) -> Report
+    needs { Body, workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Secrets, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { EngineError } {
+    // Steps run in parallel, and get the environment as it is now.
+    provide { std.sys.Env.Fixed(std.sys.Env.snapshot()), Events.Redacted, Halt.New, Tally.New, Parsers } {
+        Events.emit(.RunStarted {
+            run_id: record.id.clone(), workflow: record.workflow_path.clone(), resumed: how.resumed, target: record.target.clone()
+            params: record.params.clone(), dry_run: how.dry_run, settings: record.settings.clone()
+        })
+        let dir = workflow_dir(record.workflow_path)
+        let package = package_dir(record.workflow_path)
+        let older = wants_compat(how.allowed.compat, record.workflow_path, package)
+        if record.settings.managed_git { experimental("--managed-git") }
+        let run = Run {
+            id: record.id.clone()
+            target: record.target.clone()
+            workflow: record.workflow_path.clone()
+            chain: [absolute(dir)]
+            dir
+            package
+            params: record.params.clone()
+            dry_run: how.dry_run
+            started_at: record.started_at.ns / 1_000_000
+            callbacks: built.callbacks.clone()
+            plan: how.plan.clone()
+            // As recorded when the run started, also on a resume.
+            trusted: record.settings.trusted
+            compat: older
+            legacy_fs: gets_legacy_fs(record.workflow_path)
+            allowed: how.allowed.clone()
+        }
+        let everywhere = selection.global_rules()
+        provide { AskFirst(record.id.clone()), target.WriteGate.Checked(record.target.clone()), Gate(record.settings.check_uncommitted) } {
+            if how.dry_run {
+                provide { target.Target.DryRun(record.target.clone(), everywhere) } { carry_out(record, built, run)? }
+            } else {
+                provide { target.Target.Disk(record.target.clone(), everywhere) } { carry_out(record, built, run)? }
+            }
+        }
+    }
+}
+
+priv fn carry_out(record: state.RunRecord, built: workflow_build.Built, run: Run) -> Report
+    needs { Body, workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Secrets, Halt, Tally, target.Target, target.WriteGate, target.Syntax, System, std.sys.ProcSys, std.tasks.Tasks } fails { EngineError } {
+    // A run that could not execute still ends: as failed.
+    let ending = execute(built, run) catch {
+        BadHistory { why } => Ending.Failed(why)
+        why => Ending.Failed(why.message())
+    }
+    conclude(record, ending)?
+}
+
+/// Record how the run ended, and report it.
+priv fn conclude(started: state.RunRecord, ending: Ending) -> Report
+    needs { state.RunStore, Events, Secrets, Halt, Tally, target.Target, target.WriteGate, std.sys.Clock } fails { EngineError } {
+    let run = started.clone()
+    run.conclude(ending.outcome())
+    match ending {
+        .AwaitingApproval(_) => run.question = Halt.question()
+        // Paused while a question was open: the run still waits for it, and
+        // `workflow resume --approve <id>` gives it.
+        .Paused => if Halt.question() is .Some(question) {
+            let asks = Halt.open_question()
+            run.awaiting = if asks.is_some() { asks } else { waited_for(run.id) }
+            run.question = .Some(question.clone())
+        }
+        _ => {}
+    }
+    // Still to check when the run never got past the check.
+    run.settings.check_uncommitted = started.settings.check_uncommitted && !target.WriteGate.passed()
+    save_run(run)?
+    report_dry_run()
+    // The report has the record as it is stored, with the literal text that
+    // the run produced as it was.
+    let shown = Secrets.run(run)
+    let steps = [redact.shown_step(step) for step in stored(try state.RunStore.load_steps(run.id))?]
+    let report = Report { run: shown, ending: shown_ending(ending), steps, changed: Tally.taken() }
+    Events.emit(.RunFinished {
+        run_id: report.run.id.clone()
+        status: report.run.status
+        error: report.run.error.clone()
+        awaiting: report.run.awaiting.clone()
+        question: report.run.question.clone()
+        failed_files: report.failed_files()
+        partial_steps: PartialStep.of(report.steps)
+        output: bounded(ending.output(), OUTPUT_LIMIT)
+        steps: StepResult.of(report.steps)
+    })
+    report
+}
+
+/// What the approval asks that a step of the run waits for.
+priv fn waited_for(run: str) -> Option<str> needs { state.RunStore } {
+    for step in (try state.RunStore.load_steps(run)).ok() ?? [] { if step.status is .AwaitingApproval { return step.error.clone() } }
+    .None
+}
+
+priv fn save_run(run: state.RunRecord) needs { state.RunStore } fails { EngineError } {
+    let state_lock = stored_lease(try state.RunStore.lock_run_state(run.id))?
+    defer state.RunStore.release(move state_lock)
+    stored(try state.RunStore.put_run(run))?
+}

@@ -1,0 +1,35 @@
+namespace core
+
+priv const APP: str = "https://app.codemod.com"
+
+test "public and pro packages link to their page" {
+    for access in ["public", "pro"] {
+        assert registry_link(APP, .Some("debarrel"), .Some(access.clone())) == "https://app.codemod.com/registry/debarrel"
+    }
+}
+
+test "an access that is missing or blank is public" {
+    for access in [Option<str>.None, Option<str>.Some("  ")] {
+        assert registry_link(APP, .Some("debarrel"), access) == "https://app.codemod.com/registry/debarrel"
+    }
+}
+
+test "packages not everyone may see link to the registry's home" {
+    assert registry_link(APP, .Some("@acme/private-codemod"), .Some("private")) == "https://app.codemod.com/registry"
+    assert registry_link(APP, .Some("@acme/secret"), .Some("enterprise")) == "https://app.codemod.com/registry"
+}
+
+test "without a package the link is the registry's home" {
+    assert registry_link(APP, .None, .None) == "https://app.codemod.com/registry"
+    assert registry_link(APP, .Some(""), .Some("public")) == "https://app.codemod.com/registry"
+    assert registry_link(APP, .Some("   "), .Some("public")) == "https://app.codemod.com/registry"
+}
+
+test "a blank registry is the public one, and a slash at its end does not count" {
+    assert registry_link("", .None, .None) == "https://app.codemod.com/registry"
+    assert registry_link("   ", .Some("debarrel"), .Some("public")) == "https://app.codemod.com/registry/debarrel"
+    assert registry_link("https://app.codemod.com/", .Some("debarrel"), .Some("public")) == "https://app.codemod.com/registry/debarrel"
+    // Every link is a whole address, whatever is blank.
+    assert registry_link("", .Some(""), .Some("")) == "https://app.codemod.com/registry"
+    assert registry_link(" ", .Some(" "), .Some(" private ")) == "https://app.codemod.com/registry"
+}

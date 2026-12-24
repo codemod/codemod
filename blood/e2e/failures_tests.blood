@@ -1,0 +1,227 @@
+/// How runs fail: what they exit with, and what they say last.
+namespace e2e
+
+/// A run whose transform cannot be loaded: its step fails with one file, and
+/// `src/a.ts` is left alone. Returns the run's error.
+priv fn error_of_broken_transform(p: Place) -> str needs { Bench } fails { std.sys.IoError } {
+    p.remove("target/src/b.ts")?
+    let ran = p.run(["--format", "jsonl"])?
+    ran.expect_exit(1)
+    let finished = ran.event("run_finished")
+    std.r#test.assert_eq("the run's status", said(finished, "status"), "failed")
+    std.r#test.assert_eq("the step's status", said(finished, "steps.0.status"), "failed")
+    std.r#test.assert_eq("failed files", json(finished, "failed_files"), "1")
+    std.r#test.assert_eq("src/a.ts", p.read("target/src/a.ts"), "var a = 1;\n")
+    said(finished, "error")
+}
+
+test "a callback that cannot be parsed fails its step and names its file" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { step, forEachFile } from "codemod/workflow";
+import transform from "./scripts/bad.js";
+export default async function main() {
+  await step("Transform", forEachFile("src/a.ts", transform));
+}
+"#)?
+        defer p.close()
+        p.put("package/scripts/bad.js", "export default function transform( {;")?
+        let error = error_of_broken_transform(p)?
+        assert error.contains("bad.js")
+        assert std.text.lower(error).contains("parse")
+    }
+}
+
+test "a workflow.yaml's transform that cannot be parsed fails its step and names its file" {
+    provide { Machine } {
+        let p = place_of([
+            ("package/workflow.yaml", YAML.replace("codemod.ts", "bad.js"))
+            ("package/scripts/bad.js", "export default function transform( {;")
+        ])?
+        defer p.close()
+        let error = error_of_broken_transform(p)?
+        assert error.contains("bad.js")
+        assert std.text.lower(error).contains("parse")
+    }
+}
+
+test "a workflow.yaml's transform that imports a missing file names both files" {
+    provide { Machine } {
+        let p = yaml_place()?
+        defer p.close()
+        p.put("package/scripts/codemod.ts", r#"export { default } from "./missing.js";"#)?
+        let error = error_of_broken_transform(p)?
+        assert error.contains("missing.js")
+        assert error.contains("codemod.ts")
+    }
+}
+
+priv const SOME_FILES_FAILED: str = "1 file failed; changes to the other files were written."
+
+/// Fails on files without `var `, such as `src/b.ts`.
+priv const PICKY: str = r#"
+export default function picky(file: { text: string; write(text: string): void }) {
+  if (!file.text.includes("var ")) throw new Error("no var here");
+  file.write(file.text.replaceAll("var ", "let "));
+}
+"#
+
+priv const RUNS_PICKY: str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import picky from "./scripts/picky.ts";
+export default async function main() {
+  await step("Replace var", forEachFile("src/**/*.ts", picky));
+}
+"#
+
+priv fn picky_place() -> Place needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    place_of([("package/workflow.ts", RUNS_PICKY), ("package/scripts/picky.ts", PICKY)])?
+}
+
+test "a run in which some files failed exits with 2, and says last what was written" {
+    provide { Machine } {
+        let p = picky_place()?
+        defer p.close()
+        let dry = p.run(["--dry-run"])?
+        dry.expect_exit(2)
+        assert p.read("target/src/a.ts") == "var a = 1;\n"
+        assert dry.last_line() == "1 file failed; dry run: nothing was written."
+
+        let ran = p.run([])?
+        ran.expect_exit(2)
+        assert p.read("target/src/a.ts") == "let a = 1;\n"
+        assert ran.last_line() == SOME_FILES_FAILED
+    }
+}
+
+test "run_finished counts the files that failed, by step" {
+    provide { Machine } {
+        let p = picky_place()?
+        defer p.close()
+        let ran = p.run(["--format", "jsonl"])?
+        ran.expect_exit(2)
+        let finished = ran.event("run_finished")
+        assert said(finished, "status") == "succeeded"
+        assert json(finished, "failed_files") == "1"
+        assert json(finished, "partial_steps") == r#"[{"position":0,"label":"Replace var","failed_files":1,"files":2}]"#
+        // The summary for people is not on standard error.
+        assert !ran.err.contains("file failed")
+    }
+}
+
+test "a workflow.yaml run in which some files failed exits with 2" {
+    provide { Machine } {
+        let p = yaml_place()?
+        defer p.close()
+        p.put("package/scripts/codemod.ts", r#"
+export default function transform(root: any) {
+  const text = root.root().text();
+  if (!text.includes("var ")) throw new Error("no var here");
+  return text.replaceAll("var ", "let ");
+}
+"#)?
+        let ran = p.run([])?
+        ran.expect_exit(2)
+        assert p.read("target/src/a.ts") == "let a = 1;\n"
+        assert ran.last_line() == SOME_FILES_FAILED
+    }
+}
+
+test "codemod run of a local package in which some files failed exits with 2" {
+    provide { Machine } {
+        let p = picky_place()?
+        defer p.close()
+        p.put("package/codemod.yaml", manifest_for("workflow.ts"))?
+        let ran = p.run_package()?
+        ran.expect_exit(2)
+        assert p.read("target/src/a.ts") == "let a = 1;\n"
+        assert ran.last_line() == SOME_FILES_FAILED
+        // A folder is not looked up in the registry.
+        ran.expect_says("Using local package: ${p.path("package")}")
+        ran.expect_never_says("from registry")
+    }
+}
+
+test "a resumed run still exits with 2 for the files that failed before" {
+    provide { Machine } {
+        let p = picky_place()?
+        defer p.close()
+        let failing = RUNS_PICKY.replace("picky));", "picky));\n  await step(\"Check\", () => { throw new Error(\"not ready\"); });")
+        p.put("package/workflow.ts", failing)?
+        p.run([])?.expect_exit(1)
+        p.put("package/workflow.ts", failing.replace("throw new Error(\"not ready\");", "return 1;"))?
+        let resumed = p.resume(p.latest_run()?, [])?
+        resumed.expect_exit(2)
+        assert resumed.last_line() == SOME_FILES_FAILED
+    }
+}
+
+/// Reads, never writes: a check that fails because of the `var` in `src/a.ts`.
+const CHECK: str = r#"
+import { fail, forEachFile, step } from "codemod/workflow";
+export default async function main() {
+  const found = await step("Find var", forEachFile("src/**/*.ts", (file) =>
+    file.text.includes("var ") ? file.path : undefined));
+  const report = { checks: [{ id: "no-var", status: found.outputs.length ? "fail" : "pass", files: found.outputs }] };
+  if (found.outputs.length) fail("1 check failed: no-var", { output: report });
+  return report;
+}
+"#
+
+test "fail() ends the run with exit code 2 and keeps the output" {
+    provide { Machine } {
+        let p = place_with(CHECK)?
+        defer p.close()
+        let report = r#"{"checks":[{"id":"no-var","status":"fail","files":["src/a.ts"]}]}"#
+        let ways: Vec<Vec<str>> = [[], ["--dry-run"]]
+        for more in ways {
+            let ran = p.run(with(["--format", "jsonl"], more))?
+            ran.expect_exit(2)
+            let finished = ran.event("run_finished")
+            assert said(finished, "status") == "failed"
+            assert said(finished, "error") == "1 check failed: no-var"
+            assert json(finished, "output") == report
+        }
+
+        let shown = p.run([])?
+        shown.expect_exit(2)
+        shown.expect_says("1 check failed: no-var")
+        shown.expect_says(r#"Output: {"checks":"#)
+
+        let id = p.latest_run()?
+        let status = p.status(id)?
+        assert said(status, "id") == id
+        assert said(status, "status") == "failed"
+        assert said(status, "error") == "1 check failed: no-var"
+        assert json(status, "exitCode") == "2"
+        assert json(status, "output") == report
+        assert said(status, "steps.0.label") == "Find var"
+        assert said(status, "steps.0.status") == "succeeded"
+        assert json(status, "steps.0.result.outputs") == r#"["src/a.ts"]"#
+        assert at(status, "durationMs").as_u64().is_some()
+    }
+}
+
+test "fail() takes an exit code" {
+    provide { Machine } {
+        let p = place_with(CHECK.replace("{ output: report }", "{ output: report, exitCode: 3 }"))?
+        defer p.close()
+        p.run([])?.expect_exit(3)
+    }
+}
+
+test "a current directory that is gone is an error, not a panic" {
+    provide { Machine } {
+        let p = place_of([("package/workflow.ts", "export default function main() {}"), ("gone/file", "")])?
+        defer p.close()
+        p.remove("gone/file")?
+        let ran = p.order(Order {
+            through: ["/bin/sh", "-c", "cd \"$$1\" && rmdir \"$$1\" && shift && exec \"$$@\"", "sh", p.path("gone")]
+            args: ["workflow", "run", "--no-interactive", "-w", p.path("package/workflow.ts")]
+        })?
+        assert !p.has("gone")
+        ran.expect_exit(1)
+        ran.expect_says("the current directory is unavailable")
+        ran.expect_never_says("panicked")
+    }
+}

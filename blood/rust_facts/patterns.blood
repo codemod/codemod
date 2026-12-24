@@ -1,0 +1,94 @@
+/// Patterns, and what the names in them are bound to.
+namespace rust_facts
+
+/// The binding of a pattern that is a name. Its node is the name alone (`sum`
+/// in `mut sum`), which is what a codemod finds, while rust-analyzer knows it
+/// by the whole pattern.
+fn Builder.name_binding(mut b: Builder, pattern: u32, kind: language_core.FlowNodeKind) -> u32 {
+    let name = b.file.tree.name(pattern)
+    let text = b.name_of(name)
+    let binding = b.describe(b.file.tree.range(name ?? pattern), kind, text)
+    b.bind(binding, b.file.tree.range(pattern))
+    binding
+}
+
+/// `x @ Some(_)`: what is after the `@`.
+priv fn Builder.after_name(mut b: Builder, pattern: u32, binding: u32) {
+    if b.file.tree.pattern(pattern) is .Some(inner) { b.bind_pattern(inner, binding, .Alias) }
+}
+
+fn Builder.bind_pattern(mut b: Builder, pattern: u32, value: u32, kind: language_core.FlowEdgeKind) {
+    if b.file.tree.kind(pattern) is .IdentPat {
+        let binding = b.name_binding(pattern, .Variable)
+        b.edge(value, binding, kind)
+        b.after_name(pattern, binding)
+    } else { b.parts(pattern, value) }
+}
+
+/// The names inside a pattern whose whole value is a node. So a name in
+/// `let (a, b) = (x, y)` comes from an element of the tuple.
+fn Builder.parts(mut b: Builder, pattern: u32, whole: u32) {
+    match b.file.tree.kind(pattern) {
+        .TuplePat | .SlicePat | .TupleStructPat => {
+            let position = 0u32
+            for part in b.file.tree.patterns(pattern) {
+                b.element(part, whole, position)
+                position += 1
+            }
+        }
+        .RecordPat => {
+            let list = b.file.tree.child(pattern, .RecordPatFieldList) ?? return
+            for field in b.file.tree.children(list, { kind => kind is .RecordPatField }) { if b.file.tree.pattern(field) is .Some(part) { b.property(field, part, whole) } }
+        }
+        .IdentPat | .OrPat => {
+            if b.file.tree.kind(pattern) is .IdentPat {
+                b.bind_pattern(pattern, whole, .Alias)
+                return
+            }
+            for part in b.file.tree.patterns(pattern) { b.bind_pattern(part, whole, .Alias) }
+        }
+        .RefPat | .BoxPat | .ParenPat => if b.file.tree.pattern(pattern) is .Some(inner) { b.bind_pattern(inner, whole, .Alias) }
+        _ => ()
+    }
+}
+
+priv fn Builder.element(mut b: Builder, pattern: u32, whole: u32, position: u32) {
+    if b.file.tree.kind(pattern) is .RestPat | .WildcardPat { return }
+    let is_name = b.file.tree.kind(pattern) is .IdentPat
+    let part = if is_name { b.name_binding(pattern, .Variable) } else { b.node(b.file.tree.range(pattern)) }
+    b.edge(whole, part, .Element)
+    b.facts.element_index.insert(flow.Pair { from: whole, to: part }, position)
+    if is_name { b.after_name(pattern, part) } else { b.parts(pattern, part) }
+}
+
+priv fn Builder.property(mut b: Builder, field: u32, pattern: u32, whole: u32) {
+    if b.file.tree.kind(pattern) is .RestPat | .WildcardPat { return }
+    let is_name = b.file.tree.kind(pattern) is .IdentPat
+    let part = if is_name { b.name_binding(pattern, .Variable) } else { b.node(b.file.tree.range(pattern)) }
+    if is_name { b.after_name(pattern, part) } else { b.parts(pattern, part) }
+    b.edge(whole, part, .Property)
+    let key = b.key(b.file.tree.child(field, .NameRef), b.name_in(pattern))
+    b.facts.property_keys.insert(flow.Pair { from: whole, to: part }, key)
+}
+
+/// The name of the field that `Point { x }` or `Point { box x }` means.
+priv fn Builder.name_in(b: Builder, pattern: u32) -> Option<u32> {
+    let named = if b.file.tree.kind(pattern) is .BoxPat { b.file.tree.pattern(pattern) ?? return .None } else { pattern }
+    if b.file.tree.kind(named) is .IdentPat { b.file.tree.name(named) } else { .None }
+}
+
+/// `for pattern in values`: each of the values.
+fn Builder.bind_each(mut b: Builder, pattern: u32, values: u32) {
+    match b.file.tree.kind(pattern) {
+        .IdentPat => {
+            let binding = b.name_binding(pattern, .Variable)
+            b.edge(values, binding, .Element)
+        }
+        .WildcardPat => ()
+        _ => {
+            let item = b.node(b.file.tree.range(pattern))
+            b.edge(values, item, .Element)
+            b.parts(pattern, item)
+        }
+    }
+}

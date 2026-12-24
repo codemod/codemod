@@ -1,0 +1,87 @@
+/// What `this` is in a method, known from the call that got there. It
+/// belongs to that call, not to the class the method is written in.
+namespace flow
+
+@derive(Copy, Eq, Hash)
+struct Receiver { method: FunctionId, instance: NodeId }
+
+/// The receiver, when the walk is in its method.
+fn Walk.receiver_in(walk: Walk, file: File, function: Option<u32>) -> Option<Receiver> {
+    let .Some(receiver) = walk.receiver else { return .None }
+    if receiver.method.file == file && function == .Some(receiver.method.index) { .Some(receiver) } else { .None }
+}
+
+/// The class of the instance that a `this` is.
+fn dynamic_this(mut p: Program, this: NodeId) -> Option<NodeId> needs { Files } {
+    let facts = p.at(this.file)
+    let .Some(lexical) = facts.class_receivers.lookup(this.node) else { return .None }
+    if lexical.is_constructor { return .None }
+    let .Some(Receiver { instance, .. }) = p.walk.receiver_in(this.file, facts.nodes[this.node].function) else { return .None }
+    if p.open(instance.file) { .Some(instance) } else { .None }
+}
+
+/// Look at the asked code as reached from a call. Returns the receiver to
+/// put back.
+fn Program.enter_from(mut p: Program, asked: Place, from_call: Option<language_core.CallSite>) -> Option<Receiver> needs { Files, Host } {
+    let before = p.walk.receiver
+    if from_call is .Some(call) {
+        let site = Place { file: p.file(call.file_path), range: call.range }
+        if receiver_at_site(mut p, site, asked) is .Some(receiver) { p.walk.receiver = .Some(receiver) }
+    }
+    before
+}
+
+/// The receiver of the method that a question is about. Only the method that
+/// the call goes to can get one.
+priv fn receiver_at_site(mut p: Program, site: Place, asked: Place) -> Option<Receiver> needs { Files, Host } {
+    if !p.open(asked.file) { return .None }
+    let .Some(method) = p.at(asked.file).function_at(asked.range) else { return .None }
+    if p.rules.single_file && site.file != asked.file || !p.open(site.file) { return .None }
+    let facts = p.at(site.file)
+    let .Some(node) = facts.exact(site.range) else { return .None }
+    let .Some(index) = facts.call_by_node.lookup(node) else { return .None }
+    let call = CallId { file: site.file, index }
+    let targets = invocations(mut p, call, false)
+    if targets.len() != 1 || targets[0].function != (FunctionId { file: asked.file, index: method }) { return .None }
+    receiver_of(mut p, call, targets[0])
+}
+
+/// The receiver that a call gives the method it calls, when that is one
+/// known instance.
+fn receiver_of(mut p: Program, call: CallId, target: Invocation) -> Option<Receiver> needs { Files, Host } {
+    let facts = p.at(call.file)
+    let made = facts.calls[call.index]
+    let .Member { object, .. } = made.callee else { return .None }
+    if made.is_new || made.is_jsx || facts.bound_self { return .None }
+    if !(target.via is .Method) || !(target.mode is .Direct) || !target.bound.is_empty() { return .None }
+    if !is_instance_method(p, target.function) { return .None }
+    let .Some(node) = local_value(facts, object, MAX_COPY_DEPTH) else { return .None }
+    let value = NodeId { file: call.file, node }
+    let instance: Option<NodeId> = if facts.super_nodes.contains(node) {
+        p.walk.receiver_in(call.file, made.function).map({ move inherited => inherited.instance })
+    } else if dynamic_this(mut p, value) is .Some(instance) {
+        .Some(instance)
+    } else {
+        allocated_class(mut p, value)
+    }
+    instance.map({ move instance => Receiver { method: target.function, instance } })
+}
+
+priv fn is_instance_method(p: Program, id: FunctionId) -> bool {
+    let method = p.function(id)
+    let .Some(class_node) = method.class_node else { return false }
+    let .Some(name) = method.name_range else { return false }
+    for declaration in p.at(id.file).member_declarations.of(class_node) {
+        if !declaration.is_static && declaration.range == name && declaration.kind is .Method { return true }
+    }
+    false
+}
+
+/// The class in `new C()`.
+priv fn allocated_class(mut p: Program, value: NodeId) -> Option<NodeId> needs { Files, Host } {
+    let facts = p.at(value.file)
+    let .Some(index) = facts.call_by_node.lookup(value.node) else { return .None }
+    if !facts.calls[index].is_new { return .None }
+    let classes = callee_origins(mut p, CallId { file: value.file, index })
+    if classes.len() == 1 { p.class_in(classes[0]) } else { .None }
+}

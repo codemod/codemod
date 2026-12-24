@@ -1,0 +1,287 @@
+/// A read of `o.p` and the stores of the same member find each other, across
+/// functions and files, and never by the name alone.
+namespace semantic_js
+
+priv const STORE: str = r#"export class Db {}
+export class Store {
+  items: string[] = [];
+  label;
+  constructor(private db: Db, name: string) { this.label = name; }
+  setLabel(next: string) { this.label = next; }
+  read() { return this.label; }
+  useDb() { return this.db; }
+  first() { return this.items; }
+}
+export class Other {
+  label = "other";
+  read() { return this.label; }
+}
+"#
+priv const PLAIN: str = r#"export class Counter {
+  constructor(start) { this.count = start; }
+  get() { return this.count; }
+}
+export const config = { mode: "dev" };
+export function setMode(m) { config.mode = m; }
+"#
+priv const USE: str = r#"import { Store, Other } from './store';
+import { config } from './plain';
+export function show(s: Store, o: Other, u: any) {
+  return [s.label, o.label, u.label, config.mode];
+}
+"#
+priv const WORKER: str = r#"
+export function selected() { const { Task } = this; new Task().run("selected"); }
+export function ignored() { const { Task } = this; new Task().run("ignored"); }
+"#
+
+priv fn shops() -> [(str, str); 3] { [("store.ts", STORE), ("plain.js", PLAIN), ("use.ts", USE)] }
+
+/// What one hop meets by a property, as `file:text`: for Backward the stores
+/// of what is read, for Forward the reads of what is stored.
+priv fn meets(t: Trial, file: str, context: str, words: str, direction: language_core.FlowDirection) -> Vec<str> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let via: language_core.FlowEdgeKind = if direction == .Backward { .Store } else { .Property }
+    let steps = steps_of(t.flow(file, range_in(t.text(file), context, words), language_core.FlowOptions { direction, one_hop: true, call_steps: true })?)
+    sorted(["${step.file}:${step.text}" for step in steps if step.crossing.is_none() && step.via == via])
+}
+
+test "a receiver reaches a callback that a registration binds" {
+    provide { Machine } {
+        let files = [
+            ("worker.js", WORKER)
+            ("registry.js", r#"
+import { install } from './setup.js';
+import { taskFactory } from './factory.js';
+export class Registry {
+    #handlers = new Map();
+    #Task;
+    constructor() { install.call(this); }
+    get Task() { this.#Task ||= taskFactory(); return this.#Task; }
+    add(name, callback) { this.#handlers.set(name, callback.bind(this)); }
+}
+new Registry();
+"#)
+            ("setup.js", r#"
+import * as work from './worker.js';
+export function install() { this.add("only", work.selected); }
+const other = { add(name, callback) {} };
+install.call(other);
+other.add("ignored", work.ignored);
+"#)
+            ("factory.js", "export function taskFactory() { return class Task { run() {} }; }")
+        ]
+        in_workspace(files, { t =>
+            let selected = t.callees("worker.js", range_of(WORKER, r#"new Task().run("selected")"#))?
+            assert [file_name(file.file_path) for file in selected.files] == ["factory.js"]
+            assert [entry.resolved for entry in entries_of(selected)] == [true]
+            assert entries_of(t.callees("worker.js", range_of(WORKER, r#"new Task().run("ignored")"#))?).all({ entry => !entry.resolved })
+        })?
+    }
+}
+
+priv const KEYS: str = r#"
+class Base {
+  make() { throw Error(); }
+  forward() { return this.make(); }
+  run() { return this.forward().export(); }
+}
+class Real extends Base { make() { return createPublicKey(); } }
+class Local extends Base { make() { return { export() { return 1; } }; } }
+class KeyObject { export() { return 2; } }
+function createPublicKey() { return new KeyObject(); }
+new Real().run();
+new Local().run();
+new Real().forward().export();
+"#
+
+priv fn key_targets(t: Trial, call: str, transitive: bool) -> str needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let found = t.calls("keys.js", range_of(KEYS, call), language_core.CallGraphOptions { transitive })?
+    std.text.join([piece(KEYS, entry.range) for entry in entries_of(found) if entry.resolved], "\n")
+}
+
+test "an inherited method keeps its receiver" {
+    provide { Machine } {
+        in_workspace([("keys.js", KEYS)], { t =>
+            let real = key_targets(t, "new Real().run()", true)?
+            assert real.contains("return createPublicKey()")
+            assert real.contains("return 2;")
+            assert !real.contains("return 1;")
+            let local = key_targets(t, "new Local().run()", true)?
+            assert local.contains("return 1;")
+            assert !local.contains("return 2;")
+            assert !local.contains("createPublicKey")
+            assert key_targets(t, "new Real().forward().export()", false)?.contains("return 2;")
+            assert key_targets(t, "this.forward().export()", false)?.is_empty()
+        })?
+    }
+}
+
+test "stores and loads of a cache find each other" {
+    provide { Machine } {
+        let reads: [(str, str, Vec<str>); 10] = [
+            ("return map.get(id)", "map.get(id)", ["mapValue"])
+            ("return [items[id]", "items[id]", ["indexed", "pushed"])
+            ("items.find(x => x.length > 2)", "items.find(x => x.length > 2)", ["indexed", "pushed"])
+            ("return cache[id]", "cache[id]", ["objectValue"])
+            ("of keys.values()", "keys.values()", ["value"])
+            ("of keys)", "keys", ["value"])
+            ("of items)", "items", ["indexed", "pushed"])
+            ("return this.#keys.get(id)", "this.#keys.get(id)", ["privateValue"])
+            ("return this.#cache.get(id)", "this.#cache.get(id)", ["weakValue"])
+            ("return this.cache.get(id)", "this.cache.get(id)", ["publicValue"])
+        ]
+        let stores: [(str, str, Vec<str>); 5] = [
+            ("map.set(id, mapValue)", "mapValue", ["map.get(id)"])
+            ("items.push(pushed)", "pushed", ["items", "items.find(x => x.length > 2)", "items[id]"])
+            ("keys.add(value)", "value", ["keys", "keys.values()"])
+            ("cache[id] = objectValue", "objectValue", ["cache[id]"])
+            ("this.#keys.set(id, privateValue)", "privateValue", ["this.#keys.get(id)"])
+        ]
+        in_workspace([("cache.ts", r#"
+const map = new Map<string, string>();
+function put(id: string, mapValue: string) { map.set(id, mapValue); }
+function get(id: string) { return map.get(id); }
+function local(id: string, indexed: string, pushed: string) {
+  const items: string[] = [];
+  items[id] = indexed;
+  items.push(pushed);
+  for (const entry of items) consume(entry);
+  return [items[id], items.find(x => x.length > 2)];
+}
+function object(id: string, objectValue: string) {
+  const cache = {};
+  cache[id] = objectValue;
+  return cache[id];
+}
+function set(value: string) {
+  const keys = new Set();
+  keys.add(value);
+  for (const each of keys.values()) consume(each);
+  for (const key of keys) consume(key);
+}
+class Resolver {
+  #keys = new Map();
+  add(id, privateValue) { this.#keys.set(id, privateValue); }
+  resolve(id) { return this.#keys.get(id); }
+}
+class Lazy {
+  #cache;
+  resolve(id, weakValue) {
+    this.#cache ||= new WeakMap();
+    if (!this.#cache.has(id)) this.#cache.set(id, weakValue);
+    return this.#cache.get(id);
+  }
+}
+class PublicField {
+  constructor() { this.cache = new Map(); }
+  add(id, publicValue) { this.cache.set(id, publicValue); }
+  resolve(id) { return this.cache.get(id); }
+}
+"#)], { t =>
+            for (context, words, expected) in reads { std.r#test.assert_eq(context, meets(t, "cache.ts", context, words, .Backward)?, ["cache.ts:$text" for text in expected]) }
+            for (context, words, expected) in stores { std.r#test.assert_eq(context, meets(t, "cache.ts", context, words, .Forward)?, ["cache.ts:$text" for text in expected]) }
+        })?
+    }
+}
+
+test "caches do not mix, and nothing is assumed of unknown ones" {
+    provide { Machine } {
+        let text = r#"
+const a = new Map();
+const b = new Map();
+a.set(id, onlyA);
+b.set(id, onlyB);
+consume(a.get(id), b.get(id));
+class First {
+  #keys = new Map();
+  add(id, firstValue) { this.#keys.set(id, firstValue); }
+  get(id) { return this.#keys.get(id); }
+}
+class Second {
+  #keys = new Map();
+  add(id, secondValue) { this.#keys.set(id, secondValue); }
+  load(id) { return this.#keys.get(id); }
+}
+const escaped = new Map();
+escaped.set(id, secret);
+opaque(escaped);
+consume(escaped.get(id));
+let rebound = new Map();
+rebound.set(id, old);
+rebound = new Map();
+consume(rebound.get(id));
+function shadow(Map) {
+  const fake = new Map();
+  fake.set(id, notAMap);
+  return fake.get(id);
+}
+"#
+        in_workspace([("cache.js", text.clone())], { t =>
+            // `context` ends at the read that follows it.
+            for (prefix, read, expected) in [
+                ("a.get(id)", "a.get(id)", "onlyA"), ("b.get(id)", "b.get(id)", "onlyB")
+                ("get(id) { return this.#keys", "this.#keys.get(id)", "firstValue"), ("load(id) { return this.#keys", "this.#keys.get(id)", "secondValue")
+                ("escaped.get(id)", "escaped.get(id)", ""), ("rebound.get(id)", "rebound.get(id)", ""), ("fake.get(id)", "fake.get(id)", "")
+            ] {
+                let from = std.text.find(text, prefix) ?? 0
+                let context = text[from..(std.text.find_from(text, read, from) ?? 0) + read.len()].clone()
+                let wanted: Vec<str> = if expected.is_empty() { [] } else { ["cache.js:$expected"] }
+                std.r#test.assert_eq(prefix, meets(t, "cache.js", context, read, .Backward)?, wanted)
+            }
+        })?
+    }
+}
+
+test "a read reaches the stores of the same member" {
+    provide { Machine } {
+        in_workspace(shops(), { t =>
+            // The stores of the constructor and of setLabel. `label;` stores
+            // nothing, and `label = "other"` is another member.
+            let labels = ["store.ts:this.label", "store.ts:this.label"]
+            assert meets(t, "store.ts", "read() { return this.label", "this.label", .Backward)? == labels
+            // Through a parameter with the class as its type, in another file.
+            assert meets(t, "use.ts", "s.label", "s.label", .Backward)? == labels
+            // A parameter of the constructor that is a property; an initializer.
+            assert meets(t, "store.ts", "return this.db", "this.db", .Backward)? == ["store.ts:db"]
+            assert meets(t, "store.ts", "return this.items", "this.items", .Backward)? == ["store.ts:items: string[] = [];"]
+            // Plain JavaScript declares the member nowhere.
+            assert meets(t, "plain.js", "return this.count", "this.count", .Backward)? == ["plain.js:this.count"]
+            // An object literal that is imported: its first value and a store.
+            assert meets(t, "use.ts", "config.mode", "config.mode", .Backward)? == ["plain.js:\"dev\"", "plain.js:config.mode"]
+        })?
+    }
+}
+
+test "the same name on another owner, or on an unknown one, is not linked" {
+    provide { Machine } {
+        in_workspace(shops(), { t =>
+            assert meets(t, "use.ts", "o.label", "o.label", .Backward)? == ["store.ts:label = \"other\";"]
+            assert meets(t, "store.ts", "label = \"other\";\n  read() { return this.label", "this.label", .Backward)? == ["store.ts:label = \"other\";"]
+            // `u: any` may be anything.
+            assert meets(t, "use.ts", "u.label", "u.label", .Backward)?.is_empty()
+        })?
+    }
+}
+
+test "a stored value reaches the reads of the same member" {
+    provide { Machine } {
+        in_workspace(shops(), { t =>
+            let labels = ["store.ts:this.label", "use.ts:s.label"]
+            assert meets(t, "store.ts", "this.label = next", "next", .Forward)? == labels
+            assert meets(t, "store.ts", "this.label = next", "this.label", .Forward)? == labels
+            assert meets(t, "plain.js", "{ mode: \"dev\" }", "\"dev\"", .Forward)? == ["use.ts:config.mode"]
+            assert meets(t, "store.ts", "private db", "db", .Forward)? == ["store.ts:this.db"]
+            assert meets(t, "store.ts", "label = \"other\"", "\"other\"", .Forward)? == ["store.ts:this.label", "use.ts:o.label"]
+        })?
+    }
+}
+
+test "uses without calls stop at a store" {
+    provide { Machine } {
+        in_workspace(shops(), { t =>
+            let steps = steps_of(t.flow("store.ts", range_in(STORE, "this.label = next", "next"), language_core.FlowOptions { direction: .Forward, one_hop: true, across_calls: true })?)
+            assert steps.any({ step => step.crossing.is_none() && step.via == .Store })
+            assert steps.all({ step => step.crossing.is_some() || step.via != .Property })
+        })?
+    }
+}

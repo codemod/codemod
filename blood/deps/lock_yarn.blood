@@ -1,0 +1,208 @@
+/// Both formats of `yarn.lock`. Each entry of either lists the descriptors
+/// (`name@range`) it satisfies, its version and its dependencies.
+namespace deps.lock
+
+/// What finds the installed package a dependency resolves to.
+priv struct YarnIndex {
+    by_descriptor: Map<str, u64> = Map.new()
+    /// Every installed version by name.
+    by_name: Map<str, Vec<u64>> = Map.new()
+    /// The workspaces of a Yarn 1 project by name; it links them without
+    /// locking them.
+    workspaces: Map<str, u64> = Map.new()
+}
+
+priv fn YarnIndex.add_versions(mut index: YarnIndex, graph: deps.Graph) {
+    let id: u64 = 0
+    for node in graph.nodes {
+        index.by_name.push_entry(node.name.clone(), id)
+        id += 1
+    }
+}
+
+priv fn YarnIndex.resolve(index: YarnIndex, graph: deps.Graph, descriptor: str, name: str, range: str) -> Option<u64> {
+    if index.by_descriptor.lookup(descriptor) is .Some(id) { return .Some(id) }
+    if index.workspaces.lookup(name) is .Some(id) { return .Some(id) }
+    // `resolutions` rewrite a descriptor (often to `patch:`), so the declared
+    // range has no lock entry: take the installed version that satisfies it,
+    // or the only one.
+    let .Some(candidates) = index.by_name.get_view(name) else { return .None }
+    for id in candidates[..] {
+        if deps.versions.satisfies(.Npm, range, graph.nodes[id].version) == .Some(true) { return .Some(id) }
+    }
+    if candidates.len() == 1 { .Some(candidates[0]) } else { .None }
+}
+
+/// Yarn Berry (v2+), which is YAML; the repository's workspaces are entries
+/// resolved `@workspace:`. A Yarn 1 lockfile read here has the root as its
+/// only workspace; give [[deps.lock.yarn_classic]] the others.
+pub fn yarn(text: str, read: |str| -> Option<str>) -> deps.Graph fails { deps.Failed } {
+    if is_yarn_classic(text) { return yarn_classic(text, read, [])? }
+    let doc = deps.yml.documents(text)?
+    if doc.doc_count() > 1 { fail deps.Failed { message: "deserializing from YAML containing more than one document is not supported" } }
+    let .Some(root) = doc.doc_root(0) else { fail deps.Failed { message: "not a YAML mapping" } }
+    if !deps.yml.is_map(doc, root) { fail deps.Failed { message: "not a YAML mapping" } }
+
+    let graph = deps.Graph.from_lockfile("yarn.lock")
+    let index = YarnIndex {}
+    let entries: Vec<(u64, yaml.NodeId)> = []
+    for (key, entry) in deps.yml.entries(doc, root) {
+        let .Some(resolution) = yaml_text(doc, entry, "resolution") else { continue }
+        let name: str = resolution.clone()
+        if split_descriptor(resolution) is .Some(parts) { name = parts.0.clone() }
+        let version = yaml_text(doc, entry, "version") ?? ""
+        let at_workspace = resolution.split("@workspace:")
+        let id = if at_workspace.len() > 1 { graph.workspace(.Npm, name, version, at_workspace[1]) } else { graph.node(.Npm, name, version) }
+        for descriptor in (deps.yml.text(doc, key) ?? "").split(", ") {
+            index.by_descriptor.insert(descriptor.trim_matches("\""), id)
+        }
+        entries.push((id, entry))
+    }
+    index.add_versions(graph)
+
+    for (id, entry) in entries {
+        if graph.nodes[id].workspace is .Some(location) {
+            // The lockfile merges a workspace's dependencies and
+            // devDependencies; its package.json says which is which.
+            let path = if location == "." { "package.json" } else { "${location}/package.json" }
+            if read(path) is .Some(manifest) {
+                for declared in deps.npm_sections(deps.json.lenient(manifest)) {
+                    let to: Option<u64> = if declared.kind == .Peer { .None } else {
+                        index.resolve(graph, berry_descriptor(declared.name, declared.range), declared.name, declared.range)
+                    }
+                    graph.edge(id, to, declared.name, .Some(declared.range.clone()), declared.kind)
+                }
+                continue
+            }
+        }
+        let optional: Set<str> = Set.new()
+        if deps.yml.field(doc, entry, "dependenciesMeta") is .Some(meta) {
+            for (name, settings) in deps.yml.entries(doc, meta) {
+                let .Some(flag) = deps.yml.field(doc, settings, "optional") else { continue }
+                if !deps.yml.is_true(doc, flag) { continue }
+                if deps.yml.text(doc, name) is .Some(name) { let _ = optional.insert(name.clone()) }
+            }
+        }
+        for (name, range) in deps.yml.pairs(doc, deps.yml.field(doc, entry, "dependencies")) {
+            let to = index.resolve(graph, berry_descriptor(name, range), name, range)
+            graph.edge(id, to, name, .Some(without_npm(range)), if optional.contains(name) { .Optional } else { .Prod })
+        }
+        for (name, range) in deps.yml.pairs(doc, deps.yml.field(doc, entry, "peerDependencies")) {
+            graph.edge(id, .None, name, .Some(without_npm(range)), .Peer)
+        }
+    }
+    graph
+}
+
+priv fn berry_descriptor(name: str, range: str) -> str { if range.contains(":") { "${name}@${range}" } else { "${name}@npm:${range}" } }
+
+/// The text of a mapping's scalar field.
+priv fn yaml_text(doc: yaml.Doc, id: yaml.NodeId, key: str) -> Option<str> { deps.yml.text(doc, deps.yml.field(doc, id, key)?) }
+
+/// Whether `text` is a Yarn 1 lockfile.
+pub fn is_yarn_classic(text: str) -> bool { text.contains("# yarn lockfile v1") }
+
+priv struct ClassicEntry {
+    descriptors: Vec<str>
+    version: str = ""
+    dependencies: Vec<deps.Declared> = []
+}
+
+/// Yarn 1 (classic), an indented format of its own. Unlike Yarn 2+, the
+/// lockfile does not list the repository's workspaces: they come from the
+/// root package.json's `workspaces` globs, which [[deps.lock.load]] expands,
+/// and each workspace's package.json gives its dependencies and their kinds.
+/// `workspaces` are the workspace directories other than the root, relative
+/// to the lockfile's directory.
+pub fn yarn_classic(text: str, read: |str| -> Option<str>, workspaces: Vec<str>) -> deps.Graph fails { deps.Failed } {
+    let entries = classic_entries(text)?
+    let graph = deps.Graph.from_lockfile("yarn.lock")
+    let index = YarnIndex {}
+    let ids: Vec<Option<u64>> = []
+    for entry in entries {
+        let first: Option<(str, str)> = split_descriptor(entry.descriptors[0])
+        let .Some((name, range)) = first else { ids.push(.None); continue }
+        // `alias@npm:real@^1` installs `real`.
+        let real: str = name.clone()
+        if range.starts_with("npm:") { if split_descriptor(range[4..].clone()) is .Some(parts) { real = parts.0.clone() } }
+        let id = graph.node(.Npm, real, entry.version)
+        for descriptor in entry.descriptors { index.by_descriptor.insert(descriptor.clone(), id) }
+        ids.push(.Some(id))
+    }
+
+    let roots: Vec<(u64, std.json.Value)> = []
+    let dirs: Vec<str> = ["."]
+    for dir in workspaces { dirs.push(dir.clone()) }
+    for dir in dirs {
+        let manifest = deps.json.lenient(read(deps.join(dir, "package.json")) ?? "")
+        let name = deps.json.str_at(manifest, "name")
+        let id = graph.workspace(.Npm, name ?? "<${dir}>", deps.json.str_at(manifest, "version") ?? UNVERSIONED, dir)
+        if name is .Some(name) { if !index.workspaces.contains(name) { index.workspaces.insert(name.clone(), id) } }
+        roots.push((id, move manifest))
+    }
+    index.add_versions(graph)
+
+    for (from, manifest) in roots {
+        for declared in deps.npm_sections(manifest) {
+            let to: Option<u64> = if declared.kind == .Peer { .None } else {
+                index.resolve(graph, "${declared.name}@${declared.range}", declared.name, declared.range)
+            }
+            graph.edge(from, to, declared.name, .Some(declared.range.clone()), declared.kind)
+        }
+    }
+    for i in 0..entries.len() {
+        let .Some(from) = ids[i] else { continue }
+        for wanted in entries[i].dependencies {
+            let to = index.resolve(graph, "${wanted.name}@${wanted.range}", wanted.name, wanted.range)
+            graph.edge(from, to, wanted.name, .Some(wanted.range.clone()), wanted.kind)
+        }
+    }
+    graph
+}
+
+priv fn classic_entries(text: str) -> Vec<ClassicEntry> fails { deps.Failed } {
+    let entries: Vec<ClassicEntry> = []
+    let section: Option<deps.Kind> = .None
+    let number: u64 = 0
+    for line in text.lines() {
+        number += 1
+        let content = line.trim()
+        if content.is_empty() || content.starts_with("#") { continue }
+        let indent = line.len() - line.trim_start().len()
+        if indent == 0 {
+            if !content.ends_with(":") { fail deps.Failed { message: "line ${number}: expected an entry" } }
+            let descriptors: Vec<str> = []
+            for key in content[..content.len() - 1].clone().split(", ") { descriptors.push(unquote(key.trim())) }
+            entries.push(ClassicEntry { descriptors: move descriptors })
+            section = .None
+            continue
+        }
+        if entries.is_empty() { fail deps.Failed { message: "line ${number}: a field outside an entry" } }
+        let last = entries.len() - 1
+        let (name, value) = key_value(content)
+        if indent <= 2 {
+            section = match content {
+                "dependencies:" => .Some(.Prod),
+                "optionalDependencies:" => .Some(.Optional),
+                _ => .None,
+            }
+            if name == "version" { entries[last].version = move value }
+        } else if section is .Some(kind) {
+            entries[last].dependencies.push(deps.Declared { name: move name, range: move value, kind })
+        }
+    }
+    entries
+}
+
+/// `key value`, either of which may be quoted.
+priv fn key_value(line: str) -> (str, str) {
+    let quoted = line.starts_with("\"")
+    let from: u64 = if quoted { 1 } else { 0 }
+    let end = (try line.find_from(if quoted { "\"" } else { " " }, from)).ok() ?? line.len()
+    let rest: str = if end < line.len() { line[end + 1..].clone() } else { "" }
+    (line[from..end].clone(), unquote(rest.trim()))
+}
+
+priv fn unquote(text: str) -> str {
+    if text.len() >= 2 && text.starts_with("\"") && text.ends_with("\"") { text[1..text.len() - 1].clone() } else { text.clone() }
+}

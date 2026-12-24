@@ -1,0 +1,123 @@
+namespace publishing
+
+/// The registry of these tests. It keeps what it was sent, tokens left out.
+shareable service Sent { fn last() -> str; }
+
+layer Registry(status: u16, body: str): web.Web, Sent {
+    let kept: Shared<Mutex<str>> = Shared.new_mutex("")
+
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        let lines: Vec<str> = ["${request.method} ${request.url}"]
+        for (name, value) in request.headers { lines.push("${name}: ${value}") }
+        lines.push(std.text.from_utf8_lossy(request.body.view_of()))
+        kept.with_mutex({ mut text => text = std.text.join(lines, "\r\n") })
+        web.Response { status, body: std.bytes.of_str(body) }
+    }
+
+    fn last() -> str { kept.with_mutex({ text => text.clone() }) }
+}
+
+priv const DONE: str = r#"{"success":true,"package":{"id":"pkg_1","name":"example","version":"0.0.1-codemod-builder.1","scope":null,"published_at":"2026-08-12T00:00:00.000Z"}}"#
+priv const REGISTRY: str = "http://127.0.0.1:9"
+
+priv fn upload(m: manifest.Manifest) -> Upload {
+    Upload { registry: REGISTRY, token: "made-up", tag: "codemod-builder", manifest: m.clone(), archive: std.bytes.of_str("bundle") }
+}
+
+test "the registry gets the archive, the manifest and the release channel" {
+    provide { std.sys.Host, Registry(200, DONE) } {
+        let m = manifest_with("workflow.yaml", "example")
+        m.version = "0.0.1-codemod-builder.1"
+        assert upload(m).send()?.published_at == "2026-08-12T00:00:00.000Z"
+        let sent = Sent.last()
+        assert sent.starts_with("POST ${REGISTRY}/api/v1/registry/packages/example\r\ncontent-type: multipart/form-data; boundary=")
+        assert sent.contains("\r\nuser-agent: codemod-cli/2.2.0\r\nauthorization: Bearer made-up\r\n")
+        assert sent.contains("name=\"packageFile\"; filename=\"example-0.0.1-codemod-builder.1.tar.gz\"\r\nContent-Type: application/gzip\r\n\r\nbundle\r\n")
+        assert sent.contains("name=\"manifest\"\r\n\r\n${wire.compact(m.json())}\r\n")
+        assert sent.contains("name=\"tag\"\r\n\r\ncodemod-builder\r\n")
+        m.registry = .Some(manifest.Registry { scope: .Some("@acme") })
+        let _ = upload(m).send()?
+        assert Sent.last().starts_with("POST ${REGISTRY}/api/v1/registry/packages/@acme/example\r\n")
+    }
+}
+
+/// Why the registry's answer fails an upload.
+priv fn refused_with(status: u16, body: str) -> str needs { std.sys.Random } {
+    provide { web.Web.Script([web.Response { status, body: std.bytes.of_str(body) }]) } {
+        match (try upload(manifest_with("workflow.yaml", "example")).send()) { .Ok(_) => "", .Err(why) => why.text() }
+    }
+}
+
+test "each refusal of the registry has its own words" {
+    provide { std.sys.Host } {
+        assert refused_with(409, "") == "Version 1.0.0 already exists."
+        assert refused_with(403, "") == "Access denied. You may not have permission to publish to this package."
+        assert refused_with(401, "") == "Authentication failed. Please run 'npx codemod@2.2.0 login' again."
+        assert refused_with(500, "why") == "Upload failed (500 Internal Server Error): why"
+        assert refused_with(200, DONE.replace("true", "false")) == "Failed to publish package"
+        assert refused_with(200, "{}") == "error decoding response body: missing field `success` at line 1 column 2"
+    }
+}
+
+priv const NOBODY: telemetry.Sender = telemetry.Sender { origin: telemetry.Origin { distinct_id: "", role: "CLI", version: "" } }
+
+/// What a command printed, and how it ended.
+priv fn printed(run: () -> std.Result<u8, console.Failure>) -> str needs { std.sys.Stdio.CaptureControl } fails { std.Malformed } {
+    std.sys.Stdio.Capture.clear_stdout()
+    let end = match run() { .Ok(code) => "${code}", .Err(why) => why.text() }
+    "${std.sys.Stdio.Capture.stdout_text()?}= ${end}"
+}
+
+priv const MANIFEST: str = "schema_version: \"1.0\"\nname: example\nversion: 1.0.0\ndescription: d\nauthor: a\nworkflow: workflow.yaml\n"
+priv const RUNS: str = "version: \"1\"\nnodes:\n  - id: a\n    name: A\n    type: automatic\n    steps:\n      - name: Say\n        run: echo hello\n"
+
+test "publishing needs a manifest and a token, and says what was published" {
+    assert Publish {}.tag == "latest"
+    provide { Engines } { provide { Registry(200, DONE.replace("null", "\"@acme\"")), std.sys.Env.Test, std.sys.Stdio.Capture } {
+        in_package([("a/codemod.yaml", MANIFEST), ("a/workflow.yaml", RUNS), ("b/codemod.yaml", "name: [")], { root =>
+            std.sys.Env.Test.set("HOME", root)
+            std.sys.Env.Test.set("XDG_CONFIG_HOME", "")
+            std.sys.Env.Test.set("CODEMOD_REGISTRY_URL", REGISTRY)
+            let args = Publish { path: .Some("${root}/a"), tag: "next" }
+            assert printed({ => try Publish { path: .Some("${root}/c") }.run(NOBODY) })? == "= Failed to resolve package path: No such file or directory (os error 2)"
+            assert printed({ => try Publish { path: .Some(root.clone()) }.run(NOBODY) })? == "= codemod.yaml not found in ${root}"
+            assert printed({ => try Publish { path: .Some("${root}/b") }.run(NOBODY) })?.starts_with("= Failed to parse codemod.yaml: ")
+            assert printed({ => try args.run(NOBODY) })? == "= Not authenticated with registry: ${REGISTRY}. Run 'npx codemod@2.2.0 login' first, or set CODEMOD_AUTH_TOKEN environment variable."
+            assert Sent.last().is_empty()
+
+            std.sys.Env.Test.set("CODEMOD_AUTH_TOKEN", "made-up")
+            assert printed({ => try args.run(NOBODY) })? == "✓ Package published successfully!\n  Package: @acme/example\n  Version: 0.0.1-codemod-builder.1\n  Published: 2026-08-12T00:00:00.000Z\n= 0"
+            assert Sent.last().contains("name=\"tag\"\r\n\r\nnext\r\n")
+            args.format = .Json
+            let shown = printed({ => try args.run(NOBODY) })?
+            assert shown.contains("\"registry\":\"${REGISTRY}\"") && shown.contains("\"tag\":\"next\"") && shown.contains("\"scope\":\"@acme\"")
+        })?
+    } }
+}
+
+layer Bundles(outcome: std.Result<str, str>): engines.Bundler {
+    fn bundle(entry: engines.Entry) -> str fails { engines.NotBundled } {
+        match outcome { .Ok(code) => "${code} // ${entry.source_maps} ${entry.strict}", .Err(why) => fail engines.NotBundled { why: why.clone() } }
+    }
+}
+
+test "jssg bundle prints the bundle, or writes it" {
+    provide { std.sys.Host } { provide { std.sys.Stdio.Capture, Bundles(.Ok("code")) } {
+        in_package([("index.js", "console.log('Hello, rolldown world!');")], { root =>
+            let args = Bundle { entry: "${root}/index.js" }
+            assert printed({ => try args.run() })? == "code // false false\n= 0"
+            assert std.sys.Stdio.Capture.stderr_text()? == ""
+            args.verbose = true
+            args.source_maps = true
+            args.output = .Some("${root}/out.js")
+            assert printed({ => try args.run() })? == "= 0"
+            assert std.sys.Fs.read_text("${root}/out.js")? == "code // true false"
+            assert std.sys.Stdio.Capture.stderr_text()? == "📦 Bundling entry point: ${root}/index.js\n📁 Base directory: ${root}\n🗺️  Source maps: true\n✅ Bundle created successfully with rolldown!\n   📏 Bundle size: 18 bytes\n💾 Bundle written to: ${root}/out.js\n"
+            assert printed({ => try Bundle { entry: "${root}/no.js" }.run() })? == "= Failed to resolve entry path '${root}/no.js': No such file or directory (os error 2)"
+            assert printed({ => try Bundle { entry: "${root}/index.js", base_dir: .Some("${root}/no") }.run() })? == "= Failed to resolve base directory '${root}/no': No such file or directory (os error 2)"
+            provide { Bundles(.Err("Rolldown bundling failed")) } {
+                assert printed({ => try args.run() })? == "= Rolldown bundling failed: Rolldown bundling failed"
+            }
+        })?
+    } }
+}

@@ -1,0 +1,70 @@
+/// The languages a selector can name, and their files.
+namespace selection
+
+pub struct Language {
+    /// As it is shown.
+    pub name: str
+    /// What it can be called, in any letter case.
+    pub names: Vec<str>
+    /// With their dot, in the order globs are made from them.
+    pub extensions: Vec<str>
+    /// Whether its parser is downloaded when it is first needed (`grammars`).
+    /// Such a language goes by its exact name only.
+    pub downloaded: bool = false
+}
+
+/// Every language. Those without extensions can be parsed, but have no files
+/// of their own.
+pub fn languages() -> Vec<Language> {
+    [
+        Language { name: "Bash", names: ["bash"], extensions: [".sh", ".bash", ".zsh", ".fish"] },
+        Language { name: "C", names: ["c"], extensions: [".c", ".h"] },
+        Language { name: "Cpp", names: ["cc", "c++", "cpp", "cxx"], extensions: [".cpp", ".cxx", ".cc", ".c++", ".hpp", ".hxx", ".hh", ".h++"] },
+        Language { name: "CSharp", names: ["cs", "csharp"], extensions: [".cs"] },
+        Language { name: "Css", names: ["css"], extensions: [".css"] },
+        Language { name: "Dart", names: ["dart"], extensions: [] },
+        Language { name: "Go", names: ["go", "golang"], extensions: [".go"] },
+        Language { name: "Elixir", names: ["ex", "elixir"], extensions: [".ex", ".exs"] },
+        Language { name: "Haskell", names: ["hs", "haskell"], extensions: [".hs", ".lhs"] },
+        Language { name: "Hcl", names: ["hcl"], extensions: [] },
+        Language { name: "Html", names: ["html"], extensions: [".html", ".htm"] },
+        Language { name: "Java", names: ["java"], extensions: [".java"] },
+        Language { name: "JavaScript", names: ["javascript", "js", "jsx"], extensions: [".js", ".mjs", ".cjs", ".jsx"] },
+        Language { name: "Json", names: ["json"], extensions: [".json", ".jsonc"] },
+        Language { name: "Kotlin", names: ["kotlin", "kt"], extensions: [".kt", ".kts"] },
+        Language { name: "Lua", names: ["lua"], extensions: [".lua"] },
+        Language { name: "Markdown", names: ["markdown", "md"], extensions: [] },
+        Language { name: "Nix", names: ["nix"], extensions: [] },
+        Language { name: "Php", names: ["php"], extensions: [".php", ".phtml", ".php3", ".php4", ".php5", ".php7", ".phps", ".php-s"] },
+        Language { name: "Python", names: ["py", "python"], extensions: [".py", ".pyw", ".pyi"] },
+        Language { name: "Ruby", names: ["rb", "ruby"], extensions: [".rb", ".rbw"] },
+        Language { name: "Rust", names: ["rs", "rust"], extensions: [".rs"] },
+        Language { name: "Scala", names: ["scala"], extensions: [".scala", ".sc"] },
+        Language { name: "Solidity", names: ["sol", "solidity"], extensions: [] },
+        Language { name: "Swift", names: ["swift"], extensions: [".swift"] },
+        Language { name: "TypeScript", names: ["ts", "typescript"], extensions: [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"] },
+        Language { name: "Tsx", names: ["tsx"], extensions: [".tsx", ".jsx", ".ts", ".js", ".mjs", ".cjs", ".mts", ".cts"] },
+        Language { name: "Yaml", names: ["yaml", "yml"], extensions: [".yaml", ".yml"] },
+        Language { name: "less", names: ["less"], extensions: [".less"], downloaded: true },
+        Language { name: "toml", names: ["toml"], extensions: [".toml"], downloaded: true },
+        Language { name: "xml", names: ["xml"], extensions: [".xml", ".csproj", ".props", ".targets", ".config", ".resx", ".xaml"], downloaded: true },
+    ]
+}
+
+/// The language that goes by `name`.
+pub fn language(name: str) -> Option<Language> {
+    for known in languages() {
+        for alias in known.names {
+            if if known.downloaded { alias == name } else { alias.eq_ignore_ascii_case(name) } { return .Some(known.clone()) }
+        }
+    }
+    .None
+}
+
+/// The globs of a language's files.
+pub fn language_globs(name: str) -> Vec<str> fails { Invalid } {
+    let .Some(found) = language(name) else { fail Invalid { message: "unknown language '${name}'" } }
+    let globs: Vec<str> = []
+    for extension in found.extensions { globs.push("**/*${extension}") }
+    globs
+}

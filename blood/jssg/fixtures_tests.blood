@@ -1,0 +1,246 @@
+/// `codemod jssg test`, with the engine.
+namespace jssg
+
+priv const WITH_DATA: str = r#"
+export default function transform(root: any) {
+  const text = root.root().text();
+  const marker = text.match(/marker: (\w+)/)?.[1];
+  return { edit: text.replace("OLD", "NEW"), data: { marker } };
+}
+"#
+
+priv fn Folder.tests(f: Folder) -> Test { Test { script: f.path("codemod.ts"), tests: f.path("tests"), language: .Some("typescript") } }
+
+priv fn tested(args: Test) -> Ran needs { step_code.Library, workflow_build.Builder, strictness.Trees, web.Web, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Clock, std.sys.Random, std.Log, std.tasks.Tasks } { ran({ => try args.run(nobody()) }) }
+
+test "malformed input is transformed with error recovery, and counted" {
+    provide { Machine } {
+        in_folder([("codemod.ts", "export default (root) => root.root().text().replace(\"OLD\", \"NEW\");"), ("tests/basic/input.ts", "const OLD = 1;\nfoo({;\n"), ("tests/basic/expected.ts", "const NEW = 1;\nfoo({;\n")], { f =>
+            let end = tested(f.tests())
+            assert end.code == 0
+            assert times(end.text(), "1 files had syntax errors; transformed with error recovery") == 1
+        })?
+    }
+}
+
+test "a malformed module of the transform is named" {
+    provide { Machine } {
+        in_folder([("codemod.ts", "export { default } from \"./broken.js\";"), ("broken.js", "export default function transform( {;"), ("tests/basic/input.ts", "foo();\n"), ("tests/basic/expected.ts", "foo();\n")], { f =>
+            let end = tested(f.tests())
+            assert end.code == 1
+            assert end.text().contains("broken.js") && end.text().contains("Parse error")
+        })?
+    }
+}
+
+/// A case with `c.ts`, `src/a.ts` and `src/lib/b.ts`, each returning its own
+/// marker as data.
+priv fn nested_case(script: str) -> Vec<(str, str)> {
+    let out = [("codemod.ts", script.clone())]
+    for (name, marker) in [("src/a.ts", "a"), ("src/lib/b.ts", "b"), ("c.ts", "c")] {
+        out.push(("tests/case/input/${name}", "const a = 'OLD'; // marker: ${marker}\n"))
+        out.push(("tests/case/expected/${name}", "const a = 'NEW'; // marker: ${marker}\n"))
+    }
+    out
+}
+
+/// The right files, but one file's data differs.
+priv const STALE: str = r#"[
+  { "file": "c.ts", "data": { "marker": "other" } },
+  { "file": "src/a.ts", "data": { "marker": "a" } },
+  { "file": "src/lib/b.ts", "data": { "marker": "b" } }
+]"#
+
+test "a directory case with nested files has its data at its root" {
+    provide { Machine } {
+        in_folder(nested_case(WITH_DATA), { f =>
+            assert tested(f.tests()).code == 0
+            assert f.json("tests/case/data.json")? == std.json.Value.parse(r#"[
+                { "data": { "marker": "c" }, "file": "c.ts" },
+                { "data": { "marker": "a" }, "file": "src/a.ts" },
+                { "data": { "marker": "b" }, "file": "src/lib/b.ts" }
+            ]"#)?
+            for stray in ["input/data.json", "input/src/data.json", "input/src/lib/data.json", "expected/data.json", "expected/src/data.json"] { assert !f.has("tests/case/${stray}") }
+            // The snapshot is there now, and matches.
+            assert tested(f.tests()).code == 0
+            // Another one fails the case, and is left as it was.
+            f.put("tests/case/data.json", STALE)?
+            let end = tested(f.tests())
+            assert end.code != 0 && end.text().contains("Data mismatch")
+            assert f.read("tests/case/data.json") == STALE
+        })?
+    }
+}
+
+test "a filter does not hide a data mismatch, and it is reported once" {
+    provide { Machine } {
+        in_folder(nested_case(WITH_DATA), { f =>
+            f.put("tests/case/data.json", STALE)?
+            for filter in ["c.ts", "b.ts"] {
+                let args = f.tests()
+                args.filter = .Some(filter.clone())
+                let end = tested(args)
+                assert end.code != 0
+                assert times(end.text(), "Data mismatch") == 1
+                assert f.read("tests/case/data.json") == STALE
+            }
+        })?
+    }
+}
+
+/// Deletes the case's last file (src/lib/b.ts) when it runs on c.ts, its first.
+priv const DELETES_LAST_FILE: str = r#"
+import fs from "fs";
+export default function transform(root: any, options: any) {
+  const text = root.root().text();
+  const marker = text.match(/marker: (\w+)/)?.[1];
+  if (marker === "c") fs.rmSync(`${options.targetDir}/src/lib/b.ts`, { force: true });
+  return { edit: text.replace("OLD", "NEW"), data: { marker } };
+}
+"#
+
+priv fn deleting(f: Folder) -> Test needs { std.sys.Fs } fails { std.sys.IoError } {
+    f.put("codemod.ts", DELETES_LAST_FILE)?
+    std.sys.Fs.remove(f.path("tests/case/expected/src/lib/b.ts"))?
+    let args = f.tests()
+    args.allowed.fs = true
+    args
+}
+
+test "a case whose last file was deleted still has its data checked" {
+    provide { Machine } {
+        in_folder(nested_case(WITH_DATA), { f =>
+            let args = deleting(f)?
+            assert tested(args).code == 0
+            assert f.json("tests/case/data.json")? == std.json.Value.parse(r#"[{ "data": { "marker": "c" }, "file": "c.ts" }, { "data": { "marker": "a" }, "file": "src/a.ts" }]"#)?
+            let stale = r#"[{ "file": "c.ts", "data": { "marker": "c" } }, { "file": "src/a.ts", "data": { "marker": "other" } }]"#
+            f.put("tests/case/data.json", stale)?
+            let end = tested(args)
+            assert end.code != 0 && end.text().contains("Data mismatch")
+            assert f.read("tests/case/data.json") == stale
+        })?
+    }
+}
+
+priv fn member(event: std.json.Value, name: str) -> str { if (try event.get(name)) is .Ok(value) { value.as_str() ?? "" } else { "" } }
+
+/// The names and outputs of the tests that failed, in a JSON report.
+priv fn json_failures(end: Ran) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for line in layout.lines_of(end.out) {
+        let .Ok(event) = try std.json.Value.parse(line) else { continue }
+        if member(event, "type") == "test" && member(event, "event") == "failed" { out.push((member(event, "name"), member(event, "stdout"))) }
+    }
+    out
+}
+
+test "the JSON report has every data mismatch" {
+    provide { Machine } {
+        in_folder(nested_case(WITH_DATA), { f =>
+            f.put("tests/case/data.json", STALE)?
+            let args = f.tests()
+            args.filter = .Some("c.ts")
+            args.reporter = "json"
+            let filtered = tested(args)
+            let failures = json_failures(filtered)
+            assert filtered.code != 0 && failures.len() == 1
+            assert failures[0].0.contains("data.json") && failures[0].1.contains("Data mismatch")
+
+            args = deleting(f)?
+            args.reporter = "json"
+            f.put("tests/case/data.json", r#"[{ "file": "c.ts", "data": { "marker": "other" } }]"#)?
+            let end = tested(args)
+            failures = json_failures(end)
+            assert end.code != 0 && failures.len() == 1 && failures[0].1.contains("Data mismatch")
+        })?
+    }
+}
+
+test "--fail-fast stops at a data mismatch when its case ends" {
+    provide { Machine } {
+        in_folder(nested_case(WITH_DATA), { f =>
+            let args = deleting(f)?
+            args.fail_fast = true
+            f.put("tests/case/data.json", r#"[{ "file": "c.ts", "data": { "marker": "other" } }]"#)?
+            f.put("tests/zlater/input/z.ts", "const z = 'OLD'; // marker: z\n")?
+            f.put("tests/zlater/expected/z.ts", "const z = 'NEW'; // marker: z\n")?
+            let end = tested(args)
+            assert end.code != 0
+            assert times(end.text(), "Data mismatch") == 1
+            assert !end.text().contains("zlater") && !f.has("tests/zlater/data.json")
+        })?
+    }
+}
+
+/// The case runs in a temporary directory, which has two names on macOS.
+test "renames to a relative name and to an absolute path are followed" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [("codemod.ts", r#"
+export default function transform(root: any) {
+  const name = root.filename();
+  if (name.endsWith("abs/index.ts")) {
+    root.rename(name.replace(/index\.ts$/, "index.barrel.bak.ts"));
+    return root.root().text();
+  }
+  if (name.endsWith("rel/index.ts")) {
+    root.rename("index.barrel.bak.ts");
+    return root.root().text();
+  }
+  return null;
+}
+"#)]
+        for kind in ["abs", "rel"] {
+            let text = "export { a } from \"./a\"; // ${kind}\n"
+            files.push(("tests/case/input/src/${kind}/index.ts", text.clone()))
+            files.push(("tests/case/expected/src/${kind}/index.barrel.bak.ts", text))
+            for side in ["input", "expected"] { files.push(("tests/case/${side}/src/${kind}/a.ts", "export const a = 1;\n")) }
+        }
+        in_folder(files, { f =>
+            let end = tested(f.tests())
+            assert end.code == 0 && end.text().contains("6 passed")
+        })?
+    }
+}
+
+test "run and test need nobody at a terminal" {
+    provide { Machine, console.Prompts.Script([]) } {
+        let (before, after) = ("const value = 'OLD';\n", "const value = 'NEW';\n")
+        in_folder([("codemod.ts", "export default function transform(root: any) { return root.root().text().replace('OLD', 'NEW'); }"), ("target/main.ts", before.clone()), ("tests/rewrite/input/main.ts", before.clone()), ("tests/rewrite/expected/main.ts", after.clone())], { f =>
+            assert ran({ => try Run { script: f.path("codemod.ts"), language: "typescript", target: .Some(f.path("target")), allow_dirty: true }.finish(nobody()) }).code == 0
+            assert f.read("target/main.ts") == after
+            assert tested(f.tests()).code == 0
+        })?
+    }
+}
+
+test "a transform that waits too long fails its test only" {
+    provide { Machine } {
+        in_folder([("codemod.ts", "export default async (root: any) => { const text = root.root().text(); if (text.includes('slow')) await new Promise(done => setTimeout(done, 60000)); return text.replace('OLD', 'NEW'); };"),
+            ("tests/a/input.ts", "slow;"), ("tests/a/expected.ts", "slow;"), ("tests/b/input.ts", "OLD;"), ("tests/b/expected.ts", "NEW;")], { f =>
+            let args = f.tests()
+            args.timeout = 1
+            let end = tested(args)
+            assert end.code == 1
+            assert end.out.contains("Test 'a' timed out after 1s") && end.out.contains("1 passed; 1 failed")
+        })?
+    }
+}
+
+test "tests that could not start say why, and are counted without names" {
+    provide { Machine } {
+        in_folder([("codemod.ts", WITH_DATA)], { f =>
+            let args = f.tests()
+            args.script = f.path("none.ts")
+            let end = ran({ => try args.run(counted()) })
+            assert end.code == 1 && end.err.ends_with("Codemod file '${f.path("none.ts")}' does not exist\n")
+            for part in ["failedToExecuteCommand", "\"commandName\":\"codemod.jssgTest\"", "\"codemodName\":\"local file\"", "\"errorCategory\":\"codemod_not_found\"", "\"errorMessage\":\"Codemod file does not exist\""] { assert end.err.contains(part) }
+            assert times(end.err, f.root) == 1
+            args = f.tests()
+            args.language = .Some("klingon")
+            assert tested(args).err.ends_with("Unsupported language: klingon\n")
+            args = f.tests()
+            args.reporter = "nope"
+            assert tested(args).err.contains("Invalid reporter type: ")
+        })?
+    }
+}

@@ -1,0 +1,212 @@
+/// One dependency graph across lockfile formats.
+///
+/// Every supported lockfile (Yarn 1 and Berry, pnpm, package-lock.json and
+/// npm-shrinkwrap.json, bun.lock, Cargo.lock, uv.lock, poetry.lock,
+/// Pipfile.lock) maps into one [[Graph]]: nodes are `name@version` per
+/// ecosystem, edges keep the declared range, the kind and the workspace.
+/// [[Walk]] reads it; [[Registry]] supplies release metadata.
+///
+/// Without a lockfile, `deps.project` reads the repository's own packages
+/// from their manifests (package.json, catalogs, the package manager), and
+/// `deps.manifests` changes them in place, keeping their formatting.
+namespace deps
+
+/// Why something could not be read or changed, in words for a person.
+pub struct Failed { pub message: str }
+
+@derive(Copy, Eq, Hash)
+pub enum Ecosystem { Npm, Cargo, Pypi }
+
+pub fn Ecosystem.as_str(ecosystem: Ecosystem) -> str {
+    match ecosystem {
+        .Npm => "npm",
+        .Cargo => "cargo",
+        .Pypi => "pypi",
+    }
+}
+
+pub fn Ecosystem.parse(text: str) -> Option<Ecosystem> {
+    match text {
+        "npm" => .Some(.Npm),
+        "cargo" => .Some(.Cargo),
+        "pypi" => .Some(.Pypi),
+        _ => .None,
+    }
+}
+
+@derive(Copy, Eq, Hash)
+pub enum Kind { Prod, Dev, Peer, Optional, Build }
+
+pub fn Kind.all() -> Vec<Kind> { [.Prod, .Dev, .Peer, .Optional, .Build] }
+
+pub fn Kind.as_str(kind: Kind) -> str {
+    match kind {
+        .Prod => "prod",
+        .Dev => "dev",
+        .Peer => "peer",
+        .Optional => "optional",
+        .Build => "build",
+    }
+}
+
+pub fn Kind.parse(text: str) -> Option<Kind> {
+    for kind in Kind.all() { if kind.as_str() == text { return .Some(kind) } }
+    .None
+}
+
+pub struct Node {
+    pub ecosystem: Ecosystem
+    pub name: str
+    pub version: str
+    /// Directory, relative to the analysed root, when the node is one of the
+    /// repository's own packages.
+    pub workspace: Option<str>
+}
+
+pub struct Edge {
+    pub from: u64
+    /// The installed target; none when the lockfile does not resolve it,
+    /// as for peers other than ones pnpm records as installed.
+    pub to: Option<u64>
+    pub name: str
+    /// Declared range. Cargo.lock keeps none for third-party crates.
+    pub range: Option<str>
+    pub kind: Kind
+}
+
+/// A lockfile that was found but could not be read.
+@derive(Eq)
+pub struct Skipped {
+    pub lockfile: str
+    pub error: str
+}
+
+pub fn Skipped.to_json(s: Skipped) -> std.json.Value {
+    let out = std.json.object()
+    out.push("lockfile", .Str { value: s.lockfile.clone() })
+    out.push("error", .Str { value: s.error.clone() })
+    out.finish()
+}
+
+pub struct Graph {
+    pub nodes: Vec<Node> = []
+    pub edges: Vec<Edge> = []
+    /// Lockfiles that fed the graph, relative to the analysed root.
+    pub lockfiles: Vec<str> = []
+    /// Lockfiles found but not read, with why: when none were asked for by
+    /// name, one that cannot be read is left out instead of failing.
+    pub skipped: Vec<Skipped> = []
+    /// Third-party packages by `name@version`.
+    priv index: Map<(Ecosystem, str, str), u64> = Map.new()
+    /// The first workspace with each `name@version`, for edges that resolve
+    /// to the repository's own packages. Kept apart from `index`, so a
+    /// registry package never merges into a workspace that shares its
+    /// name and version.
+    priv workspace_versions: Map<(Ecosystem, str, str), u64> = Map.new()
+    /// Workspaces are also keyed by directory: two lockfiles in one
+    /// repository can each have a root package with the same name.
+    priv workspaces: Map<(Ecosystem, str, str, str), u64> = Map.new()
+    priv seen_edges: Set<(u64, Option<u64>, str, Kind)> = Set.new()
+}
+
+pub fn Graph.empty() -> Graph { Graph {} }
+
+/// An empty graph read from one lockfile.
+pub fn Graph.from_lockfile(lockfile: str) -> Graph { Graph { lockfiles: [lockfile.clone()] } }
+
+/// The node for `name@version`, created on first use.
+pub fn Graph.node(mut g: Graph, ecosystem: Ecosystem, name: str, version: str) -> u64 {
+    let key = (ecosystem, name.clone(), version.clone())
+    if g.index.lookup(key) is .Some(id) { return id }
+    let id = g.nodes.len()
+    g.nodes.push(Node { ecosystem, name: name.clone(), version: version.clone(), workspace: .None })
+    g.index.insert(move key, id)
+    id
+}
+
+/// The repository's own package in `dir`, created on first use.
+pub fn Graph.workspace(mut g: Graph, ecosystem: Ecosystem, name: str, version: str, dir: str) -> u64 {
+    let key = (ecosystem, name.clone(), version.clone(), dir.clone())
+    if g.workspaces.lookup(key) is .Some(id) { return id }
+    let id = g.nodes.len()
+    g.nodes.push(Node { ecosystem, name: name.clone(), version: version.clone(), workspace: .Some(dir.clone()) })
+    g.workspaces.insert(move key, id)
+    let named = (ecosystem, name.clone(), version.clone())
+    if !g.workspace_versions.contains(named) { g.workspace_versions.insert(move named, id) }
+    id
+}
+
+/// The node an edge to `name@version` resolves to: one of the repository's
+/// own packages first, as lockfiles list them, then a third-party package.
+pub fn Graph.find(g: Graph, ecosystem: Ecosystem, name: str, version: str) -> Option<u64> {
+    let key = (ecosystem, name.clone(), version.clone())
+    if g.workspace_versions.lookup(key) is .Some(id) { return .Some(id) }
+    g.index.lookup(key)
+}
+
+pub fn Graph.edge(mut g: Graph, from: u64, to: Option<u64>, name: str, move range: Option<str>, kind: Kind) {
+    if g.seen_edges.insert((from, to, name.clone(), kind)) {
+        g.edges.push(Edge { from, to, name: name.clone(), range: move range, kind })
+    }
+}
+
+pub fn Graph.label(g: Graph, id: u64) -> str {
+    let .Some(node) = g.nodes.get_view(id) else { return "" }
+    "${node.name}@${node.version}"
+}
+
+/// Add another lockfile's graph, with its workspace paths under `dir`.
+pub fn Graph.merge(mut g: Graph, other: Graph, dir: str) {
+    let ids: Vec<u64> = []
+    for node in other.nodes {
+        // A path dependency outside the analysed root (`../vendor`) is not
+        // one of the repository's own packages.
+        let inside: Option<str> = match node.workspace {
+            .Some(path) => join_inside(dir, path),
+            .None => .None,
+        }
+        ids.push(match inside {
+            .Some(workspace) => g.workspace(node.ecosystem, node.name, node.version, workspace),
+            .None => g.node(node.ecosystem, node.name, node.version),
+        })
+    }
+    for edge in other.edges {
+        let to: Option<u64> = match edge.to {
+            .Some(to) => .Some(ids[to]),
+            .None => .None,
+        }
+        g.edge(ids[edge.from], to, edge.name, edge.range.clone(), edge.kind)
+    }
+    for lockfile in other.lockfiles { g.lockfiles.push(join(dir, lockfile)) }
+}
+
+/// `dir/path`, normalised, with "." for the root; `None` when it leaves the
+/// root (`../vendor` from the root) or is absolute.
+pub fn join_inside(dir: str, path: str) -> Option<str> {
+    if path.starts_with("/") || path.contains(":") || path.starts_with("\\") { return .None }
+    let parts: Vec<str> = []
+    let slashed = path.replace("\\", "/")
+    for part in "${dir}/${slashed}".split("/") {
+        match part {
+            "" => (),
+            "." => (),
+            ".." => { if parts.try_pop().is_none() { return .None } },
+            _ => parts.push(part.clone()),
+        }
+    }
+    .Some(if parts.is_empty() { "." } else { std.text.join(parts, "/") })
+}
+
+/// `dir/path`, normalised, with "." for the root.
+pub fn join(dir: str, path: str) -> str {
+    let parts: Vec<str> = []
+    for part in "${dir}/${path}".split("/") {
+        match part {
+            "" => (),
+            "." => (),
+            ".." => { let _ = parts.try_pop() },
+            _ => parts.push(part.clone()),
+        }
+    }
+    if parts.is_empty() { "." } else { std.text.join(parts, "/") }
+}

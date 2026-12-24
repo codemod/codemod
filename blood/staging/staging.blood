@@ -1,0 +1,242 @@
+/// Files a step has changed but not written yet.
+///
+/// A step's transforms run on several workers and nothing is written until the
+/// step commits, so two transforms that both change one file would each start
+/// from the text on disk and one change would be lost. `Staging` gives such a
+/// file to one worker at a time and hands each the text the step has so far.
+///
+/// A worker may open a transaction: the files it takes then stay its own until
+/// the transaction ends, and are put back as they were if it is not kept (the
+/// transform failed). A file's changes to other files are then applied with its
+/// own, or not at all.
+///
+/// Every worker has a number, `new_worker()`, and gives it as `me`. Blood runs
+/// nothing when a value goes away: whoever takes a file gives it back, and
+/// whoever begins a transaction ends it, on every way out (`defer`).
+namespace staging
+
+/// One take of a file. A take whose transaction has ended (a transform nobody
+/// waited for still had it) changes nothing any more.
+pub struct Taken {
+    /// The path the file is kept under.
+    pub path: str
+    pub token: u64
+    pub me: u64
+}
+
+pub struct TakenText {
+    pub text: str
+    pub taken: Taken
+}
+
+/// A file the step changed: `before` as the step started.
+pub struct Changed { pub path: str, pub before: str, pub after: str }
+
+pub struct FileText { pub path: str, pub text: str }
+
+/// A file that could not be written, and why.
+pub struct Unwritten { pub path: str, pub why: str }
+
+pub shareable service Staging {
+    /// The text `me` sees, without taking the file.
+    fn read(me: u64, path: str) -> str fails { Unavailable };
+    /// A file's text as the step started: what analyses answer for, even after
+    /// the step changed it.
+    fn text_at_step_start(path: str) -> str fails { Unavailable };
+    /// Whether the file is there, when the step knows better than the disk.
+    fn presence(me: u64, path: str) -> Option<bool>;
+    /// The new files `me` sees, those of earlier dry-run steps included.
+    fn new_paths(me: u64) -> Vec<str>;
+    /// Stage a new file. The caller checks the path, and that no directory is
+    /// in the way. A file the step deleted may be created again.
+    fn create(me: u64, path: str, text: str) fails { Unavailable };
+    /// The file's text as the step has it so far, and the file itself until it
+    /// is given back (or the transaction ends). Waits while another worker has
+    /// it. With `creating`, a file that does not exist is taken as empty.
+    fn take(me: u64, path: str, creating: bool) -> TakenText fails { Unavailable };
+    /// Whether this take still has the file.
+    fn is_current(taken: Taken) -> bool;
+    /// Give the file a new text. False, and nothing changes, when the take has
+    /// ended.
+    fn set(taken: Taken, text: str) -> bool;
+    /// Delete the file when the step commits. False as for `set`.
+    fn delete(taken: Taken) -> bool;
+    /// The transform is done with the file.
+    fn give_back(taken: Taken);
+
+    /// Keep the files `me` takes until `finish` or `give_way`.
+    fn begin(me: u64);
+    /// Whether the transaction staged a new file.
+    fn created_files(me: u64) -> bool;
+    /// Whether the transaction was refused a file to break a cycle of waits:
+    /// what it did is incomplete, and should be dropped and done again.
+    fn aborted(me: u64) -> bool;
+    /// Whether a transform still has one of the transaction's files: what it
+    /// does next would come too late.
+    fn unsettled(me: u64) -> bool;
+    /// End the transaction, keeping its changes or putting back what it
+    /// changed. Nothing happens when none is open.
+    fn finish(me: u64, keep: bool);
+    /// Put back what an aborted transaction changed, and wait until the one it
+    /// gave way to is done, so doing it again does not take the files first.
+    fn give_way(me: u64);
+
+    /// Write every changed file nobody holds with `write`, which says what
+    /// went wrong, and forget it: the next take reads it from disk again. No
+    /// transform takes a file between its write and its being forgotten. What
+    /// could not be written stays.
+    fn write_released(write: |str, str| -> Option<str>) -> Vec<Unwritten>;
+    /// The files whose text the step changed, in path order, as are the next.
+    fn changed() -> Vec<Changed>;
+    /// The files the step deleted, with their text as it started.
+    fn deleted() -> Vec<FileText>;
+    fn created() -> Vec<FileText>;
+}
+
+pub fn new_worker() -> u64 { std.sync.next_unique_id() }
+
+const NOT_FOUND: str = "entity not found"
+const ALREADY_THERE: str = "entity already exists"
+
+pub layer InMemory(base: Base): Staging needs { std.sys.Fs, std.sys.Clock } {
+    let state: Shared<Mutex<State>> = Shared.new_mutex(new_state())
+    defer release_state(move state)
+    let names: Shared<Mutex<layout.RealNames>> = Shared.new_mutex(layout.RealNames.new())
+    defer release_names(move names)
+
+    fn read(me: u64, path: str) -> str fails { Unavailable } {
+        let name = kept_as(names, path)
+        let found = state.with_mutex { mut all => known_text(all, name, me) }
+        let .Some(text) = found else { return base_text(base, path)? }
+        text ?? fail Unavailable { why: NOT_FOUND, missing: true }
+    }
+    fn text_at_step_start(path: str) -> str fails { Unavailable } { base_text(base, kept_as(names, path))? }
+    fn presence(me: u64, path: str) -> Option<bool> {
+        let name = kept_as(names, path)
+        let found = state.with_mutex { mut all => known_presence(all, name, me) }
+        if found.is_some() { return found }
+        if text_in(base, path) is .Some(text) { .Some(text.is_ok()) } else { .None }
+    }
+    fn new_paths(me: u64) -> Vec<str> {
+        let found = added_in(base)
+        found.append_move(state.with_mutex { mut all => listed(all, { path, file => if file.original.is_none() && !file.deleted && sees(file, me) { .Some(path.clone()) } else { .None } }) })
+        found
+    }
+    fn create(me: u64, path: str, text: str) fails { Unavailable } {
+        if !state.with_mutex({ mut all => create_in(mut all, me, clean(path), text) }) { fail Unavailable { why: ALREADY_THERE } }
+    }
+
+    fn take(me: u64, path: str, creating: bool) -> TakenText fails { Unavailable } {
+        let name = kept_as(names, path)
+        let deadline = std.sys.Clock.now() + WAIT_LIMIT
+        loop {
+            match state.with_mutex({ mut all => try_take(mut all, base, me, path, name, creating, deadline) }) {
+                .No(why) => fail why
+                .Taken(found) => return found
+                .Wait(listener) => {
+                    let now = std.sys.Clock.now()
+                    listener.wait(if deadline > now { deadline - now } else { 0 })
+                }
+            }
+        }
+    }
+    fn is_current(taken: Taken) -> bool { state.with_mutex { mut all => has(all, taken) } }
+    fn set(taken: Taken, text: str) -> bool {
+        state.with_mutex { mut all =>
+            let current = has(all, taken)
+            if current { let _ = all.files.modify(taken.path) { mut file => file.text = text.clone(); file.deleted = false } }
+            current
+        }
+    }
+    fn delete(taken: Taken) -> bool {
+        state.with_mutex { mut all =>
+            let current = has(all, taken)
+            if current { let _ = all.files.modify(taken.path) { mut file => file.deleted = true } }
+            current
+        }
+    }
+    fn give_back(taken: Taken) { state.with_mutex { mut all => put_down(mut all, taken) } }
+
+    fn begin(me: u64) {
+        state.with_mutex { mut all =>
+            let _ = all.open.insert(me)
+            let _ = all.aborted.remove(me)
+        }
+    }
+    fn created_files(me: u64) -> bool { state.with_mutex { mut all => holds(all, me, { file => file.before.is_none() }) } }
+    fn aborted(me: u64) -> bool { state.with_mutex { mut all => all.aborted.contains(me) } }
+    fn unsettled(me: u64) -> bool { state.with_mutex { mut all => holds(all, me, { file => file.busy }) } }
+    fn finish(me: u64, keep: bool) { state.with_mutex { mut all => end(mut all, me, keep) } }
+    fn give_way(me: u64) {
+        let winner = state.with_mutex { mut all =>
+            let winner = all.aborted.get_cloned(me)
+            end(mut all, me, false)
+            winner
+        }
+        let .Some(other) = winner else { return }
+        let deadline = std.sys.Clock.now() + WAIT_LIMIT
+        loop {
+            let now = std.sys.Clock.now()
+            if now >= deadline { return }
+            let listener = state.with_mutex { mut all => not_done(all, other) }
+            let .Some(waiting) = listener else { return }
+            waiting.wait(deadline - now)
+        }
+    }
+
+    fn write_released(write: |str, str| -> Option<str>) -> Vec<Unwritten> {
+        state.with_mutex { mut all =>
+            let ready = listed(all) { path, file => if file.holder.is_none() { change_of(path, file) } else { .None } }
+            let failed: Vec<Unwritten> = []
+            for file in ready {
+                if write(file.path, file.after) is .Some(why) {
+                    failed.push(Unwritten { path: file.path.clone(), why: why.clone() })
+                } else {
+                    let _ = all.files.remove(file.path)
+                }
+            }
+            failed
+        }
+    }
+    fn changed() -> Vec<Changed> { state.with_mutex { mut all => listed(all, { path, file => change_of(path, file) }) } }
+    fn deleted() -> Vec<FileText> {
+        state.with_mutex { mut all =>
+            listed(all) { path, file => if file.deleted && file.original is .Some(text) { .Some(FileText { path: path.clone(), text: text.clone() }) } else { .None } }
+        }
+    }
+    fn created() -> Vec<FileText> {
+        state.with_mutex { mut all =>
+            listed(all) { path, file => if file.original.is_none() && !file.deleted { .Some(FileText { path: path.clone(), text: file.text.clone() }) } else { .None } }
+        }
+    }
+}
+
+priv fn release_state(move state: Shared<Mutex<State>>) { Shared.release_mutex_with(move state) { move all => close(move all) } }
+
+priv fn release_names(move names: Shared<Mutex<layout.RealNames>>) { Shared.release_mutex(move names) }
+
+/// The path a file is kept under: without links while it is on disk, so every
+/// spelling finds the same text. A file that is not there yet is kept under the
+/// path given.
+priv fn kept_as(names: Shared<Mutex<layout.RealNames>>, path: str) -> str needs { std.sys.Fs } {
+    names.with_mutex { mut all => (try all.canonical(path)).ok() ?? clean(path) }
+}
+
+/// A file's text before the step changed it.
+priv fn base_text(base: Base, path: str) -> str needs { std.sys.Fs } fails { Unavailable } {
+    if text_in(base, path) is .Some(known) {
+        match known {
+            .Ok(text) => return text.clone()
+            .Err(why) => fail why.clone()
+        }
+    }
+    text_on_disk(path)?
+}
+
+pub fn text_on_disk(path: str) -> str needs { std.sys.Fs } fails { Unavailable } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => fail Unavailable { why: wire.io_text(kind), missing: kind is .NotFound }
+        std.Malformed { .. } => fail Unavailable { why: "stream did not contain valid UTF-8" }
+    }
+}
+

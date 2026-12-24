@@ -1,0 +1,17 @@
+namespace engines
+
+/// Where telemetry goes, which release builds are given; empty when this one
+/// was not.
+pub struct TelemetryKeys { pub posthog: str = "", pub scarf: str = "" }
+
+/// What was decided when this program was built.
+pub service BuildInfo {
+    fn telemetry_keys() -> TelemetryKeys;
+}
+
+pub layer BuildInfo.Live: BuildInfo needs { C } {
+    fn telemetry_keys() -> TelemetryKeys {
+        let head = answer(C.telemetry_keys()).head
+        TelemetryKeys { posthog: text(head, "posthog"), scarf: text(head, "scarf") }
+    }
+}

@@ -1,0 +1,104 @@
+/// Where a script install lives, and what `install.json` says about it.
+namespace self_update
+
+priv const EXE: str = if std.os.target() is .Windows { ".exe" } else { "" }
+
+/// The running version, and the directory a script install would have.
+pub struct ScriptInstall {
+    pub version: semver.Version
+    pub home: str
+}
+
+/// `$$CODEMOD_HOME`, or `~/.codemod`.
+pub fn script_install(version: semver.Version) -> Option<ScriptInstall> needs { std.sys.Env } {
+    let given = std.sys.Env.var("CODEMOD_HOME") ?? ""
+    if !given.is_empty() { return .Some(ScriptInstall { version: version.clone(), home: given }) }
+    let .Some(home) = layout.home_folder() else { return .None }
+    .Some(ScriptInstall { version: version.clone(), home: paths.join(home, ".codemod") })
+}
+
+priv fn bin_dir(i: ScriptInstall) -> str { paths.join(i.home, "bin") }
+
+pub fn ScriptInstall.exe(i: ScriptInstall) -> str { paths.join(i.home, "bin/codemod${EXE}") }
+
+/// The binary the last update replaced, for `self-update --rollback`.
+pub fn ScriptInstall.previous_exe(i: ScriptInstall) -> str { paths.join(i.home, "bin/codemod.old${EXE}") }
+
+priv fn receipt_path(i: ScriptInstall) -> str { paths.join(i.home, "install.json") }
+
+/// `~/.codemod/install.json`, which the install scripts write.
+pub struct Receipt {
+    pub method: str
+    /// False after `install.sh --version X`: a pinned install updates only
+    /// when asked to.
+    pub auto_update: bool = true
+    /// Every other field, as it was.
+    priv other: Vec<(str, std.json.Value)> = []
+}
+
+pub fn Receipt.is_script(r: Receipt) -> bool { r.method == "script" }
+
+pub fn ScriptInstall.receipt(i: ScriptInstall) -> Option<Receipt> needs { std.sys.Fs } {
+    let .Some(text) = (try std.sys.Fs.read_text(receipt_path(i))).ok() else { return .None }
+    parse_receipt(text)
+}
+
+priv fn parse_receipt(text: str) -> Option<Receipt> {
+    let start: u64 = 0
+    while text[start..].starts_with("\u{feff}") { start += "\u{feff}".len() }
+    let .Some(value) = (try wire.parse(std.bytes.of_str(text[start..]), { mut r => r.value()? })).ok() else { return .None }
+    let .Object { keys, values } = value else { return .None }
+    let method: Option<str> = .None
+    let receipt = Receipt { method: "" }
+    for i in 0..keys.len() {
+        match keys[i] {
+            "method" => method = values[i].as_str(),
+            "auto_update" => {
+                let .Some(on) = values[i].as_bool() else { return .None }
+                receipt.auto_update = on
+            },
+            _ => receipt.other.push((keys[i].clone(), values[i].clone())),
+        }
+    }
+    let .Some(method) = method else { return .None }
+    receipt.method = method
+    .Some(receipt)
+}
+
+priv fn receipt_text(r: Receipt) -> str {
+    let out = std.json.object()
+    out.push("method", wire.text_value(r.method))
+    out.push("auto_update", std.json.Value.Bool(r.auto_update))
+    for (key, value) in r.other { out.push(key, value) }
+    "${wire.pretty(out.finish())}\n"
+}
+
+/// Records what is installed now, and whether the install follows the latest
+/// release: `--version X` and `--rollback` pause automatic updates, a plain
+/// `self-update` resumes them.
+pub fn update_receipt(i: ScriptInstall, auto_update: bool, installed: semver.Version) needs { std.sys.Fs, std.sys.Process } fails { UpdateError } {
+    let .Some(receipt) = i.receipt() else { return }
+    receipt.auto_update = auto_update
+    set_version(mut receipt, installed.to_str())
+    replace_file(receipt_path(i), receipt_text(receipt))?
+}
+
+priv fn set_version(mut r: Receipt, version: str) {
+    let entry = ("version", wire.text_value(version))
+    if r.other.find_index({ field => field.0 == "version" }) is .Some(at) { r.other[at] = entry } else { r.other.push(entry) }
+}
+
+/// Writes a file whole or not at all: another process may be reading it. Only
+/// its owner may read it.
+priv fn replace_file(path: str, text: str) needs { std.sys.Fs, std.sys.Process } fails { UpdateError } {
+    let dir = paths.directory_of(path) ?? "/"
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        let fresh = write_beside(dir, std.bytes.of_str(text).view_of(), 0o600)?
+        let moved = try std.sys.Fs.rename(fresh, path)
+        if moved is .Err(_) { drop_file(fresh) }
+        moved?
+    } catch {
+        std.sys.IoError { kind, .. } => fail failed(wire.io_text(kind)),
+    }
+}

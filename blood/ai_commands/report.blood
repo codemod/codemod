@@ -1,0 +1,213 @@
+/// What an installation or an update tells about itself.
+namespace ai_commands
+
+struct Installed {
+    name: str
+    /// In full.
+    path: str
+    version: Option<str>
+    change: FileChange
+}
+
+struct Report {
+    agent: harness.Harness
+    /// Why it is this agent, when nobody chose it.
+    detected_by: Option<str> = .None
+    scope: harness.Scope = .Project
+    interactive: bool = false
+    force: bool = false
+    installed: Vec<Installed> = []
+    saved: Option<harness.SavedState> = .None
+    updates: managed_updates.Updates
+    decisions: Vec<managed_updates.Decision> = []
+    applied: Option<managed_updates.Applied> = .None
+    notes: Vec<str> = []
+    warnings: Vec<str> = []
+    next_steps: Vec<str> = []
+}
+
+priv fn installed_skill(skill: harness.InstalledSkill, before: FilesBefore) -> Installed needs { std.sys.Fs } {
+    let version = skill.version.clone()
+    if version.is_none() && skill.name == MCP { version = .Some(configured_version(skill.path) ?? "latest") }
+    Installed { name: skill.name.clone(), path: skill.path.clone(), version, change: before.change(skill.path) }
+}
+
+/// The version of the package that a configuration runs as the MCP server.
+priv fn configured_version(config: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(bytes) = (try std.sys.Fs.read(config)).ok() else { return .None }
+    let .Some(root) = (try wire.parse<std.json.Value>(bytes, { mut r => r.value()? })).ok() else { return .None }
+    let found = root
+    for name in ["mcpServers", "codemod", "args"] {
+        found = (found.get(name) catch { std.NotFound => return .None }).clone()
+    }
+    let .List { items } = found else { return .None }
+    for i in 0..items.len() {
+        let .Some(arg) = items[i].as_str() else { continue }
+        if !arg.starts_with("codemod@") { continue }
+        let version = layout.trimmed(arg["codemod@".len()..])
+        return if version.is_empty() { .None } else { .Some(version) }
+    }
+    .None
+}
+
+fn Report.say(r: Report, format: harness.OutputFormat) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    match format {
+        .Logs => console.say(r.logs())
+        .Table => console.say(r.table())
+        .Json => console.say(wire.pretty(r.to_json()))
+        .Yaml => console.say(yaml_text(r.to_json()))
+    }
+}
+
+fn Report.to_json(r: Report) -> std.json.Value needs { std.sys.Env, std.sys.Fs } {
+    let installed: Vec<std.json.Value> = []
+    for skill in r.installed {
+        let out = std.json.object()
+        out.push("name", wire.text_value(skill.name))
+        out.push("path", wire.text_value(console.shown_path(skill.path)))
+        out.push("version", wire.opt_value(skill.version))
+        out.push("status", wire.text_value(skill.change.as_str()))
+        installed.push(out.finish())
+    }
+    let saved: std.json.Value = .Null
+    if r.saved is .Some(state) {
+        let out = std.json.object()
+        out.push("path", wire.text_value(console.shown_path(state.path)))
+        out.push("status", wire.text_value(state.status.as_str()))
+        saved = out.finish()
+    }
+    let out = std.json.object()
+    out.push("ok", .Bool(true))
+    out.push("harness", wire.text_value(r.agent.as_str()))
+    out.push("scope", wire.text_value(r.scope.as_str()))
+    out.push("installed", list_of(installed))
+    out.push("managed_state", saved)
+    out.push("update_policy", r.policy_json())
+    out.push("notes", wire.list_value(r.notes))
+    out.push("warnings", wire.list_value(r.warnings))
+    out.push("restart_hint", if r.next_steps.is_empty() { .Null } else { wire.text_value(r.next_steps[0]) })
+    out.push("next_steps", wire.list_value(r.next_steps))
+    out.push("detected_by", wire.opt_value(r.detected_by))
+    out.finish()
+}
+
+fn Report.policy_json(r: Report) -> std.json.Value needs { std.sys.Env, std.sys.Fs } {
+    let manifest: std.json.Value = .Null
+    if r.updates.manifest is .Some(found) {
+        let out = std.json.object()
+        out.push("source", wire.text_value(found.address))
+        out.push("schema_version", wire.text_value(found.manifest.schema_version))
+        out.push("component_count", std.json.Value.from_u64(found.manifest.components.len()))
+        out.push("authenticity_verified", .Bool(found.verified))
+        manifest = out.finish()
+    }
+    let decisions: Vec<std.json.Value> = []
+    for decision in r.decisions {
+        let out = std.json.object()
+        out.push("id", wire.text_value(decision.id))
+        out.push("kind", wire.text_value(decision.kind))
+        out.push("local_version", wire.opt_value(decision.local_version))
+        out.push("remote_version", wire.opt_value(decision.remote_version))
+        out.push("status", wire.text_value(decision.verdict.as_str()))
+        out.push("reason", wire.text_value(decision.reason))
+        decisions.push(out.finish())
+    }
+    let out = std.json.object()
+    out.push("mode", wire.text_value(r.updates.policy.as_str()))
+    out.push("trigger", wire.text_value("install_and_periodic"))
+    out.push("behavior", wire.text_value(r.updates.behavior()))
+    out.push("remote_source", wire.text_value(r.updates.source.name()))
+    out.push("fallback_applied", .Bool(!(r.updates.policy is .Manual)))
+    out.push("remote_manifest", manifest)
+    out.push("component_decisions", list_of(decisions))
+    out.push("auto_safe_apply", if r.applied is .Some(applied) { applied_json(applied) } else { .Null })
+    out.finish()
+}
+
+priv fn applied_json(applied: managed_updates.Applied) -> std.json.Value needs { std.sys.Env, std.sys.Fs } {
+    let changes: Vec<std.json.Value> = []
+    for change in applied.changes {
+        let out = std.json.object()
+        out.push("id", wire.text_value(change.id))
+        out.push("path", wire.text_value(console.shown_path(change.path)))
+        out.push("status", wire.text_value(change.outcome.as_str()))
+        out.push("reason", wire.text_value(change.reason))
+        changes.push(out.finish())
+    }
+    let out = std.json.object()
+    out.push("attempted", std.json.Value.from_u64(applied.attempted))
+    out.push("applied", std.json.Value.from_u64(applied.count(.Applied)))
+    out.push("skipped", std.json.Value.from_u64(applied.count(.Skipped)))
+    out.push("failed", std.json.Value.from_u64(applied.failed()))
+    out.push("rolled_back", .Bool(applied.rolled_back))
+    out.push("rollback_reason", wire.opt_value(applied.rollback_reason))
+    out.push("components", list_of(changes))
+    out.finish()
+}
+
+/// For people, without the line feed at its end.
+fn Report.logs(r: Report) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let good = console.paint("✓", console.Look { color: .Green, bold: true })
+    let beware = console.paint("⚠", console.Look { color: .Yellow })
+    let lines: Vec<str> = ["", "  ${r.summary()}"]
+    if r.installed.is_empty() { lines.push("  ${beware} No skills were installed.") }
+    for skill in r.installed {
+        let name = if skill.name == "codemod" { "Codemod skill" } else if skill.name == MCP { "Codemod MCP" } else { skill.name.clone() }
+        let what = match skill.change {
+            .Installed => "Installed ${name}"
+            .Updated => "Updated ${name}"
+            .Unchanged => "${name} up to date"
+        }
+        let version = if skill.version is .Some(given) { "@${given}" } else { "" }
+        lines.push("  ${good} ${what} (${skill.name}${version} → ${dim(console.shown_path(skill.path))})")
+    }
+    for note in r.notes { if note_for_people(note) is .Some(text) { lines.push("  ${good} ${text}") } }
+    for warning in r.warnings { lines.push("  ${beware} ${warning_for_people(warning)}") }
+    if !r.next_steps.is_empty() {
+        lines.push("")
+        lines.push("  ${console.paint("Next:", console.Look { bold: true })}")
+        for i in 0..r.next_steps.len() { lines.push("  ${i + 1}. ${r.next_steps[i]}") }
+    }
+    lines.push("")
+    std.text.join(lines, "\n")
+}
+
+priv fn dim(text: str) -> str needs { std.sys.Env, std.sys.Stdio } { console.paint(text, console.Look { dim: true }) }
+
+fn Report.summary(r: Report) -> str needs { std.sys.Env, std.sys.Stdio } {
+    let whose = "${r.agent.display_name()} ${if r.scope is .User { "for all your projects" } else { "in this project" }}"
+    let detected = if r.detected_by is .Some(reason) { " (detected: ${reason})" } else { "" }
+    let nothing_changed = !r.installed.is_empty() && r.installed.all({ skill => skill.change is .Unchanged })
+    for note in r.notes { if note_for_people(note).is_some() { nothing_changed = false } }
+    if nothing_changed { "Codemod is already set up for ${whose}; nothing changed${detected}." } else { "Setting up Codemod for ${whose}${detected}." }
+}
+
+/// The notes that matter to people; others are for programs.
+priv fn note_for_people(note: str) -> Option<str> needs { std.sys.Env, std.sys.Stdio } {
+    for verb in ["Installed", "Updated"] {
+        if after(note, "${verb} codemod creation command in: ") is .Some(paths) { return .Some("${verb} /codemod command (${dim(paths)})") }
+    }
+    if after(note, "Updated discovery hints in: ") is .Some(paths) { return .Some("Updated discovery hints in: ${dim(paths)}") }
+    .None
+}
+
+priv fn after(text: str, start: str) -> Option<str> { if text.starts_with(start) { .Some(text[start.len()..].clone()) } else { .None } }
+
+priv fn warning_for_people(warning: str) -> str {
+    if warning.starts_with("Remote update manifest lookup failed") {
+        return "Couldn't reach Codemod's update service, so the versions bundled with this CLI were installed."
+    }
+    warning.clone()
+}
+
+fn Report.table(r: Report) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let lines: Vec<str> = ["Harness: ${r.agent.as_str()}", "Scope: ${r.scope.as_str()}"]
+    if r.installed.is_empty() { lines.push("Components installed: none") } else {
+        lines.push("Components installed:")
+        lines.push(round_table(["Skill", "Version", "Path"], [[skill.name.clone(), skill.version.clone() ?? "n/a", console.shown_path(skill.path)] for skill in r.installed]))
+    }
+    for note in r.notes { if note_for_people(note) is .Some(text) { lines.push("  ${text}") } }
+    for warning in r.warnings { lines.push("  Warning: ${warning_for_people(warning)}") }
+    for step in r.next_steps { lines.push("  Next: ${step}") }
+    std.text.join(lines, "\n")
+}

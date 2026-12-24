@@ -1,0 +1,190 @@
+/// Where the body of a workflow runs: in an isolate ([[Body.Engine]]), or
+/// in another JavaScript host, which then also runs function steps and
+/// `forEachFile` callbacks and asks for what they need ([[answer_host]]).
+namespace workflow
+
+/// The body of a workflow to run.
+pub struct Opening {
+    pub main: str
+    /// The workflow file: `import.meta` is about it.
+    pub workflow: str
+    /// Where relative imports resolve from, and the package they stay in.
+    pub dir: str
+    pub package: str
+    /// What the body is called with.
+    pub input: std.json.Value
+    /// The steps that earlier executions recorded.
+    pub history: std.json.Value = std.json.Value.Null
+    pub test_plan: std.json.Value = std.json.Value.Null
+    /// Milliseconds since 1970.
+    pub started_at: i64
+    /// Where the body's random numbers start.
+    pub seed: u32
+    /// 2.1 compatibility mode.
+    pub compat: bool = false
+    /// The body is the translation of a workflow.yaml.
+    pub yaml: bool = false
+}
+
+pub enum BodySaid {
+    /// A call, which waits for `reply` with its number.
+    Call { id: u64, name: str, args: Vec<std.json.Value> }
+    /// Something to know.
+    Notice { name: str, args: Vec<std.json.Value> }
+    /// The last thing a body says; `BodyEnding.read` tells how.
+    Ended(std.json.Value)
+}
+
+/// How a workflow's body ended.
+enum BodyEnding {
+    Succeeded(std.json.Value)
+    Failed(str)
+    /// Through `fail()`.
+    FailedWithOutput { error: str, output: std.json.Value, exit_code: u8 }
+    Canceled
+    AwaitingApproval(str)
+    Rejected(str)
+    /// It waits for a promise that nothing will settle.
+    Stalled
+    /// It could not run.
+    Broken(str)
+}
+
+pub shareable service Body {
+    /// The host as a run's settings record it.
+    fn host() -> str;
+    fn open(run: str, body: Opening) -> u64;
+    /// What it says next, waiting at most this long.
+    fn next(session: u64, wait_ms: u64) -> Vec<BodySaid>;
+    /// Answer a call: with what it returns, or the message it throws.
+    fn reply(session: u64, id: u64, value: Result<std.json.Value, str>);
+    /// Say how a task that the body started ended.
+    fn settle(session: u64, task: u64, ok: bool, payload: str);
+    fn cancel(session: u64);
+    fn close(session: u64);
+}
+
+fn BodyEnding.read(m: std.json.Value) -> BodyEnding {
+    match (member(m, "how") ?? "") {
+        "succeeded" => BodyEnding.Succeeded(m.get("value") ?? std.json.Value.Null),
+        "failed" => BodyEnding.Failed((member(m, "error") ?? "")),
+        "failed_with_output" => BodyEnding.FailedWithOutput {
+            error: (member(m, "error") ?? "")
+            output: m.get("output") ?? std.json.Value.Null
+            exit_code: (if m.get_view("exit_code") is .Some(code) { code.as_u64() ?? 0 } else { 0 }).to_u8()
+        },
+        "canceled" => BodyEnding.Canceled,
+        "awaiting_approval" => BodyEnding.AwaitingApproval((member(m, "message") ?? "")),
+        "rejected" => BodyEnding.Rejected((member(m, "message") ?? "")),
+        "stalled" => BodyEnding.Stalled,
+        _ => BodyEnding.Broken((member(m, "error") ?? "")),
+    }
+}
+
+/// Start a run whose body runs in the `Body` that is provided.
+pub fn start_hosted(request: Start) -> Report
+    needs { Body, workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { EngineError } {
+    start_in_store(request)?
+}
+
+/// Continue a run whose body runs in the `Body` that is provided, which has to
+/// be the kind of host that the run was started in.
+pub fn resume_hosted(id: str, options: Resume) -> Report
+    needs { Body, workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { EngineError } {
+    // The other host loads the workflow itself: here it is built for the
+    // functions that steps run in the engine.
+    let found = existing(id)?
+    let workflow = load(found.workflow_path) catch { _ => Loaded { path: found.workflow_path.clone(), built: nothing_built() } }
+    resume_in_store(id, workflow, options)?
+}
+
+/// A workflow that another host has only as a module: nothing of it runs in
+/// the engine.
+pub fn nothing_built() -> workflow_build.Built { workflow_build.Built { main: "", callbacks: Map.new(), deprecated: [] } }
+
+/// Answer what only another host asks, for the steps that it runs itself.
+fn answer_host(run: Run, name: str, args: Vec<std.json.Value>) -> Result<std.json.Value, str>
+    needs { Body, Events, Halt, Tally, assess.Assessments, target.Target, std.sys.Fs, std.tasks.Tasks } {
+    if Body.host() == QUICKJS_HOST { return .Err("the workflow's host has no '${name}'") }
+    let position = if args.is_empty() { 0 } else { args[0].as_u64() ?? 0 }
+    let step = Step { position, at: run.at(position), label: text_of(args, 1), since: .None, alongside: false }
+    try {
+        .Ok(match name {
+            "selectFiles" => select_for_host(run, args)?
+            "earlierFiles" => if earlier(run) is .Some(files) {
+                let out = std.json.object()
+                for (path, text) in files.entries() { out.push(path, wire.opt_value(text)) }
+                out.finish()
+            } else { .Null }
+            "commitFiles" => commit_for_host(run, step, items(args[2]), items(args[3]))?
+            "commitStaged" => {
+                let .Some(planned) = Tally.staged(position) else { fail StepError.Failed("step ${position} has no staged changes") }
+                planned.append_move(created_files(items(args[2])))
+                commit(run, step, planned)?.to_json()
+            }
+            "discardStaged" => {
+                let _ = Tally.staged(position)
+                .Null
+            }
+            "assess" => wire.text_value(assess.Assessments.ask(position, text_of(args, 1)))
+            "stopped" => .Bool(stopped())
+            _ => fail StepError.Failed("the workflow's host has no '${name}'")
+        })
+    } catch { why => .Err(why.text()) }
+}
+
+/// The files that a selector picks, `[path, text]` each, and the language they
+/// are in when the selector or the package names exactly one.
+priv fn select_for_host(run: Run, args: Vec<std.json.Value>) -> std.json.Value needs { target.Target, std.sys.Fs, std.tasks.Tasks } fails { StepError } {
+    let selector = selection.Selector.from_json(args[0]) catch { why => fail StepError.Failed("bad selector: ${why.message}") }
+    let globs = selector.globs(run.package) catch { why => fail no_selection(why) }
+    let picked: Vec<selection.Selected> = if globs is .Some(globs) { target.Target.select("", globs) catch { why => fail no_selection(why) } } else { [] }
+    let texts = std.tasks.par_map(picked.view_of(), { file => (try target.Target.read(file)).ok() })
+    let files: Vec<std.json.Value> = []
+    for i in 0..picked.len() {
+        let .Some(text) = texts[i] else { continue }
+        if selector.containing is .Some(wanted) && !text.contains(wanted) { continue }
+        files.push(list_value([wire.text_value(picked[i].path), wire.text_value(text)]))
+    }
+    record([("language", wire.opt_value(selector.language)), ("files", list_value(files))])
+}
+
+/// Commit what the callbacks of a step did to its files:
+/// `{ path, original, effects }` each. Files whose effects are invalid are
+/// failures.
+priv fn commit_for_host(run: Run, step: Step, files: Vec<std.json.Value>, created: Vec<std.json.Value>) -> std.json.Value
+    needs { target.Target, Tally, Events, assess.Assessments, std.tasks.Tasks } fails { StepError } {
+    let planned = created_files(created)
+    let failures: Vec<(str, str)> = []
+    for file in files {
+        let path = member(file, "path") ?? ""
+        let effects: Vec<target.Effect> = [effect(one) for one in items(file.get("effects") ?? .Null)]
+        match (try target.fold(path, member(file, "original") ?? "", effects.view_of())) {
+            .Ok(.Some(plan)) => planned.push(plan.clone())
+            .Ok(.None) => {}
+            .Err(why) => failures.push((path, why.message.clone()))
+        }
+    }
+    let changed = commit(run, step, planned)?
+    let out: Vec<(str, std.json.Value)> = [("changes", changed.to_json()), ("failures", failures_json(failures))]
+    if assess.Assessments.take(step.position) is .Some(usage) {
+        step.log(usage.describe())
+        out.push(("assessed", usage.to_json()))
+    }
+    assess.Assessments.finish_step(step.position)
+    record(out)
+}
+
+/// `[path, text]` each.
+priv fn created_files(files: Vec<std.json.Value>) -> Vec<target.PlannedChange> {
+    [target.PlannedChange.create(text_of(items(file), 0), text_of(items(file), 1)) for file in files]
+}
+
+/// What a callback asked for its file.
+priv fn effect(value: std.json.Value) -> target.Effect {
+    match member(value, "op") ?? "" {
+        "write" => .Write { text: member(value, "text") ?? "" }
+        "rename" => .Rename { to: member(value, "to") ?? "" }
+        _ => .Delete
+    }
+}

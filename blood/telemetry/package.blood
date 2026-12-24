@@ -1,0 +1,1 @@
+Package { name: "telemetry", deps: [Dep { name: "web", source: .Path { path: "../web" } }] }

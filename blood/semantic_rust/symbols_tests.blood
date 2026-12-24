@@ -1,0 +1,121 @@
+/// Where a name is declared, every place it is used, and what type a value has.
+namespace semantic_rust
+
+test "a name imported with use is declared in its module" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod tax;
+                use tax::vat;
+                pub fn total(net: u32) -> u32 { net + vat(net) }
+                """),
+            ("src/tax.rs", "pub fn vat(net: u32) -> u32 { net / 5 }\n"),
+        ], { shop =>
+            assert shop.definition("src/lib.rs", "vat(net)")? == .Some("src/tax.rs:vat")
+        })?
+    }
+}
+
+test "a method call is declared in its impl" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                pub struct Cart;
+                impl Cart { pub fn sum(&self) -> u32 { 0 } }
+                pub fn f(c: Cart) -> u32 { c.sum() }
+                """),
+        ], { shop =>
+            assert shop.definition("src/lib.rs", "sum()")? == .Some("src/lib.rs:sum")
+            assert shop.range("src/lib.rs", "sum")? == shop.range("src/lib.rs", "sum#1")?
+        })?
+    }
+}
+
+test "a local is declared at its let" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", "pub fn f() -> u32 { let total = 1; total + 1 }\n"),
+        ], { shop =>
+            assert shop.definition("src/lib.rs", "total#2")? == .Some("src/lib.rs:total")
+        })?
+    }
+}
+
+test "references cover every file of the crate" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod tax;
+                mod order;
+                pub fn report() -> u32 { tax::vat(1) }
+                """),
+            ("src/tax.rs", "pub fn vat(net: u32) -> u32 { net / 5 }\n"),
+            ("src/order.rs", """
+                use crate::tax::vat;
+                pub fn total() -> u32 { vat(2) }
+                """),
+        ], { shop =>
+            assert shop.references("src/tax.rs", "vat")? == ["src/lib.rs:vat", "src/order.rs:vat", "src/order.rs:vat"]
+        })?
+    }
+}
+
+test "a let without a type has its inferred type" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", "pub fn names() -> usize { let all = vec![String::new()]; all.len() }\n"),
+        ], { shop =>
+            assert shop.type_of("src/lib.rs", "all")? == .Some("Vec<String>")
+        })?
+    }
+}
+
+test "a method call has the type it returns" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", "pub fn first(xs: &[u32]) -> u32 { let x = xs.first(); x.copied().unwrap_or(0) }\n"),
+        ], { shop =>
+            assert shop.type_of("src/lib.rs", "xs.first()")? == .Some("Option<&u32>")
+        })?
+    }
+}
+
+test "a type alias reports the type on its right hand side" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                pub struct TripleDh;
+                 pub type Ke = TripleDh;
+                """),
+        ], { shop =>
+            assert shop.type_of("src/lib.rs", "type Ke = TripleDh")? == .Some("TripleDh")
+        })?
+    }
+}
+
+test "a trait call span selects the method not the receiver" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod signing { pub trait Signer { fn sign(&self, msg: u8) -> u8; } }
+                pub fn seal(key: &impl signing::Signer, msg: u8) -> u8 { key.sign(msg) }
+                """),
+        ], { shop =>
+            for query in ["key.sign(msg)", "key.sign", "sign(msg)"] {
+                assert shop.definition("src/lib.rs", query)? == .Some("src/lib.rs:sign")
+            }
+            assert shop.definition("src/lib.rs", "key#2")? == .Some("src/lib.rs:key")
+            assert has_like(shop.references("src/lib.rs", "key.sign(msg)")?, ":sign")
+        })?
+    }
+}
+
+test "a function has its signature as type" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", "pub fn vat(net: u32) -> u32 { net / 5 }\n"),
+        ], { shop =>
+            assert shop.type_of("src/lib.rs", "vat")? == .Some("pub fn vat(net: u32) -> u32")
+        })?
+    }
+}

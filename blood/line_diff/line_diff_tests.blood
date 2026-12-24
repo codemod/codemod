@@ -1,0 +1,36 @@
+/// The diffs that `similar` 2.7 gives for these texts.
+namespace line_diff
+
+/// Each step by a letter and the lines it is about.
+priv fn told(old: str, new: str) -> str {
+    let (a, b) = (split_lines(old), split_lines(new))
+    let out = ""
+    for op in diff_lines(a, b) {
+        let letter = match op.tag { .Equal => "=", .Delete => "-", .Insert => "+", .Replace => "~" }
+        out.push("$letter${op.old_at},${op.old_len}:${op.new_at},${op.new_len} ")
+    }
+    out
+}
+
+test "lines end at any line ending, and keep it" {
+    assert split_lines("a\nb\r\nc\rd") == ["a\n", "b\r\n", "c\r", "d"]
+    assert split_lines("\n\n") == ["\n", "\n"]
+    assert split_lines("").is_empty()
+}
+
+test "a deletion next to an insertion is a replacement" {
+    assert told("a\nb\nc\n", "a\nx\nc\n") == "=0,1:0,1 ~1,1:1,1 =2,1:2,1 "
+    assert told("", "a\n") == "+0,0:0,1 "
+    assert told("a\n", "") == "-0,1:0,0 "
+    assert told("a\n", "a\n") == "=0,1:0,1 "
+}
+
+test "hunks hold the lines around changes, and join when those meet" {
+    let old = split_lines("1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+    let new = split_lines("1\nx\n3\n4\n5\n6\n7\ny\n9\n")
+    assert hunks(diff_lines(old, new), 1).len() == 2
+    let joined = hunks(diff_lines(old, new), 3)
+    assert joined.len() == 1
+    assert joined[0][0].old_at == 0 && joined[0][joined[0].len() - 1].old_end() == 9
+    assert hunks(diff_lines(old, old), 3).is_empty()
+}

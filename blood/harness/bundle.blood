@@ -1,0 +1,89 @@
+/// What `codemod ai` installs: our two skills, their slash commands and the
+/// MCP server.
+namespace harness
+
+/// A text of ours and the file it goes in.
+priv struct Asset {
+    path: str
+    text: str
+}
+
+/// Whether the agent gets a `/codemod` command.
+pub fn has_command(harness: Harness, scope: Scope) -> bool {
+    match harness {
+        .Goose => scope == .User,
+        .Codex => false,
+        .Auto => false,
+        _ => true,
+    }
+}
+
+/// Installs the skills and the MCP server. Files with other text, and a
+/// server with other settings, stay and fail the install unless `force`.
+pub fn install_skills(harness: Harness, scope: Scope, force: bool, runtime: Runtime) -> Vec<InstalledSkill> needs { std.sys.Fs } fails { HarnessError } {
+    let assets = skill_assets(harness, scope, runtime)?
+    for asset in assets { write_managed(asset.path, asset.text, force)? }
+    let installed: Vec<InstalledSkill> = [
+        InstalledSkill { name: "codemod", path: assets[0].path.clone(), version: skill_version(CODEMOD_SKILL), scope },
+        InstalledSkill { name: "sdk-migration", path: assets[1].path.clone(), version: skill_version(MIGRATION_SKILL), scope },
+    ]
+    if install_mcp_server(harness, scope, force, runtime)? is .Some(path) {
+        let version: Option<str> = .None
+        for arg in mcp_launcher(scope, runtime).args { if arg.starts_with("codemod@") { version = .Some(arg["codemod@".len()..].clone()) } }
+        installed.push(InstalledSkill { name: "codemod-mcp", path, version, scope })
+    }
+    installed
+}
+
+/// Installs the slash commands, and gives their files.
+pub fn install_commands(harness: Harness, scope: Scope, force: bool, runtime: Runtime) -> Vec<str> needs { std.sys.Fs } fails { HarnessError } {
+    let written: Vec<str> = []
+    for asset in command_assets(harness, scope, runtime)? {
+        write_managed(asset.path, asset.text, force)?
+        written.push(asset.path.clone())
+    }
+    if harness == .Goose && scope == .User { written.push(register_goose_recipe(written[0], force, runtime)?) }
+    written
+}
+
+/// Whether an install would have to overwrite something that is not ours.
+pub fn install_requires_force(harness: Harness, scope: Scope, runtime: Runtime) -> bool needs { std.sys.Fs } fails { HarnessError } {
+    let assets = skill_assets(harness, scope, runtime)?
+    assets.append_move(command_assets(harness, scope, runtime)?)
+    for asset in assets { if differs(asset.path, asset.text)? { return true } }
+    harness == .Goose && scope == .User && goose_recipe_conflicts(assets[assets.len() - 1].path, runtime)?
+}
+
+/// The files of our skills; the first two are their `SKILL.md`s.
+priv fn skill_assets(harness: Harness, scope: Scope, runtime: Runtime) -> Vec<Asset> fails { HarnessError } {
+    let root = skills_root(harness, scope, runtime)?
+    [
+        Asset { path: std.path.join(root, "codemod/SKILL.md"), text: CODEMOD_SKILL },
+        Asset { path: std.path.join(root, "sdk-migration/SKILL.md"), text: MIGRATION_SKILL },
+        Asset { path: std.path.join(root, "sdk-migration/commands/sdk-migration.md"), text: MIGRATION_COMMAND },
+        Asset { path: std.path.join(root, "sdk-migration/agents/openai.yaml"), text: MIGRATION_AGENT },
+    ]
+}
+
+/// The files of our slash commands. Goose has recipes instead, and only for
+/// the user.
+priv fn command_assets(harness: Harness, scope: Scope, runtime: Runtime) -> Vec<Asset> fails { HarnessError } {
+    let user = scope == .User
+    let folder = match harness {
+        .Claude => ".claude/commands",
+        .Opencode => if user { ".config/opencode/commands" } else { ".opencode/commands" },
+        .Cursor => ".cursor/commands",
+        .Antigravity => if user { ".gemini/antigravity/global_workflows" } else { ".agents/workflows" },
+        .Goose => {
+            if !user { return [] }
+            return [Asset { path: std.path.join(base_dir(scope, runtime)?, ".config/goose/recipes/codemod.yaml"), text: goose_recipe() }]
+        },
+        .Codex => return [],
+        .Auto => fail unsupported("auto"),
+    }
+    let root = std.path.join(base_dir(scope, runtime)?, folder)
+    [
+        Asset { path: std.path.join(root, "codemod.md"), text: CODEMOD_COMMAND },
+        Asset { path: std.path.join(root, "sdk-migration.md"), text: MIGRATION_COMMAND },
+    ]
+}

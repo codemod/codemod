@@ -1,0 +1,235 @@
+/// What rust-analyzer resolves for the elements of a file, as
+/// `crates/engines/src/rust/meaning.rs` writes it.
+namespace engines.ra
+
+/// What an element means, with a number in one of the lists of `File`.
+@derive(Copy)
+pub enum Meaning {
+    Nothing
+    /// Of a path, or of a name in what a macro is given.
+    Local(u32)
+    Function(u32)
+    /// A `const` or `static`.
+    Global(u32)
+    /// `Self`, or an item that is none of the others.
+    Item
+    /// Anything else that a path can name.
+    Other
+    /// Of the access to a field, or its place in a struct literal.
+    Field(u32)
+    /// Of a call: its place in `calls`.
+    Call(u32)
+    /// Of a call: it makes a tuple struct or an enum's variant.
+    Constructor
+    /// Of a `fn`: its place in `declared`.
+    Declared(u32)
+}
+
+/// A part of one of the `files`.
+@derive(Copy)
+pub struct Place { pub file: u32, pub range: language_core.ByteRange }
+
+@derive(Copy, Eq)
+pub enum Receiver { Without, Shared, Exclusive, Owned }
+
+/// What a function is an item of.
+@derive(Copy, Eq)
+pub enum Holder { Module, Type, TypeForTrait, Trait }
+
+pub struct Function {
+    pub name: str
+    /// None in the expansion of a macro.
+    pub place: Option<Place>
+    /// Where it starts after its attributes and comments.
+    pub code_start: u32
+    pub receiver: Receiver
+    pub holder: Holder
+    pub has_body: bool
+}
+
+@derive(Copy)
+pub struct Call {
+    pub function: u32
+    /// For the function of a trait: which of the lists in `implementations`
+    /// has those that it can stand for.
+    pub implementations: Option<u32>
+}
+
+pub struct Crate {
+    pub name: Option<str>
+    /// It has a `fn main` at its root.
+    pub has_main: bool
+}
+
+pub struct Module {
+    pub crate: u32
+    /// The modules from below the crate's root down to this one: the name,
+    /// which a module in a block does not have, and whether it is `pub`.
+    pub path: Vec<(Option<str>, bool)>
+}
+
+/// A type or trait.
+pub struct Owner { pub name: str, pub is_public: bool, pub module: u32 }
+
+pub struct Implemented {
+    pub name: str
+    /// Whether the trait is of a crate of the workspace.
+    pub is_local: bool
+}
+
+/// What a function is written in.
+pub enum Container {
+    Module
+    /// Without `of` the type is not a struct, enum or union.
+    Impl { of: Option<Owner>, implemented: Option<Implemented> }
+    Trait(Owner)
+}
+
+/// A function that the file declares.
+pub struct Declared {
+    pub name: str
+    pub module: u32
+    pub is_main: bool
+    pub is_test: bool
+    pub is_bench: bool
+    pub is_public: bool
+    pub container: Container
+}
+
+pub struct File {
+    pub tree: Tree
+    pub files: Vec<str>
+    /// For each local the patterns that bind it.
+    pub locals: Vec<Vec<language_core.ByteRange>>
+    /// Where the names of constants are.
+    pub globals: Vec<Option<Place>>
+    /// Where the names of fields are, or for those of a tuple struct the
+    /// fields.
+    pub fields: Vec<Option<Place>>
+    pub functions: Vec<Function>
+    pub calls: Vec<Call>
+    /// The functions, but for those of libraries.
+    pub implementations: Vec<Vec<u32>>
+    pub crates: Vec<Crate>
+    pub modules: Vec<Module>
+    pub declared: Vec<Declared>
+}
+
+fn File.decode(bytes: [u8]) -> File {
+    let words = Words.new(bytes)
+    File {
+        tree: words.tree()
+        files: words.list({ mut w => w.text() })
+        locals: words.list({ mut w => w.list({ mut w => w.range() }) })
+        globals: words.list({ mut w => w.place() })
+        fields: words.list({ mut w => w.place() })
+        functions: words.list({ mut w => w.function() })
+        calls: words.list({ mut w => Call { function: w.next(), implementations: w.option() } })
+        implementations: words.list({ mut w => w.list({ mut w => w.next() }) })
+        crates: words.list({ mut w => Crate { name: w.option_text(), has_main: w.flag() } })
+        modules: words.list({ mut w => Module { crate: w.next(), path: w.list({ mut w => (w.option_text(), w.flag()) }) } })
+        declared: words.list({ mut w => w.declared() })
+    }
+}
+
+/// Several trees, one after the other.
+fn trees(bytes: [u8], count: u64) -> Vec<Tree> {
+    let words = Words.new(bytes)
+    [words.tree() for _ in 0..count]
+}
+
+pub fn Tree.meaning(t: Tree, at: u32) -> Meaning {
+    let word = t.elements[at].means
+    let number = word >> 4
+    match word & 15 {
+        1 => .Local(number)
+        2 => .Function(number)
+        3 => .Global(number)
+        4 => .Item
+        5 => .Other
+        6 => .Field(number)
+        7 => .Call(number)
+        8 => .Constructor
+        9 => .Declared(number)
+        _ => .Nothing
+    }
+}
+
+/// The words of a message, read one after the other, and its texts.
+struct Words { words: Vec<u32>, at: u64 = 0, texts: Vec<str> }
+
+priv fn Words.new(bytes: [u8]) -> Words {
+    if bytes.len < 8 { return Words { words: [], texts: [] } }
+    let count = std.bytes.load_u32_le(bytes, 0).to_u64()
+    let start = 8 + count * 4
+    let end = start + std.bytes.load_u32_le(bytes, 4).to_u64() * 4
+    let texts: Vec<str> = Vec.with_capacity(count)
+    let at = end
+    for text in 0..count {
+        let next = at + std.bytes.load_u32_le(bytes, 8 + text * 4).to_u64()
+        texts.push(std.text.from_utf8_lossy(bytes[at..next]))
+        at = next
+    }
+    Words { words: [std.bytes.load_u32_le(bytes, start + word * 4) for word in 0..(end - start) / 4], texts }
+}
+
+fn Words.next(mut w: Words) -> u32 {
+    let word = w.words[w.at]
+    w.at += 1
+    word
+}
+
+priv fn Words.flag(mut w: Words) -> bool { w.next() != 0 }
+
+/// An option is 0 or one more than its value.
+priv fn Words.option(mut w: Words) -> Option<u32> {
+    let word = w.next()
+    if word == 0 { .None } else { .Some(word - 1) }
+}
+
+fn Words.text(mut w: Words) -> str {
+    let at = w.next()
+    w.texts[at].clone()
+}
+
+priv fn Words.option_text(mut w: Words) -> Option<str> { if w.option() is .Some(at) { .Some(w.texts[at].clone()) } else { .None } }
+
+fn Words.range(mut w: Words) -> language_core.ByteRange { language_core.ByteRange { start: w.next(), end: w.next() } }
+
+fn Words.list<T>(mut w: Words, each: (mut Words) -> T) -> Vec<T> {
+    let count = w.next().to_u64()
+    let items: Vec<T> = Vec.with_capacity(count)
+    for _ in 0..count { items.push(each(mut w)) }
+    items
+}
+
+priv fn Words.place(mut w: Words) -> Option<Place> { if w.option() is .Some(file) { .Some(Place { file, range: w.range() }) } else { .None } }
+
+priv const RECEIVERS: [Receiver; 4] = [.Without, .Shared, .Exclusive, .Owned]
+priv const HOLDERS: [Holder; 4] = [.Module, .Type, .TypeForTrait, .Trait]
+
+priv fn Words.function(mut w: Words) -> Function {
+    Function { name: w.text(), place: w.place(), code_start: w.next(), receiver: RECEIVERS[w.next()], holder: HOLDERS[w.next()], has_body: w.flag() }
+}
+
+priv fn Words.declared(mut w: Words) -> Declared {
+    Declared {
+        name: w.text(), module: w.next(), is_main: w.flag(), is_test: w.flag(), is_bench: w.flag(), is_public: w.flag(),
+        container: w.container(),
+    }
+}
+
+priv fn Words.container(mut w: Words) -> Container {
+    match w.next() {
+        1 => {
+            let of: Option<Owner> = if w.flag() { .Some(w.owner()) } else { .None }
+            let name = w.option_text()
+            let is_local = w.flag()
+            .Impl { of, implemented: if name is .Some(name) { .Some(Implemented { name, is_local }) } else { .None } }
+        }
+        2 => .Trait(w.owner())
+        _ => .Module
+    }
+}
+
+priv fn Words.owner(mut w: Words) -> Owner { Owner { name: w.text(), is_public: w.flag(), module: w.next() } }

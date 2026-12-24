@@ -1,0 +1,98 @@
+/// The callbacks that a workflow imports from files, and how to say so.
+namespace workflow_build
+
+/// Where a callback is given.
+@derive(Copy, Eq)
+enum Role {
+    ForEachFile
+    /// The third argument of `forEachFile(selector, callback, reducer, initial)`.
+    Reducer
+    ShardFunction
+    ShardFilter
+}
+
+fn Role.what(role: Role) -> str {
+    match role {
+        .ForEachFile => "forEachFile"
+        .Reducer => "forEachFile's reducer"
+        .ShardFunction => "shard's method.function"
+        .ShardFilter => "shard's filter"
+    }
+}
+
+/// Whether the engine runs it in an isolate on every host. Those of
+/// `forEachFile` run in place on the Node.js host, and it checks itself what
+/// it is given besides an imported function.
+fn Role.is_isolated(role: Role) -> bool { role is .ShardFunction | .ShardFilter }
+
+priv fn Role.example(role: Role) -> (str, str) {
+    match role {
+        .ForEachFile => ("migrate", "./scripts/migrate.ts")
+        .Reducer => ("count", "./scripts/count.ts")
+        .ShardFunction => ("shardFiles", "./scripts/shard.ts")
+        .ShardFilter => ("keep", "./scripts/keep.ts")
+    }
+}
+
+priv fn Role.written(role: Role, name: str) -> str {
+    match role {
+        .ForEachFile => "forEachFile(selector, ${name})"
+        .Reducer => "forEachFile(selector, callback, ${name}, initial)"
+        .ShardFunction => "shard({ method: { function: ${name} } })"
+        .ShardFilter => "shard({ filter: ${name}, ... })"
+    }
+}
+
+/// What the role takes, when it was given something else.
+fn Role.takes(role: Role) -> str {
+    let (name, file) = role.example()
+    "${role.what()} takes a function, written inline or imported from its file (import ${name} from \"${file}\", then ${role.written(name)})"
+}
+
+/// What to write in place of a path to a file.
+fn Role.instead_of(role: Role, path: str) -> str {
+    let specifier = import_specifier(path)
+    let (example, _) = role.example()
+    let name = binding_name(specifier, example)
+    "export the function as the default of \"${specifier}\", add import ${name} from \"${specifier}\" at the top of the workflow, and write ${role.written(name)}"
+}
+
+/// A path relative to the workflow, as an import writes it.
+fn import_specifier(path: str) -> str {
+    let written = layout.trimmed(path).replace("\\", "/")
+    if is_relative(written) { written } else { "./${written}" }
+}
+
+/// A name for what the file of a specifier exports, from the name of the file:
+/// `renameImports` for `./scripts/rename-imports.ts`.
+fn binding_name(specifier: str, otherwise: str) -> str {
+    let file = layout.file_name(specifier) ?? ""
+    let dot = file.rfind(".") ?? 0
+    let name = ""
+    let starts_word = false
+    for c in file[..if dot == 0 { file.len() } else { dot }].chars() {
+        let byte = if c < 128 { c.to_u8() } else { ' ' }
+        if std.text.is_ascii_alnum(byte) || byte == '_' || byte == '$' {
+            name.push_scalar(if starts_word && !name.is_empty() { std.text.ascii_upper(byte).to_u32() } else { c })
+            starts_word = false
+        } else {
+            starts_word = true
+        }
+    }
+    if name.is_empty() || std.text.is_ascii_digit(name.byte(0)) || TAKEN.any({ taken => taken == name }) { otherwise.clone() } else { name }
+}
+
+/// The words of the language, and the functions that a workflow imports.
+priv const TAKEN: [str; 53] = [
+    "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum", "export", "extends", "false",
+    "finally", "for", "function", "if", "import", "in", "instanceof", "new", "null", "return", "super", "switch", "this", "throw", "true", "try",
+    "typeof", "var", "void", "while", "with", "yield", "let", "static", "await", "implements", "interface", "package", "private", "protected",
+    "public", "step", "shard", "astGrep", "forEachFile", "shell", "agent", "codemod",
+]
+
+test "a name for what a file exports" {
+    assert binding_name("./scripts/rename-imports.ts", "migrate") == "renameImports"
+    assert binding_name("./scripts/2-to-3.ts", "migrate") == "migrate"
+    assert binding_name("./delete.ts", "migrate") == "migrate"
+    assert binding_name("./.hidden", "migrate") == "hidden"
+}

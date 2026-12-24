@@ -1,0 +1,93 @@
+namespace local_server
+
+/// The head of a request.
+pub struct Request {
+    pub method: str
+    /// As it was sent: a path with a query, or a whole address.
+    pub target: str
+    /// In the order they came, with names in lower case. What is not UTF-8 in
+    /// a value is replaced.
+    pub headers: Vec<(str, str)>
+}
+
+/// Every value of the header with this lower-case name.
+pub fn Request.all(r: Request, name: str) -> Vec<str> { [value.clone() for (key, value) in r.headers if key == name] }
+
+/// The path of the target, without its address and query.
+pub fn Request.path(r: Request) -> str {
+    let (_, rest) = split_target(r.target)
+    let path = (rest.split("?"))[0].clone()
+    if path.is_empty() { "/" } else { path }
+}
+
+/// The host and port in the target of a request that names a whole address.
+pub fn Request.authority(r: Request) -> Option<str> { split_target(r.target).0 }
+
+priv fn split_target(target: str) -> (Option<str>, str) {
+    let start = target.find("://") ?? target.len()
+    if target.starts_with("/") || start == target.len() { return (.None, target.clone()) }
+    let rest = target[start + 3..].clone()
+    let end = rest.find("/") ?? rest.find("?") ?? rest.len()
+    (.Some(rest[..end].clone()), rest[end..].clone())
+}
+
+priv const HEAD_END: str = "\r\n\r\n"
+
+/// How long the head of the request in `asked` is, with the empty line that
+/// ends it.
+fn head_length(asked: [u8]) -> Option<u64> {
+    let at = std.bytes.find(asked, 0, asked.len, HEAD_END)
+    if at == asked.len { .None } else { .Some(at + HEAD_END.len()) }
+}
+
+/// The request with this head; none when it is not one.
+fn read_head(head: [u8]) -> Option<Request> {
+    let lines = std.text.from_utf8_lossy(head).split("\r\n")
+    let words = lines[0].split(" ")
+    if words.len() != 3 || !is_token(words[0]) || words[1].is_empty() || !(words[2] == "HTTP/1.1" || words[2] == "HTTP/1.0") { return .None }
+    let request = Request { method: words[0].clone(), target: words[1].clone(), headers: [] }
+    for i in 1..lines.len() {
+        let line = lines[i]
+        if line.is_empty() { continue }
+        let colon = line.find(":") ?? return .None
+        let value = line[colon + 1..].trim().clone()
+        let name = std.text.lower(line[..colon])
+        if !is_token(name) || has_control(value) { return .None }
+        request.headers.push((name, value))
+    }
+    .Some(request)
+}
+
+priv fn has_control(value: str) -> bool {
+    for i in 0..value.len() { if value.byte(i) < 0x20 && value.byte(i) != '\t' || value.byte(i) == 0x7F { return true } }
+    false
+}
+
+/// Whether `text` can be a method or the name of a header.
+priv fn is_token(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !plain && (c >= 0x80 || !"!#$%&'*+-.^_`|~".contains(text[i..i + 1])) { return false }
+    }
+    !text.is_empty()
+}
+
+/// How the body of a request is sent.
+@derive(Copy, Eq)
+enum Framing { Length(u64), Chunked }
+
+/// None when the headers contradict each other.
+fn Request.framing(r: Request) -> Option<Framing> {
+    let lengths = r.all("content-length")
+    let codings = r.all("transfer-encoding")
+    if !codings.is_empty() {
+        let chunked = codings.len() == 1 && std.text.ascii_lower_str(codings[0]) == "chunked"
+        return if chunked && lengths.is_empty() { .Some(.Chunked) } else { .None }
+    }
+    if lengths.is_empty() { return .Some(.Length(0)) }
+    for length in lengths { if length != lengths[0] { return .None } }
+    for i in 0..lengths[0].len() { if lengths[0].byte(i) < '0' || lengths[0].byte(i) > '9' { return .None } }
+    let length = (try std.text.parse_u64(lengths[0])).ok() ?? return .None
+    .Some(.Length(length))
+}

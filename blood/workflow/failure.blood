@@ -1,0 +1,121 @@
+/// Summaries of failures for telemetry.
+///
+/// Errors quote command output, HTTP responses, paths and parameters, so their
+/// text is never sent, and neither are step labels, which embed commands,
+/// addresses and prompts. What is left is which step failed and a reason from
+/// a fixed vocabulary.
+namespace workflow
+
+/// Error classes that may be sent. Anything else before a colon is `error`, so
+/// that private names cannot leak.
+priv const ERROR_CLASSES: [str; 13] = [
+    "Error", "TypeError", "ReferenceError", "SyntaxError", "RangeError", "URIError", "EvalError", "AggregateError", "WorkflowFailure", "StepError",
+    "CanceledError", "AwaitingApprovalError", "RejectedError",
+]
+
+priv const KNOWN_REASONS: [str; 4] = [
+    "the workflow failed", "the workflow runtime did not load", "a host task disappeared", "the workflow is waiting on a promise that no step will settle",
+]
+
+/// What telemetry reports about a run that did not succeed.
+@derive(Eq)
+pub struct Failure {
+    pub message: str
+    pub step_kind: Option<str> = .None
+    pub step_position: Option<u64> = .None
+}
+
+pub fn Failure.of(ending: Ending, steps: Vec<state.StepRecord>) -> Failure {
+    match ending {
+        .Failed(why) => failed_step(steps, why)
+        .FailedWithOutput { exit_code, .. } => Failure { message: "failed by the workflow (exit code ${exit_code})" }
+        .Canceled => Failure { message: "canceled" }
+        .Paused => Failure { message: "paused" }
+        .Rejected(_) => Failure { message: "rejected" }
+        .AwaitingApproval(_) => Failure { message: "waiting for approval" }
+        .Succeeded(_) | .Stopped(_) => Failure { message: "failed" }
+    }
+}
+
+priv fn failed_step(steps: Vec<state.StepRecord>, why: str) -> Failure {
+    let .Some(step) = steps.find({ step => step.status is .Failed }) else { return Failure { message: "failed: ${reason_of(why)}" } }
+    let kind = step_kind(step.key) ?? "unknown"
+    let reason = reason_of(step.error.clone() ?? why.clone())
+    Failure { message: "failed: ${kind} step (pos ${step.position}): ${reason}", step_kind: .Some(kind), step_position: .Some(step.position) }
+}
+
+/// The reason, in the fixed vocabulary, that `error` has.
+pub fn reason_of(error: str) -> str {
+    let text = error.trim()
+    if text.is_empty() { return "unknown" }
+    for known in KNOWN_REASONS { if text == known { return known.clone() } }
+    if exit_code(text) is .Some(code) { return "exit code ${code}" }
+    let class = std.text.lines(text)[0].split(":")
+    if class.len() > 1 { for known in ERROR_CLASSES { if class[0].trim() == known { return known.clone() } } }
+    "error"
+}
+
+priv fn exit_code(text: str) -> Option<i32> {
+    let lower = std.text.lower(text)
+    if number_after(lower, "exited with code", false) is .Some(digits) { return (try std.num.parse_i32(digits)).ok() }
+    if number_after(lower, "exit code", true) is .Some(digits) { (try std.num.parse_i32(digits)).ok() } else { .None }
+}
+
+/// The number after the first `words` that have one, with space between.
+priv fn number_after(text: str, words: str, whole: bool) -> Option<str> {
+    let parts = text.split(words)
+    for i in 1..parts.len() {
+        if whole && is_word_end(parts[i - 1]) { continue }
+        let rest = parts[i]
+        let number = rest.trim_start()
+        if number.len() == rest.len() { continue }
+        let end = if number.starts_with("-") { 1u64 } else { 0 }
+        let from = end
+        while end < number.len() && number.byte(end) >= '0' && number.byte(end) <= '9' { end += 1 }
+        if end > from { return .Some(number[..end].clone()) }
+    }
+    .None
+}
+
+priv fn is_word_end(text: str) -> bool {
+    if text.is_empty() { return false }
+    let c = text.byte(text.len() - 1)
+    c == '_' || c >= 128 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')
+}
+
+priv fn failed(label: str, key: str, error: str) -> state.StepRecord { state.StepRecord { position: 2, label: label.clone(), key: key.clone(), status: .Failed, error: .Some(error.clone()) } }
+
+test "a failed step keeps its kind and drops what the command printed" {
+    let sentinel = "SENTINEL-telemetry-0007"
+    let step = failed("deploy ${sentinel}", r#"[null,{"kind":"shell","command":"secret"}]"#, "the command exited with code 1:\n${sentinel}")
+    assert Failure.of(.Failed("step failed: ${sentinel}"), [step])
+        == Failure { message: "failed: shell step (pos 2): exit code 1", step_kind: .Some("shell"), step_position: .Some(2) }
+}
+
+test "labels are never sent" {
+    let step = failed("migrate private-customer.ts", r#"[null,{"kind":"function"}]"#, "TypeError: x is not a function")
+    assert Failure.of(.Failed("boom"), [step]).message == "failed: function step (pos 2): TypeError"
+}
+
+test "a step of unknown kind still has its position" {
+    let failure = Failure.of(.Failed("boom"), [failed("build", "not-json", "TypeError: x is not a function")])
+    assert failure.message == "failed: unknown step (pos 2): TypeError"
+    assert failure.step_kind == .Some("unknown")
+}
+
+test "an ending without a failed step says what it can" {
+    assert Failure.of(.Failed("the workflow failed"), []) == Failure { message: "failed: the workflow failed" }
+}
+
+test "free text and unknown classes become the fixed vocabulary" {
+    assert reason_of("failed to read /Users/someone/private/repo/src/a.ts") == "error"
+    assert reason_of("PrivateCustomer123: access denied") == "error"
+    assert reason_of("ghp_secretToken: leaked") == "error"
+    assert reason_of("TypeError: cannot read /root/secret") == "TypeError"
+    // Messages of function steps recorded by earlier versions have no class.
+    assert reason_of("x is not a function") == "error"
+}
+
+test "a workflow that failed with an output keeps its exit code" {
+    assert Failure.of(.FailedWithOutput { error: "nope", output: .Null, exit_code: 7 }, []).message == "failed by the workflow (exit code 7)"
+}

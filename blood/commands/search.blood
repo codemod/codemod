@@ -1,0 +1,91 @@
+/// `codemod search`.
+namespace commands
+
+pub struct Search {
+    pub query: Option<str> = .None
+    pub language: Option<str> = .None
+    pub framework: Option<str> = .None
+    pub category: Option<str> = .None
+    pub size: u32 = 20
+    pub from: u32 = 0
+    pub scope: Option<str> = .None
+    pub registry: Option<str> = .None
+    pub format: Layout = .Table
+}
+
+/// How a command with much to show prints it.
+@derive(Copy, Eq)
+pub enum Layout { Table, Json, Yaml }
+
+/// Writes YAML as `serde_yaml` does.
+pub service Yaml {
+    fn text(value: std.json.Value) -> str;
+}
+
+pub fn Search.run(args: Search) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, web.Web, Yaml } fails { auth.Error } {
+    let found = args.ask()?
+    match args.format {
+        .Json => say(wire.pretty(found.to_json()))
+        .Yaml => say(Yaml.text(found.to_json()))
+        .Table => args.say_table(found)
+    }
+    0
+}
+
+fn Search.ask(args: Search) -> Found needs { std.sys.Env, std.sys.Fs, web.Web } fails { auth.Error } {
+    let store = auth.open_store()?
+    let registry = (args.registry ?? store.config()?.default_registry).clone()
+    let url = auth.with_query("${registry}/api/v1/registry/search", args.parameters()) catch { e => fail auth.because("builder error", e.message) }
+    let request = web.get(url)
+    request.headers.push(("user-agent", auth.user_agent()))
+    // Signed in, the user's private packages are found too.
+    if (try store.account(registry)) is .Ok(.Some(account)) { request.headers.push(("authorization", "Bearer ${account.tokens.access_token}")) }
+    let response = web.Web.send(request) catch { why => fail auth.Error { message: why.reason.clone(), causes: why.causes.clone() } }
+    if !response.ok() { fail auth.plain("Search failed with status ${web.status_text(response.status)}: ${response.text()}") }
+    wire.parse<Found>(response.body, { mut r => read_found(mut r)? }) catch { wire.BadJson { message } => fail auth.because(auth.BAD_BODY, message) }
+}
+
+fn Search.parameters(args: Search) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = []
+    for (name, value) in [("q", args.query.clone()), ("language", args.language.clone()), ("framework", args.framework.clone()), ("category", args.category.clone()), ("scope", args.scope.clone())] {
+        if value is .Some(given) { all.push((name.clone(), given.clone())) }
+    }
+    let (page, limit) = page_of(args.size, args.from)
+    all.push(("page", "${page}"))
+    all.push(("limit", "${limit}"))
+    all
+}
+
+/// The registry counts in pages. An offset within a page starts at the page.
+priv fn page_of(size: u32, from: u32) -> (u32, u32) {
+    let limit = std.num.max(size, 1)
+    (from / limit + 1, limit)
+}
+
+fn Found.to_json(found: Found) -> std.json.Value {
+    let list: Vec<std.json.Value> = []
+    for p in found.packages {
+        let one = p.to_json()
+        one.push("metadata_coverage", coverage_json(p))
+        list.push(one.finish())
+    }
+    let Vec { items } = list
+    let out = std.json.object()
+    out.push("total", std.json.Value.from_u64(found.total.to_u64()))
+    out.push("packages", std.json.Value.List(items))
+    out.push("metadata_coverage", coverage_summary(found.packages))
+    out.push("threshold_route_preview", route_for(found.packages).to_json())
+    out.finish()
+}
+
+fn Search.say_table(args: Search, found: Found) needs { std.sys.Stdio } {
+    if found.packages.is_empty() { return say("No packages found.") }
+    say("Found ${found.total} packages:\n")
+    let rows: Vec<Vec<str>> = [[p.full_name(), count_text(p.downloads), count_text(p.stars), p.author.clone()] for p in found.packages]
+    say(table(["📦 Name", "📊 Downloads", "⭐ Stars", "👤 Author"], rows))
+    let total = found.total.to_u64()
+    if total <= found.packages.len() { return }
+    let shown = args.from.to_u64() + found.packages.len()
+    say("\nShowing ${shown} of ${total} packages")
+    if shown < total { say("Use --from ${shown} to see more results") }
+}

@@ -1,0 +1,88 @@
+namespace codemod
+
+/// `codemod jssg`.
+fn jssg_command(typed: args.Typed, sender: telemetry.Sender) -> i32 needs { World } fails { console.Failure } {
+    let allowed = manifest.Allowed { fs: typed.has("allow-fs"), fetch: typed.has("allow-fetch"), child_process: typed.has("allow-child-process") }
+    let compat: Option<bool> = match typed.text("compat") { "2.1" => .Some(true), "off" => .Some(false), _ => .None }
+    let code = match typed.commands[1] {
+        "run" => {
+            let ran = provide { UncommittedChanges, Shown, Bar } { jssg.Run {
+                script: typed.text("js-file"), target: typed.one("target"), language: typed.text("language"), max_threads: count(typed, "max-threads")
+                dry_run: typed.has("dry-run"), allow_dirty: typed.has("allow-dirty"), no_interactive: typed.has("no-interactive"), params: typed.all("param")
+                allowed, semantic_workspace: typed.one("semantic-workspace"), compat, no_color: typed.has("no-color"), report: typed.has("report")
+            }.run(sender)? }
+            if ran.report is .Some(report) {
+                report_server.serve_report(report) catch { auth.Error { message, causes } => fail console.Failure { message, causes } }
+            }
+            ran.exit
+        }
+        "test" => jssg.Test {
+            script: typed.text("codemod-file"), tests: typed.one("test-directory") ?? "tests", language: typed.one("language"), filter: typed.one("filter")
+            update_snapshots: typed.has("update-snapshots"), fail_fast: typed.has("fail-fast"), watch: typed.has("watch"), reporter: typed.text("reporter")
+            timeout: count(typed, "timeout") ?? 30, ignore_whitespace: typed.has("ignore-whitespace"), context_lines: count(typed, "context-lines") ?? 3
+            expect_errors: typed.one("expect-errors"), strictness: typed.text("strictness"), semantic_workspace: typed.has("semantic-workspace")
+            allowed, callback: typed.has("callback"), compat
+        }.run(sender)?
+        "list-applicable" => jssg.ListApplicable {
+            script: typed.text("js-file"), target: typed.one("target"), language: typed.text("language"), max_threads: count(typed, "max-threads"), allowed
+        }.run()?
+        "exec" => jssg.Exec { script: typed.text("js-file") }.run()?
+        _ => publishing.Bundle {
+            entry: typed.text("entry-path"), output: typed.one("output"), base_dir: typed.one("base-dir"), source_maps: typed.has("source-maps"), verbose: typed.has("verbose")
+        }.run()?
+    }
+    code.to_i32()
+}
+
+priv fn count(typed: args.Typed, id: str) -> Option<u64> {
+    if typed.one(id) is .Some(text) { (try std.num.parse_u64(text)).ok() } else { .None }
+}
+
+layer UncommittedChanges: jssg.GitCheck needs { console.Prompts, std.sys.Stdio, std.sys.Env, std.sys.Process } {
+    fn check(path: str, allow_dirty: bool, no_interactive: bool) fails { console.Failure } {
+        let check = run_guards.TreeCheck.new()
+        provide { run_guards.DirtyApproval.Terminal(no_interactive) } { check.check(path, allow_dirty)? }
+    }
+}
+
+layer Shown: jssg.Diagnostics needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    fn render(message: str) -> str { diagnostics.render_message(message) }
+}
+
+layer Bar: jssg.Progress needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Tty } {
+    let bar: Shared<Mutex<Option<progress.Files>>> = no_bar()
+
+    fn started(total: u64) {
+        let begun = progress.Files.start(total)
+        bar.with_mutex({ mut bar => bar = .Some(begun) })
+    }
+    fn at(file: str) {
+        bar.with_mutex({ mut bar =>
+            if bar is .Some(shown) {
+                let shown = shown.clone()
+                shown.at(file)
+                bar = .Some(shown)
+            }
+        })
+    }
+    fn advanced() {
+        bar.with_mutex({ mut bar =>
+            if bar is .Some(shown) {
+                let shown = shown.clone()
+                shown.advance()
+                bar = .Some(shown)
+            }
+        })
+    }
+    fn ended() {
+        bar.with_mutex({ mut bar =>
+            if bar is .Some(shown) {
+                let shown = shown.clone()
+                shown.finish()
+                bar = .Some(shown)
+            }
+        })
+    }
+}
+
+priv fn no_bar() -> Shared<Mutex<Option<progress.Files>>> { Shared.new_mutex(.None) }

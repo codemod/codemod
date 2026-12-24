@@ -1,0 +1,170 @@
+/// A web server on this machine that waits for the browser to come back from
+/// the registry.
+namespace auth
+
+/// What the browser brings: the code to ask for tokens with, and the state
+/// that shows it belongs to this sign-in.
+priv struct Returned { code: str, state: str }
+
+/// What a browser gets.
+priv struct Page { status: u16, html: bool = false, body: str }
+
+priv const FIRST_PORT: u16 = 8090
+priv const LAST_PORT: u16 = 9000
+
+/// Listens on the first free port, for this machine only.
+priv fn listen_locally() -> std.os.Fd from {} needs { std.sys.Net } fails { Error } {
+    for port in FIRST_PORT..=LAST_PORT {
+        let listener = try std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, std.sys.ListenOptions {})
+        match move listener {
+            .Ok(fd) => return fd
+            .Err(_) => {}
+        }
+    }
+    fail plain("No available ports in range ${FIRST_PORT}-${LAST_PORT}. Please close other applications and try again.")
+}
+
+/// The page for a request with this head, and what the browser brought, if
+/// this is its return from the registry.
+priv fn respond(head: str) -> (Page, Option<Returned>) {
+    let words = (head.split("\r\n"))[0].split(" ")
+    if words[0] != "GET" { return (Page { status: 405, body: "Method Not Allowed" }, .None) }
+    let nothing = Page { status: 404, body: "Not Found" }
+    let target = if words.len() > 1 { (words[1].split("#"))[0].clone() } else { "" }
+    let mark = target.find("?") ?? target.len()
+    if target[..mark] != "/callback" || mark == target.len() { return (nothing, .None) }
+    let given = parameters(target[mark + 1..])
+    if given.lookup("code") is .Some(code) && given.lookup("state") is .Some(state) {
+        let done = page("You're signed in", "You can now close this browser tab and return to the CLI.")
+        return (Page { status: 200, html: true, body: done }, .Some(Returned { code: code.clone(), state: state.clone() }))
+    }
+    let .Some(error) = given.lookup("error") else { return (nothing, .None) }
+    let refused = page("Authentication Failed", "Error: ${in_html(error)}<br>Description: ${in_html(given.lookup("error_description") ?? "Unknown error")}")
+    (Page { status: 400, html: true, body: refused }, .None)
+}
+
+/// `text` as a page shows it. Anyone can send the browser here with an error of
+/// their own.
+priv fn in_html(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+}
+
+/// The parameters of a query; the last of a repeated one counts.
+priv fn parameters(query: str) -> Map<str, str> {
+    let all: Map<str, str> = Map.new()
+    for pair in query.split("&") {
+        if pair.is_empty() { continue }
+        let end = pair.find("=") ?? pair.len()
+        let (key, value) = ("", "")
+        std.enc.push_percent_decode_form_lossy(mut key, pair[..end])
+        if end < pair.len() { std.enc.push_percent_decode_form_lossy(mut value, pair[end + 1..]) }
+        all.insert(key, value)
+    }
+    all
+}
+
+priv fn Page.bytes(p: Page) -> str {
+    let kind = if p.html { "content-type: text/html\r\n" } else { "" }
+    "HTTP/1.1 ${web.status_text(p.status)}\r\n${kind}content-length: ${p.body.len()}\r\nconnection: close\r\n\r\n${p.body}"
+}
+
+/// A connection whose request is still coming. Browsers open some that they
+/// never use, so all of them are waited for at once.
+priv linear struct Visitor {
+    id: u64
+    fd: std.os.Fd
+    asked: std.bytes.Bytes
+}
+
+priv const LISTENER: u64 = 0
+/// The longest head of a request that is read.
+priv const MAX_HEAD: u64 = 65536
+
+/// Answers requests until the browser comes back with a code.
+priv fn wait_for_return(listener: std.os.Fd) -> Returned needs { std.sys.Net, std.sys.Poll } fails { Error } {
+    try {
+        std.sys.Net.set_nonblocking(listener, true)?
+        let poller = std.sys.Poll.open()?
+        defer { let _ = try std.sys.Poll.close(mut poller) }
+        std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
+        let visitors: Vec<Visitor> = []
+        defer visitors.drain_with({ move visitor => leave(move visitor) })
+        let next: u64 = LISTENER + 1
+        let ready: Vec<std.sys.PollEvent> = []
+        loop {
+            let _ = std.sys.Poll.wait(mut poller, mut ready, .None)?
+            for event in ready {
+                if event.token.raw == LISTENER {
+                    welcome(listener, mut poller, mut visitors, next)
+                    next += 1
+                    continue
+                }
+                let .Some(at) = visitors.find_index({ v => v.id == event.token.raw }) else { continue }
+                if !visitors[at].listen() { continue }
+                let .Some(visitor) = visitors.try_remove(at) else { continue }
+                std.sys.Poll.deregister_fd(mut poller, visitor.fd.borrow()) ?? ()
+                if answer(move visitor) is .Some(returned) { return returned }
+            }
+        }
+    } catch { std.sys.IoError { kind, .. } => fail plain("Server error: ${wire.io_text(kind)}") }
+}
+
+/// Take in who is at the door. One that fails to come in is no reason to stop
+/// waiting for the others.
+priv fn welcome(listener: std.os.Fd, mut poller: std.sys.Poller, mut visitors: Vec<Visitor>, id: u64) needs { std.sys.Net, std.sys.Poll } {
+    let fd = try { std.sys.Net.accept_nonblocking(listener)? } catch { std.sys.IoError { .. } => return }
+    let visitor = Visitor { id, fd: move fd, asked: std.bytes.Bytes.new() }
+    try {
+        std.sys.Net.set_nonblocking(visitor.fd, true)?
+        std.sys.Poll.register_fd(mut poller, visitor.fd.borrow(), std.sys.Token { raw: id }, std.sys.Interest.of(.Readable))?
+    } catch {
+        std.sys.IoError { .. } => {
+            leave(move visitor)
+            return
+        }
+    }
+    visitors.push(move visitor)
+}
+
+/// Read what has come; whether there is nothing more to wait for.
+fn Visitor.listen(mut v: Visitor) -> bool needs { std.sys.Net } {
+    loop {
+        let got = try std.sys.Net.recv_upto(v.fd, mut v.asked, 16384)
+        match got {
+            .Ok(0) => return true
+            .Ok(_) => if v.head().is_some() || v.asked.len() > MAX_HEAD { return true }
+            .Err(e) => return !(e.kind is .WouldBlock)
+        }
+    }
+}
+
+/// The head of the request, once all of it is there.
+fn Visitor.head(v: Visitor) -> Option<str> {
+    let text = std.text.from_utf8_lossy(v.asked.view_of())
+    let end = text.find("\r\n\r\n") ?? return .None
+    .Some(text[..end].clone())
+}
+
+priv fn send_page(fd: std.os.Fd, page: Page) needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(fd, false)?
+    std.sys.Net.send(fd, page.bytes())?
+    std.sys.Net.shutdown_write(fd)?
+}
+
+/// Answer and let go. Whether the page arrives does not matter for the
+/// sign-in.
+priv fn answer(move v: Visitor) -> Option<Returned> needs { std.sys.Net } {
+    let returned: Option<Returned> = .None
+    if v.head() is .Some(head) {
+        let (page, brought) = respond(head)
+        send_page(v.fd, page) ?? ()
+        returned = brought
+    }
+    leave(move v)
+    returned
+}
+
+priv fn leave(move v: Visitor) needs { std.sys.Net } {
+    let Visitor { fd, .. } = move v
+    std.sys.Net.close_quiet(move fd)
+}

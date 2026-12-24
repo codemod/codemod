@@ -1,0 +1,42 @@
+namespace semantic_js
+
+priv fn directories_in(files: Map<str, str>, directory: str) -> Vec<str> {
+    let found: Set<str> = Set.new()
+    for path in files.keys_view() {
+        let rest = layout.below(path, directory) ?? continue
+        let slash = std.text.find(rest, "/") ?? continue
+        found.insert(layout.join(directory, rest[..slash].clone()))
+    }
+    let all = found.items()
+    all.sort()
+    all
+}
+
+priv fn directory_and_rest(packages: Vec<WorkspacePackage>, specifier: str) -> str {
+    if package_named(packages, specifier) is .Some((directory, rest)) { "${directory} ${rest}" } else { "none" }
+}
+
+test "npm and pnpm workspaces" {
+    let files: Map<str, str> = Map.new()
+    files.insert("/r/package.json", "{ \"workspaces\": [\"packages/*\", \"apps/web\"] }")
+    files.insert("/r/pnpm-workspace.yaml", "packages:\n  - 'tools/**'\n  - \"!**/test\"\n")
+    files.insert("/r/packages/ui/package.json", "{ \"name\": \"@acme/ui\" }")
+    files.insert("/r/packages/ui-kit/package.json", "{ \"name\": \"@acme/ui-kit\" }")
+    files.insert("/r/apps/web/package.json", "{ \"name\": \"web\" }")
+    files.insert("/r/tools/x/cli/package.json", "{ \"name\": \"cli\" }")
+    let packages = workspace_packages("/r", { path => files.lookup(path) }, { directory => directories_in(files, directory) })
+    assert directory_and_rest(packages, "@acme/ui") == "/r/packages/ui "
+    assert directory_and_rest(packages, "@acme/ui-kit/button") == "/r/packages/ui-kit button"
+    assert directory_and_rest(packages, "web") == "/r/apps/web "
+    assert directory_and_rest(packages, "cli") == "/r/tools/x/cli "
+    assert directory_and_rest(packages, "@acme/uix") == "none"
+    assert directory_and_rest(packages, "react") == "none"
+}
+
+test "an entry falls back from build output to source" {
+    let manifest = "{ \"main\": \"dist/index.js\", \"exports\": { \".\": { \"import\": \"./dist/esm/index.mjs\" }, \"./button\": \"./dist/button.js\" } }"
+    assert entry_candidates("/p", "", { _ => .Some(manifest.clone()) }) == ["dist/esm/index", "src/index", "dist/index", "index"]
+    assert entry_candidates("/p", "button", { _ => .Some(manifest.clone()) }) == ["dist/button", "src/button", "src/dist/button", "button"]
+    assert matches_segment("ui-*", "ui-kit")
+    assert !matches_segment("ui-*", "core")
+}

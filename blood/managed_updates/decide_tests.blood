@@ -1,0 +1,61 @@
+namespace managed_updates
+
+priv fn component(id: str, kind: harness.ComponentKind, move version: Option<str>) -> harness.Component {
+    harness.Component { id: id.clone(), kind, path: "/tmp/${id}", version }
+}
+
+priv fn updates_with(move components: Vec<Published>) -> Updates {
+    let address = "https://app.codemod.com/api/v1/ai/managed-components/manifest"
+    Updates { policy: .Notify, source: .Registry { url: "https://app.codemod.com/" }, manifest: .Some(Found { address, manifest: Manifest { components }, verified: true }) }
+}
+
+test "what is published is compared with what is installed" {
+    let ours = skill("codemod", "1.1.0")
+    ours.harnesses = .Some(["claude"])
+    let mcp = skill("codemod-mcp", "1.0.0")
+    mcp.kind = "mcp_config"
+    mcp.min_cli_version = .Some("999.0.0")
+    mcp.harnesses = .Some(["claude"])
+    let installed: Vec<harness.Component> = [component("codemod", .Skill, .Some("1.0.0")), component("codemod-mcp", .McpConfig, .None), component("discovery-guide:AGENTS.md", .DiscoveryGuide, .None)]
+    let updates = updates_with([ours, mcp, skill("codemod-extra", "1.0.0")])
+    let decisions = updates.decide(.Claude, installed)
+    let told = ["${d.id} ${d.verdict.as_str()} ${d.reason}" for d in decisions]
+    assert told == [
+        "discovery-guide:AGENTS.md unverifiable remote_component_missing"
+        "codemod-mcp incompatible cli_version_below_min(current=${auth.VERSION},min=999.0.0)"
+        "codemod update_available remote_version_newer"
+        "codemod-extra update_available component_missing_locally"
+    ]
+}
+
+test "without a manifest nothing can be said" {
+    let updates = Updates { policy: .Notify, source: .Local }
+    let decisions = updates.decide(.Claude, [component("codemod", .Skill, .Some("1.0.0"))])
+    assert decisions.len() == 1
+    assert decisions[0].verdict == .Unverifiable
+    assert decisions[0].reason == "remote_manifest_unavailable"
+}
+
+test "versions are compared by their three numbers" {
+    let cases: [(str, str, Option<std.Ordering>); 7] = [
+        ("1.2.3", "1.2.3", .Some(.Equal)), ("1.2", "1.2.0", .Some(.Equal)), ("1.9.0", "1.10.0", .Some(.Less)), ("2", "1.9.9", .Some(.Greater))
+        ("1.0.0-beta.1", "1.0.0+build", .Some(.Equal)), ("latest", "1.0.0", .None), ("1.2.3.4", "1.2.3", .None)
+    ]
+    for (a, b, order) in cases { assert compare_versions(a, b) == order }
+}
+
+test "the policy is mentioned when there is something to say" {
+    let registry: Source = .Registry { url: "https://app.codemod.com/" }
+    let notify = Updates { policy: .Notify, source: registry.clone() }
+    let saved = harness.SavedState { path: "/tmp/managed.json", status: .Updated }
+    assert notify.note(.Some(saved.clone()), .None).get()?.contains("local fallback")
+    saved.status = .Unchanged
+    assert notify.note(.Some(saved), .None).get()?.contains("no codemod-managed state change")
+
+    let safe = Updates { policy: .AutoSafe, source: registry }
+    let changes: Vec<Change> = [Change { id: "a", path: "", outcome: .Applied, reason: "" }, Change { id: "b", path: "", outcome: .Skipped, reason: "" }]
+    assert safe.note(.None, .Some(Applied { attempted: 2, changes })).get()?.contains("attempted 2, applied 1, skipped 1, failed 0")
+    assert safe.note(.None, .Some(Applied { rollback_reason: .Some("remote_manifest_unavailable") })).is_none()
+    assert safe.note(.None, .None).is_none()
+    assert (Updates { policy: .Manual, source: .Local }).note(.None, .None).is_none()
+}

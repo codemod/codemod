@@ -1,0 +1,13 @@
+Package {
+    name: "run_telemetry"
+    deps: [
+        Dep { name: "core", source: .Path { path: "../core" } }
+        Dep { name: "state", source: .Path { path: "../state" } }
+        Dep { name: "telemetry", source: .Path { path: "../telemetry" } }
+        Dep { name: "web", source: .Path { path: "../web" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+        Dep { name: "workflow", source: .Path { path: "../workflow" }, caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+    ]
+    // The layer that sends reaches the system through the process's own services.
+    ffi: Ffi { symbols: [] }
+}

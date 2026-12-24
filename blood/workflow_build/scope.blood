@@ -1,0 +1,265 @@
+/// What the names at the top of a workflow are, and what an extracted function
+/// takes along of them: it runs in an isolate of its own.
+///
+/// - Imports and declarations at the top level that it uses are copied into
+///   its module.
+/// - Variables of a function around it are captured: evaluated when the step
+///   starts, and sent by value.
+/// - Anything else is a mistake: assigning to a variable outside, or capturing
+///   a function, or a variable that changes.
+namespace workflow_build
+
+/// An import of one name.
+struct Import {
+    /// `codemod/workflow`, never `codemod:workflow`: callback ids are hashes
+    /// of the lines.
+    module: str
+    /// Its name in the module; none for default and namespace imports.
+    name: Option<str>
+    is_namespace: bool
+    line: Line
+}
+
+/// An import on a line of its own, by where the statement starts: modules
+/// run in the order that they are imported.
+@derive(Eq, Ord, Hash)
+struct Line { at: u64, text: str }
+
+/// A declaration at the top level.
+struct Declared {
+    at: engines.script.Span
+    /// As a statement of its own.
+    text: str
+}
+
+/// What the statements of a workflow name.
+struct Names {
+    imports: Map<u64, Import>
+    /// `import "module"`.
+    bare_imports: Vec<Line>
+    /// The import statements, which the build writes itself.
+    statements: Vec<engines.script.Span>
+    declared: Map<u64, Declared>
+}
+
+struct Scope {
+    source: Source
+    names: Names
+    references: Vec<Reference>
+    /// Symbols that are assigned to after their declaration.
+    changing: Set<u64>
+    /// Variables that start as a function or class.
+    functions: Set<u64>
+}
+
+@derive(Copy)
+struct Reference { at: engines.script.Span, symbol: Option<u64>, is_write: bool, is_value: bool }
+
+fn Scope.of(move source: Source) -> Scope fails { BuildError } {
+    let names = Names { imports: Map.new(), bare_imports: [], statements: [], declared: Map.new() }
+    for statement in source.tree.body() {
+        match source.tree.kind(statement) {
+            .ImportDeclaration => names.add_import(source, statement)?
+            .ExportNamedDeclaration => {
+                check_export(source, statement)?
+                if source.tree.declaration(statement) is .Some(declaration) { names.declare(source, declaration) }
+            }
+            _ => names.declare(source, statement)
+        }
+    }
+    let references: Vec<Reference> = []
+    let changing: Set<u64> = Set.new()
+    for node in source.tree.nodes {
+        if !(node.kind is .IdentifierReference) { continue }
+        references.push(Reference { at: node.span, symbol: node.symbol, is_write: node.is_write, is_value: node.is_value })
+        if node.is_write && node.symbol is .Some(symbol) { let _ = changing.insert(symbol) }
+    }
+    Scope { source: move source, names, references, changing, functions: Set.new() }
+}
+
+priv fn Names.add_import(mut names: Names, s: Source, statement: u64) fails { BuildError } {
+    let tree = s.tree
+    if tree.nodes[statement].is_type { return }
+    let written = tree.module(statement) ?? return
+    let class = module_class(tree.name(written)) catch { e => fail s.error(tree.span(written).start, e.why) }
+    let module = if capabilities.codemod_module(tree.name(written)) is .Some(name) { capabilities.codemod_specifier(name) } else { tree.name(written) }
+    let at = tree.span(statement).start
+    names.statements.push(tree.span(statement))
+    let specifiers = tree.specifiers(statement)
+    if specifiers.is_empty() { names.bare_imports.push(Line { at, text: module.clone() }) }
+    for specifier in specifiers {
+        if tree.nodes[specifier].is_type { continue }
+        let local = tree.name(tree.local(specifier))
+        let start = tree.span(specifier).start
+        let kind = tree.kind(specifier)
+        let name: Option<str> = .None
+        let clause = match kind {
+            .ImportDefaultSpecifier => local.clone()
+            .ImportNamespaceSpecifier => {
+                if class == .Workflow {
+                    fail s.error(start, "import what you use from \"${module}\" by name (import { step, forEachFile } from \"${module}\"): the build finds callbacks by those names")
+                }
+                "* as ${local}"
+            }
+            _ => {
+                let imported = tree.name(specifier + 1)
+                if class == .Workflow && state_hint(imported) is .Some(hint) { fail s.error(start, hint) }
+                if import_hint(module, imported, .Workflow) is .Some(hint) { fail s.error(start, hint) }
+                if class == .Workflow && imported == "parse" { fail s.error(start, PARSE_MOVED) }
+                name = .Some(imported.clone())
+                "{ ${imported} as ${local} }"
+            }
+        }
+        let line = Line { at, text: "import ${clause} from ${wire.quoted(module)};" }
+        names.imports.insert(s.symbol_of(specifier), Import { module: module.clone(), name, is_namespace: kind is .ImportNamespaceSpecifier, line })
+    }
+}
+
+/// `export { branch } from "codemod/workflow"` gets the same hints as an
+/// import.
+priv fn check_export(s: Source, statement: u64) fails { BuildError } {
+    let tree = s.tree
+    let module = tree.module(statement) ?? return
+    if tree.nodes[statement].is_type || !is_module(tree.name(module), "workflow") { return }
+    for specifier in tree.specifiers(statement) {
+        if tree.nodes[specifier].is_type { continue }
+        if workflow_hint(tree.name(specifier + 1)) is .Some(hint) { fail s.error(tree.span(specifier).start, hint) }
+    }
+}
+
+priv fn Names.declare(mut names: Names, s: Source, declaration: u64) {
+    let kind = s.tree.kind(declaration)
+    if kind is .VariableDeclaration {
+        for declarator in s.tree.children(declaration) {
+            let at = s.tree.span(declarator)
+            let text = "${s.tree.name(declaration)} ${cut(s.text, at)};"
+            for symbol in s.tree.bindings(declarator + 1) { names.declared.insert(symbol, Declared { at, text: text.clone() }) }
+        }
+    } else if kind is .Function | .Class {
+        let name = s.tree.child(declaration, .BindingIdentifier) ?? return
+        let at = s.tree.span(declaration)
+        names.declared.insert(s.tree.nodes[name].symbol ?? return, Declared { at, text: cut(s.text, at) })
+    }
+}
+
+/// What a name comes from, when it is imported.
+fn Scope.import_of(scope: Scope, node: u64) -> Option<Import> { scope.names.imports.get_cloned(scope.source.tree.nodes[node].symbol ?? return .None) }
+
+fn Scope.is_function(scope: Scope, symbol: u64) -> bool {
+    let known = scope.source.tree.symbols.get_view(symbol) ?? return false
+    known.is_function || known.is_class || scope.functions.contains(symbol)
+}
+
+/// The values that a part of the source refers to.
+fn Scope.values_in(scope: Scope, part: engines.script.Span) -> Vec<Reference> {
+    scope.references.filter { reference => reference.is_value && part.holds(reference.at) }
+}
+
+/// What kind of function is extracted, for messages.
+@derive(Copy, Eq)
+enum Extracted { Callback, GraphCallback, Step, ShardFunction, ShardFilter, Reducer }
+
+priv fn Extracted.noun(what: Extracted) -> str {
+    match what {
+        .Callback => "forEachFile callback"
+        .GraphCallback => "dependencyGraph callback"
+        .Step => "function step"
+        .ShardFunction => "shard function"
+        .ShardFilter => "shard filter"
+        .Reducer => "forEachFile reducer"
+    }
+}
+
+/// What an extracted function takes along.
+struct Baggage {
+    /// In their order.
+    imports: Vec<Line>
+    /// The declarations, by where they start.
+    declared: Vec<Declared>
+    /// The names of the captured variables, in the order of the alphabet.
+    captures: Vec<str>
+}
+
+fn Scope.baggage(scope: Scope, function: engines.script.Span, what: Extracted) -> Baggage fails { BuildError } {
+    let packing = Packing { what, imports: Set.new(), declared: Map.new(), waiting: [] }
+    let captures: Set<str> = Set.new()
+    for reference in scope.values_in(function) {
+        let symbol = reference.symbol ?? continue
+        let known = scope.source.tree.symbols.get_cloned(symbol) ?? continue
+        if function.holds(known.span) { continue }
+        let at = reference.at.start
+        if reference.is_write {
+            fail scope.source.error(at, "assigns to '${known.name}', which is declared outside the ${what.noun()}; it runs in its own isolate, so return a value instead")
+        }
+        if known.is_top_level {
+            packing.add(scope, symbol, at)?
+            continue
+        }
+        if scope.is_function(symbol) {
+            fail scope.source.error(at, "captures '${known.name}', a function or class declared inside a function; move it to module level so it can be copied into the ${what.noun()}")
+        }
+        if scope.changing.contains(symbol) {
+            fail scope.source.error(at, "captures '${known.name}', which is reassigned; captured variables must not change after they are declared")
+        }
+        captures.insert(known.name.clone())
+    }
+    let seen: Set<u64> = Set.new()
+    while (try packing.waiting.pop()).ok() is .Some(symbol) {
+        if !seen.insert(symbol) { continue }
+        let declared = scope.names.declared.get_cloned(symbol) ?? continue
+        packing.declared.insert(declared.at.start, declared.clone())
+        for reference in scope.values_in(declared.at) {
+            let used = reference.symbol ?? continue
+            let known = scope.source.tree.symbols.get_cloned(used) ?? continue
+            if known.is_top_level && !declared.at.holds(known.span) { packing.add(scope, used, reference.at.start)? }
+        }
+    }
+    let imports = packing.imports.items()
+    imports.sort()
+    let starts = packing.declared.keys()
+    starts.sort()
+    let names = captures.items()
+    names.sort()
+    let declared: Vec<Declared> = []
+    for start in starts { if packing.declared.get_cloned(start) is .Some(found) { declared.push(found) } }
+    Baggage { imports, declared, captures: names }
+}
+
+priv struct Packing {
+    what: Extracted
+    imports: Set<Line>
+    declared: Map<u64, Declared>
+    /// Symbols whose declarations are yet to be copied.
+    waiting: Vec<u64>
+}
+
+/// Take along something of the top level.
+priv fn Packing.add(mut packing: Packing, scope: Scope, symbol: u64, at: u64) fails { BuildError } {
+    let name = scope.source.name(symbol)
+    let noun = packing.what.noun()
+    if scope.names.imports.get_cloned(symbol) is .Some(import) {
+        if import.starts_steps() { fail scope.source.error(at, "uses '${name}' inside a ${noun}; steps cannot start from inside one") }
+        packing.imports.insert(import.line.clone())
+        return
+    }
+    if !scope.names.declared.contains(symbol) {
+        fail scope.source.error(at, "uses '${name}', which cannot be copied into the ${noun}; only const, let, var, function and class declarations can")
+    }
+    if scope.changing.contains(symbol) {
+        fail scope.source.error(at, "uses '${name}', a module-level binding that is reassigned; only bindings that never change can be copied into a callback")
+    }
+    packing.waiting.push(symbol)
+}
+
+/// Whether it is only for the body. Of `codemod/workflow`, `commitChanges`
+/// works inside of steps; `codemod/deps` has a form for them.
+priv fn Import.starts_steps(import: Import) -> bool {
+    let known = capabilities.codemod_module(import.module) ?? return false
+    match known {
+        "workflow" => import.name != .Some("commitChanges")
+        "git" => true
+        "deps" => import.name == .Some("dependencyGraph")
+        "ast-grep" => import.name == .Some("astGrep")
+        _ => false
+    }
+}

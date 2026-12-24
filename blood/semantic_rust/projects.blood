@@ -1,0 +1,181 @@
+/// The projects that files are of, and what was learned about the files.
+namespace semantic_rust
+
+struct Projects {
+    /// The workspace. Without one each file is a project of its own.
+    root: Option<str>
+    /// Texts as they were when the step started.
+    texts: language_core.FileSnapshot
+    names: Shared<Mutex<layout.RealNames>>
+    gate: Shared<Mutex<Gate>>
+    open: Shared<Mutex<OpenProjects>>
+    learned: Shared<Mutex<Learned>>
+    /// Held by the question that learns about all files.
+    learning: Shared<Mutex<Learning>>
+    rules: Shared<Mutex<Vec<language_core.EntryPointRule>>>
+}
+
+linear struct OpenProjects {
+    /// By root or file, the place in `all`.
+    places: Map<str, u64>
+    all: Vec<Shared<Mutex<Project>>>
+    /// Loaded projects that were told texts since the last question.
+    behind: Set<str>
+}
+
+/// All that depends on the texts of the files, in any project.
+struct Learned {
+    resolved: Map<str, rust_facts.Resolved> = Map.new()
+    /// Facts that `flow` will ask for.
+    waiting: Map<str, flow.Source> = Map.new()
+}
+
+@derive(Copy)
+priv struct Learning {}
+
+fn Projects.new(root: Option<str>) -> Projects needs { std.sys.Fs } {
+    let names = layout.RealNames.new()
+    let known: Option<str> = .None
+    if root is .Some(path) { known = .Some((try names.canonical(path)).ok() ?? path.clone()) }
+    Projects {
+        root: known, names: Shared.new_mutex(names), texts: language_core.FileSnapshot.new(), gate: Shared.new_mutex(Gate {}),
+        open: Shared.new_mutex(OpenProjects { places: Map.new(), all: Vec.new_linear(), behind: Set.new() }),
+        learned: Shared.new_mutex(Learned {}), learning: Shared.new_mutex(Learning {}), rules: Shared.new_mutex([]),
+    }
+}
+
+fn Projects.release(move projects: Projects) needs { engines.Rust } {
+    let Projects { texts, names, gate, open, learned, learning, rules, .. } = move projects
+    language_core.FileSnapshot.release(move texts)
+    Shared.release_mutex(move names)
+    Shared.release_mutex(move gate)
+    Shared.release_mutex(move learned)
+    Shared.release_mutex(move learning)
+    Shared.release_mutex(move rules)
+    Shared.release_mutex_with(move open, { move open =>
+        let OpenProjects { all, .. } = move open
+        for project in move all {
+            project.with_mutex({ mut p => p.close() })
+            Shared.release_mutex(move project)
+        }
+    })
+}
+
+/// A path without links, or as it is when nothing is there.
+fn Projects.real_path(projects: Projects, path: str) -> str needs { std.sys.Fs } {
+    projects.names.with_mutex({ mut names => (try names.canonical(path)).ok() ?? path.clone() })
+}
+
+/// Look at the project that a file is of.
+fn Projects.at<R>(projects: Projects, file: str, look: (mut Project) -> R) -> R from { look } {
+    let key = projects.root.clone() ?? file.clone()
+    let project = projects.open.with_mutex({ mut open =>
+        if open.places.lookup(key) is .None {
+            open.places.insert(key.clone(), open.all.len_linear())
+            open.all.push_linear(Shared.new_mutex(Project {}))
+        }
+        open.all.view_linear()[open.places.lookup(key) ?? 0].share()
+    })
+    let found = project.with_mutex(look)
+    Shared.release_mutex(move project)
+    found
+}
+
+/// Use this text of a file from the next question on.
+fn Projects.tell(projects: Projects, file: str, text: str) {
+    if projects.at(file, { mut p => p.tell(file, text) }) {
+        projects.open.with_mutex({ mut open => let _ = open.behind.insert(projects.root.clone() ?? file.clone()) })
+    }
+}
+
+/// Load the project of a file, if it is about one, and have the engine use all
+/// texts that were told. Facts say where in other files something is, so another text of one
+/// file takes away those of all.
+fn Projects.settle(projects: Projects, file: Option<str>, program: flow.Workspace) needs { engines.Rust, std.sys.Fs, std.sys.Clock } {
+    let waiting = projects.open.with_mutex({ mut open => std.mem.replace(mut open.behind, Set.new()).items() })
+    if file is .Some(path) {
+        let project = projects.root.clone() ?? path.clone()
+        if !waiting.contains(project) { waiting.push(project) }
+    }
+    let behind = [one.clone() for one in waiting if projects.at(one, { mut p =>
+        p.load(projects.root, one)
+        p.is_behind()
+    })]
+    if behind.is_empty() { return }
+    changing(projects.gate, { =>
+        for one in behind { projects.at(one, { mut p => p.catch_up() }) }
+        projects.learned.with_mutex({ mut learned => learned = Learned {} })
+        program.clear()
+    })
+}
+
+/// The analysis that knows a file. None when it could not be loaded.
+fn Projects.analysis_of(projects: Projects, file: str) -> Option<u64> needs { engines.Rust, std.sys.Fs } {
+    projects.at(file, { mut p =>
+        p.load(projects.root, file)
+        p.analysis()
+    })
+}
+
+/// The files that questions about all of them look at: those of the workspace,
+/// or without one those that were asked about.
+fn Projects.files(projects: Projects) -> Vec<str> {
+    if projects.root is .Some(root) {
+        let own = projects.at(root, { mut p => p.files() })
+        return own.clone()
+    }
+    let files = projects.learned.with_mutex({ learned => learned.resolved.keys() })
+    files.sort_by({ a, b => selection.path_order(a, b) })
+    files
+}
+
+/// The facts of a file. None for one that the engine does not have.
+fn Projects.source_of(projects: Projects, file: str) -> Option<flow.Source> needs { engines.Rust, std.sys.Fs } {
+    let known = projects.learned.with_mutex({ mut learned => learned.waiting.remove(file) })
+    if known.is_some() { return known }
+    for (_, source) in move projects.learn(file, [file.clone()]) { return .Some(source) }
+    .None
+}
+
+/// Get the facts of all files together, for a question that will look at each
+/// of them.
+fn Projects.learn_all(projects: Projects) needs { engines.Rust, std.sys.Fs } {
+    let root = projects.root.clone() ?? return
+    projects.learning.with_mutex({ mut _held =>
+        let files = projects.files()
+        let missing = projects.learned.with_mutex({ learned => [file.clone() for file in files if !learned.resolved.contains(file)] })
+        if missing.len() > 1 {
+            let sources = projects.learn(root, missing)
+            projects.learned.with_mutex({ mut learned => for (file, source) in move sources { learned.waiting.insert(file, move source) } })
+        }
+    })
+}
+
+/// Read files of one project, and keep what their calls call. The answer is
+/// the facts of those that the project has.
+priv fn Projects.learn(projects: Projects, project: str, files: Vec<str>) -> Vec<(str, flow.Source)> needs { engines.Rust, std.sys.Fs } {
+    let analysis = projects.analysis_of(project) ?? return []
+    let is_own = projects.at(project, { mut p => p.own() })
+    let sources: Vec<(str, flow.Source)> = []
+    let resolved: Map<str, rust_facts.Resolved> = Map.new()
+    engines.Rust.read(analysis, files, .All, { path, move file =>
+        if move file is .Some(file) {
+            let rust_facts.FileFacts { source, resolved: calls } = rust_facts.read(path, move file, { path => is_own.contains(path) })
+            sources.push((path.clone(), move source))
+            resolved.insert(path.clone(), move calls)
+        }
+    })
+    let with_calls = [path.clone() for path in files if resolved.get_view(path) is .Some(calls) && !calls.calls.is_empty()]
+    if !with_calls.is_empty() {
+        for view in projects.at(project, { mut p => p.views() }) {
+            engines.Rust.read(view, with_calls, .Calls, { path, move file =>
+                if move file is .Some(file) && move resolved.remove(path) is .Some(calls) {
+                    calls.merge(file, { path => is_own.contains(path) })
+                    resolved.insert(path.clone(), move calls)
+                }
+            })
+        }
+    }
+    projects.learned.with_mutex({ mut learned => for (path, calls) in move resolved.into_entries() { learned.resolved.insert(path, move calls) } })
+    sources
+}

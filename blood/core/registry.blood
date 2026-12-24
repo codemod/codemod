@@ -1,0 +1,331 @@
+/// Codemod's registry: finding, downloading and keeping packages.
+namespace core
+
+pub enum RegistryError {
+    LegacyPackage(str)
+    LocalPackageNotFound(str)
+    LocalPackageNotDirectory(str)
+    PackageNotFound(str)
+    AccessDenied(str)
+    FetchPackageInfoFailed(Refusal)
+    InvalidComponent
+    /// A download is not what the registry says it is.
+    Integrity
+    InvalidArchiveEntry
+    InvalidScopedPackageName(str)
+    VersionNotFound(MissingVersion)
+    NoVersionAvailable(str)
+    DownloadFailed(Refusal)
+    /// The server of a download was not reached.
+    DownloadRequestFailed(str)
+    /// The archive behind a signed address cannot be installed.
+    InvalidCdnGzipFile(str)
+    /// A download is neither an archive nor the address of one.
+    InvalidDownloadData(str)
+    MissingPackageFile(MissingFile)
+    InvalidPackageWorkflow(str)
+    /// The registry was not reached, or its answer makes no sense.
+    Http(str)
+    Io(str)
+}
+
+pub struct Refusal {
+    pub status: u16
+    pub message: str
+}
+
+pub struct MissingVersion {
+    pub version: str
+    pub package: str
+}
+
+pub struct MissingFile {
+    pub file: str
+    pub path: str
+}
+
+pub fn RegistryError.message(e: RegistryError) -> str {
+    match e {
+        .LegacyPackage(package) => "Package is legacy: ${package}"
+        .LocalPackageNotFound(path) => "Local package path does not exist: ${path}"
+        .LocalPackageNotDirectory(path) => "Local package path is not a directory: ${path}"
+        .PackageNotFound(package) => "Package not found: ${package}"
+        .AccessDenied(package) => "Access denied to package: ${package}. You may need to login."
+        .FetchPackageInfoFailed(why) => "Failed to fetch package info (${why.status}): ${why.message}"
+        .InvalidComponent => "Invalid package cache component"
+        .Integrity => "Registry package does not match the advertised size or SHA-256 checksum"
+        .InvalidArchiveEntry => "Registry archive may contain only regular files and directories within the package"
+        .InvalidScopedPackageName(name) => "Invalid scoped package name: ${name}"
+        .VersionNotFound(missing) => "Version ${missing.version} not found for package ${missing.package}"
+        .NoVersionAvailable(package) => "No version specified and no latest version available for package ${package}"
+        .DownloadFailed(why) => "Failed to download package (${why.status}): ${why.message}"
+        .DownloadRequestFailed(why) => "Could not download package: ${why}. If you are behind a proxy or firewall, see https://docs.codemod.com/community/troubleshooting#corporate-proxy-or-firewall-blocks-the-download"
+        .InvalidCdnGzipFile(why) => "CDN file is not a valid gzip file. Expected magic bytes 1f 8b, got ${why}"
+        .InvalidDownloadData(magic) => "Downloaded data is not a valid gzip file and not a JSON redirect. Expected gzip magic bytes 1f 8b, got ${magic}"
+        .MissingPackageFile(missing) => "Invalid package: missing ${missing.file} in ${missing.path}"
+        .InvalidPackageWorkflow(why) => "Invalid package workflow: ${why}"
+        .Http(_) => "HTTP request failed"
+        .Io(_) => "File I/O error"
+    }
+}
+
+/// Who the requests to a registry are made for.
+pub shareable service Credentials {
+    /// The access token for the registry at this address, if there is one.
+    fn token(registry: str) -> Option<str>;
+}
+
+/// For someone who is not logged in.
+pub layer Credentials.Nobody: Credentials {
+    fn token(registry: str) -> Option<str> { .None }
+}
+
+/// What a program knows of its registry.
+pub struct Registry {
+    /// Used when no other is asked for.
+    pub address: str
+    /// Where downloaded packages are kept.
+    pub cache_dir: str
+    /// The version of the CLI. The registry goes by it: without it, or for
+    /// 1.x, it offers only what 1.x can run.
+    pub version: str
+    /// Answers about exact versions, which do not change.
+    known: Map<str, PackageInfo> = Map.new()
+}
+
+pub fn Registry.new(address: str, cache_dir: str, version: str) -> Registry {
+    Registry { address: address.clone(), cache_dir: cache_dir.clone(), version: version.clone() }
+}
+
+/// Learn what a copy of this registry has learned: its `known`.
+pub fn Registry.learn(mut r: Registry, known: Map<str, PackageInfo>) {
+    for key in known.keys_view() {
+        if !r.known.contains(key) && known.get_view(key) is .Some(info) { r.remember(key, info) }
+    }
+}
+
+priv fn Registry.remember(mut r: Registry, key: str, info: PackageInfo) {
+    if r.known.len() >= REMEMBERED {
+        let oldest = r.known.keys_view().to_vec()[0].clone()
+        r.known.remove(oldest)
+    }
+    r.known.insert(key.clone(), info.clone())
+}
+
+/// The registry's address when nothing else is configured.
+pub fn default_registry() -> str needs { std.sys.Env } { std.sys.Env.var("CODEMOD_REGISTRY_URL") ?? "https://app.codemod.com" }
+
+/// The `User-Agent` for every request to the registry and its login server.
+pub fn user_agent(version: str) -> str { "codemod-cli/${version}" }
+
+/// How many answers a registry remembers.
+priv const REMEMBERED: u64 = 256
+
+@derive(std.Json)
+struct PackageInfo {
+    id: str
+    name: str
+    scope: Option<str> = .None
+    is_legacy: bool
+    latest_version: Option<str> = .None
+    dist_tags: Map<str, str> = Map.new()
+    versions: Map<str, PackageVersion>
+    access: Option<str> = .None
+}
+
+/// `checksum` and `size` are those of the archive as it was published and is
+/// stored, before anything decodes it for the transfer.
+@derive(std.Json)
+struct PackageVersion {
+    version: str
+    description: Option<str> = .None
+    checksum: str
+    size: u32
+}
+
+@derive(std.Json)
+priv struct SignedDownload {
+    download_url: str
+    expires_at: str
+    dry_run_only: bool = false
+}
+
+/// A package, ready to run.
+pub struct ResolvedPackage {
+    /// What was asked for.
+    pub spec: PackageSpec
+    pub version: str
+    pub dir: str
+    /// Whether it may only be tried, not applied.
+    pub dry_run_only: bool = false
+    /// `None` for a package on this machine.
+    pub origin: Option<PackageOrigin> = .None
+}
+
+/// Where in a registry a package is from.
+pub struct PackageOrigin {
+    pub registry: str
+    /// `@scope/name`, under the name the registry has for it.
+    pub path: str
+    pub access: Option<str> = .None
+}
+
+/// Get the package `source`, a directory or the name of a package in
+/// `registry`, else in the usual one. It is downloaded if it is not in the
+/// cache, or if `force`; `progress` then gets the bytes of each download so far
+/// and in all.
+pub fn Registry.resolve(mut r: Registry, source: str, registry: Option<str>, force: bool, progress: |u64, u64| -> ()) -> ResolvedPackage
+    needs { std.sys.Fs, std.sys.Random, std.Log, web.Web, Credentials } fails { RegistryError } {
+    if is_local_source(source) { return local_package(source)? }
+    let address = (registry ?? r.address).clone()
+    let spec = parse_package_spec(source)?
+    std.Log.info("Resolving package: ${spec.text()} from registry: ${address}")
+    let info = r.package_info(address, spec, !force)?
+    if info.is_legacy { fail RegistryError.LegacyPackage(spec.text()) }
+
+    let scope: Option<str> = if info.scope is .Some(scope) { .Some(if scope.starts_with("@") { scope.clone() } else { "@${scope}" }) } else { .None }
+    let found = PackageSpec { scope, name: info.name.clone() }
+    let version = info.version_for(spec)?
+    let .Some(artifact) = info.versions.lookup(version) else { fail RegistryError.NoVersionAvailable(spec.text()) }
+    found.validate()?
+    validate_component(version)?
+    let dir = r.cache_entry(spec, version, address, artifact)?
+
+    let dry_run_only = false
+    let cached = (try validate_package(dir)).is_ok()
+    if force || !cached || info.access == .Some("pro") || paths.is_there(paths.join(dir, ".dry_run_only")) {
+        std.Log.info("Downloading package: ${source}@${version}")
+        dry_run_only = r.download(address, found, version, artifact, dir, progress)?
+        std.Log.info("Package cached to: ${dir}")
+        if dry_run_only { paths.write_new(paths.join(dir, ".dry_run_only"), std.bytes.Bytes.new(), 0o666) ?? () }
+    } else { std.Log.debug("Using cached package: ${dir}") }
+    validate_package(dir)?
+    let origin = PackageOrigin { registry: address, path: found.path(), access: info.access.clone() }
+    ResolvedPackage { spec, version, dir, dry_run_only, origin: .Some(origin) }
+}
+
+/// The package in the directory `path`.
+pub fn local_package(path: str) -> ResolvedPackage needs { std.sys.Fs } fails { RegistryError } {
+    if !paths.is_there(path) { fail RegistryError.LocalPackageNotFound(path.clone()) }
+    if !paths.is_directory(path) { fail RegistryError.LocalPackageNotDirectory(path.clone()) }
+    validate_package(path)?
+    let name = "local-package"
+    for part in paths.components(path) { name = if part == "/" || part == ".." { "local-package" } else { part.clone() } }
+    ResolvedPackage { spec: PackageSpec { name, version: .Some("local") }, version: "local", dir: path.clone() }
+}
+
+fn Registry.package_info(mut r: Registry, address: str, spec: PackageSpec, use_known: bool) -> PackageInfo
+    needs { std.Log, web.Web, Credentials } fails { RegistryError } {
+    let exact = spec.version is .Some(version) && (try semver.Version.parse(version)).is_ok()
+    if !use_known || !exact { return r.fetch_info(address, spec)? }
+    let key = "${without_trailing(address, '/')}|${spec.text()}"
+    if r.known.get_cloned(key) is .Some(info) { return info }
+    let info = r.fetch_info(address, spec)?
+    r.remember(key, info)
+    info
+}
+
+priv fn Registry.fetch_info(r: Registry, address: str, spec: PackageSpec) -> PackageInfo needs { std.Log, web.Web, Credentials } fails { RegistryError } {
+    let url = "${address}/api/v1/registry/packages/${spec.path()}"
+    std.Log.debug("Fetching package info from: ${url}")
+    let response = web.Web.send(web.Request { url, headers: r.headers(address) }) catch { web.Unreachable { reason, .. } => fail RegistryError.Http(reason.clone()) }
+    match response.status {
+        404 => fail RegistryError.PackageNotFound(spec.text())
+        403 => fail RegistryError.AccessDenied(spec.text())
+        _ => {}
+    }
+    if !response.ok() { fail RegistryError.FetchPackageInfoFailed(Refusal { status: response.status, message: response.text() }) }
+    std.json.decode<PackageInfo>(response.text()) catch { why => fail RegistryError.Http("error decoding response body: ${why}") }
+}
+
+/// The headers of a request to a registry, which may answer with a package
+/// that can only be tried: this program does not apply such a one.
+priv fn Registry.headers(r: Registry, address: str) -> Vec<(str, str)> needs { Credentials } {
+    let headers: Vec<(str, str)> = [("user-agent", user_agent(r.version)), ("x-supports-dry-run-only", "true")]
+    if Credentials.token(address) is .Some(token) { headers.push(("authorization", "Bearer ${token}")) }
+    headers
+}
+
+/// The version that `spec` asks for: an exact one, a tag, or else the latest.
+/// A tag can be for a version that is no longer there.
+fn PackageInfo.version_for(info: PackageInfo, spec: PackageSpec) -> str fails { RegistryError } {
+    let candidates: Vec<Option<str>> = match spec.version {
+        .Some(wanted) => [.Some(wanted.clone()), info.dist_tags.get_cloned(wanted), if wanted == "latest" { info.latest_version.clone() } else { .None }]
+        .None => [info.dist_tags.get_cloned("latest"), info.latest_version.clone(), info.dist_tags.get_cloned("codemod-builder")]
+    }
+    for candidate in candidates { if candidate is .Some(version) && info.versions.contains(version) { return version.clone() } }
+    if spec.version is .Some(wanted) { fail RegistryError.VersionNotFound(MissingVersion { version: wanted.clone(), package: spec.text() }) }
+    fail RegistryError.NoVersionAvailable(spec.text())
+}
+
+/// Where in the cache a version of a package belongs. Its name has the digest
+/// of what the registry says about it; "verified" tells it from what was kept
+/// before downloads were checked, since what is in the cache is not checked
+/// again.
+priv fn Registry.cache_entry(r: Registry, spec: PackageSpec, version: str, address: str, artifact: PackageVersion) -> str
+    needs { std.sys.Fs } fails { RegistryError } {
+    let identity = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("${address}\0${artifact.checksum}\0verified").view_of()))
+    let entry = r.cache_dir.clone()
+    for part in [(spec.scope ?? "global").clone(), spec.name.replace("/", "%2F"), "${version}--${identity}"] {
+        entry = paths.join(entry, part)
+        if (try std.sys.Fs.lstat(entry)).ok() is .Some(stat) && stat.kind is .Symlink { fail RegistryError.InvalidComponent }
+    }
+    std.sys.Fs.make_dir_all(paths.directory_of(entry) ?? r.cache_dir) catch { std.sys.IoError { kind, .. } => fail RegistryError.Io(wire.io_text(kind)) }
+    entry
+}
+
+/// `checksum` may start with `sha256:`.
+fn PackageVersion.verify(v: PackageVersion, archive: Vec<u8>) fails { RegistryError } {
+    let expected = std.text.ascii_lower_str(v.checksum.strip_prefix("sha256:") ?? v.checksum)
+    if archive.len() != v.size.to_u64() || std.enc.hex_str(std.crypto.sha256(archive.view_of())) != expected { fail RegistryError.Integrity }
+}
+
+/// Download a version of a package as the directory `dir`; whether it may only
+/// be tried. The registry answers with the archive or with the address of one.
+priv fn Registry.download(r: Registry, address: str, package: PackageSpec, version: str, artifact: PackageVersion, dir: str, progress: |u64, u64| -> ()) -> bool
+    needs { std.sys.Fs, std.sys.Random, std.Log, web.Web, Credentials } fails { RegistryError } {
+    let url = "${address}/api/v1/registry/packages/${package.path()}/download/${version}"
+    std.Log.debug("Downloading package from: ${url}")
+    let data = fetched(url, r.headers(address), progress)?
+    if data.len() < 2 || is_gzip(data) {
+        artifact.verify(data)?
+        install_archive(data, dir)?
+        return false
+    }
+
+    let signed = signed_download(data) ?? { fail RegistryError.InvalidDownloadData("${std.enc.hex_str([data[0]])} ${std.enc.hex_str([data[1]])}") }
+    // Its address may carry a signature: it is not logged, and it gets no token.
+    let archive = fetched(signed.download_url, [("user-agent", user_agent(r.version))], progress)?
+    artifact.verify(archive)?
+    if archive.len() < 2 { fail RegistryError.InvalidCdnGzipFile("empty file") }
+    install_archive(archive, dir) catch { why => fail RegistryError.InvalidCdnGzipFile(why.message()) }
+    signed.dry_run_only
+}
+
+priv fn signed_download(data: Vec<u8>) -> Option<SignedDownload> {
+    let text = (try std.text.from_utf8(data)).ok() ?? return .None
+    if !layout.trimmed(text).starts_with("{") { return .None }
+    (try std.json.decode<SignedDownload>(text)).ok()
+}
+
+/// The bytes at `url` as they are stored. The registry's digest is that of the
+/// `.tar.gz`, and the CDN sends one with `Content-Encoding: gzip`: it must not
+/// be decoded on the way.
+priv fn fetched(url: str, headers: Vec<(str, str)>, progress: |u64, u64| -> ()) -> Vec<u8> needs { web.Web } fails { RegistryError } {
+    let head = sent(web.Request { method: "HEAD", url: url.clone(), headers: headers.clone(), decode: false })?
+    let total = std.text.parse_u64(head.header("content-length") ?? "") ?? 0
+    let response = sent(web.Request { url: url.clone(), headers: headers.clone(), decode: false })?
+    if !response.ok() { fail RegistryError.DownloadFailed(Refusal { status: response.status, message: response.text() }) }
+    progress(response.body.len(), total)
+    response.body.clone()
+}
+
+priv fn sent(request: web.Request) -> web.Response needs { web.Web } fails { RegistryError } {
+    web.Web.send(request) catch {
+        web.Unreachable { reason, causes, .. } => {
+            let why = reason.clone()
+            for cause in causes { why.push(": ${cause}") }
+            fail RegistryError.DownloadRequestFailed(why)
+        }
+    }
+}

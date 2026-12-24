@@ -1,0 +1,155 @@
+namespace launcher_ui
+
+fn key(code: screen.Code) -> screen.Key { screen.Key { code, ctrl: false } }
+
+fn setup_input(target: str) -> SetupInput {
+    let given: Map<str, std.json.Value> = Map.new()
+    given.insert("package", wire.text_value("api"))
+    given.insert("extra", std.json.Value.from_u64(3))
+    SetupInput {
+        title: "moment-to-dayjs"
+        workflow: "workflows/moment-to-dayjs.ts"
+        target: target.clone()
+        params: given
+        declared: [
+            params.DeclaredParam { name: "package", type_text: "string", optional: true, description: .Some("Only migrate this package."), default: .None, secret: false }
+            params.DeclaredParam { name: "agent", type_text: "boolean | string", optional: true, description: .None, default: .None, secret: false }
+        ]
+        installed_agents: [agent.clone() for agent in agents.all() if agent.id == "claude-code" || agent.id == "codex"]
+        agent: .Some("codex")
+    }
+}
+
+/// The setup screen for a target that exists.
+priv fn ready() -> Setup needs { std.sys.Fs } fails { std.sys.IoError } { Setup.of(setup_input(std.sys.Fs.resolve("/tmp")?)) }
+
+priv fn Setup.focus_on(mut s: Setup, field: Field) {
+    let fields = s.fields()
+    for i in 0..fields.len() { if fields[i] == field { s.focus = i } }
+}
+
+priv fn Setup.type_in(mut s: Setup, text: str) needs { std.sys.Fs } { for c in text.chars() { let _ = s.key(key(.Char(c))) } }
+
+priv fn Setup.press(mut s: Setup, codes: Vec<screen.Code>) needs { std.sys.Fs } { for code in codes { let _ = s.key(key(code)) } }
+
+test "the setup screen starts from the flags and the saved settings" {
+    provide { std.sys.Host } {
+        let state = ready()?
+        assert [p.name.clone() for p in state.params] == ["package", "agent", "extra"].to_vec()
+        assert state.params[0].value == "api"
+        assert state.params[2].value == "3"
+        assert state.agents[state.agent].id == .Some("codex")
+        assert state.model_name() == "jev-latest"
+        assert state.focused() == .Start
+
+        let choices = state.choices()?
+        assert choices.params.lookup("extra") == .Some(std.json.Value.from_u64(3))
+        assert choices.params.lookup("package") == .Some(wire.text_value("api"))
+        assert !choices.params.contains("agent")
+        assert choices.agent == .Some("codex")
+        assert choices.decision_model.id() == "systemone/jev-latest"
+    }
+}
+
+test "a parameter declared as a string stays text" {
+    provide { std.sys.Host } {
+        let state = ready()?
+        state.params[0].value = "4"
+        state.params[1].value = "true"
+        let choices = state.choices()?
+        assert choices.params.lookup("package") == .Some(wire.text_value("4"))
+        // `boolean | string` may be either, so it is read as JSON.
+        assert choices.params.lookup("agent") == .Some(std.json.Value.Bool(true))
+    }
+}
+
+test "a saved agent that is not installed stays chosen" {
+    let state = Setup.of(SetupInput { agent: .Some("gemini"), ..setup_input("/tmp") })
+    assert state.agents[state.agent].id == .Some("gemini")
+    assert !state.agents[state.agent].installed
+}
+
+test "keys edit, toggle and go through the choices" {
+    provide { std.sys.Host } {
+        let state = ready()?
+        state.focus_on(.Param(1))
+        state.press([.Enter])
+        state.type_in("true")
+        state.press([.Enter])
+        assert state.params[1].value == "true"
+
+        // Esc while editing keeps the old value.
+        state.focus_on(.Param(0))
+        state.press([.Enter, .Backspace, .Esc])
+        assert state.params[0].value == "api"
+
+        state.focus_on(.DryRun)
+        state.press([.Char(' ')])
+        assert state.dry_run
+
+        state.focus_on(.Agent)
+        state.press([.Left, .Left])
+        assert state.agents[state.agent].id == .None
+
+        state.focus_on(.Model)
+        state.press([.Right])
+        assert state.model_name() == "jev-preview"
+
+        let choices = state.choices()?
+        assert choices.params.lookup("agent") == .Some(std.json.Value.Bool(true))
+        assert choices.dry_run
+        assert choices.agent == .None
+        assert choices.decision_model.model == "jev-preview"
+
+        state.focus_on(.Start)
+        assert state.key(key(.Enter)) == .Start
+    }
+}
+
+test "a typed model may name another provider" {
+    provide { std.sys.Host } {
+        let state = ready()?
+        state.focus_on(.Model)
+        state.press([.Enter])
+        state.editing = .Some("")
+        state.type_in("ollama/nimble")
+        state.press([.Enter])
+        assert state.choices()?.decision_model.id() == "ollama/nimble"
+    }
+}
+
+test "a dry run that has to be one stays one" {
+    provide { std.sys.Host } {
+        let state = Setup.of(SetupInput { dry_run_locked: true, ..setup_input("/tmp") })
+        state.focus_on(.DryRun)
+        state.press([.Enter])
+        assert state.dry_run
+    }
+}
+
+test "a target that is missing does not start" {
+    provide { std.sys.Host } {
+        let state = Setup.of(setup_input("/no/such/dir/anywhere"))
+        assert state.key(key(.Enter)) == .None
+        assert (state.error ?? "").contains("not a directory")
+        assert state.key(key(.Char('q'))) == .Quit
+    }
+}
+
+test "listed models are offered with the known ones, unless another provider was typed" {
+    let chosen = settings.DecisionModel {}
+    let state = Setup.of(setup_input("/tmp"))
+    state.fetching_models = true
+    state.offer(chosen, .Waiting)
+    assert state.fetching_models
+    state.set_models(state.models.clone(), "jev-preview")
+    state.offer(chosen, .Models(["jev-9", "jev-latest"]))
+    assert !state.fetching_models
+    assert state.models == ["jev-9", "jev-latest", "jev-preview"].to_vec()
+    assert state.model_name() == "jev-preview"
+
+    state.offer(settings.DecisionModel { provider: "openai", model: "x" }, .Models(["y"]))
+    assert state.model_name() == "jev-preview"
+    state.offer(chosen, .Nothing)
+    assert state.models.len() == 3
+}

@@ -1,0 +1,93 @@
+/// Finding the archived context that a prompt is about, by embeddings.
+namespace ai
+
+/// More documents than this are not indexed.
+priv const MAX_INDEXED: u64 = 256
+/// How many documents go with a request.
+priv const SAMPLES: u64 = 6
+priv const OPENAI_EMBEDDING: str = "text-embedding-3-small"
+priv const OPENAI_DIMENSIONS: u64 = 1536
+priv const GEMINI_EMBEDDING: str = "text-embedding-004"
+
+pub struct SemanticDocument {
+    pub id: str
+    pub text: str
+}
+
+struct SemanticIndex {
+    priv documents: Vec<SemanticDocument>
+    priv vectors: Vec<Vec<f64>>
+}
+
+/// Index the documents; none when there are none, or when the provider has no
+/// embeddings.
+fn Client.index(client: Client, documents: Vec<SemanticDocument>) -> Option<SemanticIndex> needs { web.Web } fails { CompletionError } {
+    if documents.is_empty() || client.provider is .Anthropic { return .None }
+    let indexed: Vec<SemanticDocument> = []
+    for document in documents { if indexed.len() < MAX_INDEXED { indexed.push(document.clone()) } }
+    let vectors = client.embed([d.text.clone() for d in indexed])?
+    .Some(SemanticIndex { documents: indexed, vectors })
+}
+
+/// The documents nearest to `query`, best first.
+fn SemanticIndex.nearest(index: SemanticIndex, client: Client, query: str) -> Vec<ContextDocument> needs { web.Web } fails { CompletionError } {
+    let answers = try { client.embed([query.clone()])? } catch { error => fail CompletionError.Request("Embedding error: ${error.message()}") }
+    if answers.is_empty() { fail CompletionError.Request("Embedding error: ResponseError: Embedding response was empty") }
+    let ranked: Vec<(f64, u64)> = []
+    for i in 0..index.vectors.len() { ranked.push((cosine_similarity(index.vectors[i], answers[0]), i)) }
+    ranked.sort_by({ a, b => if a.0 > b.0 || (a.0 == b.0 && a.1 < b.1) { std.Ordering.Less } else { std.Ordering.Greater } })
+    let found: Vec<ContextDocument> = []
+    for (_, i) in ranked {
+        if found.len() == SAMPLES { break }
+        let document = index.documents[i]
+        found.push(ContextDocument { id: "doc$i", text: to_json_pretty(json_object([("id", json_text(document.id)), ("text", json_text(document.text))])) })
+    }
+    found
+}
+
+priv fn cosine_similarity(a: Vec<f64>, b: Vec<f64>) -> f64 {
+    let dot = 0.0
+    let left = 0.0
+    let right = 0.0
+    for i in 0..std.num.min(a.len(), b.len()) { dot += a[i] * b[i] }
+    for x in a { left += x * x }
+    for x in b { right += x * x }
+    dot / (std.f64.sqrt(left) * std.f64.sqrt(right))
+}
+
+/// One vector for each text.
+priv fn Client.embed(client: Client, texts: Vec<str>) -> Vec<Vec<f64>> needs { web.Web } fails { CompletionError } {
+    let gemini = client.provider is .Gemini
+    let inputs = json_list([json_text(text) for text in texts])
+    let dimensions = std.json.Value.from_u64(OPENAI_DIMENSIONS)
+    let model = if gemini { GEMINI_EMBEDDING } else { OPENAI_EMBEDDING }
+    let path = match client.provider {
+        .Gemini => "/v1beta/models/$model:batchEmbedContents"
+        .Azure => "embeddings"
+        _ => "/embeddings"
+    }
+    let body = match client.provider {
+        .Gemini => json_object([("requests", json_list([json_object([
+            ("model", json_text("models/$model"))
+            ("content", json_object([("parts", json_list([json_object([("text", json_text(text))])]))]))
+            ("output_dimensionality", std.json.Value.Null)
+        ]) for text in texts]))])
+        .Azure => json_object([("input", inputs), ("dimensions", dimensions)])
+        _ => json_object([("model", json_text(model)), ("input", inputs), ("dimensions", dimensions)])
+    }
+    let answer = client.post(client.url(model, path), body)?
+    try {
+        let reply = parse_reply(answer.view_of())?
+        let vectors: Vec<Vec<f64>> = []
+        for item in reply.need_list(reply.json, if gemini { "embeddings" } else { "data" })? {
+            let vector: Vec<f64> = []
+            for x in reply.need_list(item, if gemini { "values" } else { "embedding" })? { vector.push(x.as_f64() ?? reply.mistyped(x, "f64")?) }
+            vectors.push(vector)
+        }
+        if !gemini && vectors.len() != texts.len() { fail CompletionError.Response("Response data length does not match input length") }
+        vectors
+    } catch {
+        JsonError { message } => fail CompletionError.Json(message)
+        _ => ?
+    }
+}

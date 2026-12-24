@@ -1,0 +1,555 @@
+/// Each agent, run against a stand-in executable that records how it was
+/// called and replays output recorded from the real agent.
+namespace agents
+
+/// What the stand-in prints for `--help`: every flag a launch looks for.
+priv const HELP_TEXT: str = "--trust --no-ask-user --allow-all-paths --output-format stream-json --skip-trust --approval-mode --dangerously-skip-permissions --auto"
+priv const FIXTURES: str = "../crates/agents/tests/fixtures"
+priv const PROMPT: str = "Create hello.txt containing hi."
+priv const SESSION_STARTED: str = r#"echo '{"type":"thread.started","thread_id":"t-1"}'"#
+
+priv struct Ran {
+    outcome: Option<Outcome> = .None
+    error: Option<RunError> = .None
+    events: Vec<AgentEvent> = []
+    /// What the stand-in was given; `args` is empty when it never ran.
+    args: Vec<str> = []
+    stdin: str = ""
+    env: str = ""
+    cwd: str = ""
+}
+
+/// What a run came to in one line, for failed assertions.
+priv fn Ran.result(r: Ran) -> str {
+    if r.error is .Some(e) { return "error: ${e.message()}" }
+    if r.outcome is .Some(o) { o.result.clone() ?? "nothing" } else { "no outcome" }
+}
+
+/// How a test runs the stand-in.
+priv struct Setup {
+    agent: str
+    /// Shell run after the stand-in has recorded how it was called.
+    body: str = ""
+    /// The recorded output it prints after `body`.
+    fixture: str = ""
+    help: str = HELP_TEXT
+    prompt: str = PROMPT
+    system_prompt: Option<str> = .Some("Be brief.")
+    autonomy: Autonomy = .Full
+    timeout_ns: u64 = 30_000_000_000
+    /// Cancel this long after the agent reports its session.
+    cancel_after_ns: Option<u64> = .None
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+priv fn play(setup: Setup) -> Ran needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.ProcSys } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("codemod-agents")?
+    let ran = try play_in(dir.path(), setup)
+    dir.close()?
+    match move ran { .Ok(done) => done, .Err(e) => fail e }
+}
+
+/// Run the stand-in in `dir`, which its script and the agent's working
+/// directory share.
+priv fn play_in(dir: str, setup: Setup) -> Ran needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.ProcSys } fails { std.sys.IoError } {
+    let body = setup.body.clone()
+    if !setup.fixture.is_empty() {
+        put("${dir}/fixture", read("${FIXTURES}/${setup.fixture}"))?
+        body.push("\ncat '${dir}/fixture'")
+    }
+    let script = "#!/bin/sh\ncase \" $$* \" in *\" --help \"*) echo '${setup.help}'; exit 0;; esac\nprintf '%s\\0' \"$$@\" > '${dir}/args'\nenv > '${dir}/env'\ncat > '${dir}/stdin'\n${body}\n"
+    put("${dir}/agent", script)?
+    let chmod = std.sys.command("/bin/chmod")
+    chmod.args = ["755", "${dir}/agent"]
+    let _ = std.sys.Process.run_status(chmod)?
+
+    let ran = Ran { cwd: dir.clone() }
+    let .Some(agent) = find(setup.agent) else { return ran }
+    let run = Run {
+        agent: agent.clone()
+        executable: "${dir}/agent"
+        task: Task { prompt: setup.prompt.clone(), system_prompt: setup.system_prompt.clone(), model: .Some("small-model"), cwd: dir.clone(), autonomy: setup.autonomy }
+        timeout_ns: .Some(setup.timeout_ns)
+    }
+    let events: Vec<AgentEvent> = []
+    let started_at = std.sync.Atomic.new<u64>(0)
+    provide { Help.Live } {
+        try {
+            ran.outcome = .Some(run.run({ =>
+                let at = started_at.load(.SeqCst)
+                if setup.cancel_after_ns is .Some(after) { at > 0 && std.sys.Clock.now() - at >= after } else { false }
+            }, { move event =>
+                if event is .Started { .. } { started_at.store(std.sys.Clock.now(), .SeqCst) }
+                events.push(move event)
+            })?)
+        } catch { e => ran.error = .Some(e) }
+    }
+    ran.events = move events
+    for arg in read("${dir}/args").split("\0") { ran.args.push(arg.clone()) }
+    // Every argument ends with a NUL, so the last piece is empty.
+    let _ = ran.args.pop() ?? ""
+    ran.stdin = read("${dir}/stdin")
+    ran.env = read("${dir}/env")
+    ran
+}
+
+priv fn tools(events: Vec<AgentEvent>) -> str {
+    let names: Vec<str> = []
+    for event in events { if event is .ToolCall { name, .. } { names.push(name.clone()) } }
+    std.text.join(names, ",")
+}
+
+priv fn results(events: Vec<AgentEvent>) -> str {
+    let outputs: Vec<str> = []
+    for event in events { if event is .ToolResult { output, .. } { outputs.push(output.clone()) } }
+    std.text.join(outputs, ",")
+}
+
+/// The argument after `flag`.
+priv fn after(args: Vec<str>, flag: str) -> str {
+    for i in 1..args.len() { if args[i - 1] == flag { return args[i].clone() } }
+    "missing"
+}
+
+test "claude code" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let ran = play(Setup { agent: "claude", fixture: "claude-code.jsonl" })?
+        assert ran.result() == "DONE"
+        let .Some(outcome) = ran.outcome else { return }
+        assert outcome.agent == "claude-code"
+        assert (outcome.session_id.clone() ?? "") == "03bcde8f-18b6-4aa5-86c9-2eedf52664a5"
+        assert (outcome.model.clone() ?? "") == "claude-haiku-5-5"
+        assert (outcome.usage.input_tokens ?? 0) == 4 + 25668 + 46848
+        assert (outcome.usage.output_tokens ?? 0) == 254
+        assert (outcome.usage.cost_usd ?? 0.0) == 0.00572948
+        assert tools(ran.events) == "Bash"
+        assert results(ran.events) == "hi"
+        for flag in ["--print", "stream-json", "--verbose", "--dangerously-skip-permissions"] { assert has(ran.args, flag) }
+        assert after(ran.args, "--model") == "small-model"
+        assert after(ran.args, "--append-system-prompt") == "Be brief."
+        assert ran.stdin.trim() == PROMPT
+    }
+}
+
+test "codex" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let ran = play(Setup { agent: "codex", fixture: "codex.jsonl" })?
+        assert ran.result() == "DONE"
+        let .Some(outcome) = ran.outcome else { return }
+        assert (outcome.session_id.clone() ?? "") == "01a1d35d-50f3-7402-ab1b-93e50584c118"
+        assert (outcome.usage.input_tokens ?? 0) == 55949
+        assert (outcome.usage.output_tokens ?? 0) == 58
+        assert tools(ran.events) == "shell"
+        assert results(ran.events) == "hi"
+        assert ran.args[0] == "exec"
+        for flag in ["--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox"] { assert has(ran.args, flag) }
+        assert after(ran.args, "--cd") == ran.cwd
+        assert after(ran.args, "--model") == "small-model"
+        assert ran.args[ran.args.len() - 1] == "-"
+        assert ran.stdin.contains("<instructions>\nBe brief.\n</instructions>")
+        assert ran.stdin.contains(PROMPT)
+    }
+}
+
+test "opencode" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let ran = play(Setup { agent: "opencode", fixture: "opencode.jsonl" })?
+        assert ran.result() == "DONE"
+        let .Some(outcome) = ran.outcome else { return }
+        assert (outcome.session_id.clone() ?? "") == "ses_e2ca1c5ebffeEV1fEMHFocPOHt"
+        assert (outcome.usage.input_tokens ?? 0) == 19265 + 1728 + 392 + 20864
+        assert (outcome.usage.output_tokens ?? 0) == 115
+        assert tools(ran.events) == "write"
+        assert ran.args[0] == "run" && ran.args[1] == "--format" && ran.args[2] == "json"
+        assert after(ran.args, "--model") == "small-model"
+        assert ran.stdin.contains(PROMPT)
+    }
+}
+
+// ------------------------------------------------------------- runner ---
+
+test "a failing agent reports its stderr" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let ran = play(Setup { agent: "claude", body: "echo 'invalid API key' >&2\nexit 3" })?
+        assert ran.result() == "error: Claude Code failed: exited with code 3: invalid API key"
+        assert ran.events.len() == 1
+        assert ran.events[0] is .Output { .. }
+    }
+}
+
+test "an error the agent reports fails the run even when it exits zero" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let ran = play(Setup { agent: "claude", body: r#"echo '{"type":"result","subtype":"error_max_turns","is_error":true,"session_id":"s"}'"# })?
+        assert ran.result() == "error: Claude Code failed: error_max_turns"
+        assert session(ran) == "s"
+    }
+}
+
+test "an error the agent recovers from does not fail a run that ends well" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let limited = r#"echo '{"type":"session.error","data":{"message":"rate limited"}}'"#
+        let well = play(Setup { agent: "copilot", body: "${limited}\n${r#"echo '{"type":"assistant.message","data":{"content":"DONE"}}'; echo '{"type":"result","exitCode":0}'"#}" })?
+        assert well.result() == "DONE"
+        assert well.events[0] is .Error("rate limited")
+        let badly = play(Setup { agent: "copilot", body: "${limited}\n${r#"echo '{"type":"result","exitCode":1}'"#}" })?
+        assert badly.result().contains("rate limited")
+    }
+}
+
+test "output after the final report is not part of the run" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let ran = play(Setup { agent: "claude", body: r#"echo '{"type":"result","subtype":"success","is_error":false,"result":"DONE"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"late"}]}}'
+echo 'not json'"# })?
+        assert ran.result() == "DONE"
+        assert ran.events.is_empty()
+    }
+}
+
+test "an empty final answer falls back to the last text" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let ran = play(Setup { agent: "claude", body: r#"echo '{"type":"assistant","message":{"content":[{"type":"text","text":"The answer."}]}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":""}'"# })?
+        assert ran.result() == "The answer."
+    }
+}
+
+test "text agents keep their paragraphs" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        assert play(Setup { agent: "aider", body: r"printf 'One.\n\nTwo.\n'" })?.result() == "One.\n\nTwo."
+    }
+}
+
+/// The session a run that failed had reported.
+priv fn session(ran: Ran) -> str {
+    let .Some(error) = ran.error else { return "no error" }
+    let .Some(partial) = error.partial() else { return "never ran" }
+    partial.session_id.clone() ?? "no session"
+}
+
+priv fn elapsed_after(started: u64) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() - started }
+
+/// Like `play`, and afterwards waits until `wait` nanoseconds have passed
+/// since the start to see whether `marker` was made in the directory.
+priv fn play_and_watch(setup: Setup, wait: u64) -> (Ran, bool, u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.ProcSys } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("codemod-agents")?
+    let begun = std.sys.Clock.now()
+    let ran = try play_in(dir.path(), setup)
+    let took = std.sys.Clock.now() - begun
+    if took < wait { std.sys.Clock.sleep(std.time.nanos(wait - took)) }
+    let marked = std.sys.Fs.exists("${dir.path()}/marker") ?? false
+    dir.close()?
+    match move ran { .Ok(done) => (done, marked, took), .Err(e) => fail e }
+}
+
+test "canceling stops the agent and what it started" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let (ran, marked, _) = play_and_watch(Setup { agent: "codex", body: "${SESSION_STARTED}\n(sleep 2; touch marker) &\nsleep 30", cancel_after_ns: .Some(500_000_000) }, 4_000_000_000)?
+        assert ran.result() == "error: Codex was stopped"
+        assert session(ran) == "t-1"
+        assert !marked
+    }
+}
+
+test "canceling stops an agent that closed its output pipes" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let (ran, marked, took) = play_and_watch(Setup { agent: "codex", body: "${SESSION_STARTED}\nexec >/dev/null 2>&1\nsleep 3; touch marker", cancel_after_ns: .Some(1_000_000_000) }, 4_500_000_000)?
+        assert ran.result() == "error: Codex was stopped"
+        assert took < 3_000_000_000
+        assert !marked
+    }
+}
+
+test "stopping kills what ignores the request to stop" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        // The background shell ignores SIGTERM, and so does the sleep it starts.
+        let (ran, marked, took) = play_and_watch(Setup { agent: "codex", body: "(trap '' TERM; ${SESSION_STARTED}; sleep 5; touch marker) &\nsleep 30", cancel_after_ns: .Some(500_000_000) }, 7_000_000_000)?
+        assert ran.result() == "error: Codex was stopped"
+        // The run gives the group time to end.
+        assert took >= 3_000_000_000
+        assert !marked
+    }
+}
+
+test "an agent that runs too long times out with what it reported" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let ran = play(Setup { agent: "codex", timeout_ns: 4_000_000_000, body: "${SESSION_STARTED}\n${r#"echo '{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"Working on it."}}'
+echo '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}'
+sleep 30"#}" })?
+        assert ran.result() == "error: Codex did not finish within 4s"
+        assert session(ran) == "t-1"
+        let .Some(error) = ran.error else { return }
+        let .Some(partial) = error.partial() else { assert false; return }
+        assert (partial.usage.input_tokens ?? 0) == 10
+        assert (partial.result.clone() ?? "") == "Working on it."
+    }
+}
+
+test "an agent that exits ends the run though something holds its output" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        // The background process inherits stdout and stderr and outlives the agent.
+        let (ran, marked, took) = play_and_watch(Setup { agent: "codex", body: "${SESSION_STARTED}\n${r#"echo '{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"DONE"}}'"#}\n(sleep 6; touch marker) &\nexit 0" }, 8_000_000_000)?
+        assert ran.result() == "DONE"
+        assert took < 4_000_000_000
+        assert !marked
+    }
+}
+
+test "the help deadline applies to inherited output pipes" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let begun = std.sys.Clock.now()
+        assert run_help("/bin/sh", ["-c", r"printf '%s\n' --supported; sleep 7 & exit 0"], 200_000_000).is_none()
+        assert std.sys.Clock.now() - begun < 6_000_000_000
+    }
+}
+
+// --------------------------------------------------------- every agent ---
+
+@derive(Copy, Eq)
+priv enum Given {
+    Stdin
+    /// `flag=prompt`.
+    Joined
+    /// `-- prompt`.
+    Positional
+    /// `flag prompt`, the prompt never starting with `-`.
+    After
+}
+
+priv struct Case {
+    agent: str
+    fixture: str = "text.txt"
+    result: str = "DONE"
+    session: str = ""
+    tools: str = ""
+    given: Given = .Stdin
+    /// The flag that takes the prompt.
+    flag: str = ""
+    read_only: ReadOnly = .Unsupported
+    /// Arguments a read-only task gets, and arguments it must not get.
+    with: Vec<str> = []
+    without: Vec<str> = []
+}
+
+priv const TEXT_RESULT: str = "Added hello.txt to the chat.\nApplied edit to hello.txt\nDONE"
+
+priv fn cases() -> Vec<Case> {
+    [
+        Case { agent: "claude-code", fixture: "claude-code.jsonl", session: "03bcde8f-18b6-4aa5-86c9-2eedf52664a5", tools: "Bash", read_only: .Enforced, with: ["--permission-mode", "plan"], without: ["--dangerously-skip-permissions"] },
+        Case { agent: "codex", fixture: "codex.jsonl", session: "01a1d35d-50f3-7402-ab1b-93e50584c118", tools: "shell", read_only: .Enforced, with: ["--sandbox", "read-only"], without: ["--dangerously-bypass-approvals-and-sandbox"] },
+        Case { agent: "cursor", fixture: "cursor.jsonl", session: "c-123", tools: "write", given: .Positional, read_only: .Enforced, with: ["--mode", "ask"], without: ["--force"] },
+        Case { agent: "gemini", fixture: "gemini.jsonl", session: "g-123", tools: "write_file", given: .Joined, flag: "--prompt", read_only: .AgentDefaults, without: ["--approval-mode", "yolo", "--yolo"] },
+        Case { agent: "agy", fixture: "antigravity.jsonl", session: "a-123", tools: "write_file", given: .After, flag: "--print", read_only: .AgentDefaults, without: ["--dangerously-skip-permissions"] },
+        Case { agent: "opencode", fixture: "opencode.jsonl", session: "ses_e2ca1c5ebffeEV1fEMHFocPOHt", tools: "write", read_only: .Enforced, with: ["--agent", "plan"], without: ["--auto", "--dangerously-skip-permissions"] },
+        Case { agent: "copilot", fixture: "copilot.jsonl", session: "cp-123", tools: "bash", given: .Joined, flag: "--prompt", read_only: .AgentDefaults, without: ["--allow-all-tools", "--allow-all-paths"] },
+        Case { agent: "amp", fixture: "amp.jsonl", session: "T-123", tools: "create_file" },
+        Case { agent: "qwen", fixture: "qwen-code.jsonl", session: "q-123", tools: "write_file", given: .Joined, flag: "--prompt", read_only: .Enforced, with: ["--approval-mode", "plan"], without: ["yolo"] },
+        Case { agent: "goose", fixture: "goose.jsonl", tools: "developer__text_editor", read_only: .Enforced },
+        Case { agent: "droid", fixture: "droid.jsonl", session: "d-123", tools: "Create", read_only: .AgentDefaults, without: ["--skip-permissions-unsafe"] },
+        Case { agent: "kimi", fixture: "kimi.jsonl", session: "k-123", tools: "WriteFile", given: .Joined, flag: "--prompt" },
+        Case { agent: "crush", result: TEXT_RESULT, given: .Positional },
+        Case { agent: "openclaw", fixture: "openclaw.json", session: "019-oc" },
+        Case { agent: "aider", result: TEXT_RESULT, given: .Joined, flag: "--message", read_only: .Enforced, with: ["--chat-mode", "ask", "--dry-run"], without: ["--yes-always"] },
+        Case { agent: "kiro", result: TEXT_RESULT, given: .Positional, read_only: .AgentDefaults, without: ["--trust-all-tools"] },
+        Case { agent: "auggie", result: TEXT_RESULT, given: .After, flag: "--print" },
+        Case { agent: "cline", result: TEXT_RESULT, given: .Positional, read_only: .Enforced, with: ["--auto-approve", "false"] },
+    ]
+}
+
+/// Adds a line to `failures` unless `got` is `want`.
+priv fn same(mut failures: str, agent: str, what: str, got: str, want: str) {
+    if got != want { failures.push("${agent}: ${what}: got ${got}, want ${want}\n") }
+}
+
+test "every agent reads its output and gets the prompt" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let failures = ""
+        for case in cases() {
+            let ran = play(Setup { agent: case.agent.clone(), fixture: case.fixture.clone() })?
+            same(mut failures, case.agent, "result", ran.result(), case.result)
+            if ran.outcome is .Some(outcome) { same(mut failures, case.agent, "session", outcome.session_id.clone() ?? "", case.session) }
+            same(mut failures, case.agent, "tools", tools(ran.events), case.tools)
+            let args = std.text.join(ran.args, "\n")
+            let on_stdin = ran.stdin.contains(PROMPT)
+            let in_args = args.contains(PROMPT)
+            if on_stdin != (case.given == Given.Stdin) || in_args == on_stdin { failures.push("${case.agent}: prompt: args ${args}, stdin ${ran.stdin}\n") }
+            if !args.contains("Be brief.") && !ran.stdin.contains("Be brief.") { failures.push("${case.agent}: no instructions\n") }
+        }
+        assert failures == ""
+    }
+}
+
+test "a prompt that looks like a flag is not passed as one" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let prompt = "--force is the flag to remove.\n-- and this is its second line"
+        let failures = ""
+        for case in cases() {
+            let ran = play(Setup { agent: case.agent.clone(), fixture: case.fixture.clone(), prompt: prompt.clone(), system_prompt: .None })?
+            same(mut failures, case.agent, "result", ran.result(), case.result)
+            let args = ran.args
+            let count = args.len()
+            let ok = match case.given {
+                .Stdin => ran.stdin.contains(prompt) && !has(args, prompt)
+                .Joined => has(args, "${case.flag}=${prompt}")
+                .Positional => count > 1 && args[count - 2] == "--" && args[count - 1] == prompt
+                .After => count > 1 && args[count - 2] == case.flag && args[count - 1] == " ${prompt}"
+            }
+            if !ok { failures.push("${case.agent}: ${std.text.join(args, " | ")}\n") }
+        }
+        assert failures == ""
+    }
+}
+
+test "instructions that look like a flag are joined to theirs" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let ran = play(Setup { agent: "claude", fixture: "claude-code.jsonl", system_prompt: .Some("- Be brief.\n- Be kind.") })?
+        assert ran.result() == "DONE"
+        assert has(ran.args, "--append-system-prompt=- Be brief.\n- Be kind.")
+    }
+}
+
+test "a prompt too large for the command line is refused before the agent starts" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let prompt = "x".repeat(200 * 1024)
+        let failures = ""
+        for case in cases() {
+            let ran = play(Setup { agent: case.agent.clone(), fixture: case.fixture.clone(), prompt: prompt.clone() })?
+            if case.given == Given.Stdin {
+                same(mut failures, case.agent, "result", ran.result(), case.result)
+                if ran.stdin.len() < prompt.len() { failures.push("${case.agent}: only ${ran.stdin.len()} bytes on stdin\n") }
+            } else {
+                let refused = if ran.error is .Some(e) { e is .PromptTooLarge { .. } } else { false }
+                if !refused || !ran.args.is_empty() { failures.push("${case.agent}: ${ran.result()}\n") }
+            }
+        }
+        assert failures == ""
+    }
+}
+
+test "read-only tasks are kept read-only or refused" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let failures = ""
+        for case in cases() {
+            let .Some(agent) = find(case.agent) else { failures.push("no ${case.agent}\n"); continue }
+            if agent.read_only != case.read_only { failures.push("${case.agent}: read_only\n") }
+            let ran = play(Setup { agent: case.agent.clone(), fixture: case.fixture.clone(), autonomy: .ReadOnly })?
+            if case.read_only == ReadOnly.Unsupported {
+                let refused = if ran.error is .Some(e) { e is .ReadOnlyUnsupported { .. } } else { false }
+                if !refused || !ran.args.is_empty() { failures.push("${case.agent}: not refused: ${ran.result()}\n") }
+                continue
+            }
+            same(mut failures, case.agent, "result", ran.result(), case.result)
+            for arg in case.with { if !has(ran.args, arg) { failures.push("${case.agent}: without ${arg}\n") } }
+            for arg in case.without { if has(ran.args, arg) { failures.push("${case.agent}: with ${arg}\n") } }
+            if case.agent == "goose" && !ran.env.contains("GOOSE_MODE=chat\n") { failures.push("goose: not in chat mode\n") }
+        }
+        assert failures == ""
+    }
+}
+
+test "versions without structured output are read as text" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        for agent in ["gemini", "goose"] {
+            let ran = play(Setup { agent: agent.clone(), fixture: "text.txt", help: "Usage: agent [options]" })?
+            assert ran.result() == TEXT_RESULT
+            assert !has(ran.args, "stream-json")
+        }
+    }
+}
+
+test "a stray line does not turn structured output into text" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        for agent in ["gemini", "goose"] {
+            let ran = play(Setup { agent: agent.clone(), fixture: "${agent}.jsonl", body: "echo 'Loaded cached credentials.'" })?
+            assert ran.result() == "DONE"
+            assert ran.events[0] is .Output { line: "Loaded cached credentials.", .. }
+        }
+    }
+}
+
+test "tool calls that change files say which and how" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        for case in cases() {
+            let ran = play(Setup { agent: case.agent.clone(), fixture: case.fixture.clone() })?
+            let changes: Vec<FileChange> = []
+            for event in ran.events { if event is .ToolCall { changes: made, .. } { for change in made { changes.push(change.clone()) } } }
+            // The recorded Claude Code, Codex and Copilot runs wrote the file with a command.
+            if case.tools.is_empty() || has(["Bash", "shell", "bash"], case.tools) {
+                assert changes.is_empty()
+            } else {
+                assert changes.len() == 1
+                assert changes[0].path.ends_with("hello.txt")
+                assert changes[0].kind == FileChangeKind.Write
+                assert (changes[0].new.clone() ?? "").trim() == "hi"
+            }
+        }
+        let ran = play(Setup { agent: "codex", body: r#"echo '{"type":"item.completed","item":{"id":"i","type":"file_change","status":"completed","changes":[{"path":"a.txt","kind":"add"},{"path":"b.txt","kind":"delete"}]}}'"# })?
+        let .ToolCall { changes, .. } = ran.events[0] else { assert false; return }
+        assert changes.len() == 2
+        assert changes[0].path == "a.txt" && changes[0].kind == FileChangeKind.Create
+        assert changes[1].path == "b.txt" && changes[1].kind == FileChangeKind.Delete
+    }
+}
+
+// ------------------------------------------------- the lists of agents ---
+
+test "ids, aliases and executables name one agent each" {
+    for agent in all() {
+        let names: Vec<str> = [agent.id.clone()]
+        for name in agent.aliases { names.push(name.clone()) }
+        for name in agent.executables { names.push(name.clone()) }
+        for name in names {
+            for other in all() {
+                if other.id != agent.id { assert other.id != name && !has(other.aliases, name) && !has(other.executables, name) }
+            }
+            let .Some(found) = find(name) else { assert false; return }
+            assert found.id == agent.id
+        }
+    }
+    assert find("Claude").is_some()
+    assert find("nope").is_none()
+}
+
+test "every agent has a case, in order" {
+    let listed = cases()
+    let agents = all()
+    assert listed.len() == agents.len()
+    for case in listed { assert find(case.agent).is_some() }
+}
+
+test "the CodingAgent type lists every agent" {
+    provide { std.sys.Host } {
+        let types = std.sys.Fs.read_text("../crates/cli/npm/types/modules/ai.d.ts")?
+        let from = types.find("export type CodingAgent =")?
+        let to = types.find_from(";", from)?
+        let union = types[from..to]
+        assert union.count("\"") == all().len() * 2
+        for agent in all() { assert union.contains("\"${agent.id}\"") }
+    }
+}
+
+test "the docs list every agent and how it is kept read-only" {
+    provide { std.sys.Host } {
+        let docs = std.sys.Fs.read_text("../docs/community/workflows/reference.mdx")?
+        let from = docs.find("| Agent | Id | Read-only | Notes |")?
+        let rows: u64 = 0
+        for line in docs[from..].lines() {
+            if !line.starts_with("|") { break }
+            let cells = line.split("|")
+            let quoted = cells[2].split("`")
+            let id = if quoted.len() > 1 { quoted[1].clone() } else { cells[2].trim() }
+            if id == "Id" || id.starts_with("-") || id.starts_with(":") { continue }
+            rows += 1
+            let .Some(agent) = find(id) else { assert id == "a known agent"; return }
+            let expected = match agent.read_only { .Enforced => "Yes", .AgentDefaults => "Its defaults", .Unsupported => "No" }
+            let said = cells[3].trim()
+            assert said == expected || said.starts_with("${expected}:")
+        }
+        assert rows == all().len()
+    }
+}

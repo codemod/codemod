@@ -1,0 +1,175 @@
+/// `codemod workflow upgrade` of a workflow.yaml: what it writes, and when it
+/// writes nothing.
+namespace e2e
+
+test "an upgraded package is valid and does the same" {
+    provide { Machine } {
+        let p = yaml_place()?
+        defer p.close()
+        p.upgrade([])?.expect_exit(0)
+        assert p.has("package/workflow.ts") && !p.has("package/workflow.yaml")
+        p.expect_valid()?
+        p.run([])?.expect_exit(0)
+        assert p.read("target/src/a.ts") == "let a = 1;\n"
+    }
+}
+
+test "the upgrade through the engine writes what the legacy upgrade writes" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [("package/codemod.yaml", manifest_for("workflow.yaml")), ("package/workflow.yaml", YAML)]
+        let legacy = place_of(files)?
+        defer legacy.close()
+        let engine = place_of(files)?
+        defer engine.close()
+        legacy.upgrade(["--legacy"])?.expect_exit(0)
+        engine.upgrade([])?.expect_exit(0)
+        // Only the engine's upgrade moves the package to the 2.2 API.
+        let manifest = engine.read("package/codemod.yaml")
+        assert manifest.ends_with("engine: \"2.2\"\n")
+        engine.put("package/codemod.yaml", manifest.replace("engine: \"2.2\"\n", ""))?
+        assert engine.files("package")? == legacy.files("package")?
+    }
+}
+
+test "a dry run of the upgrade shows the diff and writes nothing" {
+    provide { Machine } {
+        let p = yaml_place()?
+        defer p.close()
+        let before = p.files("package")?
+        let ran = p.upgrade(["--dry-run"])?
+        ran.expect_exit(0)
+        ran.expect_says("+++ [after]  workflow.ts")
+        assert p.files("package")? == before
+    }
+}
+
+/// The upgrade stops for this reason, and the package is as it was.
+priv fn expect_blocked(p: Place, why: str) needs { Bench } fails { std.sys.IoError } {
+    let before = p.files("package")?
+    let ran = p.upgrade([])?
+    ran.expect_exit(2)
+    ran.expect_says(why)
+    std.r#test.assert_msg(p.files("package")? == before, "the package was changed")
+}
+
+/// `YAML` and its transform, with this import at the top.
+priv fn importing_place(import_line: str) -> Place needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    place_of([("package/workflow.yaml", YAML), ("package/scripts/codemod.ts", "${import_line}${TRANSFORM}")])?
+}
+
+test "a workflow.yaml that cannot be read is not upgraded" {
+    provide { Machine } {
+        let p = place_of([("package/workflow.yaml", "version: \"1\"\nnodes: [")])?
+        defer p.close()
+        expect_blocked(p, "cannot be upgraded")?
+    }
+}
+
+test "a package whose transform does not load is not upgraded, and a dry run says so too" {
+    provide { Machine } {
+        let p = importing_place("import net from \"node:net\";")?
+        defer p.close()
+        let why = "scripts/codemod.ts does not load in 2.0: it imports 'node:net'"
+        let dry = p.upgrade(["--dry-run"])?
+        dry.expect_exit(2)
+        dry.expect_says(why)
+        expect_blocked(p, why)?
+    }
+}
+
+/// Such calls would only fail when they run, with workflow.yaml (and
+/// `codemod run --v1`) gone.
+test "a package whose transform starts processes is not upgraded" {
+    provide { Machine } {
+        let p = importing_place("import { execSync } from \"node:child_process\";")?
+        defer p.close()
+        expect_blocked(p, "scripts/codemod.ts imports child_process")?
+    }
+}
+
+/// Uses what the upgrade has to change in a transform.
+priv const COUNTS_HITS: str = r#"
+import { useMetricAtom } from "codemod:metrics";
+const hits = useMetricAtom("hits");
+export default function transform(root: any) {
+  hits.increment();
+  const text = root.root().text();
+  return text.includes("var ") ? text.replaceAll("var ", "let ") : null;
+}
+"#
+
+/// A planned file that the upgrade's steps would pass over stops the upgrade
+/// before anything changes.
+test "a package whose transform is ignored by git is not upgraded" {
+    provide { Machine } {
+        let p = place_of([
+            ("package/codemod.yaml", manifest_for("workflow.yaml"))
+            ("package/.gitignore", "generated/\n")
+            ("package/generated/codemod.ts", COUNTS_HITS)
+            ("package/workflow.yaml", YAML.replace("scripts/codemod.ts", "generated/codemod.ts"))
+        ])?
+        defer p.close()
+        expect_blocked(p, "generated/codemod.ts cannot be changed")?
+    }
+}
+
+/// Whether a package that is not installed loads is not the upgrade's to judge.
+test "a transform that could not be checked is upgraded, with a note" {
+    provide { Machine } {
+        let p = importing_place("import pad from \"not-installed\";")?
+        defer p.close()
+        let ran = p.upgrade([])?
+        ran.expect_exit(0)
+        ran.expect_says("scripts/codemod.ts was not checked: it imports 'not-installed'")
+        assert p.has("package/workflow.ts")
+    }
+}
+
+/// `[` and the like in a path are not read as a glob that matches nothing.
+test "a transform with glob characters in its path is upgraded" {
+    provide { Machine } {
+        let p = place_of([
+            ("package/codemod.yaml", manifest_for("workflow.yaml"))
+            ("package/scripts/codemod[v1].ts", COUNTS_HITS)
+            ("package/workflow.yaml", YAML.replace("scripts/codemod.ts", "scripts/codemod[v1].ts"))
+        ])?
+        defer p.close()
+        p.upgrade([])?.expect_exit(0)
+        let transform = p.read("package/scripts/codemod[v1].ts")
+        assert transform.contains("__codemod_v1/metrics.ts")
+        assert !transform.contains("codemod:metrics")
+        assert !p.has("package/workflow.yaml")
+        p.run([])?.expect_exit(0)
+        assert p.read("target/src/a.ts") == "let a = 1;\n"
+    }
+}
+
+test "a package folder with glob characters is upgraded from its parent" {
+    provide { Machine } {
+        let p = place_of([
+            ("packages/pkg[ab]/codemod.yaml", manifest_for("workflow.yaml"))
+            ("packages/pkg[ab]/workflow.yaml", YAML)
+            ("packages/pkg[ab]/scripts/codemod.ts", "export default () => null;\n")
+        ])?
+        defer p.close()
+        p.codemod(["workflow", "upgrade", p.path("packages")])?.expect_exit(0)
+        assert p.has("packages/pkg[ab]/workflow.ts") && !p.has("packages/pkg[ab]/workflow.yaml")
+        assert p.read("packages/pkg[ab]/codemod.yaml").contains("workflow: workflow.ts")
+    }
+}
+
+test "an upgraded transform still reads target files with fs, as in 1.x" {
+    provide { Machine } {
+        let p = yaml_place()?
+        defer p.close()
+        p.put("package/scripts/codemod.ts", r#"
+import { readFileSync } from "node:fs";
+export default function transform(root: any) {
+  return root.root().text().includes("var ") ? readFileSync("src/b.ts", "utf8") : null;
+}
+"#)?
+        p.upgrade([])?.expect_exit(0)
+        p.run([])?.expect_exit(0)
+        assert p.read("target/src/a.ts") == "const b = 2;\n"
+    }
+}

@@ -1,0 +1,10 @@
+Package {
+    name: "each_file",
+    deps: [
+        Dep { name: "bell", source: .Path { path: "../bell" } },
+        Dep { name: "layout", source: .Path { path: "../layout" } },
+        Dep { name: "staging", source: .Path { path: "../staging" } },
+        Dep { name: "target", source: .Path { path: "../target" } },
+        Dep { name: "wire", source: .Path { path: "../wire" } },
+    ],
+}

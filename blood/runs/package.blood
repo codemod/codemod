@@ -1,0 +1,22 @@
+Package {
+    name: "runs"
+    deps: [
+        Dep { name: "args", source: .Path { path: "../args" } }
+        Dep { name: "compat", source: .Path { path: "../compat" }, allow_ffi: true }
+        Dep { name: "console", source: .Path { path: "../console" } }
+        Dep { name: "core", source: .Path { path: "../core" } }
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "manifest", source: .Path { path: "../manifest" } }
+        Dep { name: "params", source: .Path { path: "../params" }, allow_ffi: true }
+        Dep { name: "redact", source: .Path { path: "../redact" } }
+        Dep { name: "run_control", source: .Path { path: "../run_control" }, caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "run_events", source: .Path { path: "../run_events" }, caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "state", source: .Path { path: "../state" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+        Dep { name: "workflow", source: .Path { path: "../workflow" }, caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "workflow_build", source: .Path { path: "../workflow_build" }, allow_ffi: true }
+    ]
+    // The tests of `inspect` call the engine library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

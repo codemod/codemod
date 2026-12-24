@@ -1,0 +1,143 @@
+namespace report_server
+
+/// What the page asks for.
+priv struct Wish { method: str, path: str, body: str = "{}" }
+
+/// Status and body of the answers to these, from a user with this home
+/// directory, where programs are looked for too.
+priv fn granted(home: str, wishes: Vec<Wish>) -> Vec<str>
+    needs { web.Web, auth.Browser, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.ProcSys, std.sys.Random, std.sys.Stdio, std.sys.Env, std.Log, std.tasks.Tasks }
+    fails { std.sys.IoError, std.Malformed, std.os.Errno, std.NotFound } {
+    let door = local_server.listen(0, 1) ?? fail std.NotFound {}
+    defer door.close()
+    let access = new_access(door.port)?
+    let (port, token) = (door.port, access.token.clone())
+    let env = std.sys.EnvMap.from([("HOME", home.clone()), ("PATH", "${home}:/usr/bin:/bin"), ("CODEMOD_REGISTRY_URL", "https://registry.test")])?
+    let report = sample()
+    report.target_path = home.clone()
+    provide { std.sys.Env.Fixed(env), Desk.New } { provide { ReportSite(report, access, "") } {
+        Desk.touch()
+        scope {
+            let asking = fork { ask_for(port, token, wishes)? }
+            let served = try door.serve(.None)
+            let got = std.tasks.Task.join(move asking)
+            served?
+            got?
+        }
+    } }
+}
+
+priv fn ask_for(port: u16, token: str, wishes: Vec<Wish>) -> Vec<str> needs { Desk, std.sys.Net } fails { std.sys.IoError } {
+    defer Desk.close()
+    let out: Vec<str> = []
+    for wish in wishes {
+        let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)?
+        defer std.sys.Net.close_quiet(move fd)
+        let here = "127.0.0.1:${port}"
+        std.sys.Net.send(fd, "${wish.method} ${wish.path} HTTP/1.1\r\nhost: ${here}\r\norigin: http://${here}\r\n${TOKEN_HEADER}: ${token}\r\ncontent-type: application/json\r\ncontent-length: ${wish.body.len()}\r\n\r\n${wish.body}")?
+        let got = std.bytes.Bytes.new()
+        while std.sys.Net.recv(fd, mut got)? > 0 {}
+        let text = std.text.from_utf8_lossy(got.view_of())
+        let at = text.find("\r\n\r\n") ?? 0
+        out.push("${text[9..12]} ${text[at + 4..]}")
+    }
+    out
+}
+
+/// Repeats requests, as an answer with this status.
+priv layer Echo(status: u16): web.Web {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        web.Response { status, body: std.bytes.of_str("${request.method} ${request.url} ${std.text.from_utf8_lossy(request.body.view_of())}") }
+    }
+}
+
+test "the report is shared by who is signed in" {
+    provide { std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks, std.Log.Null, NoBrowser } {
+        std.r#test.with_temp_dir("answers", { home =>
+            let share = Wish { method: "POST", path: "/api/share", body: r#"{"level":"metricsOnly"}"# }
+            let status = Wish { method: "GET", path: "/api/auth-status" }
+            provide { Echo(200) } {
+                assert granted(home, [status.clone(), share.clone(), Wish { method: "POST", path: "/api/share", body: "level" }])? == [
+                    r#"200 {"authenticated":false,"username":null}"#
+                    r#"401 {"error":"Not logged in. Run `codemod login` to authenticate."}"#
+                    r#"400 {"error":"Invalid share request JSON: expected value at line 1 column 1"}"#
+                ]
+            }
+            let config_home = std.sys.EnvMap.from([("HOME", home.clone())])?
+            provide { std.sys.Env.Fixed(config_home) } {
+                auth.open_store()?.save_account(auth.Account {
+                    user: auth.User { id: "u1", username: "ada", email: "ada@example.test" }
+                    tokens: auth.Tokens { access_token: "made-up", scope: [] }
+                    registry: "https://registry.test"
+                })?
+            }
+            provide { Echo(200) } {
+                let got = granted(home, [status, share.clone()])?
+                assert got[0] == r#"200 {"authenticated":true,"username":"ada"}"#
+                assert got[1].starts_with("200 POST https://registry.test/api/v1/reports {\"version\":2,") && got[1].contains("\"diffs\":[]")
+            }
+            for (code, want) in [(403u16, "401 {\"error\":\"Authentication expired or invalid. Please log in again.\"}"), (500u16, "500 {\"error\":\"Failed to upload report: 500 Internal Server Error POST ")] {
+                provide { Echo(code) } { assert granted(home, [share.clone()])?[0].starts_with(want) }
+            }
+        })?
+    }
+}
+
+/// Answers as `codex exec --json` does.
+priv const CODEX: str = r#"#!/bin/sh
+cat > /dev/null
+echo '{"type":"thread.started","thread_id":"t1"}'
+echo '{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"{\"message\":\"Fine, but slow.\"}"}}'
+echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'
+"#
+
+test "an agent drafts feedback, which is sent once it is wanted" {
+    provide { std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks, std.Log.Null, NoBrowser } {
+        std.r#test.with_temp_dir("answers", { home =>
+            std.sys.write_text("${home}/codex", CODEX)?
+            layout.set_mode(std.path.OsPath.from_str("${home}/codex"), 0o755)?
+            let codex = r#"{"agent":"codex"}"#
+            provide { Echo(200) } {
+                let got = granted(home, [
+                    Wish { method: "GET", path: "/api/feedback/status" }
+                    Wish { method: "POST", path: "/api/feedback/agent/stream", body: codex.clone() }
+                    Wish { method: "POST", path: "/api/feedback/agent", body: codex }
+                    Wish { method: "POST", path: "/api/feedback/agent", body: r#"{"agent":"goose"}"# }
+                    Wish { method: "POST", path: "/api/feedback", body: r#"{"message":" "}"# }
+                    Wish { method: "POST", path: "/api/feedback", body: "{}" }
+                ])?
+                assert got[0].contains(r#"{"disabled":false,"enabled":false,"consentedAt":null,"agents":[{"canonical":"claude-code","label":"Claude Code","available":false},{"canonical":"codex","label":"Codex","available":true}"#)
+                assert got[0].ends_with(r#""selectedAgent":{"canonical":"codex","label":"Codex","available":true}}"#)
+                for part in [r#"{"type":"agent","agent":{"canonical":"codex","label":"Codex"}}"#, r#"{"type":"status","message":"Codex started."}"#, r#"{"type":"done","message":"Fine, but slow.","agent":{"canonical":"codex","label":"Codex"}}"#] {
+                    assert got[1].contains("${part}\n")
+                }
+                assert got[2].starts_with("200 {\"submitted\":true,\"category\":\"codemod-performance\",\"message\":\"Codemod name: @org/private-codemod\\nCodemod version: 1.0.0\\n\\nFine, but slow.\",\"consentedAt\":\"")
+                assert got[2].ends_with(r#","agent":{"canonical":"codex","label":"Codex"}}"#)
+                assert got[3] == r#"400 {"error":"Goose was not found on PATH."}"#
+                assert got[4] == r#"400 {"error":"Feedback message cannot be empty."}"#
+                assert got[5] == r#"400 {"error":"Invalid feedback request JSON: missing field `message` at line 1 column 2"}"#
+            }
+        })?
+    }
+}
+
+priv const SOURCE: str = "crates/cli/report-ui/dist/index.html"
+
+/// `page.blood` with this page in it.
+priv fn embedded(html: str) -> str {
+    let marks = "#"
+    while html.contains("\"${marks}") { marks.push("#") }
+    "// Written by a test of this package from `${SOURCE}`.\nnamespace report_server\n\nfn built_page() -> Option<str> {\n    .Some(r${marks}\"${html}\"${marks})\n}\n"
+}
+
+test "a release has the page in it" {
+    provide { std.sys.Host } {
+        assert embedded("<p>\"#</p>").contains("r##\"<p>\"#</p>\"##")
+        if std.sys.Env.var("UPDATE_REPORT_PAGE").is_some() {
+            let here = std.sys.Fs.resolve(".")?
+            let built = layout.find_above(here, SOURCE) ?? fail std.NotFound {}
+            let written = layout.find_above(here, "report_server/page.blood") ?? fail std.NotFound {}
+            std.sys.write_text(written, embedded(layout.read_text(built)?))?
+        }
+    }
+}

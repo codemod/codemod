@@ -1,0 +1,175 @@
+/// A transform over many files.
+///
+/// Every file's text goes through `Staging`, so a file changed by several
+/// transforms (its own, and other files' `jssgTransform` calls) keeps all of
+/// the changes. Each file's transform runs in a transaction: what it returns
+/// and what its `jssgTransform` calls change are kept only when it succeeds
+/// (`root.write()` writes at once and is not rolled back). A changed file is
+/// written as soon as no transform holds it, before another can read it.
+namespace transforms
+
+/// What happened in a run, as it goes on. Files are told by their position.
+pub enum Happened {
+    Started(u64)
+    /// Its transform is over. A file that is not there any more has none.
+    Done { index: u64, events: Vec<sandbox.Event>, recovered: bool, error: Option<str> }
+    Finished
+    /// A changed file that could not be written. It is tried again after each
+    /// later file.
+    Unwritten { path: str, why: str }
+}
+
+pub struct RenamedFile {
+    /// With its links resolved, as in `Left.changed`.
+    pub path: str
+    /// As the run knew it: renaming a link removes the link, not its target.
+    pub given: str
+    pub to: str
+}
+
+/// What a run left to write: everything of a dry run, and otherwise what
+/// could not be written, new files, and renames.
+pub struct Left {
+    pub changed: Vec<staging.Changed>
+    pub created: Vec<staging.FileText>
+    /// In the order of the paths.
+    pub renamed: Vec<RenamedFile>
+}
+
+/// How many times one file's transform may give way to others before it fails.
+priv const RETRIES: u64 = 50
+priv const KEPT_WAITING: str = "other files' transforms kept waiting for the files this one changes with jssgTransform; run it again"
+priv const UNSETTLED: str = "a jssgTransform() call was still running when the transform finished; await it"
+
+priv struct Run {
+    transform: Transform
+    files: Vec<str>
+    dry_run: bool
+    resolver: u64
+    /// The position of the next file.
+    next: Shared<Mutex<u64>>
+    renames: Shared<Mutex<std.BTreeMap<str, RenamedFile>>>
+}
+
+/// How many files are worked on at a time: as many as was asked for, or one for
+/// each processor, up to twelve.
+fn workers(asked: Option<u64>, processors: u64, files: u64) -> u64 {
+    let wanted = asked ?? 0
+    if wanted == 0 { wanted = std.num.min(processors, 12) }
+    std.num.clamp(wanted, 1, std.num.max(files, 1))
+}
+
+/// Transform the files, `threads` of them at a time. What happens is told through
+/// `happened`, which is closed at the end.
+pub fn Transform.on_files(t: Transform, files: Vec<str>, threads: Option<u64>, dry_run: bool, happened: std.sync.Channel<Happened>) -> Left needs { Engine } {
+    let run = Run {
+        transform: t.clone()
+        files: files.clone()
+        dry_run
+        resolver: engines.Resolver.open(.None)
+        next: Shared.new_mutex(0u64)
+        renames: Shared.new_mutex(std.BTreeMap.new())
+    }
+    let left = provide { semantics.Languages(t.semantics()), staging.InMemory(.Disk) } {
+        scope {
+            let working: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+            for _i in 0..workers(threads, std.tasks.Tasks.width(), files.len()) { working.push(fork { run.work(happened) }) }
+            for one in move working { std.tasks.Task.join_ok(move one) }
+        }
+        happened.close()
+        Left {
+            changed: staging.Staging.changed()
+            created: staging.Staging.created()
+            renamed: run.renames.with_mutex({ mut all => [one.1.clone() for one in all.entries_cloned()] })
+        }
+    }
+    engines.Resolver.close(run.resolver)
+    run.release()
+    left
+}
+
+priv fn Run.release(move run: Run) {
+    let Run { next, renames, .. } = run
+    Shared.release_mutex(move next)
+    Shared.release_mutex(move renames)
+}
+
+priv fn Run.work(run: Run, happened: std.sync.Channel<Happened>) needs { Around } {
+    let me = staging.new_worker()
+    loop {
+        let index = run.next.with_mutex({ mut next => {
+            next += 1
+            next - 1
+        } })
+        if index >= run.files.len() { return }
+        let _ = happened.send(.Started(index))
+        if run.file(me, index) is .Some(done) { let _ = happened.send(move done) }
+        if !run.dry_run { write_released(happened) }
+        let _ = happened.send(.Finished)
+    }
+}
+
+/// None when there is no such file any more.
+priv fn Run.file(run: Run, me: u64, index: u64) -> Option<Happened> needs { Around } {
+    let file = run.files[index]
+    if !layout.is_file(file) { return .None }
+    let events: Vec<sandbox.Event> = []
+    for _attempt in 0..RETRIES {
+        events = []
+        staging.Staging.begin(me)
+        let found = staging.Staging.take(me, file, false) catch { bad => {
+            staging.Staging.finish(me, false)
+            // Another transform may have kept it too long: then the file was
+            // not transformed.
+            return if bad.missing { .None } else { .Some(.Done { index, events, recovered: false, error: .Some(bad.why) }) }
+        } }
+        let made = try run.transform.on(One { file: file.clone(), text: found.text.clone(), dry_run: run.dry_run }, me, run.resolver, mut events)
+        // It gave way to another file's transform that was waiting for a file
+        // it held, so what it did is incomplete: drop it and run it again once
+        // that one is done.
+        if staging.Staging.aborted(me) {
+            staging.Staging.give_back(found.taken)
+            staging.Staging.give_way(me)
+            continue
+        }
+        let renames: Vec<RenamedFile> = []
+        if made is .Ok(done) {
+            if done.made.text is .Some(text) { let _ = staging.Staging.set(found.taken, text) }
+            if done.made.rename_to is .Some(to) { renames.push(RenamedFile { path: found.taken.path.clone(), given: file.clone(), to: to.clone() }) }
+            // What `jssgTransform` made of other files is staged; only their
+            // renames are left to note.
+            for one in done.transformed {
+                if one.rename_to is .Some(to) { renames.push(RenamedFile { path: (try layout.canonical(one.path)).ok() ?? one.path.clone(), given: one.path.clone(), to: to.clone() }) }
+            }
+        }
+        staging.Staging.give_back(found.taken)
+        // A transform still running would change files after they are given
+        // back: refuse what this one did.
+        let error: Option<str> = match made {
+            .Ok(_) => if staging.Staging.unsettled(me) { .Some(UNSETTLED.clone()) } else { .None }
+            .Err(why) => .Some(why.message.clone())
+        }
+        if error.is_none() {
+            // Before the files are given back, so a later transform of one of
+            // them renames it last.
+            run.renames.with_mutex({ mut all => for one in renames { all.insert(one.path.clone(), one.clone()) } })
+        }
+        staging.Staging.finish(me, error.is_none())
+        return .Some(.Done { index, events, recovered: made is .Ok(done) && done.recovered, error })
+    }
+    .Some(.Done { index, events, recovered: false, error: .Some(KEPT_WAITING.clone()) })
+}
+
+/// Write the changed files that no transform holds, so a later `root.write()`
+/// starts from them.
+priv fn write_released(happened: std.sync.Channel<Happened>) needs { Around } {
+    let _ = staging.Staging.write_released({ path, text =>
+        // The run is one step: answers keep describing the file as it was when
+        // the run started.
+        let _ = language_core.SemanticProvider.snapshot_content(path)
+        let bad = (try layout.write_text(path, text)).err()?
+        let why = wire.io_text(bad.kind)
+        let _ = happened.send(.Unwritten { path: path.clone(), why: why.clone() })
+        .Some(why)
+    })
+}

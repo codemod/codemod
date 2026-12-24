@@ -1,0 +1,4 @@
+Package {
+    name: "ai",
+    deps: [Dep { name: "paths" }, Dep { name: "web" }, Dep { name: "regex", source: .Blood }, Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }],
+}

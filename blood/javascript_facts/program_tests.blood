@@ -1,0 +1,75 @@
+/// The callers in two modules that this package read, asked for together and
+/// again after a change.
+namespace javascript_facts
+
+priv const LIB: str = "export function twice(n) { return n }\nexport function unused() {}\n"
+priv const APP: str = "import { twice } from \"./lib\"\ntwice(1)\n"
+priv const APP_AFTER: str = "import { twice } from \"./lib\"\nconst one = 1\ntwice(one)\n"
+priv const RULES: flow.Rules = flow.Rules { parameter_inputs: true }
+
+layer PairFiles: flow.Files needs { engines.JavaScript } {
+    fn read(path: str) -> Option<flow.Source> {
+        match path {
+            "lib.js" => (try flow_in(path, LIB)).ok()
+            "app.js" => (try flow_in(path, APP)).ok()
+            _ => .None
+        }
+    }
+}
+
+/// Both modules export functions only, and import only from `lib.js`.
+layer PairHost: flow.Host needs { flow.Files } {
+    fn resolve_import(mut p: flow.Program, _from: flow.File, _module: flow.Name, name: flow.Name) -> Option<flow.Place> {
+        let file = p.file("lib.js")
+        if !p.open(file) { return .None }
+        for function in p.at(file).functions {
+            if function.name == .Some(name) && function.name_range is .Some(range) { return .Some(flow.Place { file, range }) }
+        }
+        .None
+    }
+    fn workspace_files() -> Vec<str> { ["app.js", "lib.js"] }
+}
+
+/// Where `lib.js`'s function of this name is called, as text.
+priv fn calls_of(workspace: flow.Workspace, name: str) -> Vec<str> needs { flow.Files, flow.Host, std.sys.Clock } {
+    workspace.ask({ mut p =>
+        let start = (std.text.find(LIB, "function $name") ?? 0).to_u32()
+        let range = language_core.ByteRange { start, end: start + 9 + name.len().to_u32() }
+        let asked = language_core.CallGraphOptions { direction: .Callers }
+        let found: Vec<str> = []
+        for file in flow.call_graph(mut p, flow.Place { file: p.file("lib.js"), range }, asked).files {
+            for entry in file.entries {
+                let .Some(site) = entry.call_site else { continue }
+                found.push("${file.file_path}: ${file.content[site.range.start..site.range.end]}")
+            }
+        }
+        found
+    })
+}
+
+test "callers are those of when the table was made, until it is cleared" {
+    provide { engines.C, engines.JavaScript.Live } { provide { PairFiles, PairHost, std.sys.Clock.Fixed } {
+        let after = flow_in("app.js", APP_AFTER)?
+        let workspace = flow.Workspace.new(RULES)
+        assert calls_of(workspace, "twice") == ["app.js: twice(1)"]
+        workspace.put("app.js", .Some(after))
+        assert calls_of(workspace, "twice") == ["app.js: twice(1)"]
+        workspace.clear_tables()
+        assert calls_of(workspace, "twice") == ["app.js: twice(one)"]
+        workspace.put("app.js", .None)
+        workspace.clear_tables()
+        assert calls_of(workspace, "twice").is_empty()
+        workspace.clear()
+        assert calls_of(workspace, "twice") == ["app.js: twice(1)"]
+        workspace.release()
+    } }
+}
+
+test "threads that ask at once get the answers that one gets" {
+    provide { engines.C, engines.JavaScript.Live } { provide { PairFiles, PairHost, std.sys.Clock.Fixed, std.tasks.PoolTasks } {
+        let workspace = flow.Workspace.new(RULES)
+        let answers = std.tasks.run_workers(8, { at => calls_of(workspace, if at % 2 == 0 { "twice" } else { "unused" }) })
+        for at in 0..answers.len() { assert answers[at] == if at % 2 == 0 { ["app.js: twice(1)"] } else { [] } }
+        workspace.release()
+    } }
+}

@@ -1,0 +1,33 @@
+/// Where the programs of the person who runs this one keep things.
+namespace layout
+
+pub fn home_folder() -> Option<str> needs { std.sys.Env } {
+    std.sys.Env.var_non_empty(if std.os.target() is .Windows { "USERPROFILE" } else { "HOME" })
+}
+
+/// What a user's programs keep.
+@derive(Copy)
+priv enum Kind { Config, Data, Cache }
+
+pub fn config_folder() -> Option<str> needs { std.sys.Env } { user_folder(.Config) }
+pub fn data_folder() -> Option<str> needs { std.sys.Env } { user_folder(.Data) }
+pub fn cache_folder() -> Option<str> needs { std.sys.Env } { user_folder(.Cache) }
+
+/// As the Rust crate `dirs` has it.
+priv fn user_folder(kind: Kind) -> Option<str> needs { std.sys.Env } {
+    if std.os.target() is .Windows { return std.sys.Env.var_non_empty(if kind is .Cache { "LOCALAPPDATA" } else { "APPDATA" }) }
+    if std.os.target() is .MacOs {
+        let .Some(home) = home_folder() else { return .None }
+        return .Some(join(home, if kind is .Cache { "Library/Caches" } else { "Library/Application Support" }))
+    }
+    let (variable, usual) = match kind {
+        .Config => ("XDG_CONFIG_HOME", ".config")
+        .Data => ("XDG_DATA_HOME", ".local/share")
+        .Cache => ("XDG_CACHE_HOME", ".cache")
+    }
+    // A relative one counts as none.
+    let moved = std.sys.Env.var(variable) ?? ""
+    if moved.starts_with("/") { return .Some(moved) }
+    let .Some(home) = home_folder() else { return .None }
+    .Some(join(home, usual))
+}

@@ -1,0 +1,22 @@
+namespace flow
+
+test "call and apply pass their first argument as the receiver" {
+    let range = language_core.ByteRange { start: 0, end: 20 }
+    let call = Call {
+        range, function: .None, callee: .Member { object: 7, property: APPLY }, callee_text: APPLY,
+        args: [10, 11], arg_names: [], is_new: false, is_jsx: false,
+    }
+    let facts = Facts {}
+    facts.apply_arguments.insert(range, [12, 13])
+    assert ArgumentMode.Direct.args(facts, call) == .Some([10, 11])
+    assert ArgumentMode.Direct.receiver(call) == .None
+    assert ArgumentMode.Call.args(facts, call) == .Some([11])
+    assert ArgumentMode.Apply.args(facts, call) == .Some([12, 13])
+    assert ArgumentMode.Apply.receiver(call) == .Some(10)
+    assert ArgumentMode.Apply.args(Facts {}, call) == .None
+    call.arg_names = [.None, .Some(UNPACKED)]
+    assert ArgumentMode.Call.args(facts, call) == .None
+    assert ArgumentMode.Call.receiver(call) == .Some(10)
+    call.arg_names = [.Some(UNPACKED), .None]
+    assert ArgumentMode.Call.receiver(call) == .None
+}

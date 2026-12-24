@@ -1,0 +1,382 @@
+/// The coding agents: what each is called, how to recognize it, and how to
+/// launch it headlessly for one task.
+namespace agents
+
+/// How much the agent may do without asking. Headless runs cannot ask, so
+/// whatever needs approval beyond this is refused.
+@derive(Copy, Eq)
+pub enum Autonomy {
+    /// Edit files and run commands without asking.
+    Full
+    /// Read and answer only. How an agent is held to that is its
+    /// `read_only`; an agent that cannot be held to it does not run.
+    ReadOnly
+}
+
+/// How an agent is kept from changing anything in a read-only task.
+@derive(Copy, Eq)
+pub enum ReadOnly {
+    /// The launch passes the agent's own read-only flag or mode.
+    Enforced
+    /// Nothing is passed. Left to its defaults the agent asks before it
+    /// writes a file or runs a command, and a headless run cannot answer.
+    /// The person's own configuration of the agent can allow more.
+    AgentDefaults
+    /// The agent cannot be kept from writing: it does not run read-only tasks.
+    Unsupported
+}
+
+/// What to ask an agent.
+pub struct Task {
+    pub prompt: str
+    /// Extra instructions. Agents with a flag for them get them there; the
+    /// others get them in front of the prompt.
+    pub system_prompt: Option<str> = .None
+    /// A model name the agent understands; `None` uses the agent's default.
+    pub model: Option<str> = .None
+    /// The directory the agent works in.
+    pub cwd: str
+    pub autonomy: Autonomy = .Full
+}
+
+@derive(Copy, Eq)
+pub enum Kind {
+    ClaudeCode, Codex, Cursor, Gemini, Antigravity, OpenCode, Copilot, Amp, QwenCode
+    Goose, Droid, Kimi, Crush, OpenClaw, Aider, Kiro, Auggie, Cline
+}
+
+/// A coding agent. Get one from `agents.find` or `agents.all`.
+pub struct Agent {
+    pub kind: Kind
+    /// Stable id: `"claude-code"`, `"codex"`, ...
+    pub id: str
+    /// Name for people: `"Claude Code"`.
+    pub label: str
+    /// Other names it is known by (`--agent claude`).
+    pub aliases: Vec<str> = []
+    /// Executable names, in order of preference.
+    pub executables: Vec<str>
+    /// Environment variables the agent sets for the commands it runs. One
+    /// being set means this program runs inside the agent. A run of the agent
+    /// takes them out of the environment it starts the agent in, so the agent
+    /// starts a session of its own, not one inside ours.
+    pub env_markers: Vec<str> = []
+    /// Environment variables the agent's editor sets in its terminal. A
+    /// weaker sign than `env_markers`: a person, or another agent, may be
+    /// what runs there.
+    pub editor_env_markers: Vec<str> = []
+    /// How a read-only task is kept read-only.
+    pub read_only: ReadOnly
+}
+
+/// Every supported agent, in the order they are offered.
+///
+/// The ids are also listed in the `CodingAgent` type of
+/// `crates/cli/npm/types/modules/ai.d.ts` and in the agents table of
+/// `docs/community/workflows/reference.mdx`; the tests fail when they differ.
+pub fn all() -> Vec<Agent> {
+    [
+        Agent { kind: .ClaudeCode, id: "claude-code", label: "Claude Code", aliases: ["claude"], executables: ["claude"], env_markers: ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID"], read_only: .Enforced },
+        Agent { kind: .Codex, id: "codex", label: "Codex", aliases: ["codex-cli"], executables: ["codex"], env_markers: ["CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX", "CODEX_CI"], read_only: .Enforced },
+        Agent { kind: .Cursor, id: "cursor", label: "Cursor Agent", aliases: ["cursor-agent"], executables: ["cursor-agent"], env_markers: ["CURSOR_AGENT"], editor_env_markers: ["CURSOR_TRACE_ID"], read_only: .Enforced },
+        // Without an approval mode, a prompt run leaves out the tools that
+        // need approval: writing files and running commands.
+        Agent { kind: .Gemini, id: "gemini", label: "Gemini CLI", aliases: ["gemini-cli"], executables: ["gemini"], env_markers: ["GEMINI_CLI"], read_only: .AgentDefaults },
+        // Without `--dangerously-skip-permissions` the actions that need
+        // permission are refused.
+        Agent { kind: .Antigravity, id: "antigravity", label: "Antigravity CLI", aliases: ["agy"], executables: ["agy"], env_markers: ["ANTIGRAVITY_AGENT"], read_only: .AgentDefaults },
+        Agent { kind: .OpenCode, id: "opencode", label: "OpenCode", aliases: ["open-code"], executables: ["opencode"], env_markers: ["OPENCODE", "OPENCODE_SESSION_ID", "OPENCODE_CLIENT"], read_only: .Enforced },
+        // Without `--allow-all-tools` Copilot asks before a tool writes or
+        // runs a command.
+        Agent { kind: .Copilot, id: "copilot", label: "GitHub Copilot CLI", aliases: ["copilot-cli", "github-copilot"], executables: ["copilot"], env_markers: ["COPILOT_CLI"], read_only: .AgentDefaults },
+        // Amp's own permissions ask before commands but not before file
+        // edits, and it has no read-only mode.
+        Agent { kind: .Amp, id: "amp", label: "Amp", executables: ["amp"], read_only: .Unsupported },
+        Agent { kind: .QwenCode, id: "qwen-code", label: "Qwen Code", aliases: ["qwen"], executables: ["qwen"], env_markers: ["QWEN_CODE"], read_only: .Enforced },
+        Agent { kind: .Goose, id: "goose", label: "Goose", executables: ["goose"], env_markers: ["GOOSE_TERMINAL"], read_only: .Enforced },
+        // `droid exec` is read-only unless told otherwise.
+        Agent { kind: .Droid, id: "droid", label: "Factory Droid", aliases: ["factory"], executables: ["droid"], read_only: .AgentDefaults },
+        // Prompt mode always runs in Kimi's auto permission mode and refuses
+        // the other mode flags.
+        Agent { kind: .Kimi, id: "kimi", label: "Kimi Code", aliases: ["kimi-code"], executables: ["kimi"], read_only: .Unsupported },
+        // `crush run` approves every action itself.
+        Agent { kind: .Crush, id: "crush", label: "Crush", executables: ["crush"], env_markers: ["CRUSH"], read_only: .Unsupported },
+        // `agent exec` runs with full tool access, its file tools kept to --cwd.
+        Agent { kind: .OpenClaw, id: "openclaw", label: "OpenClaw", aliases: ["open-claw"], executables: ["openclaw"], env_markers: ["OPENCLAW_SHELL", "OPENCLAW_CLI"], read_only: .Unsupported },
+        // Read-only is Aider's ask mode, which answers without editing, as a
+        // dry run and without the yes to every question.
+        Agent { kind: .Aider, id: "aider", label: "Aider", executables: ["aider"], read_only: .Enforced },
+        // Without `--trust-all-tools` Kiro asks before a tool writes or runs
+        // a command.
+        Agent { kind: .Kiro, id: "kiro", label: "Kiro CLI", aliases: ["kiro-cli"], executables: ["kiro-cli"], read_only: .AgentDefaults },
+        // Auggie's tool permissions come from its settings, so nothing here
+        // can keep it read-only.
+        Agent { kind: .Auggie, id: "auggie", label: "Auggie", aliases: ["augment"], executables: ["auggie"], env_markers: ["AUGMENT_AGENT"], read_only: .Unsupported },
+        // Cline approves actions itself by default.
+        Agent { kind: .Cline, id: "cline", label: "Cline", executables: ["cline"], read_only: .Enforced },
+    ]
+}
+
+/// The agent with this id, alias or executable (case-insensitive).
+pub fn find(name: str) -> Option<Agent> {
+    let wanted = std.text.ascii_lower_str(name.trim())
+    for agent in all() {
+        if agent.id == wanted || has(agent.aliases, wanted) || has(agent.executables, wanted) {
+            return .Some(agent.clone())
+        }
+    }
+    .None
+}
+
+priv fn has(names: Vec<str>, wanted: str) -> bool { names.any { name => name == wanted } }
+
+/// How to start the agent for a task, and how to read what it then prints.
+pub struct Launch {
+    pub args: Vec<str> = []
+    pub env: Vec<(str, str)> = []
+    /// Written to the agent's stdin, which is then closed. `None` when the
+    /// prompt is in `args`; stdin is then empty.
+    pub stdin: Option<str> = .None
+    /// Reads the output format these arguments ask for.
+    pub parser: Parser
+}
+
+priv fn Launch.reading(format: Format) -> Launch { Launch { parser: Parser.new(format) } }
+
+priv fn Launch.arg(mut l: Launch, arg: str) { l.args.push(arg.clone()) }
+
+priv fn Launch.more(mut l: Launch, args: [str]) {
+    for arg in args { l.args.push(arg.clone()) }
+}
+
+priv fn Launch.pair(mut l: Launch, flag: str, value: str) {
+    l.arg(flag)
+    l.arg(value)
+}
+
+/// `flag=value`: the value cannot be read as a flag, whatever it starts with.
+priv fn Launch.joined(mut l: Launch, flag: str, value: str) { l.args.push("${flag}=${value}") }
+
+/// `flag value` when `value` is set. A value that starts with `-` is joined
+/// to its flag, or the agent would read it as another flag.
+priv fn Launch.option(mut l: Launch, flag: str, value: Option<str>) {
+    if value is .Some(given) {
+        if given.starts_with("-") { l.joined(flag, given) } else { l.pair(flag, given) }
+    }
+}
+
+/// `-- value`: after `--` nothing is read as a flag.
+priv fn Launch.positional(mut l: Launch, value: str) { l.pair("--", value) }
+
+/// Asks an installed agent what its version supports, for flags that changed
+/// between versions.
+pub service Help {
+    /// What `executable <args>` prints (stdout and stderr), or nothing when
+    /// it does not answer within a few seconds.
+    fn text(executable: str, args: Vec<str>) -> str;
+}
+
+/// The command line for a task, with the parser for the output it asks for.
+/// `executable` is the program that will run, for agents that have to be
+/// asked what they support.
+pub fn Agent.launch(agent: Agent, task: Task, executable: str) -> Launch needs { Help } {
+    let full = task.autonomy == Autonomy.Full
+    let prompt = with_instructions(task.prompt, task.system_prompt)
+    match agent.kind {
+        // `claude -p --output-format stream-json --verbose`, the prompt on stdin.
+        .ClaudeCode => {
+            let l = Launch.reading(Format.Claude)
+            l.more(["--print", "--output-format", "stream-json", "--verbose"])
+            l.option("--model", task.model)
+            l.option("--append-system-prompt", task.system_prompt)
+            if full { l.arg("--dangerously-skip-permissions") } else { l.more(["--permission-mode", "plan"]) }
+            l.stdin = .Some(task.prompt.clone())
+            l
+        }
+        // `codex exec --json -`, the prompt on stdin.
+        .Codex => {
+            let l = Launch.reading(Format.Codex)
+            l.more(["exec", "--json", "--skip-git-repo-check", "--color", "never"])
+            l.pair("--cd", task.cwd)
+            l.option("--model", task.model)
+            if full { l.arg("--dangerously-bypass-approvals-and-sandbox") } else { l.more(["--sandbox", "read-only"]) }
+            l.arg("-")
+            l.env.push(("RUST_LOG", "error"))
+            l.stdin = .Some(prompt)
+            l
+        }
+        // `cursor-agent --print --output-format stream-json -- <prompt>`.
+        .Cursor => {
+            let l = Launch.reading(Format.Cursor)
+            l.more(["--print", "--output-format", "stream-json"])
+            l.pair("--workspace", task.cwd)
+            l.option("--model", task.model)
+            // Without trust, print mode stops at the workspace trust question.
+            if Help.text(executable, ["--help"]).contains("--trust") { l.arg("--trust") }
+            if full { l.arg("--force") } else { l.more(["--mode", "ask"]) }
+            l.positional(prompt)
+            l
+        }
+        // `gemini --output-format stream-json --prompt=<prompt>`. Older
+        // versions have no structured output; their text is read as is.
+        .Gemini => {
+            let help = Help.text(executable, ["--help"])
+            let structured = help.contains("stream-json")
+            let l = Launch.reading(if structured { Format.Gemini } else { Format.Text })
+            if structured { l.more(["--output-format", "stream-json"]) }
+            l.option("--model", task.model)
+            if help.contains("--skip-trust") { l.arg("--skip-trust") }
+            if full {
+                if help.contains("--approval-mode") { l.more(["--approval-mode", "yolo"]) } else { l.arg("--yolo") }
+            }
+            l.joined("--prompt", prompt)
+            l
+        }
+        // `agy --print <prompt> --output-format stream-json`.
+        .Antigravity => {
+            let l = Launch.reading(Format.Antigravity)
+            l.more(["--output-format", "stream-json"])
+            l.option("--model", task.model)
+            let skip = "--dangerously-skip-permissions"
+            if full && Help.text(executable, ["--help"]).contains(skip) { l.arg(skip) }
+            l.pair("--print", not_a_flag(prompt))
+            l
+        }
+        // `opencode run --format json`, the prompt on stdin.
+        .OpenCode => {
+            let l = Launch.reading(Format.OpenCode)
+            l.more(["run", "--format", "json"])
+            l.option("--model", task.model)
+            if !full {
+                l.more(["--agent", "plan"])
+            } else if Help.text(executable, ["run", "--help"]).contains("--auto") {
+                // `--auto` replaced `--dangerously-skip-permissions` in 1.x.
+                l.arg("--auto")
+            } else {
+                l.arg("--dangerously-skip-permissions")
+            }
+            l.stdin = .Some(prompt)
+            l
+        }
+        // `copilot --prompt=<prompt> --output-format json`. Copilot ignores
+        // stdin when given a prompt, so the prompt is the argument.
+        .Copilot => {
+            let help = Help.text(executable, ["--help"])
+            let l = Launch.reading(Format.Copilot)
+            l.more(["--output-format", "json"])
+            l.option("--model", task.model)
+            if help.contains("--no-ask-user") { l.arg("--no-ask-user") }
+            if full {
+                l.arg("--allow-all-tools")
+                if help.contains("--allow-all-paths") { l.arg("--allow-all-paths") }
+            }
+            l.joined("--prompt", prompt)
+            l
+        }
+        // `amp --execute --stream-json`, the prompt on stdin. Amp picks
+        // models through modes (`--mode`), not model names.
+        .Amp => {
+            let l = Launch.reading(Format.Claude)
+            l.more(["--execute", "--stream-json"])
+            if full { l.arg("--dangerously-allow-all") }
+            l.stdin = .Some(prompt)
+            l
+        }
+        // `qwen --output-format stream-json --prompt=<prompt>`.
+        .QwenCode => {
+            let l = Launch.reading(Format.Claude)
+            l.more(["--output-format", "stream-json"])
+            l.option("--model", task.model)
+            l.option("--append-system-prompt", task.system_prompt)
+            l.more(["--approval-mode", if full { "yolo" } else { "plan" }])
+            l.joined("--prompt", task.prompt)
+            l
+        }
+        // `goose run --instructions - --output-format stream-json`, the
+        // prompt on stdin, with `GOOSE_MODE` deciding what it may do. Older
+        // versions print text only.
+        .Goose => {
+            let structured = Help.text(executable, ["run", "--help"]).contains("--output-format")
+            let l = Launch.reading(if structured { Format.Goose } else { Format.Text })
+            l.arg("run")
+            if structured { l.more(["--output-format", "stream-json"]) }
+            l.more(["--instructions", "-"])
+            l.option("--model", task.model)
+            l.option("--system", task.system_prompt)
+            l.env.push(("GOOSE_MODE", if full { "auto" } else { "chat" }))
+            l.stdin = .Some(task.prompt.clone())
+            l
+        }
+        // `droid exec --output-format stream-json`, the prompt on stdin.
+        .Droid => {
+            let l = Launch.reading(Format.Droid)
+            l.more(["exec", "--output-format", "stream-json"])
+            l.pair("--cwd", task.cwd)
+            l.option("--model", task.model)
+            l.option("--append-system-prompt", task.system_prompt)
+            if full { l.arg("--skip-permissions-unsafe") }
+            l.stdin = .Some(task.prompt.clone())
+            l
+        }
+        // `kimi --prompt=<prompt> --output-format stream-json`.
+        .Kimi => {
+            let l = Launch.reading(Format.Kimi)
+            l.more(["--output-format", "stream-json"])
+            l.option("--model", task.model)
+            l.joined("--prompt", prompt)
+            l
+        }
+        // `openclaw agent exec --json --message-file -`, the prompt on stdin.
+        .OpenClaw => {
+            let l = Launch.reading(Format.OpenClaw)
+            l.more(["agent", "exec", "--json", "--message-file", "-"])
+            l.pair("--cwd", task.cwd)
+            l.option("--model", task.model)
+            l.stdin = .Some(prompt)
+            l
+        }
+        // The rest print text only, or have no documented structured output:
+        // their output is the answer.
+        .Crush => {
+            let l = Launch.reading(Format.Text)
+            l.pair("--cwd", task.cwd)
+            l.more(["run", "--quiet"])
+            l.option("--model", task.model)
+            l.positional(prompt)
+            l
+        }
+        // With `--yes-always` Aider never runs the shell commands it
+        // suggests, and only edits files it decides to add to the chat.
+        .Aider => {
+            let l = Launch.reading(Format.Text)
+            l.more(["--no-pretty", "--no-stream", "--no-auto-commits", "--no-check-update", "--no-show-release-notes"])
+            l.option("--model", task.model)
+            if full { l.arg("--yes-always") } else { l.more(["--chat-mode", "ask", "--dry-run", "--no-gitignore"]) }
+            l.joined("--message", prompt)
+            l
+        }
+        .Kiro => {
+            let l = Launch.reading(Format.Text)
+            l.more(["chat", "--no-interactive"])
+            l.option("--model", task.model)
+            if full { l.arg("--trust-all-tools") }
+            l.positional(prompt)
+            l
+        }
+        .Auggie => {
+            let l = Launch.reading(Format.Text)
+            l.pair("--workspace-root", task.cwd)
+            l.option("--model", task.model)
+            l.pair("--print", not_a_flag(prompt))
+            l
+        }
+        .Cline => {
+            let l = Launch.reading(Format.Text)
+            l.pair("--cwd", task.cwd)
+            l.option("--model", task.model)
+            if !full { l.more(["--auto-approve", "false"]) }
+            l.positional(prompt)
+            l
+        }
+    }
+}

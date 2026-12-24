@@ -1,0 +1,68 @@
+namespace compat
+
+/// How to call the transform `t.ts` of a package of these files.
+priv fn called(files: Vec<(str, str)>) -> Call needs { std.sys.Env, std.sys.Fs, Scripts } fails { std.sys.IoError } {
+    provide { PackageFiles.Disk } {
+        std.r#test.with_temp_dir("called", { dir =>
+            write_package(dir, files)?
+            how_to_call("${dir}/t.ts")
+        })?
+    }
+}
+
+priv fn module_of(text: str) -> Option<TransformModule> needs { std.sys.Env, std.sys.Fs, Scripts } fails { std.sys.IoError } {
+    if called([("t.ts", text.clone())])? is .Plain(module) { .Some(module) } else { .None }
+}
+
+test "a transform's default export says how to call it" {
+    provide { std.sys.Host, workflow_build.Builder.Live, engines.script.Oxc.Live, Scripts.Live } {
+        let typed = "import type { SgRoot } from '@codemod.com/jssg-types/main';\nexport default function transform(root: SgRoot): string | null { return null; }\n"
+        assert module_of(typed)? == .Some(TransformModule {})
+        // Its type, `Transform<T>`, has the options.
+        let variable = "const transform: Transform<Json> = async (root) => null;\nexport default transform;\n"
+        assert module_of(variable)? == .Some(TransformModule { takes_options: true, is_async: true })
+        let everything = "export function getSelector() { return { rule: { pattern: 'x' } }; }\nexport default async function (root, options) { return { edit: null, data: 1 }; }\n"
+        assert module_of(everything)? == .Some(TransformModule { takes_options: true, is_async: true, returns_result: true, get_selector: true })
+        // A CommonJS bundle is called every way that a transform may be.
+        let commonjs = "var __entry = { default: async (root) => null };\nexport default __entry.default || __entry.transform;\n"
+        assert module_of(commonjs)? == .Some(TransformModule { takes_options: true, is_async: true, returns_result: true })
+        // A bundled default export is followed to its function.
+        let bundled = "async function transform(root) { return null; }\nvar codemod_default = transform;\nexport { codemod_default as default };\n"
+        assert module_of(bundled)? == .Some(TransformModule { is_async: true })
+        assert module_of("export default class {}\n")? is .None
+    }
+}
+
+test "root.rename() and jssgTransform keep the adapter" {
+    provide { std.sys.Host, workflow_build.Builder.Live, engines.script.Oxc.Live, Scripts.Live } {
+        let found = called([
+            ("helper.ts", "export const move = (root) => root.rename('x.css');\n")
+            ("t.ts", "import { move } from './helper.js';\nexport default function transform(root) { move(root); return null; }\n")
+        ])?
+        assert found is .Adapter("helper.ts calls root.rename()")
+        assert module_of("import { jssgTransform } from 'codemod:ast-grep';\nexport default function t(root) { return null; }\n")? is .None
+        assert module_of("import fs from 'node:fs';\nexport default function t(root) { fs.rename('a', 'b', () => {}); return null; }\n")?.is_some()
+        // In a string, it is no call.
+        assert module_of("const rules = [{ pattern: \"Schema.rename($$MAPPING)\" }];\nexport default function t(root) { return null; }\n")?.is_some()
+        assert module_of("export default function t(root) { (root).rename('x.ts'); return null; }\n")? is .None
+    }
+}
+
+test "imports in comments do not count, and evaluated ones do" {
+    let text = "/** We also catch `const fs = require('fs');` */\nimport x from \"./x.ts\";\nconst p = (0, eval)(\"import('node:fs/promises')\");\nconst c = require(\"child_process\");\n"
+    provide { std.sys.Host, workflow_build.Builder.Live, engines.script.Oxc.Live, Scripts.Live } { assert modules_imported("t.ts", text) == ["./x.ts", "node:fs/promises", "child_process"] }
+}
+
+test "fs reads go through codemod/files" {
+    provide { std.sys.Host, workflow_build.Builder.Live, engines.script.Oxc.Live, Scripts.Live } {
+        let read = "import fs from \"fs\";\nexport const read = (p) => JSON.parse(fs.readFileSync(p, \"utf8\"));\n"
+        let text = Scripts.files_for_fs("helper.ts", read) ?? ""
+        assert text.contains("from \"codemod/files\"") && text.contains(".read(p)")
+        for other in [
+            "import { statSync } from 'fs';\nexport const isFile = (path) => statSync(path).isFile();\n"
+            "import fs from \"fs\";\nexport const create = (p) => fs.writeFileSync(p, \"x\");\n"
+        ] {
+            assert Scripts.files_for_fs("other.ts", other) is .None
+        }
+    }
+}

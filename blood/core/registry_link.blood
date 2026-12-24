@@ -1,0 +1,16 @@
+/// Links from a report to the registry's pages.
+namespace core
+
+priv const REGISTRY: str = "https://app.codemod.com"
+
+/// Where the registry button of a report leads: to the package's page, or to
+/// the registry's home for a package that not everyone may see, or when there
+/// is no package. A package without an access is an old public one.
+pub fn registry_link(registry: str, package_path: Option<str>, access: Option<str>) -> str {
+    let base = without_trailing(layout.trimmed(registry), '/')
+    let home = "${if base.is_empty() { REGISTRY } else { base }}/registry"
+    let path = layout.trimmed(package_path ?? "")
+    let seen_by = std.text.ascii_lower_str(access ?? "")
+    if path.is_empty() || !(layout.trimmed(seen_by) is "" | "public" | "pro") { return home }
+    "${home}/${without_leading(path, '/')}"
+}

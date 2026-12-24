@@ -1,0 +1,163 @@
+namespace grep_proxy
+
+/// What a test found instead of what it needs to go on.
+priv struct Unexpected { why: str }
+
+/// The verdict on a call of `tool` with this JSON input, made from
+/// `/home/me/project`.
+priv fn verdict(tool: str, input: str) -> Verdict needs { std.sys.Env, std.sys.Fs } fails { Unexpected } {
+    let mirror = Mirror { root: "/home/me/cgcode", state: "/state" }
+    let .Some(value) = (try std.json.Value.parse(input)).ok() else { fail Unexpected { why: "not JSON: ${input}" } }
+    decide(mirror, "/home/me", tool, value, "/home/me/project")
+}
+
+priv fn bash(command: str) -> Verdict needs { std.sys.Env, std.sys.Fs } fails { Unexpected } {
+    verdict("Bash", json_object([("command", json_text(command))]).encode())?
+}
+
+priv fn fills_of(given: Verdict) -> Vec<Fill> fails { Unexpected } { if given is .Fill(fills) { fills.clone() } else { fail Unexpected { why: "the call is not filled" } } }
+
+test "shell searches of the mirror are filled and others pass" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let fills = fills_of(bash("rg -n useState ~/cgcode/github.com/acme/web | head -20 && rg x src")?)?
+        assert fills.len() == 1
+        assert fills[0].cwd == "/home/me/project"
+        assert fills[0].invocation.operands == ["/home/me/cgcode/github.com/acme/web"]
+        assert bash("rg x src")? is .Pass
+    }
+}
+
+test "a cd into the mirror applies to the commands after it" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let fills = fills_of(bash(r#"cd "$HOME/cgcode/github.com/acme/web" && grep -rn TODO . 2>/dev/null"#)?)?
+        assert fills.len() == 1
+        assert fills[0].cwd == "/home/me/cgcode/github.com/acme/web"
+        assert fills[0].invocation.operands == ["."]
+    }
+}
+
+test "a cd in a subshell ends with it" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let fills = fills_of(bash("(cd ~/cgcode/github.com/acme/web && ls) ; cat ~/cgcode/github.com/acme/web/README.md")?)?
+        assert fills[1].cwd == "/home/me/project"
+    }
+}
+
+test "codex argument vectors are read as scripts" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let fills = fills_of(verdict("shell", r#"{"command": ["bash", "-lc", "cat README.md"], "workdir": "/home/me/cgcode/github.com/acme/web"}"#)?)?
+        assert fills[0].invocation.operands == ["README.md"]
+    }
+}
+
+test "file reads of the mirror are filled" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let fills = fills_of(verdict("Read", r#"{"file_path": "/home/me/cgcode/github.com/acme/web/src/app.ts"}"#)?)?
+        assert fills[0].invocation.operands == ["/home/me/cgcode/github.com/acme/web/src/app.ts"]
+        assert verdict("read", r#"{"filePath": "/home/me/project/a.ts"}"#)? is .Pass
+    }
+}
+
+test "a search tool is read as ripgrep" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let fills = fills_of(verdict("Grep", r#"{"pattern": "use(State|Effect)", "path": "/home/me/cgcode/github.com/acme/web", "-i": true}"#)?)?
+        assert fills[0].invocation.need is .Search(_)
+    }
+}
+
+test "a glob lists only below its literal prefix" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let fills = fills_of(verdict("Glob", r#"{"pattern": "github.com/acme/web/src/**/*.ts", "path": "/home/me/cgcode"}"#)?)?
+        assert fills[0].invocation.operands == ["/home/me/cgcode/github.com/acme/web/src"]
+    }
+}
+
+test "writes to the mirror are denied" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        assert verdict("Edit", r#"{"file_path": "/home/me/cgcode/github.com/acme/web/a.ts"}"#)? is .Deny(_)
+        assert verdict("apply_patch", r#"{"command": "*** Begin Patch\n*** Update File: /home/me/cgcode/github.com/acme/web/a.ts\n@@\n-a\n+b\n*** End Patch"}"#)? is .Deny(_)
+        assert verdict("Write", r#"{"file_path": "/home/me/project/a.ts"}"#)? is .Pass
+    }
+}
+
+test "output redirected through a variable from inside the mirror is not a write to it" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        for command in [
+            r"S=/tmp/s; cd ~/cgcode/github.com/acme && ast-grep run -p 'a' . > $S/hits 2>$S/err",
+            r"cd ~/cgcode/github.com/acme && rg a . > $OUT/hits",
+        ] {
+            assert bash(command)? is .Fill(_)
+        }
+    }
+}
+
+test "a loop over repositories searches every repository of the owner in every language" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let fills = fills_of(bash(r#"cd ~/cgcode/github.com/acme && for r in */; do for l in ts js; do n=$(ast-grep run -p 'console.log($$$)' -l $l "$PWD/$r" | wc -l); done; done"#)?)?
+        let .Some(at) = fills.find_index({ fill => fill.tool == "ast-grep" }) else { fail Unexpected { why: "the ast-grep inside the loop is not filled" } }
+        assert fills[at].invocation.operands == ["/home/me/cgcode/github.com/acme"]
+        assert need_text(fills[at].invocation.need).ends_with("in every language")
+    }
+}
+
+test "a pattern held in a variable fetches every file" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let fills = fills_of(bash(r#"rg "$PATTERN" ~/cgcode/github.com/acme/web"#)?)?
+        assert fills[0].invocation.need is .Everything
+    }
+}
+
+test "shell commands that change the mirror are denied" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        for command in [
+            "rm -rf ~/cgcode/github.com/acme/web",
+            "sed -i s/a/b/ ~/cgcode/github.com/acme/web/a.ts",
+            "find ~/cgcode/github.com/acme -name '*.ts' -delete",
+            "ast-grep -p 'a' -r 'b' -U ~/cgcode/github.com/acme/web",
+            "cp a.ts ~/cgcode/github.com/acme/web/a.ts",
+            "echo x > ~/cgcode/github.com/acme/web/a.ts",
+        ] {
+            assert bash(command)? is .Deny(_)
+        }
+        assert bash("cp ~/cgcode/github.com/acme/web/a.ts ./a.ts && sed -i s/a/b/ a.ts")? is .Fill(_)
+    }
+}
+
+test "a shell wildcard lists its directory before the command" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let fills = fills_of(bash("cat ~/cgcode/github.com/acme/web/src/*.ts")?)?
+        assert fills[0].invocation.operands == ["/home/me/cgcode/github.com/acme/web/src"]
+        assert fills[1].invocation.operands == ["/home/me/cgcode/github.com/acme/web/src/*.ts"]
+    }
+}
+
+test "expanding a wildcard reads the paths it matches" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work")?
+        for name in ["a.ts", "b.ts", "c.md"] { std.sys.write_text("/work/${name}", "")? }
+        let fill = fill_for("/work", "cat", parse("cat", ["*.ts"]))
+        fill.globs = ["*.ts"]
+        expand_globs(mut fill)
+        assert fill.invocation.operands.map({ path => base_name(path).clone() }) == ["a.ts", "b.ts"]
+    }
+}
+
+test "input redirections are reads" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let fills = fills_of(bash("wc -l < ~/cgcode/github.com/acme/web/a.ts")?)?
+        assert fills[0].invocation.operands == ["/home/me/cgcode/github.com/acme/web/a.ts"]
+    }
+}
+
+test "opencode patches to the mirror are denied" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        assert verdict("apply_patch", r#"{"patchText": "*** Begin Patch\n*** Add File: /home/me/cgcode/github.com/acme/web/b.ts\n+x\n*** End Patch"}"#)? is .Deny(_)
+    }
+}
+
+test "fills name the program or the agent tool" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        assert fills_of(bash("rg x ~/cgcode/github.com/acme/web")?)?[0].tool == "rg"
+        assert fills_of(verdict("Read", r#"{"file_path": "/home/me/cgcode/github.com/acme/web/a.ts"}"#)?)?[0].tool == "builtin:Read"
+    }
+}

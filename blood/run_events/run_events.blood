@@ -1,0 +1,114 @@
+/// Numbers a run's events and keeps them in the run's journal in the run
+/// store, which `workflow attach` replays.
+namespace run_events
+
+/// Where a run's events go once they are numbered: `record` is `event` as
+/// JSON, with its number (`seq`) and time (`ts`).
+pub shareable service Stamped {
+    fn emit(event: workflow.Event, record: std.json.Value);
+}
+
+/// Past this size a journal keeps only the events that say how the run goes
+/// (steps starting and finishing, questions, the run's end), not logs,
+/// progress, agent activity or diffs; attaching still sees how it ends.
+priv const JOURNAL_LIMIT: u64 = 64 * 1024 * 1024
+
+priv struct Numbering {
+    /// Whether the run's journal was read, for what follows to go on from it.
+    begun: bool = false
+    /// The next event's number.
+    seq: u64 = 0
+    /// How big the journal is.
+    bytes: u64 = 0
+    /// Notices already given in this run, including before a resume.
+    noticed: Set<str> = Set.new()
+}
+
+/// Every way of running a workflow (text, JSONL, the launcher) sends its
+/// events through this, and so do those who report beside the engine, as the
+/// control channel does: a run's events are numbered the same everywhere, and
+/// keep counting up when the run is resumed. A dry run has no `run_id`: it is
+/// not saved.
+pub layer Recorder(move run_id: Option<str>): workflow.Events needs { Stamped, state.RunStore, std.sys.Clock } {
+    let numbering: Shared<Mutex<Numbering>> = Shared.new_mutex(Numbering {})
+
+    fn emit(event: workflow.Event) {
+        // Held while passing the event on, so that events come out in the
+        // order of their numbers when several workers report at once.
+        numbering.with_mutex({ mut n => record(mut n, event, run_id) })
+    }
+}
+
+priv fn record(mut n: Numbering, event: workflow.Event, run_id: Option<str>) needs { Stamped, state.RunStore, std.sys.Clock } {
+    if !n.begun {
+        n.begun = true
+        if run_id is .Some(id) { go_on(mut n, id) }
+    }
+    if notice_key(event) is .Some(key) { if !n.noticed.insert(key) { return } }
+    let stamped = with_stamp(event.to_json(), n.seq, std.text.replace(wire.time_text(std.sys.Clock.wall()), "Z", "+00:00"))
+    n.seq += 1
+    if run_id is .Some(id) {
+        if n.bytes <= JOURNAL_LIMIT || !is_bulky(event) {
+            let line = wire.compact(stamped)
+            // A journal that cannot be written loses attach, not the run.
+            if (try state.RunStore.append_journal(id, line)).is_ok() { n.bytes += line.len() + 1 }
+        }
+    }
+    Stamped.emit(event, stamped)
+}
+
+/// Go on from what the run's journal has.
+priv fn go_on(mut n: Numbering, run_id: str) needs { state.RunStore } {
+    let state.JournalPart { lines, cursor } = state.RunStore.read_journal(run_id, 0) ?? return
+    n.bytes = cursor
+    let at = lines.len()
+    while at > 0 {
+        at -= 1
+        if seq_of(lines[at]) is .Some(last) {
+            n.seq = last + 1
+            break
+        }
+    }
+    for line in lines {
+        if !line.contains("\"event\":\"experimental\"") && !line.contains("\"event\":\"deprecated\"") { continue }
+        let event = std.json.Value.parse(line) ?? continue
+        let api = text_in(event, "api") ?? continue
+        match text_in(event, "event") ?? "" {
+            "experimental" => { n.noticed.insert(api) }
+            "deprecated" => { n.noticed.insert("deprecated:${api}") }
+            _ => {}
+        }
+    }
+}
+
+/// The number of an event, from its line in a journal.
+pub fn seq_of(line: str) -> Option<u64> {
+    let event = std.json.Value.parse(line) ?? return .None
+    if event.get_view("seq") is .Some(seq) { seq.as_u64() } else { .None }
+}
+
+priv fn text_in(value: std.json.Value, key: str) -> Option<str> { if value.get_view(key) is .Some(found) { found.as_str() } else { .None } }
+
+/// What tells a notice apart that a run gives once.
+priv fn notice_key(event: workflow.Event) -> Option<str> {
+    match event {
+        .Experimental { api } => .Some(api.clone())
+        .Deprecated { api, .. } => .Some("deprecated:${api}")
+        .Compat { package } => .Some("compat:${package}")
+        _ => .None
+    }
+}
+
+/// What a full journal leaves out.
+priv fn is_bulky(event: workflow.Event) -> bool {
+    event is .StepLog { .. } | .StepProgress { .. } | .StepAgent { .. } | .RunLog { .. } | .StepDiff { .. } | .RunDiff { .. }
+}
+
+priv fn with_stamp(event: std.json.Value, seq: u64, ts: str) -> std.json.Value {
+    let .Object { keys, values } = event else { return event.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() { out.push(keys[i], values[i]) }
+    out.push("seq", std.json.Value.from_u64(seq))
+    out.push("ts", wire.text_value(ts))
+    out.finish()
+}

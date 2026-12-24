@@ -1,0 +1,12 @@
+namespace playground
+
+priv fn edit(start: u64, deleted: u64, text: str) -> edits.Edit { edits.Edit { start, end: start + deleted, text: text.clone() } }
+
+/// `f(g(x))`: the outer call and the inner one.
+test "an edit inside an earlier one is dropped" { assert apply("f(g(x));", [edit(0, 7, "F(g(x))"), edit(2, 4, "G(x)")]) == "F(g(x));" }
+
+test "of two edits at one position the first wins" { assert apply("a.b.c", [edit(0, 5, "outer"), edit(0, 1, "i")]) == "outer" }
+
+test "separate edits all apply whatever their order" {
+    assert apply("a = b + c;", [edit(8, 1, "Z"), edit(0, 1, "X"), edit(4, 1, "Y"), edit(9, 0, "!")]) == "X = Y + Z!;"
+}

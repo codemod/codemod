@@ -1,0 +1,56 @@
+/// What the commands that install skills for coding agents print and ask.
+namespace commands
+
+/// Why skills could not be installed.
+pub struct SkillError {
+    pub code: str
+    pub exit_code: u8
+    pub message: str
+    pub hint: str
+}
+
+@derive(Copy, Eq)
+pub enum SkillFormat { Logs, Table, Json, Yaml }
+
+/// Prints the error as the command was asked to print; the exit code.
+pub fn SkillError.report(e: SkillError, format: SkillFormat) -> u8 needs { std.sys.Stdio, Yaml } {
+    let out = std.json.object()
+    out.push("ok", std.json.Value.Bool(false))
+    out.push("code", wire.text_value(e.code))
+    out.push("exit_code", std.json.Value.from_u64(e.exit_code.to_u64()))
+    out.push("message", wire.text_value(e.message))
+    out.push("hint", wire.text_value(e.hint))
+    match format {
+        .Json => say(wire.pretty(out.finish()))
+        .Yaml => say(Yaml.text(out.finish()))
+        _ => {
+            complain("Error [${e.code}]: ${e.message}")
+            complain("Hint: ${e.hint}")
+        }
+    }
+    e.exit_code
+}
+
+/// Said when the user keeps the files.
+pub const KEPT_SKILL_FILES: str = "Kept your existing skill files."
+
+/// Whether to write over skill files. Leaving the question is a no.
+pub fn may_overwrite_skills() -> bool needs { Questions } fails { auth.Error } {
+    Questions.confirm("Codemod skill files already exist here. Overwrite them?") catch {
+        NoAnswer { declined, why } => if declined { false } else { fail auth.plain("interactive overwrite prompt failed: ${why}") }
+    }
+}
+
+/// A path as short as it can be: from the current directory, or from `~`.
+pub fn short_path(path: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if below_dir(path, std.sys.Fs.resolve(".") ?? "") is .Some(rest) { return rest }
+    if below_dir(path, layout.home_folder() ?? "") is .Some(rest) { return "~/${rest}" }
+    path.clone()
+}
+
+priv fn below_dir(path: str, dir: str) -> Option<str> {
+    if dir.is_empty() { return .None }
+    if path == dir { return .Some("") }
+    let start = layout.join(dir, "")
+    if path.starts_with(start) { .Some(path[start.len()..].clone()) } else { .None }
+}

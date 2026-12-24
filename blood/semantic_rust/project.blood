@@ -1,0 +1,140 @@
+/// One project of the engine: loaded by the first question that needs it, and
+/// told what texts its files have meanwhile.
+namespace semantic_rust
+
+struct Project {
+    state: ProjectState = .Unloaded
+    /// Texts that the engine may not have.
+    told: Map<str, str> = Map.new()
+    /// The hash of the text that the engine has for a file. Files that it does
+    /// not know are here as well, with that of the last text.
+    seen: Map<str, u64> = Map.new()
+    /// Texts that are not those the project was loaded with.
+    changed: Map<str, str> = Map.new()
+    /// Whether it took texts while it was loaded.
+    was_behind: bool = false
+    /// Whether this is a file on its own that the engine does not have, as it
+    /// is not on disk. Each question about it is then as if its text changed.
+    is_missing: bool = false
+    /// The analyses of the views, see `ConditionalFile`.
+    views: Option<Vec<u64>> = .None
+    /// By the number of the crate.
+    crates: Map<u64, engines.RustCrate> = Map.new()
+}
+
+enum ProjectState { Unloaded, Failed(str), Loaded(Loaded) }
+
+/// Note the text of a file. Whether the project may have another one.
+fn Project.tell(mut p: Project, path: str, text: str) -> bool {
+    if p.seen.lookup(path) == .Some(text_hash(text)) {
+        let _ = p.told.remove(path)
+        return p.is_missing
+    }
+    if p.state is .Failed(_) { return false }
+    p.told.insert(path.clone(), text.clone())
+    true
+}
+
+priv fn text_hash(text: str) -> u64 { std.hash.xxh64(text, 0) }
+
+/// Load the project, once. Nobody can have asked it anything before, so it
+/// takes the texts at once. `root` is none for a file on its own.
+fn Project.load(mut p: Project, root: Option<str>, path: str) needs { engines.Rust, std.sys.Fs } {
+    if !(p.state is .Unloaded) { return }
+    match if root is .Some(directory) { load_workspace(directory) } else { load_file(path) } {
+        .Ok(loaded) => {
+            let analysis = loaded.analysis
+            p.state = .Loaded(loaded)
+            if root is .None { p.is_missing = engines.Rust.same(analysis, path, "") is .None }
+            if p.is_behind() {
+                p.catch_up()
+                p.was_behind = true
+            }
+        }
+        .Err(why) => {
+            p.state = .Failed(why)
+            p.told.clear()
+        }
+    }
+}
+
+/// Whether the engine has another text for a file than was told, or had since
+/// this was last asked. What it has or does not know is no longer in `told`.
+fn Project.is_behind(mut p: Project) -> bool needs { engines.Rust } {
+    let .Loaded(loaded) = p.state else { return false }
+    let analysis = loaded.analysis
+    for (path, text) in p.told.entries() {
+        if engines.Rust.same(analysis, path, text) == .Some(false) { continue }
+        p.seen.insert(path.clone(), text_hash(text))
+        let _ = p.told.remove(path)
+    }
+    let was_behind = p.was_behind
+    p.was_behind = false
+    was_behind || p.is_missing || !p.told.is_empty()
+}
+
+/// Have the engine use the texts that were told.
+fn Project.catch_up(mut p: Project) needs { engines.Rust } {
+    let .Loaded(loaded) = p.state else { return }
+    engines.Rust.change(loaded.analysis, p.told)
+    for (path, text) in p.told.entries() {
+        p.seen.insert(path.clone(), text_hash(text))
+        p.changed.insert(path.clone(), text.clone())
+    }
+    p.told.clear()
+    p.crates.clear()
+    p.close_views()
+}
+
+fn Project.analysis(p: Project) -> Option<u64> { if p.state is .Loaded(loaded) { .Some(loaded.analysis) } else { .None } }
+
+fn Project.failure(p: Project) -> Option<str> { if p.state is .Failed(why) { .Some(why.clone()) } else { .None } }
+
+fn Project.has_own(p: Project, path: str) -> bool { if p.state is .Loaded(loaded) { loaded.own.contains(path) } else { false } }
+
+/// The workspace's own files.
+fn Project.own(p: Project) -> Set<str> { if p.state is .Loaded(loaded) { loaded.own.clone() } else { Set.new() } }
+
+fn Project.files(p: Project) -> Vec<str> { if p.state is .Loaded(loaded) { loaded.files.clone() } else { [] } }
+
+/// The analyses of the views, which this loads if need be. Cargo does not run
+/// again for them.
+fn Project.views(mut p: Project) -> Vec<u64> needs { engines.Rust } {
+    if p.views is .Some(known) { return known.clone() }
+    let .Loaded(loaded) = p.state else { return [] }
+    let files: Vec<ConditionalFile> = []
+    engines.Rust.syntax(loaded.analysis, loaded.files, "cfg", { path, move tree => if ConditionalFile.read(path, move tree) is .Some(file) { files.push(file) } })
+    let count: u64 = 0
+    for file in files { count = std.num.max(count, file.view_count()) }
+    let views: Vec<u64> = []
+    if count > 0 {
+        let loaded_again = engines.Rust.again(loaded.analysis, count)
+        for number in 0..count {
+            let view = loaded_again[number] ?? continue
+            let texts = p.changed.clone()
+            for file in files { texts.insert(file.path.clone(), file.view_text(number)) }
+            engines.Rust.change(view, texts)
+            views.push(view)
+        }
+    }
+    p.views = .Some(views.clone())
+    views
+}
+
+priv fn Project.close_views(mut p: Project) needs { engines.Rust } {
+    if p.views is .Some(views) { for view in views { engines.Rust.close(view) } }
+    p.views = .None
+}
+
+fn Project.close(mut p: Project) needs { engines.Rust } {
+    p.close_views()
+    if p.analysis() is .Some(analysis) { engines.Rust.close(analysis) }
+}
+
+/// The crate with a number. None if there is none.
+fn Project.crate(mut p: Project, number: u64) -> Option<engines.RustCrate> needs { engines.Rust } {
+    if p.crates.lookup(number) is .Some(known) { return .Some(known) }
+    let crate = engines.Rust.crate(p.analysis() ?? return .None, number) ?? return .None
+    p.crates.insert(number, crate.clone())
+    .Some(crate)
+}

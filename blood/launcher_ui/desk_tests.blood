@@ -1,0 +1,125 @@
+namespace launcher_ui
+
+priv fn question_of(id: str) -> workflow.Ask { workflow.Ask { id: id.clone(), step: .Some("1"), trusted: false } }
+
+/// Answer the next question; what it was.
+fn answer_next(answer: Answer) -> Option<Question> needs { Desk, std.sys.Clock } {
+    for _ in 0..500 {
+        for news in Desk.news() {
+            if news is .Asked { number, question } {
+                Desk.answer(number, answer)
+                return .Some(question.clone())
+            }
+        }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    .None
+}
+
+/// Wait for a question, and tell when it was put.
+priv fn wait_for_question() -> u64 needs { Desk, std.sys.Clock } {
+    loop {
+        for news in Desk.news() { if news is .Asked { number, .. } { return number } }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+}
+
+test "the launcher is off unless asked for" {
+    for value in ["1", "true", "ON", " yes "] { assert opted_in(.Some(value.clone())) }
+    assert !opted_in(.None)
+    for value in ["", "0", "false", "off"] { assert !opted_in(.Some(value.clone())) }
+}
+
+test "the launcher needs a terminal, no CI, and text output" {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.set_tty(true)
+        assert !enabled(Audience {})
+        std.sys.Env.Test.set("CODEMOD_LAUNCHER", "1")
+        assert enabled(Audience {})
+        assert !enabled(Audience { no_interactive: true })
+        assert !enabled(Audience { format: .Jsonl })
+        assert !enabled(Audience { control: true })
+        std.sys.Env.Test.set("CI", "1")
+        assert !enabled(Audience {})
+        std.sys.Env.Test.set("CI", "")
+        std.sys.Stdio.Capture.set_tty(false)
+        assert !enabled(Audience {})
+    }
+}
+
+/// It names the destination and the key, and only a yes allows it; `--approve`
+/// does not answer it.
+test "the run screen asks whether ask() may send files" {
+    let env: Map<str, str> = Map.new()
+    env.insert("TYPESAFE_API_KEY", "secret")
+    let settings = assess.resolve(assess.ModelPreference {}, assess.Layers {}, env)?
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, Desk.Live, AskOnScreen(run_control.Approvals { all: true }), ConsentOnScreen } {
+        for (answer, allowed) in [(workflow.Decision.Approved, true), (workflow.Decision.Denied, false), (workflow.Decision.Deferred, false)] {
+            let (allows, asked) = scope {
+                let asking = fork { assess.ConsentPrompts.allow(settings) }
+                let asked = answer_next(.Decision(answer))
+                (std.tasks.Task.join_ok(move asking), asked)
+            }
+            assert allows == allowed
+            let .Some(.Approval(.Manual { message })) = asked else { assert false }
+            assert message.contains("System One (api.typesafe.ai, model jev-latest)")
+            assert message.contains("TYPESAFE_API_KEY")
+            assert !message.contains("secret")
+        }
+        assert assess.ConsentPrompts.present()
+        assert assess.ConsentPrompts.key(settings) == .None
+    }
+}
+
+/// Its step was stopped from elsewhere (`workflow cancel` in another
+/// terminal): it stays unanswered, and the screen is told to take it off.
+test "an approval stops waiting when its step is stopped" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, Desk.Live, AskOnScreen(run_control.Approvals {}), Heard.Kept } {
+        scope {
+            let asking = fork { Heard.put(.Decision(workflow.Interaction.ask(question_of("approval:1"), .Manual { message: "Ship it?" }))) }
+            let number = wait_for_question()
+            std.tasks.Task.cancel(move asking)
+            assert withdrawn(number)
+        }
+        assert Heard.take() == .Some(.Decision(.Deferred))
+    }
+}
+
+test "a choice stops waiting when its step is stopped" {
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, Desk.Live, AskOnScreen(run_control.Approvals {}), Heard.Kept } {
+        scope {
+            let asking = fork { Heard.put(.Picked(workflow.Interaction.choose(question_of("choice:1"), "Which one?", ["a", "b"]))) }
+            let number = wait_for_question()
+            std.tasks.Task.cancel(move asking)
+            assert withdrawn(number)
+        }
+        assert Heard.take() == .Some(.Picked(.None))
+    }
+}
+
+/// What a canceled task got for an answer.
+shareable service Heard { fn put(answer: Answer); fn take() -> Option<Answer>; }
+
+layer Heard.Kept: Heard {
+    let kept: Shared<Mutex<Option<Answer>>> = Shared.new_mutex(.None)
+    fn put(answer: Answer) { kept.with_mutex({ mut k => { k = .Some(answer.clone()) } }) }
+    fn take() -> Option<Answer> { kept.with_mutex({ mut k => std.mem.replace(mut k, .None) }) }
+}
+
+/// Whether the screen is told, soon, to take the question off.
+priv fn withdrawn(number: u64) -> bool needs { Desk, std.sys.Clock } {
+    for _ in 0..500 {
+        for news in Desk.news() { if news is .Withdrawn(n) { return n == number } }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
+test "an approval that --approve gives is not asked, and no agent means no question" {
+    provide { std.sys.Clock.Live, Desk.Live, AskOnScreen(run_control.Approvals { ids: ["approval:1"] }) } {
+        assert workflow.Interaction.ask(question_of("approval:1"), .Manual { message: "Ship it?" }) == .Approved
+        let gone = workflow.AgentChoice { name: "gemini", label: "Gemini CLI", available: false }
+        assert workflow.Interaction.pick_agent(question_of("agent:1"), [gone]) == .None
+        assert Desk.news().is_empty()
+    }
+}

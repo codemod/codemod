@@ -1,0 +1,107 @@
+/// Doing what a tool is asked for.
+namespace mcp
+
+/// The arguments of a tool, read.
+priv enum Asked {
+    Ast { source: str, language: str }
+    NodeTypes(str)
+    Tests(TestRequest)
+    Package(package_check.Request)
+    Guide(agent_docs.Guide)
+}
+
+fn Tool.read(t: Tool, arguments: std.json.Value) -> Asked fails { wire.BadJson } {
+    if t.does is .Guide(guide) { return .Guide(guide.clone()) }
+    let reader = wire.Reader.new(std.bytes.of_str(wire.compact(arguments)))
+    try {
+        match t.does {
+            .Ast => {
+                let (source, language) = ("", "")
+                reader.fields("Request", [wire.required("source_code"), wire.required("language")], { mut r, key => if key == 0 { source = r.text()? } else { language = r.text()? } })?
+                Asked.Ast { source, language }
+            }
+            .NodeTypes => {
+                let language = ""
+                reader.fields("Request", [wire.required("language")], { mut r, _ => language = r.text()? })?
+                Asked.NodeTypes(language)
+            }
+            .Tests => Asked.Tests(read_tests(mut reader)?)
+            _ => {
+                let request = package_check.Request {}
+                let keys = [wire.optional("package_path"), wire.optional("run_default_test"), wire.optional("run_check_types"), wire.optional("command_timeout_seconds")]
+                reader.fields("ValidateCodemodPackageRequest", keys, { mut r, key =>
+                    match key {
+                        0 => request.path = r.opt_text()?
+                        1 => request.run_test = r.boolean()?
+                        2 => request.run_check_types = r.boolean()?
+                        _ => request.timeout_seconds = r.unsigned("u64", wire.MAX_U64)?
+                    }
+                })?
+                Asked.Package(request)
+            }
+        }
+    } catch { wire.BadJson { message } => fail wire.BadJson { message: without_place(message) } }
+}
+
+/// Without the end ` at line 1 column 7`: the arguments are part of a longer
+/// document.
+fn without_place(message: str) -> str {
+    let at = std.text.rfind(message, " at line 1 column ") ?? return message.clone()
+    message[..at].clone()
+}
+
+/// A tool's answer. A guide's published pages are waited for as long as an
+/// agent would.
+fn Asked.answer(a: Asked) -> str
+    needs { workflow_build.Builder, engines.Syntax, sandbox.Library, strictness.Trees, testing_utils.Output, agent_docs.Docs, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.ProcSys, std.tasks.Tasks }
+    fails { Refusal } {
+    match a {
+        .Ast { source, language } => syntax_tree(source, language)?
+        .NodeTypes(language) => node_types(language)?
+        .Tests(request) => wire.pretty(run_tests(request)?)
+        .Package(request) => {
+            let report = package_check.check(request) catch { std.sys.IoError { kind, .. } => fail Refusal { code: INTERNAL, message: wire.io_text(kind) } }
+            wire.pretty(report.json())
+        }
+        .Guide(guide) => agent_docs.Docs.read(guide, agent_docs.SHORT_WAIT)
+    }
+}
+
+/// Between fences, so that an agent sees where it begins and ends.
+priv fn syntax_tree(source: str, language: str) -> str needs { engines.Syntax } fails { Refusal } {
+    let kinds = engines.Syntax.kinds(language, source) catch {
+        engines.UnknownLanguage { message } => fail Refusal { code: BAD_PARAMS, message: "Unsupported language '${language}': ${message}" }
+    }
+    "```\n${kinds}\n```"
+}
+
+priv fn node_types(language: str) -> str fails { Refusal } {
+    let .Some(types) = agent_docs.node_types(language) else { fail Refusal { code: BAD_PARAMS, message: "Unsupported language '${language}'" } }
+    types
+}
+
+/// Why a tool could not be called, for a person.
+pub struct CallFailed { pub message: str }
+
+/// The kinds of the nodes in `source`, as the tool `dump_ast` tells them.
+pub fn dump_ast(source: str, language: str) -> str needs { engines.Syntax } fails { CallFailed } {
+    syntax_tree(source, language) catch { Refusal { message, .. } => fail CallFailed { message } }
+}
+
+pub fn get_node_types(language: str) -> str fails { CallFailed } { node_types(language) catch { Refusal { message, .. } => fail CallFailed { message } } }
+
+/// Call a tool by its name, in which `-` stands for `_`.
+pub fn call(name: str, arguments: std.json.Value) -> str
+    needs { workflow_build.Builder, engines.Syntax, sandbox.Library, strictness.Trees, testing_utils.Output, agent_docs.Docs, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.ProcSys, std.tasks.Tasks }
+    fails { CallFailed } {
+    let wanted = if name == "node-types" { "get_node_types" } else { name.replace("-", "_") }
+    let .Some(tool) = tool_named(wanted) else { fail CallFailed { message: "Unknown MCP tool '${name}'" } }
+    if tool.name != wanted { fail CallFailed { message: "Unknown MCP tool '${name}'" } }
+    let asked = tool.read(arguments) catch { wire.BadJson { message } => fail CallFailed { message } }
+    asked.answer() catch {
+        Refusal { code, message, .. } => {
+            let is_plain = asked is .Ast { .. } | .NodeTypes(_)
+            fail CallFailed { message: if is_plain { message } else { "ErrorData { code: ErrorCode(${code}), message: ${expr.quoted(message)}, data: None }" } }
+        }
+    }
+}

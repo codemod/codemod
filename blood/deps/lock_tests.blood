@@ -1,0 +1,449 @@
+namespace deps.lock
+
+/// `from kind to range` for each edge.
+priv fn described(walk: deps.Walk, edges: Vec<u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    for index in edges {
+        let edge = walk.graph.edges[index].clone()
+        let to = if edge.to is .Some(id) { walk.graph.label(id) } else { edge.name.clone() }
+        out.push("${walk.graph.label(edge.from)} ${edge.kind.as_str()} ${to} ${edge.range ?? "?"}")
+    }
+    out
+}
+
+priv fn workspace_dependencies(graph: deps.Graph, kinds: Vec<deps.Kind>) -> Vec<str> {
+    let walk = deps.Walk.new(graph.clone())
+    let workspace = walk.workspaces()[0]
+    described(walk, walk.dependencies(workspace, kinds))
+}
+
+/// What `name` declares.
+priv fn dependencies_of(walk: deps.Walk, name: str) -> Vec<str> {
+    described(walk, walk.dependencies(walk.nodes_named(name)[0], []))
+}
+
+priv fn chains_to(graph: deps.Graph, name: str, kinds: Vec<deps.Kind>) -> Vec<str> {
+    let walk = deps.Walk.new(graph.clone())
+    let targets: Set<u64> = Set.new()
+    for id in walk.nodes_named(name) { let _ = targets.insert(id) }
+    let out: Vec<str> = []
+    for chain in walk.chains(walk.workspaces(), targets, kinds) {
+        let labels: Vec<str> = []
+        for id in chain { labels.push(walk.graph.label(id)) }
+        out.push(std.text.join(labels, " > "))
+    }
+    out
+}
+
+/// The edges from one node, in the graph's order.
+priv fn edges_of(graph: deps.Graph, from: u64) -> Vec<str> {
+    let edges: Vec<u64> = []
+    for index in 0..graph.edges.len() { if graph.edges[index].from == from { edges.push(index) } }
+    described(deps.Walk.new(graph.clone()), edges)
+}
+
+/// `name@dir` of each workspace, sorted.
+priv fn workspace_dirs(graph: deps.Graph) -> Vec<str> {
+    let found: Vec<str> = []
+    for node in graph.nodes { if node.workspace is .Some(dir) { found.push("${node.name}@${dir}") } }
+    found.sort()
+    found
+}
+
+priv fn only(path: str, wanted: str, text: str) -> Option<str> { if path == wanted { .Some(text.clone()) } else { .None } }
+
+priv fn accepts(range: str, version: str) -> Option<bool> { deps.versions.satisfies(.Pypi, range, version) }
+
+/// These files in a directory of their own.
+priv fn repository(files: Vec<(str, str)>) -> std.r#test.TempDir needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("codemod-deps")?
+    errdefer std.r#test.TempDir.close_quiet(move dir)
+    for (path, text) in files {
+        let bytes: Vec<u8> = []
+        bytes.push_str(text)
+        let folder = deps.files.directory(path)
+        if !folder.is_empty() { std.sys.Fs.make_dir_all(deps.files.within(dir.path(), folder))? }
+        std.sys.Fs.write(deps.files.within(dir.path(), path), bytes)?
+    }
+    dir
+}
+
+/// The lockfiles of a repository with these files.
+priv fn load_files(files: Vec<(str, str)>, globs: Vec<str>) -> deps.Graph needs { std.sys.Fs, std.sys.Env } fails { deps.Failed } {
+    let dir = try { repository(files)? } catch {
+        std.sys.IoError { .. } => fail deps.Failed { message: "cannot write the test's files" },
+    }
+    let loaded = try load(dir.path(), globs, .None)
+    dir.close_quiet()
+    loaded?
+}
+
+priv const YARN_LOCK: str = r#"
+__metadata:
+  version: 8
+
+"app@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "app@workspace:."
+  languageName: unknown
+  linkType: soft
+
+"table@npm:^3.0.0":
+  version: 3.2.5
+  resolution: "table@npm:3.2.5"
+  dependencies:
+    dnd: "npm:^13.0.0"
+  peerDependencies:
+    react: ^16.8.0 || ^17 || ^18
+  languageName: node
+  linkType: hard
+
+"dnd@npm:^13.0.0":
+  version: 13.0.0
+  resolution: "dnd@npm:13.0.0"
+  peerDependencies:
+    react: ^16.8.5 || ^17.0.0 || ^18.0.0
+  languageName: node
+  linkType: hard
+"#
+
+priv const APP_PACKAGE_JSON: str = r#"{ "name": "app", "dependencies": { "table": "^3.0.0" }, "devDependencies": { "dnd": "^13.0.0" }, "peerDependencies": { "react": "^18.0.0" } }"#
+
+priv fn yarn_app() -> deps.Graph fails { deps.Failed } {
+    yarn(YARN_LOCK, { path => only(path, "package.json", APP_PACKAGE_JSON) })?
+}
+
+test "a yarn workspace dependency kind comes from its package json" {
+    assert workspace_dependencies(yarn_app()?, [.Dev]) == ["app@0.0.0-use.local dev dnd@13.0.0 ^13.0.0"]
+}
+
+test "a chain is the shortest path from each workspace over the kinds asked for" {
+    assert chains_to(yarn_app()?, "dnd", [.Prod]) == ["app@0.0.0-use.local > table@3.2.5 > dnd@13.0.0"]
+}
+
+test "edges declaring a package include unresolved peer ranges" {
+    let walk = deps.Walk.new(move yarn_app()?)
+    assert described(walk, walk.declaring("react", [.Peer])) == [
+        "app@0.0.0-use.local peer react ^18.0.0",
+        "table@3.2.5 peer react ^16.8.0 || ^17 || ^18",
+        "dnd@13.0.0 peer react ^16.8.5 || ^17.0.0 || ^18.0.0"
+    ]
+}
+
+test "pnpm snapshots with peer suffixes are one package version with its declared range" {
+    let lock = r#"
+lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      table:
+        specifier: ^3.0.0
+        version: 3.2.5(react@18.3.1)
+packages:
+  table@3.2.5:
+    peerDependencies:
+      react: ^18
+  react@18.3.1: {}
+snapshots:
+  table@3.2.5(react@18.3.1):
+    dependencies:
+      react: 18.3.1
+  react@18.3.1: {}
+"#
+    let graph = pnpm(lock, { _ => .Some(r#"{ "name": "app" }"#) })?
+    assert chains_to(graph, "react", []) == ["app@0.0.0-use.local > table@3.2.5 > react@18.3.1"]
+}
+
+test "pnpm reads the project document when pnpm prepends its own" {
+    let lock = "lockfileVersion: '9.0'\nimporters:\n  .:\n    configDependencies: {}\n---\nlockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      left-pad:\n        specifier: ^1.0.0\n        version: 1.3.0\npackages:\n  left-pad@1.3.0: {}\nsnapshots:\n  left-pad@1.3.0: {}\n"
+    let graph = pnpm(lock, { _ => .None })?
+    assert workspace_dependencies(graph, []) == ["<.>@0.0.0-use.local prod left-pad@1.3.0 ^1.0.0"]
+}
+
+test "package lock resolves a nested copy before the hoisted one" {
+    let lock = r#"{
+      "lockfileVersion": 3,
+      "packages": {
+        "": { "name": "app", "dependencies": { "a": "^1.0.0", "b": "^2.0.0" } },
+        "node_modules/a": { "version": "1.0.0", "dependencies": { "b": "^1.0.0" } },
+        "node_modules/a/node_modules/b": { "version": "1.5.0" },
+        "node_modules/b": { "version": "2.1.0" }
+      }
+    }"#
+    let walk = deps.Walk.new(move package_lock(lock, { _ => .None })?)
+    let a = walk.nodes_named("a")[0]
+    assert described(walk, walk.dependencies(a, [])) == ["a@1.0.0 prod b@1.5.0 ^1.0.0"]
+}
+
+test "a cargo workspace crate takes ranges from its manifest including inherited ones" {
+    let lock = "version = 4\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"syn\"]\n[[package]]\nname = \"syn\"\nversion = \"1.0.109\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+    let manifests = CargoManifests.empty()
+    manifests.add(".", .Some("[workspace.dependencies]\nsyn = \"1.0\"\n[package]\nname = \"app\"\n[dependencies]\nsyn = { workspace = true }\n"))
+    let graph = cargo(lock, manifests)?
+    assert workspace_dependencies(graph, []) == ["app@0.1.0 prod syn@1.0.109 1.0"]
+}
+
+test "two lockfiles with same named root packages stay two workspaces" {
+    let graph = deps.Graph.empty()
+    graph.merge(yarn_app()?, ".")
+    graph.merge(yarn_app()?, "docs")
+    assert workspace_dirs(graph) == ["app@.", "app@docs"]
+}
+
+test "registry releases are described oldest first with dependencies grouped by kind" {
+    let wanted: Vec<deps.Declared> = [
+        deps.Declared { name: "dnd", range: "^13", kind: .Prod }, deps.Declared { name: "react", range: "^18", kind: .Peer },
+    ]
+    let releases: Vec<deps.Release> = [
+        deps.Release { version: "3.10.0", dependencies: wanted.clone() },
+        deps.Release { version: "3.9.0-rc.1", dependencies: wanted.clone() },
+    ]
+    let described = deps.describe(.Npm, "table", releases)
+    let .Some(versions) = described.get_view("versions") else { assert false; return }
+    let .Some(oldest) = versions.at_view(0) else { assert false; return }
+    assert oldest.encode() == r#"{"version":"3.9.0-rc.1","yanked":false,"prerelease":true,"dependencies":{"dnd":"^13"},"peerDependencies":{"react":"^18"},"optionalDependencies":{}}"#
+}
+
+priv const PACKAGE_LOCK: str = r#"{
+  "name": "app",
+  "lockfileVersion": 3,
+  "packages": {
+    "": { "name": "app", "version": "1.0.0", "dependencies": { "a": "^1.0.0" } },
+    "node_modules/a": { "version": "1.0.0" }
+  }
+}"#
+
+// A lockfile no parser can read.
+priv const BROKEN_PNPM: str = "lockfileVersion: [\n"
+
+test "a lockfile that cannot be read is skipped when none were named" {
+    provide { std.sys.Host } {
+        let graph = load_files([
+            ("package-lock.json", PACKAGE_LOCK),
+            ("pnpm-lock.yaml", BROKEN_PNPM),
+        ], [])?
+        assert graph.lockfiles == ["package-lock.json"]
+        assert graph.skipped.len() == 1
+        assert graph.skipped[0].lockfile == "pnpm-lock.yaml"
+        assert !graph.skipped[0].error.is_empty()
+    }
+}
+
+test "a named lockfile that cannot be read fails" {
+    provide { std.sys.Host } {
+        let .Err(deps.Failed { message: error }) = try load_files([
+            ("package-lock.json", PACKAGE_LOCK),
+            ("examples/old/pnpm-lock.yaml", BROKEN_PNPM),
+        ], ["examples/**/pnpm-lock.yaml"]) else { assert false; return }
+        assert error.starts_with("examples/old/pnpm-lock.yaml: ")
+    }
+}
+
+test "a root lockfile that cannot be read is skipped even when it is the only one" {
+    provide { std.sys.Host } {
+        let graph = load_files([("pnpm-lock.yaml", BROKEN_PNPM)], [])?
+        assert graph.lockfiles.is_empty()
+        assert graph.skipped[0].lockfile == "pnpm-lock.yaml"
+    }
+}
+
+test "a target without lockfiles is an empty graph" {
+    provide { std.sys.Host } {
+        let graph = load_files([("package.json", r#"{ "name": "app" }"#)], [])?
+        assert graph.lockfiles.is_empty()
+        assert graph.skipped.is_empty()
+        assert graph.nodes.is_empty()
+    }
+}
+
+test "globs that match no lockfile fail" {
+    provide { std.sys.Host } {
+        let .Err(deps.Failed { message: error }) = try load_files([("package-lock.json", PACKAGE_LOCK)], ["**/yarn.lock"]) else { assert false; return }
+        assert error.contains("no lockfile matches **/yarn.lock")
+    }
+}
+
+test "only root lockfiles are read when none were named" {
+    provide { std.sys.Host } {
+        let graph = load_files([
+            ("package-lock.json", PACKAGE_LOCK),
+            ("packages/web/package-lock.json", PACKAGE_LOCK),
+            ("examples/old/pnpm-lock.yaml", BROKEN_PNPM),
+        ], [])?
+        assert graph.lockfiles == ["package-lock.json"]
+        assert graph.skipped.is_empty()
+    }
+}
+
+test "nested lockfiles alone are not read without a glob" {
+    provide { std.sys.Host } {
+        let graph = load_files([("packages/web/package-lock.json", PACKAGE_LOCK)], [])?
+        assert graph.lockfiles.is_empty()
+    }
+}
+
+test "a double star glob also matches the root lockfile" {
+    provide { std.sys.Host } {
+        let graph = load_files([
+            ("package-lock.json", PACKAGE_LOCK),
+            ("packages/web/package-lock.json", PACKAGE_LOCK),
+        ], ["**/package-lock.json"])?
+        assert graph.lockfiles == [
+            "package-lock.json",
+            "packages/web/package-lock.json"
+        ]
+    }
+}
+
+test "a pnpm project that is not a workspace is its own root" {
+    let lock = r#"
+lockfileVersion: '6.0'
+dependencies:
+  react:
+    specifier: ^18.2.0
+    version: 18.2.0
+devDependencies:
+  typescript:
+    specifier: ^5.0.0
+    version: 5.4.5
+packages:
+  /react@18.2.0:
+    resolution: {integrity: sha512-x}
+  /typescript@5.4.5:
+    resolution: {integrity: sha512-y}
+"#
+    let graph = pnpm(lock, { path => only(path, "package.json", r#"{ "name": "app" }"#) })?
+    let declared = workspace_dependencies(graph, [])
+    declared.sort()
+    assert declared == ["app@0.0.0-use.local dev typescript@5.4.5 ^5.0.0", "app@0.0.0-use.local prod react@18.2.0 ^18.2.0"]
+}
+
+test "a pnpm importer with a key that is not text is ignored" {
+    let lock = "lockfileVersion: '9.0'\nimporters:\n  ~:\n    dependencies: {}\n  .:\n    dependencies: {}\n"
+    assert (try pnpm(lock, { _ => .None })).is_ok()
+}
+
+test "an aliased npm install is the package it aliases" {
+    let lock = r#"{
+      "lockfileVersion": 3,
+      "packages": {
+        "": { "name": "app", "dependencies": { "foo": "npm:bar@^1.0.0" } },
+        "node_modules/foo": { "name": "bar", "version": "1.2.0" }
+      }
+    }"#
+    let walk = deps.Walk.new(move package_lock(lock, { _ => .None })?)
+    assert walk.nodes_named("bar").len() == 1
+    assert walk.nodes_named("foo").is_empty()
+}
+
+test "an optional cargo dependency inherited from the workspace stays optional" {
+    let lock = "version = 4\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"serde\"]\n[[package]]\nname = \"serde\"\nversion = \"1.0.200\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+    let manifests = CargoManifests.empty()
+    manifests.add(".", .Some("[workspace.dependencies]\nserde = \"1.0\"\n[package]\nname = \"app\"\n[dependencies]\nserde = { workspace = true, optional = true }\n"))
+    let graph = cargo(lock, manifests)?
+    assert workspace_dependencies(graph, []) == ["app@0.1.0 optional serde@1.0.200 1.0"]
+}
+
+test "cargo manifests outside the workspace members are not taken" {
+    provide { std.sys.Host } {
+        let dir = repository([
+            ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+            ("crates/app/Cargo.toml", "[package]\nname = \"app\"\n[dependencies]\nsyn = \"2\"\n"),
+            ("tests/fixtures/app/Cargo.toml", "[package]\nname = \"app\"\n[dependencies]\nsyn = \"1\"\n"),
+        ])?
+        let manifests = CargoManifests.find(dir.path(), .None)
+        dir.close()?
+        let .Some(app) = manifests.members.get_view("app") else { assert false; return }
+        assert app.dir == "crates/app"
+    }
+}
+
+test "a registry answer that cannot be read is an error not an empty package" {
+    assert (try deps.npm_releases("<html>busy</html>")).is_err()
+    assert (try deps.npm_releases("[]")).is_err()
+    assert deps.npm_releases(r#"{ "name": "a", "versions": {} }"#)?.len() == 0
+    assert (try deps.crate_releases("{\"vers\":\"1.0.0\"}\n{\"vers\":")).is_err()
+    assert deps.crate_releases("{\"vers\":\"1.0.0\"}\n\n")?.len() == 1
+}
+
+test "a range with a protocol other than npm cannot be read" {
+    assert deps.versions.satisfies(.Npm, "file:../foo@^1", "1.2.0") == .None
+    assert deps.versions.satisfies(.Npm, "link:../foo", "1.2.0") == .None
+    assert deps.versions.satisfies(.Npm, "npm:foo@^1", "1.2.0") == .Some(true)
+    assert deps.versions.satisfies(.Npm, "^1", "2.0.0") == .Some(false)
+}
+
+test "a registry package does not merge into a workspace with its name and version" {
+    let local = deps.Graph.from_lockfile("Cargo.lock")
+    local.workspace(.Cargo, "foo", "1.0.0", ".")
+    let vendored = deps.Graph.from_lockfile("Cargo.lock")
+    vendored.node(.Cargo, "foo", "1.0.0")
+    let graph = deps.Graph.empty()
+    graph.merge(local, ".")
+    graph.merge(vendored, "tools")
+    let foos: Vec<Option<str>> = []
+    for node in graph.nodes { if node.name == "foo" { foos.push(node.workspace.clone()) } }
+    assert foos == [.Some("."), .None]
+}
+
+test "package lock looks in every ancestor directory before the root" {
+    let lock = r#"{
+      "lockfileVersion": 3,
+      "packages": {
+        "": { "name": "root" },
+        "packages/app": { "name": "app", "dependencies": { "x": "^2.0.0" } },
+        "node_modules/app": { "resolved": "packages/app", "link": true },
+        "packages/node_modules/x": { "version": "2.0.0" },
+        "node_modules/x": { "version": "1.0.0" }
+      }
+    }"#
+    let graph = package_lock(lock, { _ => .None })?
+    assert chains_to(graph, "x", []) == ["app@0.0.0-use.local > x@2.0.0"]
+}
+
+test "a pnpm peer installed with a package is a peer edge not a prod one" {
+    let lock = r#"
+lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      table:
+        specifier: ^3.0.0
+        version: 3.2.5(react@18.3.1)
+packages:
+  table@3.2.5:
+    peerDependencies:
+      react: ^18
+  react@18.3.1: {}
+snapshots:
+  table@3.2.5(react@18.3.1):
+    dependencies:
+      react: 18.3.1
+  react@18.3.1: {}
+"#
+    let graph = pnpm(lock, { _ => .Some(r#"{ "name": "app" }"#) })?
+    let .Some(table) = graph.find(.Npm, "table", "3.2.5") else { assert false; return }
+    assert edges_of(graph, table) == ["table@3.2.5 peer react@18.3.1 ^18"]
+}
+
+test "a pnpm optional dependency also declared as a peer stays optional" {
+    let lock = r#"
+lockfileVersion: '6.0'
+dependencies:
+  table:
+    specifier: ^3.0.0
+    version: 3.2.5(x@1.0.0)
+packages:
+  /table@3.2.5(x@1.0.0):
+    resolution: {integrity: sha512-t}
+    optionalDependencies:
+      x: 1.0.0
+    peerDependencies:
+      x: ^1
+  /x@1.0.0:
+    resolution: {integrity: sha512-x}
+"#
+    let graph = pnpm(lock, { _ => .Some(r#"{ "name": "app" }"#) })?
+    let .Some(table) = graph.find(.Npm, "table", "3.2.5") else { assert false; return }
+    assert edges_of(graph, table) == ["table@3.2.5 optional x@1.0.0 ?", "table@3.2.5 peer x ^1"]
+}

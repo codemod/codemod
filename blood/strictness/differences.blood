@@ -1,0 +1,98 @@
+/// Says where two texts differ, leaving out what `Loose` ignores.
+namespace strictness
+
+pub struct Differences {
+    pub found: Vec<Difference>
+    /// Whether trees were compared, and not only texts.
+    pub semantic: bool
+}
+
+pub struct Difference {
+    pub kind: DifferenceKind
+    /// The way to the node, such as `root > object[0] > pair[1]`.
+    pub path: str
+    pub expected: str
+    pub actual: str
+}
+
+@derive(Copy, Eq)
+pub enum DifferenceKind { NodeType, Value, ChildCount, Missing, Extra }
+
+pub fn DifferenceKind.text(k: DifferenceKind) -> str {
+    match k {
+        .NodeType => "Node type mismatch"
+        .Value => "Value mismatch"
+        .ChildCount => "Child count mismatch"
+        .Missing => "Missing element"
+        .Extra => "Extra element"
+    }
+}
+
+pub fn Differences.text(d: Differences) -> str {
+    if d.found.is_empty() { return "No differences found\n" }
+    let out = "Found ${d.found.len()} differences (${if d.semantic { "semantic" } else { "textual" }} comparison):\n\n"
+    for i in 0..d.found.len() {
+        let one: view Difference = d.found[i]
+        out.push("${i + 1}. ${one.kind.text()} at '${one.path}'\n   Expected: ${one.expected}\n   Actual:   ${one.actual}\n\n")
+    }
+    out
+}
+
+pub fn differences(expected: str, actual: str, language: str) -> Differences needs { Trees } {
+    let out: Vec<Difference> = []
+    match (try both(.Loose, expected, actual, language)) {
+        .Ok(nodes) => {
+            collect(nodes.0, nodes.1, "root", mut out)
+            Differences { found: out, semantic: true }
+        }
+        .Err(_) => {
+            if expected != actual { out.push(Difference { kind: .Value, path: "content", expected: shortened(expected), actual: shortened(actual) }) }
+            Differences { found: out, semantic: false }
+        }
+    }
+}
+
+/// Up to 100 bytes of `text`.
+priv fn shortened(text: str) -> str {
+    if text.len() <= 100 { return text.clone() }
+    let end: u64 = 100
+    while !text.is_char_boundary(end) { end -= 1 }
+    "${text[..end]}..."
+}
+
+priv fn collect(expected: Node, actual: Node, path: str, mut out: Vec<Difference>) {
+    if expected.kind != actual.kind {
+        out.push(Difference { kind: .NodeType, path: path.clone(), expected: expected.kind.clone(), actual: actual.kind.clone() })
+        return
+    }
+    let (many, found) = (expected.children.len(), actual.children.len())
+    if many == 0 && found == 0 {
+        if expected.text != actual.text {
+            out.push(Difference { kind: .Value, path: path.clone(), expected: expected.text.clone() ?? "", actual: actual.text.clone() ?? "" })
+        }
+        return
+    }
+    if many != found {
+        out.push(Difference { kind: .ChildCount, path: path.clone(), expected: "$many children", actual: "$found children" })
+        for child in without(expected.children, actual.children) {
+            out.push(Difference { kind: .Missing, path: "$path > ${child.0}", expected: "'${child.1}' present", actual: "missing" })
+        }
+        for child in without(actual.children, expected.children) {
+            out.push(Difference { kind: .Extra, path: "$path > ${child.0}", expected: "not present", actual: "'${child.1}' found" })
+        }
+        return
+    }
+    for i in 0..many { collect(expected.children[i], actual.children[i], "$path > ${expected.children[i].kind}[$i]", mut out) }
+}
+
+/// The kinds and keys of the nodes whose key none of the others has.
+priv fn without(nodes: Vec<Node>, others: Vec<Node>) -> Vec<(str, str)> {
+    let known: Set<str> = Set.new()
+    for n in others { known.insert(sort_key(n)) }
+    let out: Vec<(str, str)> = []
+    for n in nodes {
+        let key = sort_key(n)
+        if !known.contains(key) { out.push((n.kind.clone(), key)) }
+    }
+    out
+}

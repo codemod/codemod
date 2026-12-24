@@ -1,0 +1,167 @@
+namespace core
+
+/// What is wrong with a workflow, given its nodes or templates, in the package
+/// at `/package` that has `config.yml` and `codemod.ts`; empty when it is fine.
+priv fn problem_with(yaml: str) -> str fails { models.Bad } { problem(models.parse_yaml("version: \"1\"\n${yaml}")?) }
+
+priv fn problem(workflow: models.Workflow) -> str {
+    try {
+        validate_workflow_with(workflow, "/package", { path => path == "/package/config.yml" || path == "/package/codemod.ts" })?
+        ""
+    } catch { e => e.message() }
+}
+
+priv fn with_step(step: str) -> str fails { models.Bad } { problem_with("nodes:\n- id: node1\n  name: Node 1\n  steps:\n  - name: Step 1\n    ${step}")? }
+
+priv const HELLO_YAML: str = "\nversion: \"1\"\nnodes:\n  - id: node1\n    name: Node 1\n    steps:\n      - id: step1\n        name: Step 1\n        run: echo \"Hello, World!\"\n"
+priv const HELLO_JSON: str = r#"{"version": "1", "nodes": [{"id": "node1", "name": "Node 1", "steps": [{"id": "step1", "name": "Step 1", "run": "echo \"Hello, World!\""}]}]}"#
+
+test "a workflow is read from YAML or JSON" {
+    provide { std.sys.MemFs } {
+        for text in [HELLO_YAML, HELLO_JSON] {
+            std.sys.write_text("/workflow", text)?
+            let workflow = parse_workflow_file("/workflow")?
+            assert workflow.version == "1"
+            assert workflow.nodes.len() == 1 && workflow.nodes[0].steps.len() == 1
+            assert workflow.nodes[0].id == "node1" && workflow.nodes[0].name == "Node 1"
+            assert workflow.nodes[0].steps[0].name == "Step 1"
+            let .RunScript(script) = workflow.nodes[0].steps[0].action else { fail Problem { message: "not a script" } }
+            assert script == "echo \"Hello, World!\""
+        }
+    }
+}
+
+test "a file that is no workflow is refused by its name" {
+    provide { std.sys.MemFs } {
+        for text in ["This is not a valid YAML or JSON file", ""] {
+            std.sys.write_text("/workflow.yaml", text)?
+            let refused = try { parse_workflow_file("/workflow.yaml")?; "" } catch {
+                models.Error.WorkflowParse(why) => why.path.clone()
+                e => e.message()
+            }
+            assert refused == "/workflow.yaml"
+        }
+        let missing = try { parse_workflow_file("nonexistent_file.yaml")?; "" } catch { e => e.message() }
+        assert missing == "IO error: No such file or directory (os error 2)"
+    }
+}
+
+test "valid workflows" {
+    assert problem_with("nodes:\n- {id: node1, name: Node 1, steps: []}\n- {id: node2, name: Node 2, depends_on: [node1], steps: []}")? == ""
+    assert problem_with("nodes: []\ntemplates:\n- {id: template1, name: Template 1, steps: [], outputs: [{name: output1, value: x}]}")? == ""
+    assert with_step("run: echo $$STEP_VAR\n    env: {STEP_VAR: step_value}")? == ""
+    for strategy in ["{type: matrix, from_state: testState}", "{type: matrix, values: [{region: us-east}, {region: us-west}]}"] {
+        assert problem_with("nodes:\n- {id: node1, name: Node 1, steps: [], strategy: ${strategy}}")? == ""
+    }
+}
+
+test "ids are unique, and name something" {
+    assert problem_with("nodes:\n- {id: node1, name: Node 1, steps: []}\n- {id: node1, name: Node 2, steps: []}")? == "Workflow validation error: Duplicate node ID: node1"
+    assert problem_with("nodes: []\ntemplates:\n- {id: template1, name: A, steps: []}\n- {id: template1, name: B, steps: []}")? == "Workflow validation error: Duplicate template ID: template1"
+    assert problem_with("nodes:\n- {id: node1, name: Node 1, depends_on: [nonexistent], steps: []}")? == "Workflow validation error: Node node1 depends on non-existent node: nonexistent"
+    assert with_step("use: {template: nonexistent, inputs: {}}")? == "Workflow validation error: Step Step 1 in node node1 uses non-existent template: nonexistent"
+}
+
+test "nodes cannot wait for each other" {
+    assert problem_with("nodes:\n- {id: node1, name: A, depends_on: [node1], steps: []}")? == "Cyclic dependency detected: node1 → node1"
+    let pair = "nodes:\n- {id: node1, name: A, depends_on: [node2], steps: []}\n- {id: node2, name: B, depends_on: [node1], steps: []}"
+    assert problem_with(pair)?.starts_with("Cyclic dependency detected: node")
+    let ring = "nodes:\n- {id: node_a, name: A, depends_on: [node_c], steps: []}\n- {id: node_b, name: B, depends_on: [node_a], steps: []}\n- {id: node_c, name: C, depends_on: [node_b], steps: []}"
+    assert problem_with(ring)?.starts_with("Cyclic dependency detected: node_")
+}
+
+test "a matrix needs values, or the state they are in" {
+    let node = models.Node { id: "node1", name: "Node 1", matrix: .Some(models.Matrix {}) }
+    assert problem(models.Workflow { version: "1", nodes: [node] }) == "Workflow validation error: Matrix strategy for node node1 requires either 'values' or 'from_state'"
+}
+
+test "the skill to install has a name, and a path in its package" {
+    assert with_step("install-skill: {package: \"   \"}")?.contains("invalid install-skill package value")
+    assert with_step("install-skill: {package: \"@codemod/example\", path: \"   \"}")?.contains("invalid install-skill path value")
+    assert with_step("install-skill: {package: \"@codemod/example\", path: ../outside/SKILL.md}")?.contains("parent-directory traversal is not allowed")
+}
+
+test "the files a step names are in the package" {
+    let files = "include: [\"**/*.ts\"], exclude: [\"**/node_modules/**\"], base_path: \".\""
+    assert with_step("ast-grep: {config_file: config.yml, ${files}}")? == ""
+    assert with_step("js-ast-grep: {js_file: codemod.ts, dry_run: true, language: typescript, semantic_analysis: file, ${files}}")? == ""
+    assert with_step("ast-grep: {config_file: config.yaml, ${files}}")? == "Workflow validation error: AST file referenced in workflow not found: /package/config.yaml"
+}
+
+test "no path of a step leads out of the workspace" {
+    let steps: Vec<(str, str)> = [
+        ("ast-grep: {config_file: ../outside.yml}", "ast-grep.config_file"),
+        ("js-ast-grep: {js_file: ../../../../etc/passwd}", "js-ast-grep.js_file"),
+        ("js-ast-grep: {js_file: codemod.ts, base_path: /tmp}", "js-ast-grep.base_path"),
+        ("ast-grep: {config_file: config.yml, include: [\"../**/*.ts\"]}", "ast-grep.include"),
+        ("shard: {method: {function: ../shard.js}, target: ../src, file_pattern: \"**/*.ts\", output_state: shards}", "shard.method.function"),
+        ("js-ast-grep: {js_file: codemod.ts, semantic_analysis: {mode: workspace, root: ../outside}}", "js-ast-grep.semantic_analysis.root"),
+    ]
+    for (step, field) in steps {
+        assert with_step(step)? == "Workflow validation error: Workflow path field `${field}` must be relative and stay within the workspace root"
+    }
+    let step = models.Step { name: "Step 1", action: .AstGrep(models.AstGrep { config_file: "config.yml\0.yml" }) }
+    let workflow = models.Workflow { version: "1", nodes: [models.Node { id: "node1", name: "Node 1", steps: [step] }] }
+    assert problem(workflow) == "Workflow validation error: Workflow path field `ast-grep.config_file` must not contain null bytes"
+}
+
+test "everything a workflow can have is read" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/complex.yaml", """
+            version: "1"
+            state:
+              schema:
+                testState:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      key:
+                        type: string
+            templates:
+              - id: template1
+                name: Template 1
+                steps:
+                  - id: step1
+                    name: Step 1
+                    run: echo "Template step"
+            nodes:
+              - id: node1
+                name: Node 1
+                type: automatic
+                steps:
+                  - id: step1
+                    name: Step 1
+                    run: echo "Hello, World!"
+                  - id: step2
+                    name: Step 2
+                    use:
+                      template: template1
+                      inputs:
+                        param1: value1
+              - id: node2
+                name: Node 2
+                type: manual
+                depends_on:
+                  - node1
+                strategy:
+                  type: matrix
+                  values:
+                    - region: us-east
+                    - region: us-west
+                steps:
+                  - id: step1
+                    name: Step 1
+                    run: echo "Processing region"
+            """)?
+        let workflow = parse_workflow_file("/complex.yaml")?
+        assert workflow.version == "1"
+        assert workflow.nodes.len() == 2 && workflow.templates.len() == 1
+        let (first, second) = (workflow.nodes[0].clone(), workflow.nodes[1].clone())
+        assert first.id == "node1" && first.name == "Node 1" && first.start == .Automatic && first.steps.len() == 2
+        assert second.id == "node2" && second.name == "Node 2" && second.start == .Manual
+        assert second.depends_on == ["node1"] && second.matrix.is_some()
+        let template = workflow.templates[0].clone()
+        assert template.id == "template1" && template.name == "Template 1" && template.steps.len() == 1
+    }
+}

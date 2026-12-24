@@ -1,0 +1,101 @@
+/// A web server on this computer for the tests of steps that send requests.
+namespace workflow
+
+@derive(Copy)
+enum Answers {
+    /// `{ line, body }` of the request, with this status.
+    Request(u16)
+    /// `{ headers }` of the request, and a cookie.
+    Headers
+}
+
+/// A server that is to be told to serve:
+///
+///     with_server({ server => scope {
+///         let serving = fork { server.serve(.Headers) }
+///         defer server.close(move serving)
+///         ...
+///     } })?
+struct Server {
+    url: str
+    listener: std.os.Fd
+    seen: Shared<Mutex<Vec<str>>>
+    over: Shared<Mutex<bool>>
+}
+
+fn with_server(body: Server -> () fails E) needs { std.sys.Net } fails { std.sys.IoError, E } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    let server = Server {
+        url: "http://127.0.0.1:${std.sys.Net.local_port(listener) ?? 0}"
+        listener: move listener
+        seen: Shared.new_mutex([])
+        over: Shared.new_mutex(false)
+    }
+    defer forget(move server)
+    std.sys.Net.set_nonblocking(server.listener, true)?
+    body(server)?
+}
+
+priv fn forget(move server: Server) needs { std.sys.Net } {
+    let Server { listener, seen, over, .. } = move server
+    std.sys.Net.close_quiet(move listener)
+    Shared.release_mutex(move seen)
+    Shared.release_mutex(move over)
+}
+
+/// The requests so far, as they came.
+fn Server.requests(s: Server) -> Vec<str> { s.seen.with_mutex({ seen => seen.clone() }) }
+
+/// Answer one connection after the other, until it is closed.
+fn Server.serve(s: Server, answers: Answers) needs { std.sys.Net, std.sys.Clock } {
+    while !s.over.with_mutex({ it => it }) {
+        match move (try std.sys.Net.accept_nonblocking(s.listener)) {
+            .Ok(fd) => {
+                answer_one(fd, answers, s.seen) ?? ()
+                std.sys.Net.close_quiet(move fd)
+            }
+            .Err(_) => std.sys.Clock.sleep(std.time.millis(2))
+        }
+    }
+}
+
+fn Server.close(s: Server, move serving: std.tasks.Task<(), std.tasks.NoError>) needs { std.tasks.Tasks } {
+    s.over.with_mutex({ mut it => { it = true } })
+    std.tasks.Task.join_ok(move serving)
+}
+
+priv fn answer_one(fd: std.os.Fd, answers: Answers, seen: Shared<Mutex<Vec<str>>>) needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(fd, false)?
+    let got = std.bytes.Bytes.new()
+    while !is_whole(std.text.from_utf8_lossy(got.view_of())) { if std.sys.Net.recv(fd, mut got)? == 0 { break } }
+    let request = std.text.from_utf8_lossy(got.view_of())
+    seen.with_mutex({ mut seen => seen.push(request.clone()) })
+    let parts = request.splitn("\r\n\r\n", 2)
+    let line = (parts[0].split("\r\n"))[0].clone()
+    let body = if parts.len() > 1 { parts[1].clone() } else { "" }
+    let (status, extra, answer): (u16, str, std.json.Value) = match answers {
+        .Request(status) => (status, "", record([("line", wire.text_value(line)), ("body", wire.text_value(body))]))
+        .Headers => (200, "set-cookie: session=SENTINEL-cookie-0003; HttpOnly\r\n", record([("headers", wire.text_value(parts[0]))]))
+    }
+    let text = wire.compact(answer)
+    std.sys.Net.send(fd, "HTTP/1.1 ${status} Some Words\r\ncontent-type: application/json\r\n${extra}content-length: ${text.len()}\r\nconnection: close\r\n\r\n${text}")?
+    std.sys.Net.shutdown_write(fd)?
+}
+
+/// Whether the head of the request and all of its body are there.
+priv fn is_whole(request: str) -> bool {
+    let parts = request.splitn("\r\n\r\n", 2)
+    if parts.len() < 2 { return false }
+    for line in parts[0].split("\r\n") {
+        let field = std.text.ascii_lower_str(line)
+        if field.starts_with("content-length:") { return parts[1].len() >= (std.text.parse_u64(field[15..].trim()) ?? 0) }
+    }
+    true
+}
+
+/// The environment with `variables` too.
+fn env_with(variables: [(str, str)]) -> std.sys.EnvMap needs { std.sys.Env } fails { std.Malformed } {
+    let env = std.sys.Env.snapshot()
+    for (name, value) in variables { env = (move env).set(name, value)? }
+    env
+}

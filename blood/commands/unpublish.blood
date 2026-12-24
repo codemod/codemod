@@ -1,0 +1,123 @@
+/// `codemod unpublish`.
+namespace commands
+
+pub struct Unpublish {
+    pub package: str
+    pub version: Option<str> = .None
+    pub force: bool = false
+    pub registry: Option<str> = .None
+    pub dry_run: bool = false
+    pub yes: bool = false
+}
+
+pub fn Unpublish.run(args: Unpublish) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Log, web.Web, Questions } fails { auth.Error } {
+    if args.version.is_none() && !args.force {
+        fail auth.plain("To unpublish all versions of a package, you must use --force flag.\nUse --version to unpublish a specific version, or --force to unpublish all versions.")
+    }
+    if args.version.is_some() && args.force { std.Log.warn("Both --version and --force specified. Will unpublish only the specified version.") }
+    let ask = must_ask(args.yes || args.dry_run, console.is_interactive(false))?
+    let store = auth.open_store()?
+    let registry = (args.registry ?? store.config()?.default_registry).clone()
+    let .Some(account) = store.account(registry)? else {
+        fail auth.plain("Not authenticated with registry: ${registry}. Run '${hints.npx_codemod(auth.VERSION, "login")}' first.")
+    }
+    if args.dry_run {
+        args.say_plan(registry)
+        return 0
+    }
+    if ask && !args.confirm() {
+        say("Unpublish operation cancelled.")
+        return 0
+    }
+    let answer = args.send(registry, account.tokens.access_token)?
+    if !answer.success { fail auth.plain("Failed to unpublish package: ${answer.message}") }
+    say("✅ Package unpublished successfully!")
+    say("📦 ${answer.package.text()}")
+    if answer.package.versions.len() == 1 { say("🏷️  Version: ${answer.package.versions[0]}") } else {
+        say("🏷️  Versions: ${answer.package.versions.len()} versions removed")
+        for version in answer.package.versions { say("     - ${version}") }
+    }
+    say("💬 ${answer.message}")
+    say("\n⚠️  Note: Unpublished packages cannot be republished with the same version number.")
+    0
+}
+
+/// Whether to ask first. It cannot be undone, so where nobody can be asked,
+/// the user has to have said so.
+priv fn must_ask(confirmed: bool, interactive: bool) -> bool fails { auth.Error } {
+    if confirmed { return false }
+    if !interactive { fail auth.plain("Unpublishing can't be undone and there is no terminal to confirm it on: pass --yes to confirm.") }
+    true
+}
+
+fn Unpublish.say_plan(args: Unpublish, registry: str) needs { std.sys.Stdio } {
+    say("🔍 Dry run mode - showing what would be unpublished:")
+    if args.version is .Some(version) {
+        say("📦 Package: ${args.package}")
+        say("🏷️  Version: ${version}")
+    } else {
+        say("📦 Package: ${args.package} (all versions)")
+    }
+    say("🌐 Registry: ${registry}")
+    say("\nRun without --dry-run to perform the actual unpublish operation.")
+}
+
+fn Unpublish.confirm(args: Unpublish) -> bool needs { std.sys.Stdio, Questions } {
+    let what = if args.version is .Some(version) { "version ${version}" } else { "ALL versions" }
+    say("⚠️  You are about to unpublish ${what} of package ${args.package}.")
+    say("   This action is IRREVERSIBLE and will permanently remove the package from the registry.")
+    say("   Users who depend on this package may experience build failures.\n")
+    Questions.confirm("Are you sure you want to continue?") ?? false
+}
+
+/// What the registry says it did.
+priv struct Unpublished { success: bool = false, message: str = "", package: UnpublishedPackage = UnpublishedPackage {} }
+
+struct UnpublishedPackage { name: str = "", scope: Option<str> = .None, versions: Vec<str> = [] }
+
+fn UnpublishedPackage.text(p: UnpublishedPackage) -> str { if p.scope is .Some(scope) { "${scope}/${p.name}" } else { p.name.clone() } }
+
+fn Unpublish.send(args: Unpublish, registry: str, token: str) -> Unpublished needs { web.Web } fails { auth.Error } {
+    let query: Vec<(str, str)> = []
+    if args.version is .Some(version) { query.push(("version", version.clone())) }
+    if args.force { query.push(("force", "true")) }
+    let url = auth.with_query("${registry}/api/v1/registry/packages/${args.package}", query) catch { e => fail auth.because("builder error", e.message) }
+    let response = web.Web.send(auth.authorized(web.Request { method: "DELETE", url }, token)) catch { why => fail auth.Error { message: why.reason.clone(), causes: why.causes.clone() } }
+    if !response.ok() { fail auth.plain(args.refusal(response)) }
+    wire.parse<Unpublished>(response.body, { mut r => read_unpublished(mut r)? }) catch { wire.BadJson { message } => fail auth.because(auth.BAD_BODY, message) }
+}
+
+fn Unpublish.refusal(args: Unpublish, response: web.Response) -> str {
+    match response.status {
+        404 => if args.version.is_some() { "Package version not found. The specified version may not exist or may have already been unpublished." }
+            else { "Package not found. The package may not exist or may have already been unpublished." }
+        403 => "Access denied. You may not have permission to unpublish this package.\nOnly package owners and organization members with appropriate permissions can unpublish packages."
+        400 => "Bad request: ${response.text()}\nThis may happen if you're trying to unpublish all versions without the --force flag."
+        401 => "Authentication failed. Please run '${hints.npx_codemod(auth.VERSION, "login")}' again.\nYour session may have expired."
+        _ => "Unpublish failed with status ${web.status_text(response.status)}: ${response.text()}"
+    }
+}
+
+priv fn read_unpublished(mut r: wire.Reader) -> Unpublished fails { wire.BadJson } {
+    let u = Unpublished {}
+    r.fields("UnpublishResponse", [wire.required("success"), wire.required("message"), wire.required("unpublished")], { mut r, field =>
+        match field {
+            0 => u.success = r.boolean()?
+            1 => u.message = r.text()?
+            _ => u.package = read_unpublished_package(mut r)?
+        }
+    })?
+    u
+}
+
+priv fn read_unpublished_package(mut r: wire.Reader) -> UnpublishedPackage fails { wire.BadJson } {
+    let p = UnpublishedPackage {}
+    r.fields("UnpublishedPackage", [wire.required("name"), wire.optional("scope"), wire.required("versions")], { mut r, field =>
+        match field {
+            0 => p.name = r.text()?
+            1 => p.scope = r.opt_text()?
+            _ => p.versions = r.texts()?
+        }
+    })?
+    p
+}

@@ -1,0 +1,47 @@
+/// What `planUpgrade()` of `codemod/compat` gives a step.
+namespace workflow
+
+/// Plan the upgrade of the 1.x package at `path`, from the target as the step
+/// sees it: as earlier steps of a dry run left it, with what the step itself
+/// `changed`, by path in the target, with null for a file that is gone.
+fn upgrade_plan(run: Run, step: Step, path: str, changed: std.json.Value) -> Result<str, str>
+    needs { step_code.Library, Events, Halt, target.Target, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let root = (try std.path.resolve(run.target)).ok() ?? run.target.clone()
+    let texts: Map<str, Option<str>> = Map.new()
+    if earlier(run) is .Some(files) {
+        for (file, text) in files.entries() { texts.insert(std.path.join(root, file), text.clone()) }
+    }
+    if changed is .Object { keys, values } {
+        for i in 0..keys.len() { texts.insert(std.path.join(root, keys[i]), values[i].as_str()) }
+    }
+    provide { compat.PackageFiles.Target(root.clone(), texts), compat.Scripts.Live } {
+        let plan = compat.plan_upgrade(root, path) catch { why => return .Err(why.why.clone()) }
+        if plan.problems.is_empty() { plan.check_loads(root, { loading => why_not(run, step, root, loading) }) }
+        .Ok(wire.compact(plan.to_json()))
+    }
+}
+
+/// Load a script as a step of the upgraded workflow would. Why it does not
+/// load, or nothing.
+priv fn why_not(run: Run, step: Step, root: str, loading: compat.Loading) -> Option<str>
+    needs { step_code.Library, Events, Halt, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let work = step_code.Step {
+        work: .Load { module: loading.module.clone(), planned: loading.planned.clone() }
+        code: step_code.Code { id: "load", source: "", captures: .Null }
+        workflow: run.workflow.clone()
+        dir: loading.dir.clone()
+        package: loading.package.clone()
+        target: root.clone()
+        legacy_fs: true
+    }
+    let loaded = provide { NoFiles, RunWants, OnlyLoads(step) } { try step_code.run(work) }
+    if loaded is .Err(bad) { .Some(if stopped() { "the run was canceled" } else { bad.why.clone() }) } else { .None }
+}
+
+/// For a module that is only loaded.
+priv layer OnlyLoads(step: Step): step_code.Host needs { Events } {
+    fn answer(name: str, _args: Vec<std.json.Value>) -> Result<str, str> { .Err("a module that loads cannot call '${name}'") }
+    fn log(line: str) { step.log(line) }
+    fn experimental(_api: str) {}
+    fn deprecated(_api: str) {}
+}

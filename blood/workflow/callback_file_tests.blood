@@ -1,0 +1,128 @@
+/// `run_callback_file`: a callback file run on one file, as `forEachFile`
+/// runs it, without committing what it does.
+namespace workflow
+
+/// Run `callback` on `text` as the file `path`, which is not on disk.
+priv fn run_text(h: Harness, callback: str, path: str, text: str) -> CallbackFileRun needs { workflow_build.Builder, step_code.Library, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, CallbackFailed } {
+    h.bundle_file("callback.ts", callback)?
+    run_callback_file(CallbackFile { callback: std.path.join(h.bundle, "callback.ts"), target: h.target.clone(), path: path.clone(), text: text.clone(), language: .Some("typescript") }, { _said => () })?
+}
+
+/// Why it failed.
+priv fn text_failure(h: Harness, callback: str, path: str, text: str) -> str needs { workflow_build.Builder, step_code.Library, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    h.bundle_file("callback.ts", callback)?
+    let request = CallbackFile { callback: std.path.join(h.bundle, "callback.ts"), target: h.target.clone(), path: path.clone(), text: text.clone(), language: .Some("typescript") }
+    match (try run_callback_file(request, { _said => () })) { .Ok(_) => "it did not fail", .Err(why) => why.message.clone() }
+}
+
+test "the last write and the return value come back" {
+    provide { Engine } {
+        in_harness({ h =>
+            let run = run_text(h, r#"
+import { parse } from "codemod/ast-grep";
+export default (file: any) => {
+  file.write("first");
+  file.write(parse(file).root().text().replace("var", "let"));
+  return { path: file.path, language: file.language };
+};
+"#, "src/a.ts", "var a = 1;")?
+            assert run.written == .Some("let a = 1;")
+            assert run.output == .Some(json(r#"{ "path": "src/a.ts", "language": "typescript" }"#))
+            assert run.renamed.is_none() && !run.deleted
+        })?
+    }
+}
+
+test "a file left alone returns nothing" {
+    provide { Engine } {
+        in_harness({ h =>
+            let run = run_text(h, "export default () => {};", "a.ts", "x")?
+            assert run == CallbackFileRun {}
+        })?
+    }
+}
+
+test "renames and deletes are reported" {
+    provide { Engine } {
+        in_harness({ h =>
+            let run = run_text(h, "export default (file: any) => { file.rename('lib/b.ts'); file.delete(); };", "a.ts", "x")?
+            assert run.renamed == .Some("lib/b.ts")
+            assert run.deleted
+        })?
+    }
+}
+
+test "a thrown error or a failed file is an error" {
+    provide { Engine } {
+        in_harness({ h =>
+            let thrown = text_failure(h, "export default () => { throw new Error('boom'); };", "a.ts", "x")?
+            assert thrown.contains("boom")
+            let failed = text_failure(h, "import { failFile } from 'codemod/runtime';\nexport default () => { failFile('not this one'); };", "a.ts", "x")?
+            assert failed.contains("not this one")
+        })?
+    }
+}
+
+test "a default export that is not a function is refused" {
+    provide { Engine } {
+        in_harness({ h =>
+            let error = text_failure(h, "export default { transform() {} };", "a.ts", "x")?
+            assert error.contains("must default-export a forEachFile callback")
+        })?
+    }
+}
+
+/// The callback runs from its own file, whatever it is called.
+test "a callback named like the wrapper still runs from its directory" {
+    provide { Engine } {
+        in_harness({ h =>
+            h.bundle_file("scripts/helper.ts", "export const suffix = \"!\";\n")?
+            for name in ["__codemod_callback_file.js", "migrate.ts"] {
+                h.bundle_file("scripts/${name}", "import { suffix } from \"./helper.ts\";\nexport default (file) => { file.write(file.text + suffix); };\n")?
+                let callback = std.path.join(h.bundle, "scripts/${name}")
+                let run = run_callback_file(CallbackFile { callback, target: h.target.clone(), path: "a.ts", text: "x", language: .Some("typescript") }, { _said => () })?
+                assert run.written == .Some("x!")
+            }
+        })?
+    }
+}
+
+test "commits to the file come back as its text and other files fail" {
+    provide { Engine } {
+        in_harness({ h =>
+            let callback = r#"
+import { parse } from "codemod/ast-grep";
+import { commitChanges } from "codemod/workflow";
+import { createFile } from "codemod/files";
+export default (file: any) => {
+  const root = parse(file).root();
+  commitChanges([root.find("var").replace("let")]);
+  if (file.path === "b.ts") commitChanges([createFile("c.ts", "x")]);
+};
+"#
+            let run_a = run_text(h, callback, "a.ts", "var a = 1;")?
+            assert run_a.written == .Some("let a = 1;")
+
+            let error = text_failure(h, callback, "b.ts", "var b = 1;")?
+            assert error.contains("c.ts") && error.contains("only edits to the file under test")
+        })?
+    }
+}
+
+// `codemod jssg test --callback` prints these.
+test "a callback's notices are told with what it logs" {
+    provide { Engine } {
+        in_harness({ h =>
+            h.bundle_file("callback.ts", "import { semver } from 'codemod/deps';\nexport default () => { console.log('hello'); semver.satisfies('1.2.0', '^1.0.0'); };")?
+            let said: Vec<str> = []
+            let _ = run_callback_file(CallbackFile { callback: std.path.join(h.bundle, "callback.ts"), target: h.target.clone(), path: "a.ts", text: "x" }, { event =>
+                match event {
+                    .Progress { message, .. } => said.push(message.clone())
+                    .Experimental(api) => said.push("experimental ${api}")
+                    _ => {}
+                }
+            })?
+            assert said == ["hello", "experimental codemod/deps.semver"]
+        })?
+    }
+}

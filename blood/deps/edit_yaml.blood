@@ -1,0 +1,461 @@
+/// The YAML half of the edits: block mappings are found by their lines, so
+/// an edit rewrites one line and leaves the rest of the file as it is.
+namespace deps.edit
+
+/// The entries of one catalog, in order.
+@derive(Eq)
+pub struct Catalog {
+    pub name: str
+    pub entries: Vec<(str, str)>
+}
+
+/// A YAML mapping found by lines: the key line, and its entries' lines.
+@derive(Copy)
+priv struct Block {
+    /// Index of the line after the key line; entries start here.
+    start: u64
+    /// Index after the last entry line.
+    end: u64
+    /// Indent of the entries, when there are any.
+    entry_indent: Option<u64>
+    /// Indent of the key line.
+    indent: u64
+}
+
+/// `key: value` on one line, the value as written.
+priv struct Entry {
+    line: u64
+    key: str
+    value: str
+}
+
+priv fn line_indent(line: str) -> u64 { line.skip_bytes(0, { b => b == ' ' }) }
+
+/// Whether a line is one of a block's own entries, by its indent.
+priv fn at_indent(line: str, indent: Option<u64>) -> bool { line_indent(line) == (indent ?? line.len() + 1) }
+
+priv fn is_blank_or_comment(line: str) -> bool {
+    let trimmed = line.trim()
+    trimmed.is_empty() || trimmed.starts_with("#")
+}
+
+/// `key:` alone on a line (a block mapping follows), with its key unquoted.
+priv fn block_key(line: str) -> Option<str> {
+    let content = line.trim()
+    let end = content.find(" #") ?? content.len()
+    let bare = content[0..end].trim_end()
+    if !bare.ends_with(":") { return .None }
+    .Some(unquote(bare[0..bare.len() - 1]))
+}
+
+priv fn unquote(text: str) -> str {
+    let t = text.trim()
+    let quoted = (t.starts_with("'") && t.ends_with("'")) || (t.starts_with("\"") && t.ends_with("\""))
+    if t.len() >= 2 && quoted { t[1..t.len() - 1].clone() } else { t.clone() }
+}
+
+/// The block of `key` among the children of `parent` (or at the top level).
+priv fn find_block(lines: Vec<str>, parent: Option<Block>, key: str) -> Option<Block> {
+    let from: u64 = 0
+    let to = lines.len()
+    let indent: u64 = 0
+    if parent is .Some(outer) {
+        from = outer.start
+        to = outer.end
+        indent = outer.entry_indent?
+    }
+    for i in from..to {
+        if is_blank_or_comment(lines[i]) || line_indent(lines[i]) != indent { continue }
+        if block_key(lines[i]) != .Some(key.clone()) { continue }
+        let block = Block { start: i + 1, end: i + 1, entry_indent: .None, indent }
+        for at in i + 1..lines.len() {
+            if is_blank_or_comment(lines[at]) { continue }
+            let next_indent = line_indent(lines[at])
+            if next_indent <= indent { break }
+            if block.entry_indent.is_none() { block.entry_indent = .Some(next_indent) }
+            block.end = at + 1
+        }
+        return .Some(move block)
+    }
+    .None
+}
+
+/// The key and value of a line, none when it has no `key:`.
+priv fn entry(lines: Vec<str>, at: u64) -> Option<Entry> {
+    let line: view str = lines[at]
+    let content = line[line_indent(line)..].clone()
+    let key = ""
+    let rest = ""
+    if content.starts_with("'") || content.starts_with("\"") {
+        let end = (try content.find_from(content[0..1], 1)).ok()?
+        key = content[1..end].clone()
+        rest = content[end + 1..].trim_start()
+    } else {
+        let colon = (try content.find(":")).ok()?
+        key = content[0..colon].trim()
+        rest = content[colon..].clone()
+    }
+    if !rest.starts_with(":") { return .None }
+    .Some(Entry { line: at, key: key.clone(), value: rest[1..].trim() })
+}
+
+/// A YAML scalar's text as written: quotes removed, comment dropped.
+priv fn scalar(text: str) -> str {
+    let t = text.trim()
+    if t.starts_with("'") || t.starts_with("\"") {
+        if (try t.find_from(t[0..1], 1)) is .Ok(end) { return t[1..end].clone() }
+    }
+    if (try t.find(" #")) is .Ok(at) { t[0..at].trim() } else { t.clone() }
+}
+
+/// `value` as a YAML scalar, quoted the way `like` (the old value) was, or
+/// with single quotes when YAML would read it as something else.
+priv fn yaml_scalar(value: str, like: Option<str>) -> str {
+    let old = (like.clone() ?? "").trim()
+    if old.starts_with("\"") { return quote(value) }
+    if !old.starts_with("'") && !needs_quotes(value) { return value.clone() }
+    let escaped = value.replace("'", "''")
+    "'${escaped}'"
+}
+
+priv fn needs_quotes(value: str) -> bool {
+    if value.is_empty() || value == "~" || value.contains(": ") || value.contains(" #") { return true }
+    if !"*&!|>'\"%@`{[#,?-:".contains(value[0..value.decode_char(0).len]) { return false }
+    // A negative number is no list item.
+    !(value.starts_with("-") && value.len() > 1 && std.text.is_ascii_digit(value.byte(1)))
+}
+
+priv fn yaml_key(key: str) -> str {
+    if key.starts_with("@") || key.contains(":") || key.contains(" ") || key.contains("#") { "'${key}'" } else { key.clone() }
+}
+
+/// The block at `path`, keys from the top level.
+priv fn path_block(lines: Vec<str>, path: Vec<str>) -> Option<Block> {
+    let block: Option<Block> = .None
+    for key in path { block = .Some(find_block(lines, block, key)?) }
+    block
+}
+
+/// The block of a YAML catalog: `catalog` for the default one, or `catalogs`
+/// then its name.
+priv fn catalog_block(lines: Vec<str>, catalog: str) -> Option<Block> {
+    if catalog == "default" {
+        if find_block(lines, .None, "catalog") is .Some(block) { return .Some(block) }
+    }
+    path_block(lines, ["catalogs", catalog.clone()])
+}
+
+/// The first word of `text`: up to a space of any kind.
+priv fn first_word(text: str) -> str {
+    let at: u64 = 0
+    while at < text.len() {
+        let decoded = text.decode_char(at)
+        if std.text.is_whitespace(decoded.c) { break }
+        at += decoded.len
+    }
+    text[0..at].clone()
+}
+
+/// A value's anchor (`&name value`) and the value after it.
+priv fn split_anchor(value: str) -> (Option<str>, str) {
+    let trimmed = value.trim()
+    if !trimmed.starts_with("&") { return (.None, move trimmed) }
+    let anchor = first_word(trimmed[1..])
+    let body = trimmed[1 + anchor.len()..].trim_start()
+    (.Some(move anchor), move body)
+}
+
+/// The anchor an alias value (`*name`) refers to.
+priv fn alias(value: str) -> Option<str> {
+    let trimmed = value.trim()
+    if !trimmed.starts_with("*") { return .None }
+    let name = first_word(trimmed[1..])
+    if name.is_empty() { .None } else { .Some(move name) }
+}
+
+/// Where the comment after a scalar starts, its leading space included.
+priv fn comment_start(body: str) -> u64 {
+    if body.starts_with("'") || body.starts_with("\"") {
+        if (try body.find_from(body[0..1], 1)) is .Ok(end) { return end + 1 }
+        return body.len()
+    }
+    body.find(" #") ?? body.len()
+}
+
+/// The scalar anchors a YAML text defines, `key: &name value` or
+/// `- &name value`, by name.
+priv fn yaml_anchors(lines: Vec<str>) -> Map<str, str> {
+    let anchors: Map<str, str> = Map.new()
+    for i in 0..lines.len() {
+        if is_blank_or_comment(lines[i]) { continue }
+        let value = ""
+        if entry(lines, i) is .Some(found) { value = found.value.clone() } else {
+            let trimmed = lines[i].trim()
+            if !trimmed.starts_with("- ") { continue }
+            value = trimmed[2..].trim()
+        }
+        let (anchor, body) = split_anchor(value)
+        if anchor is .Some(name) { if !body.is_empty() { anchors.insert(name.clone(), scalar(body)) } }
+    }
+    anchors
+}
+
+/// What an entry's value means: an alias gives its anchor's value, an
+/// anchored value the value itself; none for an alias to no anchor.
+priv fn resolve_value(value: str, anchors: Map<str, str>) -> Option<str> {
+    if alias(value) is .Some(name) { return anchors.lookup(name) }
+    let (_, body) = split_anchor(value)
+    .Some(scalar(body))
+}
+
+/// The entries of a block mapping, aliases resolved.
+priv fn block_entries(lines: Vec<str>, block: Block, anchors: Map<str, str>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for i in block.start..block.end {
+        if is_blank_or_comment(lines[i]) || !at_indent(lines[i], block.entry_indent) { continue }
+        let .Some(found) = entry(lines, i) else { continue }
+        let .Some(value) = resolve_value(found.value, anchors) else { continue }
+        out.push((found.key.clone(), value.clone()))
+    }
+    out
+}
+
+/// A parsed mapping's entries as names and ranges, `<<` merged in.
+priv fn parsed_entries(doc: yaml.Doc, id: yaml.NodeId) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (key, value) in merged(doc, id) {
+        let .Some(name) = deps.yml.string(doc, key) else { continue }
+        let .Some(range) = deps.yml.text(doc, value) else { continue }
+        out.push((name.clone(), range.clone()))
+    }
+    out
+}
+
+/// A mapping's entries with those of the mappings its `<<` key names, which
+/// add keys but never replace one.
+priv fn merged(doc: yaml.Doc, id: yaml.NodeId) -> Vec<(yaml.NodeId, yaml.NodeId)> {
+    let own = deps.yml.entries(doc, id)
+    let .Some(at) = own.find_index({ pair => deps.yml.string(doc, pair.0) == .Some("<<") }) else { return own }
+    let source = own[at].1
+    let _ = own.try_remove(at)
+    let sources: Vec<yaml.NodeId> = []
+    if deps.yml.is_map(doc, source) { sources.push(source) } else {
+        let next = doc.first_child(source)
+        while next is .Some(item) {
+            sources.push(item)
+            next = doc.next_child(source, item)
+        }
+    }
+    let known: Set<str> = Set.new()
+    for (key, _) in own { known.insert(deps.yml.text(doc, key) ?? "") }
+    for mapping in sources {
+        for (key, value) in deps.yml.entries(doc, mapping) {
+            if known.insert(deps.yml.text(doc, key) ?? "") { own.push((key, value)) }
+        }
+    }
+    own
+}
+
+/// The entries of the catalogs in a YAML file: `catalog` (default) and every
+/// `catalogs.<name>`. Anchored values and aliases resolve; a catalog written
+/// inline (`catalog: { react: ^18.2.0 }`) is read, though it is not edited.
+pub fn yaml_catalogs(text: str) -> Vec<Catalog> {
+    let lines = text.lines()
+    let anchors = yaml_anchors(lines)
+    let found: Vec<Catalog> = []
+    if find_block(lines, .None, "catalog") is .Some(block) {
+        found.push(Catalog { name: "default", entries: block_entries(lines, block, anchors) })
+    }
+    if find_block(lines, .None, "catalogs") is .Some(catalogs) {
+        for i in catalogs.start..catalogs.end {
+            if is_blank_or_comment(lines[i]) || !at_indent(lines[i], catalogs.entry_indent) { continue }
+            let .Some(name) = block_key(lines[i]) else { continue }
+            let .Some(block) = find_block(lines, .Some(catalogs), name) else { continue }
+            found.push(Catalog { name: name.clone(), entries: block_entries(lines, block, anchors) })
+        }
+    }
+    // Catalogs written inline: a YAML parser reads them.
+    for catalog in inline_catalogs(text) {
+        if !found.any({ known => known.name == catalog.name }) { found.push(catalog.clone()) }
+    }
+    found
+}
+
+priv fn inline_catalogs(text: str) -> Vec<Catalog> {
+    let out: Vec<Catalog> = []
+    let .Ok(doc) = try deps.yml.documents(text) else { return out }
+    if doc.doc_count() != 1 { return out }
+    let .Some(root) = doc.doc_root(0) else { return out }
+    if deps.yml.field(doc, root, "catalog") is .Some(catalog) {
+        if deps.yml.is_map(doc, catalog) { out.push(Catalog { name: "default", entries: parsed_entries(doc, catalog) }) }
+    }
+    let .Some(named) = deps.yml.field(doc, root, "catalogs") else { return out }
+    for (key, catalog) in merged(doc, named) {
+        let .Some(name) = deps.yml.string(doc, key) else { continue }
+        if deps.yml.is_map(doc, catalog) { out.push(Catalog { name: name.clone(), entries: parsed_entries(doc, catalog) }) }
+    }
+    out
+}
+
+/// The entries of the block mapping at `path` (keys from the top level),
+/// aliases resolved; empty when there is none.
+pub fn yaml_entries(text: str, path: Vec<str>) -> Vec<(str, str)> {
+    let lines = text.lines()
+    let .Some(block) = path_block(lines, path) else { return [] }
+    block_entries(lines, block, yaml_anchors(lines))
+}
+
+/// The items of a list at the top level, as the `packages` globs of a
+/// pnpm-workspace.yaml.
+pub fn yaml_list(text: str, key: str) -> Vec<str> {
+    let lines = text.lines()
+    let out: Vec<str> = []
+    let .Some(block) = find_block(lines, .None, key) else { return out }
+    for i in block.start..block.end {
+        let trimmed = lines[i].trim()
+        if trimmed.starts_with("- ") { out.push(scalar(trimmed[2..])) }
+    }
+    out
+}
+
+priv fn join_lines(text: str, lines: Vec<str>) -> str {
+    let nl = newline(text)
+    let joined = std.text.join(lines, nl)
+    if text.ends_with("\n") { joined.push(nl) }
+    joined
+}
+
+/// The line of `name` among a block's entries.
+priv fn find_entry(lines: Vec<str>, block: Block, name: str) -> Option<Entry> {
+    for i in block.start..block.end {
+        if !at_indent(lines[i], block.entry_indent) { continue }
+        if entry(lines, i) is .Some(found) { if found.key == name { return .Some(found.clone()) } }
+    }
+    .None
+}
+
+/// The line up to its value.
+priv fn before_value(line: str, value: str) -> str {
+    line[0..line.trim_end().len() - value.len()].clone()
+}
+
+/// Set `name` in a block mapping to `range` (added when missing). An
+/// anchored value keeps its anchor, so its aliases follow it; an alias whose
+/// anchor already has `range` is left, and otherwise becomes `range`.
+priv fn map_set(text: str, block: Block, name: str, range: str) -> Edited {
+    let lines = text.lines()
+    let .Some(found) = find_entry(lines, block, name) else {
+        let indent = " ".repeat(block.entry_indent ?? (block.indent + 2))
+        let line = "${indent}${yaml_key(name)}: ${yaml_scalar(range, .None)}"
+        if (try lines.insert(block.end, move line)).is_err() { return Edited { text: text.clone() } }
+        return Edited { text: join_lines(text, lines) }
+    }
+    let old = resolve_value(found.value, yaml_anchors(lines))
+    let prefix = ""
+    let written: Option<str> = .None
+    let comment = ""
+    if alias(found.value) is .Some(anchor) {
+        if old == .Some(range.clone()) { return Edited { text: text.clone(), old: move old } }
+        comment = found.value[1 + anchor.len()..].clone()
+    } else {
+        let (_, body) = split_anchor(found.value)
+        let end = comment_start(body)
+        prefix = found.value[0..found.value.len() - body.len()].clone()
+        written = .Some(body[0..end].clone())
+        comment = body[end..].clone()
+    }
+    let start = before_value(lines[found.line], found.value)
+    lines[found.line] = "${start}${prefix}${yaml_scalar(range, written)}${comment}"
+    Edited { text: join_lines(text, lines), old: move old }
+}
+
+/// Remove `name` from a block mapping. When its value is anchored and
+/// aliases use the anchor, the first of them takes the anchor and the value.
+priv fn map_remove(text: str, block: Block, name: str) -> Edited {
+    let lines = text.lines()
+    let .Some(found) = find_entry(lines, block, name) else { return Edited { text: text.clone() } }
+    let old = resolve_value(found.value, yaml_anchors(lines))
+    let (anchor, body) = split_anchor(found.value)
+    if anchor is .Some(anchor) {
+        for i in found.line + 1..lines.len() {
+            let .Some(heir) = entry(lines, i) else { continue }
+            if alias(heir.value) != .Some(anchor.clone()) { continue }
+            let start = before_value(lines[i], heir.value)
+            let after: view str = heir.value[1 + anchor.len()..]
+            let written: view str = body[0..comment_start(body)]
+            lines[i] = "${start}&${anchor} ${written}${after}"
+            break
+        }
+    }
+    let _ = lines.try_remove(found.line)
+    Edited { text: join_lines(text, lines), old: move old }
+}
+
+/// Rename `from` to `to` in a block mapping, setting its value to `value`
+/// when given. When `to` is there too, `from` is removed and `to` keeps its
+/// value, or gets `value`.
+priv fn map_rename(text: str, block: Block, from: str, to: str, value: Option<str>) -> Edited {
+    let lines = text.lines()
+    let .Some(found) = find_entry(lines, block, from) else { return Edited { text: text.clone() } }
+    if from != to && find_entry(lines, block, to).is_some() {
+        let removed = map_remove(text, block, from)
+        if value is .Some(given) {
+            // The block lost a line.
+            let rest: Block = block
+            rest.end -= 1
+            removed.text = map_set(removed.text, rest, to, given).text.clone()
+        }
+        return removed
+    }
+    let line: str = lines[found.line].clone()
+    let start = line_indent(line)
+    let end = line.find_from(":", start) ?? start
+    if byte_at(line, start, '\'') || byte_at(line, start, '"') {
+        end = (line.find_from(line[start..start + 1], start + 1) ?? start) + 1
+    }
+    end = start + line[start..end].trim_end().len()
+    lines[found.line] = splice(line, start, end, yaml_key(to))
+    let renamed = join_lines(text, lines)
+    if value is .Some(given) { return map_set(renamed, block, to, given) }
+    let old: Option<str> = .None
+    if find_entry(lines, block, to) is .Some(kept) { old = resolve_value(kept.value, yaml_anchors(lines)) }
+    Edited { text: move renamed, old: move old }
+}
+
+/// Set `name` in a YAML catalog to `range` (added when missing). An anchored
+/// entry keeps its anchor, so the entries that alias it follow; an alias
+/// whose anchor has another range becomes the range itself.
+pub fn yaml_catalog_set(text: str, catalog: str, name: str, range: str) -> Edited fails { deps.Failed } {
+    let .Some(block) = catalog_block(text.lines(), catalog) else {
+        fail deps.Failed { message: "no catalog '${catalog}' (or it is written inline, which is not edited)" }
+    }
+    map_set(text, block, name, range)
+}
+
+/// Remove `name` from a YAML catalog.
+pub fn yaml_catalog_remove(text: str, catalog: str, name: str) -> Edited {
+    let .Some(block) = catalog_block(text.lines(), catalog) else { return Edited { text: text.clone() } }
+    map_remove(text, block, name)
+}
+
+/// Set `key` in the block mapping at `path` to `value`; it fails when there
+/// is no such block mapping.
+pub fn yaml_set(text: str, path: Vec<str>, key: str, value: str) -> Edited fails { deps.Failed } {
+    let .Some(block) = path_block(text.lines(), path) else {
+        fail deps.Failed { message: "no '${std.text.join(path, ".")}' (or it is written inline, which is not edited)" }
+    }
+    map_set(text, block, key, value)
+}
+
+/// Remove `key` from the block mapping at `path`.
+pub fn yaml_remove(text: str, path: Vec<str>, key: str) -> Edited {
+    let .Some(block) = path_block(text.lines(), path) else { return Edited { text: text.clone() } }
+    map_remove(text, block, key)
+}
+
+/// Rename `from` to `to` in the block mapping at `path`, setting its value to
+/// `value` when given; as [[json_rename]] when `to` is there too.
+pub fn yaml_rename(text: str, path: Vec<str>, from: str, to: str, value: Option<str>) -> Edited {
+    let .Some(block) = path_block(text.lines(), path) else { return Edited { text: text.clone() } }
+    map_rename(text, block, from, to, value)
+}

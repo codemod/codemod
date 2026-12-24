@@ -1,0 +1,54 @@
+Package {
+    name: "codemod"
+    entry: "codemod.main"
+    deps: [
+        Dep { name: "agent_commands", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "agent_docs" }
+        Dep { name: "ai_commands", allow_ffi: true }
+        Dep { name: "args" }
+        Dep { name: "auth" }
+        Dep { name: "behavior" }
+        Dep { name: "behavior_live", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "command_line" }
+        Dep { name: "commands", allow_ffi: true }
+        Dep { name: "compat", allow_ffi: true }
+        Dep { name: "console" }
+        Dep { name: "core" }
+        Dep { name: "deps", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "diagnostics" }
+        Dep { name: "engines", allow_ffi: true }
+        Dep { name: "hints" }
+        Dep { name: "init" }
+        Dep { name: "jssg", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "launcher_ui", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "layout" }
+        Dep { name: "managed_updates", allow_ffi: true }
+        Dep { name: "manifest" }
+        Dep { name: "mcp", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "progress" }
+        Dep { name: "publishing", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "report_server", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "run_guards" }
+        Dep { name: "strictness" }
+        Dep { name: "syntax", caps: [.Clock, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "repository" }
+        Dep { name: "run_commands", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "run_telemetry", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "running", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "runs", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "self_update" }
+        Dep { name: "semver", source: .Blood }
+        Dep { name: "state" }
+        Dep { name: "telemetry" }
+        Dep { name: "upgrade", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "web" }
+        Dep { name: "wire" }
+        Dep { name: "workflow", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "workflow_build", source: .Path { path: "../workflow_build" }, allow_ffi: true }
+        Dep { name: "workflow_cases", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "yaml_value" }
+    ]
+    // The engine library, `poll` for the control channel, and `execve` for
+    // `codemod proxy` to become the tool it runs.
+    ffi: Ffi { symbols: ["codemod_*", "poll", "execve"] }
+}

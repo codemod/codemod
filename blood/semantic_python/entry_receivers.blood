@@ -1,0 +1,159 @@
+/// The objects that frameworks make: what registers functions on them, and
+/// how they are mounted below each other.
+namespace semantic_python
+
+/// An app, a router, a group of commands.
+struct Receiver {
+    /// Its index in `frameworks()`.
+    framework: u64
+    /// Its own prefix or name.
+    own: Option<str>
+    parents: Vec<Mounted> = []
+}
+
+struct Mounted { below: Val, prefix: Option<str>, replaces: bool }
+
+/// Groups of commands that are deeper than this are not found.
+priv const GROUP_DEPTH: u64 = 4
+/// Objects that are mounted deeper than this have only their own prefix.
+priv const MOUNT_DEPTH: u64 = 16
+
+fn EntrySearch.find_receivers(mut search: EntrySearch, tree: Tree, table: Vec<Framework>) needs { std.sys.Fs, engines.Python } {
+    for file in search.own.clone() {
+        for scope in 0..search.at(file).scopes.len().to_u32() {
+            for (name, call) in search.made_in(file, scope) { search.find_made(tree, table, NamedValue { file, scope, name: name.clone() }, call) }
+        }
+    }
+    // Each round finds the groups below those of the round before.
+    for _ in 0..GROUP_DEPTH { if !search.find_groups(tree, table) { break } }
+    search.find_mounts(tree, table)
+}
+
+/// The names in a scope that are bound to calls.
+fn EntrySearch.made_in(search: EntrySearch, file: u32, scope: u32) -> Vec<(str, u32)> {
+    let summary = search.at(file)
+    let found: Vec<(str, u32)> = []
+    let names = summary.scopes[scope].names.keys_view().to_vec()
+    names.sort()
+    for name in names {
+        if summary.scopes[scope].names.lookup(name) is .Some(.Value(ex)) && summary.exprs[ex] is .Call(_) { found.push((name.clone(), ex)) }
+    }
+    found
+}
+
+/// `router = APIRouter(prefix="/x")`
+priv fn EntrySearch.find_made(mut search: EntrySearch, tree: Tree, table: Vec<Framework>, value: NamedValue, call: u32) needs { std.sys.Fs, engines.Python } {
+    let file = value.file
+    let scope = value.scope
+    let made_by = search.external(tree, file, scope, search.at(file).callee(call)) ?? return
+    for framework in 0..table.len() {
+        for maker in table[framework].makers {
+            if maker.name != made_by { continue }
+            let first: Option<u32> = if maker.first { search.at(file).arg(call, 0) } else { .None }
+            let written = if first.is_some() { first } else { search.at(file).named(call, maker.named) }
+            let own: Option<str> = .None
+            if written is .Some(ex) { own = .Some(search.piece(tree, file, scope, ex)) }
+            search.receivers.insert(.Bound(value.clone()), Receiver { framework, own })
+        }
+    }
+}
+
+/// `@click.group()`, and `@cli.group()` below a group. Whether there are
+/// new ones.
+priv fn EntrySearch.find_groups(mut search: EntrySearch, tree: Tree, table: Vec<Framework>) -> bool needs { std.sys.Fs, engines.Python } {
+    let is_new = false
+    for file in search.own.clone() {
+        for at in 0..search.at(file).defs.len().to_u32() {
+            let def = Def { file, at }
+            if search.receivers.contains(.Def(def)) { continue }
+            let scope = search.def(def).scope
+            for decorator in search.def(def).decorators.clone() {
+                let (framework, below) = search.group_of(tree, table, file, scope, decorator) ?? continue
+                let own = command_name(search.at(file), decorator, search.def(def).name)
+                let parents: Vec<Mounted> = []
+                if below is .Some(below) { parents.push(Mounted { below: below.clone(), prefix: .None, replaces: false }) }
+                search.receivers.insert(.Def(def), Receiver { framework, own: .Some(own), parents })
+                is_new = true
+                break
+            }
+        }
+    }
+    is_new
+}
+
+/// The framework whose decorator makes an object of the function, and the
+/// object that it is below.
+priv fn EntrySearch.group_of(mut search: EntrySearch, tree: Tree, table: Vec<Framework>, file: u32, scope: u32, decorator: u32) -> Option<(u64, Option<Val>)> needs { std.sys.Fs, engines.Python } {
+    let callee = search.at(file).callee(decorator)
+    if search.external(tree, file, scope, callee) is .Some(name) {
+        for framework in 0..table.len() { if table[framework].making_decorators.contains(name) { return .Some((framework, .None)) } }
+        return .None
+    }
+    let (object, method) = search.at(file).split_method(callee)?
+    let below = search.resolve(tree, file, scope, object)
+    let framework = search.framework_of(below)?
+    if table[framework].making_methods.contains(method) { .Some((framework, .Some(below))) } else { .None }
+}
+
+fn EntrySearch.framework_of(search: EntrySearch, value: Val) -> Option<u64> { .Some(search.receivers.get_view(value)?.framework) }
+
+/// `parent.include_router(child, prefix="/x")`
+priv fn EntrySearch.find_mounts(mut search: EntrySearch, tree: Tree, table: Vec<Framework>) needs { std.sys.Fs, engines.Python } {
+    let found: Vec<(Val, Mounted)> = []
+    for file in search.own.clone() {
+        for python_facts.ScopedCall { scope, call } in search.at(file).statement_calls.clone() {
+            let (object, method) = search.at(file).split_method(search.at(file).callee(call)) ?? continue
+            let below = search.resolve(tree, file, scope, object)
+            let framework = search.framework_of(below) ?? continue
+            let .Some(mount) = table[framework].mount else { continue }
+            if mount.method != method { continue }
+            let written = search.at(file).arg(call, 0) ?? continue
+            let child = search.resolve(tree, file, scope, written)
+            let prefix: Option<str> = .None
+            if search.at(file).named(call, mount.prefix) is .Some(ex) { prefix = .Some(search.piece(tree, file, scope, ex)) }
+            found.push((child, Mounted { below, prefix, replaces: mount.replaces }))
+        }
+    }
+    for (child, mounted) in found { search.receivers.modify(child, { mut receiver => receiver.parents.push(mounted.clone()) }) }
+}
+
+/// What the routes or commands of an object start with, once for each way
+/// that it is mounted.
+fn EntrySearch.prefixes(search: EntrySearch, of: Val, mut below: Vec<Val>) -> Vec<Vec<str>> {
+    let .Some(receiver) = search.receivers.get_view(of) else { return [[]] }
+    let own: Vec<str> = if receiver.own is .Some(own) { [own.clone()] } else { [] }
+    if receiver.parents.is_empty() || below.contains(of) || below.len() > MOUNT_DEPTH { return [own] }
+    below.push(of.clone())
+    let found: Vec<Vec<str>> = []
+    for mounted in receiver.parents {
+        for start in search.prefixes(mounted.below, mut below) {
+            let pieces = start.clone()
+            if mounted.prefix is .Some(prefix) { pieces.push(prefix.clone()) }
+            if mounted.prefix.is_none() || !mounted.replaces { for piece in own { pieces.push(piece.clone()) } }
+            found.push(pieces)
+        }
+    }
+    let _ = (try below.pop()).ok()
+    found
+}
+
+/// The name of a command: the first argument or `name=`, else that of the
+/// function with `-` for `_`, as Click and Typer do.
+fn command_name(s: python_facts.Summary, decorator: u32, function: str) -> str {
+    let .Some(name) = s.param(decorator, 0, "name") else { return function.replace("_", "-") }
+    if s.exprs[name] is .Str(name) { name.clone() } else { "<${s.shown(name)}>" }
+}
+
+fn joined(pieces: Vec<str>, how: Join) -> str {
+    if how == .Words { return std.text.join([piece.clone() for piece in pieces if !piece.is_empty()], " ") }
+    let url = ""
+    for piece in pieces {
+        if piece.is_empty() { continue }
+        let start = url.len()
+        while start > 0 && url.byte(start - 1) == '/' { start -= 1 }
+        let from: u64 = 0
+        while from < piece.len() && piece.byte(from) == '/' { from += 1 }
+        url = "${url[..start]}/${piece[from..]}"
+    }
+    if url.is_empty() { "/" } else { url }
+}

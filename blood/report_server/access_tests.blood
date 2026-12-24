@@ -1,0 +1,146 @@
+namespace report_server
+
+priv const PORT: u16 = 4321
+priv const API: [(str, str, Route); 9] = [
+    ("GET", "/api/report", Route.Report)
+    ("GET", "/api/auth-status", Route.AuthStatus)
+    ("POST", "/api/share", Route.Share)
+    ("GET", "/api/feedback/status", Route.FeedbackStatus)
+    ("POST", "/api/feedback", Route.Feedback)
+    ("POST", "/api/feedback/agent/stream", Route.DraftStream)
+    ("POST", "/api/feedback/agent", Route.Draft)
+    ("POST", "/api/login", Route.Login)
+    ("POST", "/api/shutdown", Route.Shutdown)
+]
+
+/// A request as the page sends it: the right Host, the token, and for a POST
+/// its Origin and a JSON content type.
+priv fn from_page(access: Access, method: str, target: str) -> local_server.Request {
+    let headers = [("host", "127.0.0.1:${access.port}"), (TOKEN_HEADER, access.token.clone())].to_vec()
+    if method == "POST" {
+        headers.push(("origin", "http://127.0.0.1:${access.port}"))
+        headers.push(("content-type", "application/json"))
+    }
+    local_server.Request { method: method.clone(), target: target.clone(), headers }
+}
+
+priv fn without(request: local_server.Request, name: str) -> local_server.Request {
+    let left = request.clone()
+    left.headers.retain { header => header.0 != name }
+    left
+}
+
+priv fn with(request: local_server.Request, name: str, value: str) -> local_server.Request { also(without(request, name), name, value) }
+
+/// With one more header, whether there is one of that name or not.
+priv fn also(request: local_server.Request, name: str, value: str) -> local_server.Request {
+    let more = request.clone()
+    more.headers.push((name.clone(), value.clone()))
+    more
+}
+
+/// The status of the refusal; none when the request is let in.
+priv fn refusal(access: Access, request: local_server.Request) -> Option<u16> {
+    match (try access.admit(request)) { .Ok(_) => .None, .Err(why) => .Some(why.status) }
+}
+
+test "requests from the page reach their route" {
+    provide { std.sys.Random.Live } {
+        let access = new_access(PORT)?
+        let index = local_server.Request { method: "GET", target: "/", headers: [("host", "127.0.0.1:4321")] }
+        assert access.admit(index)? == .Index
+        for (method, path, route) in API {
+            let request = from_page(access, method, path)
+            assert access.admit(request)? == route
+            // The same page opened as localhost, with a matching Origin.
+            let here = with(with(request, "host", "localhost:4321"), "sec-fetch-site", "same-origin")
+            if method == "POST" { here = with(here, "origin", "http://localhost:4321") }
+            assert access.admit(here)? == route
+        }
+    }
+}
+
+test "every route needs this server's loopback host" {
+    provide { std.sys.Random.Live } {
+        let access = new_access(PORT)?
+        let hosts = [
+            "127.0.0.1:4322", "127.0.0.1", "localhost", "report.example:4321", "127.0.0.1.example:4321", "[::1]:4321", "0.0.0.0:4321", "127.0.0.2:4321", ""
+        ]
+        let routes = API.to_vec()
+        routes.push(("GET", "/", .Index))
+        for (method, path, _) in routes {
+            let request = from_page(access, method, path)
+            for host in hosts { assert refusal(access, with(request, "host", host)) == .Some(421) }
+            assert refusal(access, without(request, "host")) == .Some(421)
+            assert refusal(access, also(request, "host", "report.example:4321")) == .Some(421)
+            assert refusal(access, from_page(access, method, "http://report.example:4321${path}")) == .Some(421)
+        }
+    }
+}
+
+test "every API route needs the token" {
+    provide { std.sys.Random.Live } {
+        let access = new_access(PORT)?
+        let other = new_access(PORT)?
+        for (method, path, _) in API {
+            let request = from_page(access, method, path)
+            assert refusal(access, without(request, TOKEN_HEADER)) == .Some(401)
+            assert refusal(access, with(request, TOKEN_HEADER, access.token[1..].clone())) == .Some(401)
+            assert refusal(access, with(request, TOKEN_HEADER, other.token)) == .Some(401)
+            assert refusal(access, also(request, TOKEN_HEADER, other.token)) == .Some(401)
+        }
+    }
+}
+
+test "API routes refuse other origins and cross-site requests" {
+    provide { std.sys.Random.Live } {
+        let access = new_access(PORT)?
+        for (method, path, _) in API {
+            let request = from_page(access, method, path)
+            for origin in ["https://example.com", "http://localhost:4321", "https://127.0.0.1:4321", "http://127.0.0.1:4322", "http://127.0.0.1", "null"] {
+                assert refusal(access, with(request, "origin", origin)) == .Some(403)
+            }
+            for site in ["cross-site", "same-site", "none"] { assert refusal(access, with(request, "sec-fetch-site", site)) == .Some(403) }
+        }
+    }
+}
+
+test "routes that act need the page's origin and JSON" {
+    provide { std.sys.Random.Live } {
+        let access = new_access(PORT)?
+        for (method, path, route) in API {
+            assert route.acts() == (method == "POST")
+            if !route.acts() { continue }
+            let request = from_page(access, method, path)
+            assert refusal(access, without(request, "origin")) == .Some(403)
+            assert refusal(access, without(request, "content-type")) == .Some(415)
+            for kind in ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", "application/jsonp"] {
+                assert refusal(access, with(request, "content-type", kind)) == .Some(415)
+            }
+            assert access.admit(with(request, "content-type", "application/json; charset=utf-8"))? == route
+        }
+    }
+}
+
+test "unknown routes and methods are not found" {
+    provide { std.sys.Random.Live } {
+        let access = new_access(PORT)?
+        for (method, path) in [
+            ("GET", "/api/share"), ("POST", "/api/report"), ("GET", "/api/shutdown"), ("GET", "/index.html"), ("DELETE", "/api/report"), ("GET", "/api/report/")
+        ] { assert refusal(access, from_page(access, method, path)) == .Some(404) }
+    }
+}
+
+test "each server gets its own random token, in the fragment of its address" {
+    provide { std.sys.Random.Live } {
+        let (first, second) = (new_access(PORT)?, new_access(PORT)?)
+        assert first.token != second.token
+        assert first.token.len() == 43
+        for c in first.token.chars() { assert (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' }
+        assert first.launch_url() == "http://127.0.0.1:4321/#token=${first.token}"
+        assert !first.display_url().contains(first.token)
+        let request = from_page(first, "GET", "/api/report")
+        assert refusal(first, request).is_none()
+        for token in [second.token.clone(), ""] { assert refusal(first, with(request, TOKEN_HEADER, token)) == .Some(401) }
+    }
+}

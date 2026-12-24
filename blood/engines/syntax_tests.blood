@@ -1,0 +1,16 @@
+namespace engines
+
+test "syntax is checked and read" {
+    provide { std.sys.Host, Syntax.Live } {
+        assert Syntax.declarations("Rust", ["function_item"], "fn a() {\n fn b() {} }") is .Some(found) && found.len() == 2 && found[1].name == "b" && found[1].start_line == 2
+        assert Syntax.declarations("Cobol", ["x"], "") is .None
+    }
+}
+
+test "a tree is told by the kinds of its nodes" {
+    provide { std.sys.Host, Syntax.Live } {
+        assert Syntax.kinds("tsx", "a;")? == "program\n expression_statement\n  identifier\n  ;\n"
+        assert Syntax.kinds("js", "")? == "program\n"
+        assert (try Syntax.kinds("klingon", "")) is .Err(why) && why.message == "Unsupported language: klingon"
+    }
+}

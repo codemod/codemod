@@ -1,0 +1,371 @@
+/// Where values come from: the functions, classes and objects that an
+/// expression may be, through aliases, imports, calls and members.
+///
+/// Whoever names a node here has opened its file.
+namespace flow
+
+/// Where a value comes from.
+enum Origin {
+    /// A function, class, object literal or call result.
+    Node(NodeId)
+    /// An instance of a class, as opposed to the constructor value.
+    Instance(NodeId)
+    /// `import * as ns from module`, seen from a file.
+    Namespace { from: File, module: Name }
+    /// A parameter, for when a property is read on it.
+    Parameter(NodeId)
+    /// Entries of a namespace or object mapped to bound functions.
+    BoundEntries(NodeId)
+    Bound { origin: Origin, call: BoundCall }
+    /// A value of a declared type that is not a class (an interface, a type
+    /// literal, a function type).
+    Type(TypeId)
+    /// A member declared without a body to run: a method signature, a
+    /// `.d.ts` method. Calling it gives its declared return type; `this` is
+    /// what it was found on.
+    Signature { member: MemberId, this: Origin }
+}
+
+fn Program.node(p: Program, id: NodeId) -> Node { p.at(id.file).nodes[id.node] }
+
+fn Program.kind(p: Program, id: NodeId) -> language_core.FlowNodeKind { p.at(id.file).nodes[id.node].kind }
+
+/// The nodes whose value flows into a node by edges of a kind.
+fn Program.sources(p: Program, id: NodeId, via: language_core.FlowEdgeKind) -> Vec<u32> {
+    [edge.node for edge in p.at(id.file).in_edges.of(id.node) if edge.kind == via]
+}
+
+/// Whether an edge hands on the same value.
+fn is_copy(via: language_core.FlowEdgeKind) -> bool { via is .Read | .Assign | .Alias }
+
+/// The function a node is, if it is one.
+fn Program.function_of(p: Program, id: NodeId) -> Option<Function> {
+    let facts = p.at(id.file)
+    let .Some(index) = facts.function_by_node.lookup(id.node) else { return .None }
+    .Some(facts.functions[index])
+}
+
+fn Program.accessor_of(p: Program, id: NodeId) -> Option<Accessor> {
+    let .Some(function) = p.function_of(id) else { return .None }
+    function.accessor
+}
+
+/// Follow a value back to the functions, classes and objects it may be.
+fn origins(mut p: Program, start: NodeId, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let file = start.file
+    let stack = [start.node for _ in 0..1u64]
+    while stack.try_pop() is .Some(current) {
+        let id = NodeId { file, node: current }
+        if !seen.insert(id) { continue }
+        let facts = p.at(file)
+        if facts.registry_reads.lookup(current) is .Some(value) {
+            // Neither an earlier store nor another key of the registry is an
+            // answer, even if this read has no value.
+            if value is .Some(value) { stack.push(value) }
+            continue
+        }
+        if facts.object_copies.has(current) || facts.array_elements.has(current) {
+            out.push(.Node(id))
+            continue
+        }
+        if facts.class_receivers.lookup(current) is .Some(receiver) {
+            let class_node = NodeId { file, node: receiver.class_node }
+            if dynamic_this(mut p, id) is .Some(instance) {
+                out.push(.Instance(instance))
+            } else if receiver.is_constructor {
+                out.push(.Node(class_node))
+            } else {
+                out.push(.Instance(class_node))
+            }
+            continue
+        }
+        let node = p.node(id)
+        match node.kind {
+            .Call => {
+                call_origins(mut p, id, mut seen, mut out)
+                continue
+            }
+            .Function | .Class | .Object | .Array => {
+                out.push(.Node(id))
+                continue
+            }
+            .This => {
+                this_origins(mut p, id, node.function, mut seen, mut out)
+                continue
+            }
+            .Import => {
+                import_origins(mut p, id, mut seen, mut out)
+                continue
+            }
+            _ => ()
+        }
+        if node.kind is .Parameter && node.binding { parameter_origins(mut p, id, mut out, seen) }
+        // `repo: OrderRepository`: whatever the declared type may be.
+        if p.at(file).annotations.lookup(current) is .Some(declared) { stack.push(declared) }
+        instance_origins(mut p, id, seen, mut out)
+        // `q: QueryBuilder`, `declare const knex: Knex`.
+        if p.at(file).value_types.lookup(current) is .Some(declared) { declared_origins(mut p, file, declared, .None, mut out) }
+        // `await import("./m")`, `import("./m").then((ns) => …)`. The promise
+        // of a namespace stands for it too: `.then(({ f }) => …)`.
+        let facts = p.at(file)
+        if facts.dynamic_imports.lookup(current) is .Some(module) {
+            out.push(.Namespace { from: file, module })
+            continue
+        }
+        for edge in facts.in_edges.of(current) {
+            if edge.kind is .Derive && facts.dynamic_imports.lookup(edge.node) is .Some(module) { out.push(.Namespace { from: file, module }) }
+        }
+        for array in p.sources(id, .Element) { element_origins(mut p, id, node, array, mut seen, mut out) }
+        for object in p.sources(id, .Property) { property_origins(mut p, id, node, object, mut seen, mut out) }
+        for edge in p.at(file).in_edges.of(current) { if is_copy(edge.kind) { stack.push(edge.node) } }
+    }
+}
+
+/// Origins of a value looked at on its own.
+fn origins_of(mut p: Program, id: NodeId) -> Vec<Origin> needs { Files, Host } {
+    let found: Vec<Origin> = []
+    let seen: Set<NodeId> = Set.new()
+    origins(mut p, id, mut seen, mut found)
+    found
+}
+
+priv fn call_origins(mut p: Program, id: NodeId, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let facts = p.at(id.file)
+    if facts.bound_entries.contains(id.node) {
+        out.push(.BoundEntries(id))
+    } else if facts.required.lookup(id.node) is .Some(module) {
+        // `require("./m")` is the module's exports.
+        out.push(.Namespace { from: id.file, module })
+        commonjs_export(mut p, id.file, module, .None, mut seen, mut out)
+    } else {
+        out.push(.Node(id))
+        returned_origins(mut p, id, mut seen, mut out)
+    }
+}
+
+/// `this` in a method is an instance of its class; an arrow function inside
+/// of the method still sees it.
+priv fn this_origins(mut p: Program, id: NodeId, function: Option<u32>, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let facts = p.at(id.file)
+    if facts.explicit_this.lookup(id.node) is .Some(owner) {
+        if !p.rules.parameter_inputs || !p.walk.enter_projection() { return }
+        for receiver in receiver_inputs(mut p, FunctionId { file: id.file, index: owner }) {
+            if p.open(receiver.file) { origins(mut p, receiver, mut seen, mut out) }
+        }
+        p.walk.leave_projection()
+    } else if facts.class_of(function) is .Some(class_node) {
+        out.push(.Node(NodeId { file: id.file, node: class_node }))
+    }
+}
+
+priv fn import_origins(mut p: Program, id: NodeId, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let .Some(imported) = p.at(id.file).imports.lookup(id.node) else { return }
+    let Imported { module, name, is_namespace } = imported
+    if is_namespace {
+        out.push(.Namespace { from: id.file, module })
+        return
+    }
+    let value = p.resolve_import(id.file, module, name)
+    // A package's JavaScript declares no types: its `.d.ts` says what it
+    // exports.
+    let typed = p.resolve_type_import(id.file, module, name)
+    if typed == value { typed = .None }
+    if value.is_some() || typed.is_some() {
+        if value is .Some(place) { origins_at(mut p, place, mut seen, mut out) }
+        if typed is .Some(place) { origins_at(mut p, place, mut seen, mut out) }
+    } else if Host.submodule(mut p, id.file, module, name) is .Some(submodule) {
+        out.push(.Namespace { from: id.file, module: submodule })
+    } else {
+        // Both of these names stand for the `module.exports` of a CommonJS
+        // module: `import x from`, and `import x = require()`.
+        let export: Option<Name> = if name == DEFAULT || name == EXPORT_ASSIGNMENT { .None } else { .Some(name) }
+        commonjs_export(mut p, id.file, module, export, mut seen, mut out)
+    }
+}
+
+priv fn parameter_origins(mut p: Program, id: NodeId, mut out: Vec<Origin>, seen: Set<NodeId>) needs { Files, Host } {
+    let facts = p.at(id.file)
+    if !p.rules.parameter_inputs || facts.rebound_bindings.contains(id.node) { return }
+    match facts.parameter_properties.lookup(id.node) {
+        .Some(.Some(keys)) => project_parameter(mut p, id, keys, seen, mut out)
+        .Some(.None) => ()
+        .None => {
+            let has_type = facts.instance_types.contains(id.node) || facts.annotations.contains(id.node)
+            if !facts.variadic.contains(id.node) && !has_type { out.push(.Parameter(id)) }
+        }
+    }
+}
+
+/// What the properties `keys` of a parameter are, at the calls of its
+/// function.
+fn project_parameter(mut p: Program, parameter: NodeId, keys: Vec<Name>, seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    if !p.walk.enter_projection() { return }
+    for input in parameter_inputs(mut p, parameter) {
+        if !p.open(input.file) { continue }
+        let apart = seen.clone()
+        projected_origins(mut p, input, keys, mut apart, mut out)
+    }
+    p.walk.leave_projection()
+}
+
+priv fn projected_origins(mut p: Program, input: NodeId, keys: Vec<Name>, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let bases: Vec<Origin> = []
+    origins(mut p, input, mut seen, mut bases)
+    for at in 0..keys.len() {
+        let key = keys[at]
+        let projected: Vec<Origin> = []
+        if at == 0 && object_owner(mut p, input) is .Some(owner) {
+            for store in object_stores(mut p, owner, key) {
+                if p.open(store.file) { origins(mut p, store, mut seen, mut projected) }
+            }
+        }
+        for base in bases {
+            if base is .Node(id) {
+                let facts = p.at(id.file)
+                if facts.open_objects.contains(id.node) && !facts.object_copies.has(id.node) { continue }
+            }
+            member_origins(mut p, base, key, mut seen, mut projected)
+        }
+        bases = projected
+    }
+    out.append_move(move bases)
+}
+
+/// `const [a, b] = v`, `v[1]`: the element of whatever `v` may be.
+priv fn element_origins(mut p: Program, id: NodeId, node: Node, array: u32, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let source = NodeId { file: id.file, node: array }
+    let .Some(position) = p.element_position(id, node, array) else {
+        iterated_origins(mut p, source, mut seen, mut out)
+        return
+    }
+    let bases: Vec<Origin> = []
+    origins(mut p, source, mut seen, mut bases)
+    for base in bases {
+        let .Node(found) = base else { continue }
+        let elements = p.at(found.file).array_elements.of(found.node)
+        if position.to_u64() >= elements.len { continue }
+        if elements[position] is .Some(element) { origins(mut p, NodeId { file: found.file, node: element }, mut seen, mut out) }
+    }
+}
+
+priv fn Program.element_position(p: Program, id: NodeId, node: Node, array: u32) -> Option<u32> {
+    if !(node.kind is .Member) { return p.at(id.file).element_index.lookup(Pair { from: array, to: id.node }) }
+    let .Some(name) = node.name else { return .None }
+    p.position(name)
+}
+
+/// `obj.f`, `ns.f`, `require("./m").f`, `const { f } = obj`: the property of
+/// whatever the object may be.
+priv fn property_origins(mut p: Program, id: NodeId, node: Node, object: u32, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let facts = p.at(id.file)
+    let name = if node.kind is .Member { node.name } else { facts.property_keys.lookup(Pair { from: object, to: id.node }) }
+    let .Some(name) = name else { return }
+    let source = NodeId { file: id.file, node: object }
+    let bases: Vec<Origin> = []
+    if facts.iterated_object_values.contains(object) {
+        iterated_origins(mut p, source, mut seen, mut bases)
+    } else if p.is_private(name) {
+        let receiver = p.walk.forget_receiver()
+        origins(mut p, source, mut seen, mut bases)
+        p.walk.receiver = receiver
+    } else {
+        origins(mut p, source, mut seen, mut bases)
+    }
+    for base in bases { member_origins(mut p, base, name, mut seen, mut out) }
+    // `const f = JWT.sign` after `JWT.sign = fn`. When JWT is an import, the
+    // object it comes from does not hold this file's assignment.
+    if binding_of_member_object(p.at(id.file), object) is .Some(binding) {
+        stored_origins(mut p, NodeId { file: id.file, node: binding }, name, mut seen, mut out)
+    }
+}
+
+priv fn iterated_origins(mut p: Program, iterable: NodeId, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let .Some(object) = p.at(iterable.file).iterated_object_values.lookup(iterable.node) else { return }
+    // Coming back through an alias inside of the loop must not start the
+    // same collection again.
+    if !seen.insert(iterable) { return }
+    let found: Vec<Origin> = []
+    origins(mut p, NodeId { file: iterable.file, node: object }, mut seen, mut found)
+    for origin in found {
+        match origin {
+            .Namespace { from, module } => {
+                for place in Host.namespace_exports(mut p, from, module) { origins_at(mut p, place, mut seen, mut out) }
+            }
+            .Node(id) => {
+                let facts = p.at(id.file)
+                if facts.open_objects.contains(id.node) { continue }
+                for member in facts.object_members.of(id.node).to_vec() {
+                    if p.at(id.file).object_entry(id.node, member.name) != .Some(member.at) { continue }
+                    read_origins(mut p, NodeId { file: id.file, node: member.at }, mut seen, mut out)
+                }
+            }
+            _ => ()
+        }
+    }
+}
+
+/// Follow an annotation's constructor binding, but use its instances as the
+/// receiver.
+fn instance_origins(mut p: Program, annotated: NodeId, seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let .Some(binding) = p.at(annotated.file).instance_types.lookup(annotated.node) else { return }
+    let classes: Vec<Origin> = []
+    // The original value may also flow to the constructor, and lookups on
+    // instances and on constructors differ.
+    let apart = seen.clone()
+    origins(mut p, NodeId { file: annotated.file, node: binding }, mut apart, mut classes)
+    for origin in classes { if p.class_in(origin) is .Some(id) { out.push(.Instance(id)) } }
+}
+
+/// The class an origin is.
+fn Program.class_in(p: Program, origin: Origin) -> Option<NodeId> {
+    if origin is .Node(id) && p.kind(id) is .Class { .Some(id) } else { .None }
+}
+
+/// Origins of a declaration in a file: its binding, or, for an export site
+/// with no name (`export default () => {}`), the values written there.
+fn origins_at(mut p: Program, place: Place, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let Place { file, range } = place
+    if !p.open(file) { return }
+    let facts = p.at(file)
+    if facts.namespace_reexports.lookup(range) is .Some(module) {
+        out.push(.Namespace { from: file, module })
+        return
+    }
+    if facts.exact(range) is .Some(node) {
+        origins(mut p, NodeId { file, node }, mut seen, mut out)
+        return
+    }
+    // The range of a typed binding is `name: Type`, and the graph has only
+    // the name. The initializer is outside, reached through the binding.
+    let inside: Vec<u32> = []
+    for at in 0..facts.nodes.len() {
+        let node = facts.nodes[at]
+        if node.range.is_within(range) && (node.binding || node.kind is .Function | .Class | .Object) { inside.push(at.to_u32()) }
+    }
+    let widest = [at for at in inside if !inside.any({ other => other != at && facts.nodes[at].range.is_within(facts.nodes[other].range) })]
+    for node in widest { origins(mut p, NodeId { file, node }, mut seen, mut out) }
+}
+
+/// What a CommonJS module exports: `module.exports` as a whole, or the
+/// property `name` of it (`exports.f = …`, `module.exports = { f }`).
+fn commonjs_export(mut p: Program, from: File, module: Name, name: Option<Name>, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let .Some(file) = Host.module_file(mut p, from, module) else { return }
+    if !p.open(file) { return }
+    let whole: Vec<u32> = []
+    let count = p.at(file).commonjs_exports.len()
+    for at in 0..count {
+        let (export, node) = p.at(file).commonjs_exports[at]
+        if export.is_none() {
+            whole.push(node)
+        } else if export == name {
+            origins(mut p, NodeId { file, node }, mut seen, mut out)
+        }
+    }
+    let .Some(name) = name else {
+        for node in whole { origins(mut p, NodeId { file, node }, mut seen, mut out) }
+        return
+    }
+    let bases: Vec<Origin> = []
+    for node in whole { origins(mut p, NodeId { file, node }, mut seen, mut bases) }
+    for base in bases { member_origins(mut p, base, name, mut seen, mut out) }
+}

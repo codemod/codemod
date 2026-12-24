@@ -1,0 +1,58 @@
+/// Codemod 1.x compatibility of `workflow run`: which of the 1.x transform
+/// APIs that 2.0 removed a package uses.
+namespace compat
+
+/// What a package's code uses of the removed 1.x APIs.
+@derive(Copy, Eq)
+priv struct V1Usage {
+    /// `getState`, `setState`, `unsetState` or `acquireLock` from
+    /// `codemod:workflow`.
+    state: bool = false
+    /// `codemod:metrics`.
+    metrics: bool = false
+}
+
+/// Files bigger than this are not read (bundled dependencies, data).
+priv const MAX_FILE: u64 = 8 * 1024 * 1024
+
+/// At most this many files are read.
+priv const MAX_FILES: u64 = 5_000
+
+/// Which removed 1.x APIs the JavaScript and TypeScript files of the package
+/// in `dir` use, outside `node_modules` and hidden directories. A plain text
+/// search: a mention is enough, as using one where it is not provided fails
+/// anyway.
+priv fn v1_usage(dir: str) -> V1Usage needs { std.sys.Fs } {
+    let usage = V1Usage {}
+    let pending: Vec<str> = [if dir.is_empty() { "." } else { dir.clone() }]
+    let read: u64 = 0
+    while pending.try_pop() is .Some(folder) {
+        for entry in (try std.sys.Fs.list(folder)).ok() ?? [] {
+            let path = join_path(folder, entry.name)
+            if entry.kind is .Dir {
+                if entry.name != "node_modules" && !entry.name.starts_with(".") { pending.push(path) }
+                continue
+            }
+            if !is_script(entry.name) { continue }
+            let .Some(stat) = (try std.sys.Fs.lstat(path)).ok() else { continue }
+            if stat.len > MAX_FILE { continue }
+            read += 1
+            if read > MAX_FILES { return usage }
+            let .Some(text) = (try std.sys.Fs.read_text(path)).ok() else { continue }
+            if text.contains("codemod:metrics") || text.contains("codemod/metrics") { usage.metrics = true }
+            if text.contains("codemod:workflow") || text.contains("codemod/workflow") {
+                for api in ["getState", "setState", "unsetState", "acquireLock"] { if text.contains(api) { usage.state = true } }
+            }
+            if usage.state && usage.metrics { return usage }
+        }
+    }
+    usage
+}
+
+priv fn is_script(name: str) -> bool {
+    match extension(name) {
+        "ts" => !name.ends_with(".d.ts"),
+        "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => true,
+        _ => false,
+    }
+}

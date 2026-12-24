@@ -1,0 +1,181 @@
+/// Values that come apart in patterns, of declarations and of assignments.
+namespace javascript_facts
+
+/// Edges from a value into what a pattern declares.
+fn Builder.bind_pattern(mut b: Builder, pattern: u64, from: u32, via: language_core.FlowEdgeKind) {
+    match b.kind(pattern) {
+        .BindingIdentifier => if b.binding(pattern) is .Some(binding) { b.edge(from, binding, via) }
+        .ObjectPattern => for part in b.script.tree.children(pattern) {
+            if b.kind(part) is .BindingRestElement { b.bind_pattern(part + 1, from, .Capture) } else { b.bind_property(part, from) }
+        }
+        .ArrayPattern => {
+            for (position, element) in b.script.elements(pattern) {
+                b.bind_pattern(element, from, .Element)
+                b.note_position(b.script.tree.binding(element), from, position)
+            }
+            if b.script.tree.child(pattern, .BindingRestElement) is .Some(rest) { b.bind_pattern(rest + 1, from, .Capture) }
+        }
+        // The default is linked where it is visited.
+        .AssignmentPattern => b.bind_pattern(pattern + 1, from, via)
+        _ => ()
+    }
+}
+
+priv fn Builder.bind_property(mut b: Builder, property: u64, from: u32) {
+    let key = property + 1
+    let value = b.script.tree.after(key)
+    b.bind_pattern(value, from, .Property)
+    if !b.script.tree.nodes[property].is_computed { b.note_key(b.script.tree.binding(value), from, b.static_name(key)) }
+}
+
+/// Remember that a name stands for a property of a value: `{ key: name }`.
+priv fn Builder.note_key(mut b: Builder, identifier: Option<u64>, from: u32, key: Option<flow.Name>) {
+    let to = b.binding(identifier ?? return) ?? return
+    b.facts.property_keys.insert(flow.Pair { from, to }, key ?? return)
+}
+
+/// Remember that a name stands for an element of a value: `[, name]`.
+priv fn Builder.note_position(mut b: Builder, identifier: Option<u64>, from: u32, position: u64) {
+    let to = b.binding(identifier ?? return) ?? return
+    b.facts.element_index.insert(flow.Pair { from, to }, position.to_u32())
+}
+
+/// What the names in the pattern of a parameter are: the parameter's position
+/// and the properties on the way to each, if they are known.
+fn Builder.project_parameter(mut b: Builder, pattern: u64, path: Option<Vec<flow.Name>>, position: u32, function: Option<u32>) {
+    match b.kind(pattern) {
+        .BindingIdentifier => {
+            let binding = b.binding(pattern) ?? return
+            b.facts.nodes[binding].kind = .Parameter
+            b.facts.nodes[binding].index = .Some(position)
+            b.facts.nodes[binding].function = function
+            b.facts.parameter_properties.insert(binding, path.clone())
+        }
+        .ObjectPattern => for part in b.script.tree.children(pattern) {
+            if b.kind(part) is .BindingRestElement {
+                b.project_parameter(part + 1, .None, position, function)
+                continue
+            }
+            let value = b.script.tree.after(part + 1)
+            b.project_parameter(value, b.longer_path(path, part), position, function)
+        }
+        .ArrayPattern => for part in b.script.tree.children(pattern) {
+            let inside = if b.kind(part) is .BindingRestElement { part + 1 } else { part }
+            b.project_parameter(inside, .None, position, function)
+        }
+        .AssignmentPattern => b.project_parameter(pattern + 1, path, position, function)
+        _ => ()
+    }
+}
+
+priv fn Builder.longer_path(b: Builder, path: Option<Vec<flow.Name>>, property: u64) -> Option<Vec<flow.Name>> {
+    if b.script.tree.nodes[property].is_computed { return .None }
+    let longer = path.clone() ?? return .None
+    longer.push(b.static_name(property + 1) ?? return .None)
+    .Some(longer)
+}
+
+/// Remember a value that is stored as a property of a binding, for calls of
+/// `object.name()`. In `a.b.name = value` that is not `a`.
+fn Builder.note_store(mut b: Builder, object: u64, name: flow.Name, value: u32) {
+    let object = b.inner(object)
+    if !(b.kind(object) is .IdentifierReference) { return }
+    b.lists.binding_stores.push_entry(b.binding(object) ?? return, flow.Named { name, at: value })
+}
+
+/// Edges from a value into what an assignment writes: `[a, b] = v`,
+/// `({ p, q: r = 1, ...rest } = v)`, `[o.p] = v`.
+fn Builder.bind_target(mut b: Builder, target: u64, from: u32, via: language_core.FlowEdgeKind) {
+    match b.kind(target) {
+        .IdentifierReference => if b.binding(target) is .Some(binding) { b.edge(from, binding, via) }
+        .StaticMemberExpression | .ComputedMemberExpression | .PrivateFieldExpression => b.store_member(target, from)
+        .ArrayAssignmentTarget => {
+            for (position, element) in b.script.elements(target) {
+                b.bind_with_default(element, from, .Element)
+                b.note_position(b.assigned_name(element), from, position)
+            }
+            if b.script.tree.child(target, .AssignmentTargetRest) is .Some(rest) { b.bind_target(rest + 1, from, .Capture) }
+        }
+        .ObjectAssignmentTarget => for part in b.script.tree.children(target) {
+            match b.kind(part) {
+                .AssignmentTargetPropertyIdentifier => b.bind_shorthand(part, from)
+                .AssignmentTargetPropertyProperty => {
+                    let value = b.script.tree.after(part + 1)
+                    b.bind_with_default(value, from, .Property)
+                    if !b.script.tree.nodes[part].is_computed { b.note_key(b.assigned_name(value), from, b.static_name(part + 1)) }
+                }
+                _ => b.bind_target(part + 1, from, .Capture)
+            }
+        }
+        // `(x as T) = v`.
+        _ => ()
+    }
+}
+
+priv fn Builder.store_member(mut b: Builder, member: u64, from: u32) {
+    let node = b.node(member)
+    b.edge(from, node, .Store)
+    if b.kind(member) is .StaticMemberExpression { b.note_store(member + 1, b.member_name(member), from) }
+    if b.kind(member) is .ComputedMemberExpression && b.written_key(member) is .Some(name) { b.note_store(member + 1, name, from) }
+}
+
+/// `{ name }` or `{ name = value }`.
+priv fn Builder.bind_shorthand(mut b: Builder, part: u64, from: u32) {
+    let binding = b.binding(part + 1) ?? return
+    b.edge(from, binding, .Property)
+    b.facts.property_keys.insert(flow.Pair { from, to: binding }, b.name_at(part + 1))
+    let default = b.script.tree.after(part + 1)
+    if default >= b.script.tree.after(part) { return }
+    let value = b.node(default)
+    b.edge(value, binding, .Assign)
+}
+
+priv fn Builder.bind_with_default(mut b: Builder, target: u64, from: u32, via: language_core.FlowEdgeKind) {
+    if !(b.kind(target) is .AssignmentTargetWithDefault) { return b.bind_target(target, from, via) }
+    b.bind_target(target + 1, from, via)
+    let value = b.node(b.script.tree.after(target + 1))
+    b.bind_target(target + 1, value, .Assign)
+}
+
+/// The target without its default.
+priv fn Builder.assigned(b: Builder, target: u64) -> u64 { if b.kind(target) is .AssignmentTargetWithDefault { target + 1 } else { target } }
+
+priv fn Builder.assigned_name(b: Builder, target: u64) -> Option<u64> {
+    let at = b.assigned(target)
+    if b.kind(at) is .IdentifierReference { .Some(at) } else { .None }
+}
+
+/// The changes that an assignment to a target makes: each name gets another
+/// value, and of each member the object is written. `whole` is what makes
+/// them.
+fn Builder.target_mutations(mut b: Builder, target: u64, whole: u64, at: u64) {
+    match b.kind(target) {
+        .IdentifierReference => b.target_mutation(b.binding(target), whole, at, .Reassign, .None)
+        .StaticMemberExpression => b.target_mutation(b.root_binding(target + 1), whole, at, .PropertyWrite, .Some(b.member_name(target)))
+        .ComputedMemberExpression => {
+            let name = b.written_key(target)
+            b.target_mutation(b.root_binding(target + 1), whole, at, .PropertyWrite, name)
+        }
+        .PrivateFieldExpression => {
+            let name = b.private_name(b.script.tree.after(target) - 1)
+            b.target_mutation(b.root_binding(target + 1), whole, at, .PropertyWrite, .Some(name))
+        }
+        .ArrayAssignmentTarget => for part in b.script.tree.children(target) { b.part_mutations(part, whole, at) }
+        .ObjectAssignmentTarget => for part in b.script.tree.children(target) {
+            match b.kind(part) {
+                .AssignmentTargetPropertyIdentifier => b.target_mutation(b.binding(part + 1), whole, at, .Reassign, .None)
+                .AssignmentTargetPropertyProperty => b.part_mutations(b.script.tree.after(part + 1), whole, at)
+                _ => b.part_mutations(part, whole, at)
+            }
+        }
+        _ => ()
+    }
+}
+
+priv fn Builder.part_mutations(mut b: Builder, part: u64, whole: u64, at: u64) {
+    b.target_mutations(if b.kind(part) is .AssignmentTargetRest { part + 1 } else { b.assigned(part) }, whole, at)
+}
+
+priv fn Builder.target_mutation(mut b: Builder, binding: Option<u32>, whole: u64, at: u64, kind: language_core.MutationKind, name: Option<flow.Name>) {
+    b.mutation_in(binding, b.range(whole), at, kind, .Definite, name)
+}

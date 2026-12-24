@@ -1,0 +1,147 @@
+/// Who is signed in at a registry, and with which tokens.
+namespace auth
+
+/// Never derive a way to print this.
+pub struct Tokens {
+    pub access_token: str
+    pub refresh_token: Option<str> = .None
+    pub expires_at: Option<std.time.Timestamp> = .None
+    pub scope: Vec<str>
+    pub token_type: str = "Bearer"
+}
+
+pub struct User {
+    pub id: str
+    pub username: str
+    pub email: str
+    pub organizations: Option<Vec<Organization>> = .None
+}
+
+pub struct Organization {
+    pub name: str
+    pub role: str
+}
+
+/// `name (role)`.
+pub fn Organization.text(o: Organization) -> str { "${o.name} (${o.role})" }
+
+pub struct Account {
+    pub tokens: Tokens
+    pub user: User
+    pub registry: str
+}
+
+priv const EXPIRY_MARGIN_NS: i64 = 300_000_000_000
+
+/// Whether the access token can still be used; not when it expires in the next
+/// five minutes.
+pub fn Tokens.valid(t: Tokens) -> bool needs { std.sys.Clock } {
+    let .Some(expires) = t.expires_at else { return true }
+    std.sys.Clock.wall().ns + EXPIRY_MARGIN_NS < expires.ns
+}
+
+/// What a command prints about an account: whether there is one and whose it
+/// is, never its tokens.
+pub fn status_json(registry: str, account: Option<Account>) -> std.json.ObjectBuilder {
+    let out = std.json.object()
+    out.push("registry", wire.text_value(registry))
+    out.push("logged_in", std.json.Value.Bool(account.is_some()))
+    out.push("user", if account is .Some(known) { known.user.to_json() } else { std.json.Value.Null })
+    out
+}
+
+fn User.to_json(u: User) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id", wire.text_value(u.id))
+    out.push("username", wire.text_value(u.username))
+    out.push("email", wire.text_value(u.email))
+    if u.organizations is .Some(all) {
+        let list: Vec<std.json.Value> = []
+        for one in all {
+            let organization = std.json.object()
+            organization.push("name", wire.text_value(one.name))
+            organization.push("role", wire.text_value(one.role))
+            list.push(organization.finish())
+        }
+        let Vec { items } = list
+        out.push("organizations", std.json.Value.List(items))
+    } else {
+        out.push("organizations", std.json.Value.Null)
+    }
+    out.finish()
+}
+
+pub fn expiry_json(expires_at: Option<std.time.Timestamp>) -> std.json.Value {
+    if expires_at is .Some(at) { wire.text_value(wire.time_text(at)) } else { std.json.Value.Null }
+}
+
+/// The file that keeps an account.
+fn Account.to_text(a: Account) -> str {
+    let tokens = std.json.object()
+    tokens.push("access_token", wire.text_value(a.tokens.access_token))
+    tokens.push("refresh_token", wire.opt_value(a.tokens.refresh_token))
+    tokens.push("expires_at", expiry_json(a.tokens.expires_at))
+    tokens.push("scope", wire.list_value(a.tokens.scope))
+    tokens.push("token_type", wire.text_value(a.tokens.token_type))
+    let out = std.json.object()
+    out.push("tokens", tokens.finish())
+    out.push("user", a.user.to_json())
+    out.push("registry", wire.text_value(a.registry))
+    wire.pretty(out.finish())
+}
+
+priv fn parse_account(text: str) -> Account fails { wire.BadJson } {
+    wire.parse<Account>(std.bytes.of_str(text), { mut r => read_account(mut r)? })?
+}
+
+priv fn read_account(mut r: wire.Reader) -> Account fails { wire.BadJson } {
+    let a = Account { tokens: Tokens { access_token: "", scope: [] }, user: User { id: "", username: "", email: "" }, registry: "" }
+    r.fields("StoredAuth", [wire.required("tokens"), wire.required("user"), wire.required("registry")], { mut r, field =>
+        match field {
+            0 => a.tokens = read_tokens(mut r)?
+            1 => a.user = read_user(mut r)?
+            _ => a.registry = r.text()?
+        }
+    })?
+    a
+}
+
+priv fn read_tokens(mut r: wire.Reader) -> Tokens fails { wire.BadJson } {
+    let t = Tokens { access_token: "", scope: [] }
+    let keys = [wire.required("access_token"), wire.optional("refresh_token"), wire.optional("expires_at"), wire.required("scope"), wire.required("token_type")]
+    r.fields("AuthTokens", keys, { mut r, field =>
+        match field {
+            0 => t.access_token = r.text()?
+            1 => t.refresh_token = r.opt_text()?
+            2 => t.expires_at = if r.null()? { .None } else { .Some(r.time()?) }
+            3 => t.scope = r.texts()?
+            _ => t.token_type = r.text()?
+        }
+    })?
+    t
+}
+
+priv fn read_user(mut r: wire.Reader) -> User fails { wire.BadJson } {
+    let u = User { id: "", username: "", email: "" }
+    r.fields("UserInfo", [wire.required("id"), wire.required("username"), wire.required("email"), wire.optional("organizations")], { mut r, field =>
+        match field {
+            0 => u.id = r.text()?
+            1 => u.username = r.text()?
+            2 => u.email = r.text()?
+            _ => u.organizations = if r.null()? { .None } else { .Some(read_organizations(mut r)?) }
+        }
+    })?
+    u
+}
+
+priv fn read_organizations(mut r: wire.Reader) -> Vec<Organization> fails { wire.BadJson } {
+    let all: Vec<Organization> = []
+    r.items({ mut r =>
+        let one = Organization { name: "", role: "" }
+        r.fields("OrganizationMembership", [wire.required("name"), wire.required("role")], { mut r, field =>
+            if field == 0 { one.name = r.text()? } else { one.role = r.text()? }
+        })?
+        all.push(one)
+    })?
+    all
+}

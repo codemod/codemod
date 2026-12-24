@@ -1,0 +1,205 @@
+/// Questions the engine asks the person running a workflow. The CLI answers
+/// them with terminal prompts; `Interaction.Unattended` answers without
+/// asking.
+namespace workflow
+
+@derive(Eq)
+pub enum Approval {
+    /// `approval(message)` in a workflow (`trigger: manual` in YAML).
+    Manual { message: str }
+    /// A shell command is about to run.
+    ShellCommand { command: str }
+    /// A transform asks for runtime capabilities that were not granted.
+    Capabilities { modules: Vec<str> }
+    /// A pull request is about to be opened.
+    PullRequest { title: str, branch: str }
+    /// An interrupted step may already have had external effects.
+    InterruptedStep { label: str, position: u64 }
+    /// An `agent(...)` step is about to hand its prompt to a coding agent (or
+    /// to the built-in one, at `endpoint`): with full autonomy the agent
+    /// edits files and runs commands without asking. `autonomy` is `full` or
+    /// `read-only`.
+    Agent { agent: str, prompt: str, autonomy: str, endpoint: Option<str> }
+    /// An `http(...)` step is about to send a request. `env` names the
+    /// environment variables its headers read.
+    HttpRequest { method: str, url: str, env: Vec<str> }
+    /// The run is about to change the target for the first time, and the
+    /// target has uncommitted changes (or is not in a git repository).
+    UncommittedChanges { path: str, not_a_repository: bool }
+}
+
+@derive(Copy, Eq)
+pub enum Decision {
+    Approved
+    /// No. For a manual approval, the run ends as rejected.
+    Denied
+    /// Nobody can answer now: the run stops and waits to be resumed.
+    Deferred
+}
+
+@derive(Eq)
+pub struct AgentChoice {
+    pub name: str
+    pub label: str
+    pub available: bool
+}
+
+/// Which question the engine asks, and the step asking it.
+pub struct Ask {
+    /// See `Approval.question_id`; `agent:<step>` for agent questions.
+    pub id: str = ""
+    /// The key of the step asking (`3`, `3/0`).
+    pub step: Option<str> = .None
+    /// The step is of the person's own workflow (a local file or directory
+    /// they ran), not of a package from a registry, nor of a registry package
+    /// nested in theirs. With nobody to ask, what such a step runs or sends
+    /// (`Approval.runs_or_sends`) goes ahead; a host that can ask still asks.
+    pub trusted: bool = false
+}
+
+/// Who answers. A host that waits for an answer gives up when the task that
+/// asks is canceled (`std.tasks.scope_cancelled`).
+pub shareable service Interaction {
+    fn is_interactive() -> bool { false }
+    fn ask(ask: Ask, approval: Approval) -> Decision;
+    /// Pick a coding agent for an `agent(...)` step; none is the built-in one.
+    fn pick_agent(_ask: Ask, _choices: Vec<AgentChoice>) -> Option<str> { .None }
+    /// Pick one of `options` for a `choose(...)` step; none when nobody can
+    /// answer (the step takes its default).
+    fn choose(_ask: Ask, _message: str, _options: Vec<str>) -> Option<str> { .None }
+}
+
+/// Answers without asking: manual approvals are deferred, and everything else
+/// is refused: capability requests, and what a workflow would do to the
+/// machine or send from it (shell commands, coding agents, HTTP requests,
+/// pull requests). `approve_all` (`--approve`, dry runs) gives the latter and
+/// manual approvals. Nobody is here to see what a package's workflow is about
+/// to run: without it, a registry package must not get to run commands or
+/// send requests on a CI machine.
+pub layer Interaction.Unattended(approve_all: bool): Interaction {
+    fn ask(ask: Ask, approval: Approval) -> Decision {
+        if ask.trusted && approval.runs_or_sends() { return .Approved }
+        if approve_all && approval.given_by_approve_all() { .Approved } else { approval.unanswered() }
+    }
+}
+
+/// The id of the question asking for it: stable across resumes, so
+/// `workflow resume --approve <id>` can name it. `step` is the key of the
+/// step asking.
+pub fn Approval.question_id(a: Approval, step: Option<str>) -> str {
+    let step = step ?? "run"
+    match a {
+        .Manual { .. } => "approval:${step}"
+        .ShellCommand { .. } => "shell:${step}"
+        .Capabilities { .. } => "capabilities:${step}"
+        .PullRequest { .. } => "pull-request:${step}"
+        .InterruptedStep { position, .. } => "interrupted-step:${position}"
+        // `agent:<step>` is the question that picks the agent.
+        .Agent { .. } => "agent-run:${step}"
+        .HttpRequest { .. } => "http:${step}"
+        .UncommittedChanges { .. } => "uncommitted-changes"
+    }
+}
+
+/// How much of an agent's prompt a question shows.
+priv const PROMPT_EXCERPT: u64 = 300
+
+/// The question to show a person.
+pub fn Approval.prompt(a: Approval) -> str {
+    match a {
+        .Manual { message } => message.clone()
+        .ShellCommand { command } => "Run shell command: ${command}?"
+        .Capabilities { modules } => "Allow the transform to use ${std.text.join(modules, ", ")}?"
+        .PullRequest { title, branch } => "Push '${branch}' and open pull request '${title}'?"
+        .InterruptedStep { label, position } => "Step ${position} (${label}) may already have run. Rerun it or skip it?"
+        .Agent { agent, prompt, autonomy, endpoint } => {
+            let access = if autonomy == "read-only" { "read-only" } else { "it edits files and runs commands without asking" }
+            let at = if endpoint is .Some(endpoint) { " at ${endpoint}" } else { "" }
+            "Run ${agent}${at} (${access}) with this prompt: ${excerpt(prompt, PROMPT_EXCERPT)}?"
+        }
+        .HttpRequest { method, url, env } => {
+            if env.is_empty() { return "Send ${method} ${url}?" }
+            let variables = if env.len() == 1 { "variable" } else { "variables" }
+            "Send ${method} ${url}, with the environment ${variables} ${std.text.join(env, ", ")} in its headers?"
+        }
+        .UncommittedChanges { path, not_a_repository } => if not_a_repository {
+            "The target path '${path}' is not tracked by Git. Do you want to proceed anyway?"
+        } else {
+            "You have uncommitted changes in ${path}. Do you want to proceed anyway?"
+        }
+    }
+}
+
+/// What a question nobody answers gets: a manual approval waits for a
+/// resume, the rest are refused.
+pub fn Approval.unanswered(a: Approval) -> Decision {
+    match a {
+        .Manual { .. } | .InterruptedStep { .. } => .Deferred
+        _ => .Denied
+    }
+}
+
+/// What `--approve=<scope>` names it by. None for what `--approve` never
+/// gives.
+pub fn Approval.scope(a: Approval) -> Option<str> {
+    match a {
+        .Manual { .. } => .Some("approval")
+        .ShellCommand { .. } => .Some("shell")
+        .Agent { .. } => .Some("agent")
+        .HttpRequest { .. } => .Some("http")
+        .PullRequest { .. } => .Some("pull-request")
+        .Capabilities { .. } | .UncommittedChanges { .. } | .InterruptedStep { .. } => .None
+    }
+}
+
+/// A step that runs or sends something asks it: a shell command, a coding
+/// agent, a request, a pull request. An unattended run of the person's own
+/// workflow does these without asking (`Ask.trusted`); a registry package's
+/// need `--approve`.
+pub fn Approval.runs_or_sends(a: Approval) -> bool {
+    a is .ShellCommand { .. } | .Agent { .. } | .HttpRequest { .. } | .PullRequest { .. }
+}
+
+/// Whether `--approve` gives it. Capabilities are granted up front, and
+/// writing over uncommitted changes takes `--allow-dirty`.
+pub fn Approval.given_by_approve_all(a: Approval) -> bool { a.scope() is .Some(_) }
+
+/// The first `limit` characters of `text` on one line, with `…` when cut.
+pub fn excerpt(text: str, limit: u64) -> str {
+    let line = std.text.join(layout.words(text), " ")
+    let taken = 0u64
+    for (at, _c) in line.char_indices() {
+        if taken == limit { return "${line[..at]}…" }
+        taken += 1
+    }
+    line
+}
+
+pub fn Approval.to_json(a: Approval) -> std.json.Value {
+    match a {
+        .Manual { message } => record([("kind", wire.text_value("manual")), ("message", wire.text_value(message))])
+        .ShellCommand { command } => record([("kind", wire.text_value("shell-command")), ("command", wire.text_value(command))])
+        .Capabilities { modules } => record([("kind", wire.text_value("capabilities")), ("modules", wire.list_value(modules))])
+        .PullRequest { title, branch } => record([
+            ("kind", wire.text_value("pull-request")), ("title", wire.text_value(title)), ("branch", wire.text_value(branch)),
+        ])
+        .InterruptedStep { label, position } => record([
+            ("kind", wire.text_value("interrupted-step")), ("label", wire.text_value(label)), ("position", std.json.Value.from_u64(position)),
+        ])
+        .Agent { agent, prompt, autonomy, endpoint } => {
+            let fields = [
+                ("kind", wire.text_value("agent")), ("agent", wire.text_value(agent)), ("prompt", wire.text_value(prompt)), ("autonomy", wire.text_value(autonomy)),
+            ].to_vec()
+            if endpoint is .Some(endpoint) { fields.push(("endpoint", wire.text_value(endpoint))) }
+            record(fields)
+        }
+        .HttpRequest { method, url, env } => {
+            let fields = [("kind", wire.text_value("http-request")), ("method", wire.text_value(method)), ("url", wire.text_value(url))].to_vec()
+            if !env.is_empty() { fields.push(("env", wire.list_value(env))) }
+            record(fields)
+        }
+        .UncommittedChanges { path, not_a_repository } => record([
+            ("kind", wire.text_value("uncommitted-changes")), ("path", wire.text_value(path)), ("notARepository", std.json.Value.Bool(not_a_repository)),
+        ])
+    }
+}

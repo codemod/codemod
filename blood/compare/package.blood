@@ -1,0 +1,6 @@
+Package {
+    name: "compare",
+    entry: "compare.main",
+    deps: [Dep { name: "agents", source: .Path { path: "../agents" }, allow_ffi: true }],
+    ffi: Ffi { symbols: ["kill"] },
+}

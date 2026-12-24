@@ -1,0 +1,90 @@
+/// The modules that codemods and workflows import: the ones a codemod may
+/// have to ask for, and Codemod's own.
+namespace capabilities
+
+/// The modules of the JavaScript runtime, by the names that `capabilities:`
+/// and `--allow-*` use.
+pub const MODULES: [str; 21] = [
+    "abort", "assert", "buffer", "console", "crypto", "events", "exceptions", "fetch", "fs", "os", "path",
+    "perf_hooks", "process", "stream_web", "string_decoder", "timers", "tty", "url", "util", "zlib", "child_process",
+]
+
+/// The modules that code gets: the safe ones but those `without`, and those
+/// that reach the outside if it is given them `with`.
+pub fn modules(without: Vec<str>, with: Vec<str>) -> Vec<str> {
+    let safe = [name.clone() for name in MODULES if !reaches_outside(name) && !without.contains(name)]
+    safe.append_move([name.clone() for name in MODULES if reaches_outside(name) && with.contains(name)])
+    safe
+}
+
+priv fn reaches_outside(module: str) -> bool { module == "fetch" || module == "fs" || module == "child_process" }
+
+/// How code imports the modules of the runtime, with or without `node:`.
+priv const SPECIFIERS: [str; 20] = [
+    "assert", "buffer", "child_process", "console", "crypto", "events", "fs", "fs/promises", "module", "os", "path",
+    "perf_hooks", "process", "stream/web", "string_decoder", "timers", "tty", "url", "util", "zlib",
+]
+
+/// Every specifier that the runtime itself provides, so that a bundle leaves
+/// it as an import.
+pub fn provided() -> Vec<str> {
+    let all: Vec<str> = []
+    for name in CODEMOD_MODULES { all.append_move(["codemod/${name}", "codemod:${name}"]) }
+    for name in SPECIFIERS { all.append_move([name.clone(), "node:${name}"]) }
+    // What the YAML translation's callbacks use, by its name and the one that
+    // workflows upgraded before `codemod/compat` existed use.
+    all.append_move(["codemod/compat", "codemod-internal:jssg-compat"])
+    all
+}
+
+pub struct UnknownModule { pub name: str }
+
+pub fn UnknownModule.message(e: UnknownModule) -> str { "Unknown module: ${e.name}" }
+
+/// The module of a name, which can be in any case.
+pub fn module(name: str) -> str fails { UnknownModule } {
+    let lower = std.text.lower(name)
+    for known in MODULES { if known == lower { return lower } }
+    fail UnknownModule { name: name.clone() }
+}
+
+/// Codemod's own modules.
+pub const CODEMOD_MODULES: [str; 10] = [
+    "files", "ast-grep", "ast-edit", "semantic", "workflow", "deps", "git", "ai", "runtime", "llm",
+]
+
+/// The module that code imports as `codemod/<name>`, as the npm package has
+/// it for Node.js and Bun, or by the older spelling `codemod:<name>`.
+pub fn codemod_module(specifier: str) -> Option<str> {
+    if !specifier.starts_with("codemod/") && !specifier.starts_with("codemod:") { return .None }
+    let name = specifier[8..].clone()
+    for known in CODEMOD_MODULES { if known == name { return .Some(name) } }
+    .None
+}
+
+/// What the name of a module ends with that is part of a 1.x transform: it
+/// loads apart from the rest of the code.
+pub const TRANSFORM_MARK: str = "?codemod-compat"
+
+/// What the import of such a transform ends with, in the modules that the
+/// build of a workflow writes. The secret keeps any other code from it.
+pub fn transform_entry(secret: str) -> str { "${TRANSFORM_MARK}=${secret}" }
+
+/// What runtimes register a module under.
+pub fn codemod_specifier(name: str) -> str { "codemod/${name}" }
+
+test "both spellings name the same module" {
+    assert codemod_module("codemod/ast-grep") == .Some("ast-grep")
+    assert codemod_module("codemod:ast-grep") == .Some("ast-grep")
+    assert codemod_module("codemod/workflow") == .Some("workflow")
+    assert codemod_module("codemod/testing") == .None
+    assert codemod_module("codemod/ast-grep/langs/java") == .None
+    assert codemod_module("codemod") == .None
+    assert codemod_specifier("runtime") == "codemod/runtime"
+}
+
+test "names of runtime modules are read in any case" {
+    assert module("Child_Process")? == "child_process"
+    let error = try { module("net")?; "" } catch { e => e.message() }
+    assert error == "Unknown module: net"
+}

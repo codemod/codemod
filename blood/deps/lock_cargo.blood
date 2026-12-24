@@ -1,0 +1,131 @@
+/// `Cargo.lock`. Packages without a `source` are the workspace's own crates.
+/// Cargo.lock keeps resolved versions but no requirements, so the workspace
+/// crates' manifests supply ranges and kinds; third-party requirements come
+/// from the registry when a query needs them.
+namespace deps.lock
+
+/// A workspace crate's manifest and the directory it is in.
+pub struct CargoManifest {
+    pub dir: str
+    pub manifest: toml.Value
+}
+
+/// Workspace member manifests by crate name, with the root manifest.
+pub struct CargoManifests {
+    pub members: Map<str, CargoManifest> = Map.new()
+    pub root: Option<toml.Value> = .None
+}
+
+pub fn CargoManifests.empty() -> CargoManifests { CargoManifests {} }
+
+/// Every `Cargo.toml` under `dir`, skipping `target` and ignored files. When
+/// the root manifest lists `[workspace] members`, only those (and not its
+/// `exclude`s) are taken, so a vendored or fixture crate with a member's name
+/// does not stand in for it.
+pub fn CargoManifests.find(dir: str, ignore: Option<str>) -> CargoManifests needs { std.sys.Fs } {
+    let manifests = CargoManifests {}
+    let root = toml_text(deps.files.read(deps.files.within(dir, "Cargo.toml")))
+    let included = cargo_globs(root, "members")
+    let excluded = cargo_globs(root, "exclude") ?? []
+    for path in deps.files.find(dir, ["Cargo.toml"], ["target", "node_modules"], false, 0, ignore) {
+        let relative = deps.files.directory(path)
+        if !relative.is_empty() {
+            if included is .Some(globs) { if !globs.any({ glob => glob_match(glob, relative) }) { continue } }
+            if excluded.any({ glob => glob_match(glob, relative) }) { continue }
+        }
+        manifests.add(if relative.is_empty() { "." } else { relative }, deps.files.read(deps.files.within(dir, path)))
+    }
+    manifests
+}
+
+/// Add the manifest in `dir`, given its text.
+pub fn CargoManifests.add(mut m: CargoManifests, dir: str, text: Option<str>) {
+    let .Some(manifest) = toml_text(text) else { return }
+    if dir == "." { m.root = .Some(manifest.clone()) }
+    let .Some(name) = deps.tml.at(manifest, ["package", "name"]) else { return }
+    if deps.tml.str_of(name) is .Some(name) {
+        m.members.insert(name.clone(), CargoManifest { dir: dir.clone(), manifest: manifest.clone() })
+    }
+}
+
+priv fn cargo_globs(root: Option<toml.Value>, field: str) -> Option<Vec<str>> {
+    let .Some(manifest) = root else { return .None }
+    let list = deps.tml.at(manifest, ["workspace", field.clone()])?
+    if !(list is .Array { .. }) { return .None }
+    let globs: Vec<str> = []
+    for item in deps.tml.array(.Some(list)) { if deps.tml.str_of(item) is .Some(glob) { globs.push(bare_glob(glob)) } }
+    .Some(move globs)
+}
+
+pub fn cargo(text: str, manifests: CargoManifests) -> deps.Graph fails { deps.Failed } {
+    let packages = deps.tml.array(deps.tml.document(text)?.get("package"))
+    let graph = deps.Graph.from_lockfile("Cargo.lock")
+    let versions: Map<str, Vec<str>> = Map.new()
+    let ids: Vec<u64> = []
+    for package in packages {
+        let name = package.get_str("name") ?? ""
+        let version = package.get_str("version") ?? ""
+        ids.push(if package.get("source").is_none() {
+            let dir = if manifests.members.get_view(name) is .Some(member) { member.dir.clone() } else { "?" }
+            graph.workspace(.Cargo, name, version, dir)
+        } else {
+            graph.node(.Cargo, name, version)
+        })
+        versions.push_entry(move name, move version)
+    }
+    let index: u64 = 0
+    for package in packages {
+        let from = ids[index]
+        index += 1
+        let declared: Map<str, deps.Declared> = Map.new()
+        if graph.nodes[from].workspace.is_some() {
+            if manifests.members.get_view(graph.nodes[from].name) is .Some(member) {
+                declared = cargo_declared(member.manifest, manifests.root)
+            }
+        }
+        for dependency in deps.tml.array(package.get("dependencies")) {
+            // "name", "name version" or "name version (source)"
+            let parts = (deps.tml.str_of(dependency) ?? "").split(" ")
+            let name: str = parts[0].clone()
+            let version: Option<str> = parts.get_cloned(1)
+            if version.is_none() { if versions.get_view(name) is .Some(installed) { version = installed.get_cloned(0) } }
+            let to: Option<u64> = if version is .Some(version) { graph.find(.Cargo, name, version) } else { .None }
+            match declared.get_view(name) {
+                .Some(known) => graph.edge(from, to, name, .Some(known.range.clone()), known.kind),
+                .None => graph.edge(from, to, name, .None, .Prod),
+            }
+        }
+    }
+    graph
+}
+
+/// Requirement and kind of each dependency a workspace crate declares,
+/// following `workspace = true` and `package = "..."` renames.
+priv fn cargo_declared(manifest: toml.Value, root: Option<toml.Value>) -> Map<str, deps.Declared> {
+    let inherited: Option<toml.Value> = if root is .Some(shared) { deps.tml.at(shared, ["workspace", "dependencies"]) } else { .None }
+    let out: Map<str, deps.Declared> = Map.new()
+    let sections: Vec<(str, deps.Kind)> = [("dependencies", .Prod), ("dev-dependencies", .Dev), ("build-dependencies", .Build)]
+    for (field, kind) in sections {
+        let tables: Vec<Option<toml.Value>> = [manifest.get(field)]
+        for (_, target) in deps.tml.table(manifest.get("target")) { tables.push(target.get(field)) }
+        for table in tables {
+            for (key, own) in deps.tml.table(table) {
+                let spec: toml.Value = own.clone()
+                // `optional` is the member's own; the workspace entry it
+                // inherits from cannot set it.
+                let optional = own.get_bool("optional") == .Some(true)
+                if own.get_bool("workspace") == .Some(true) {
+                    if inherited is .Some(shared) { if shared.get(key) is .Some(entry) { spec = entry.clone() } }
+                }
+                let name = spec.get_str("package") ?? key
+                // Listed in both [dependencies] and [dev-dependencies]: the
+                // prod entry wins.
+                if out.contains(name) { continue }
+                let range = deps.tml.str_of(spec) ?? spec.get_str("version") ?? "*"
+                let is_optional = optional || spec.get_bool("optional") == .Some(true)
+                out.insert(name.clone(), deps.Declared { name: name.clone(), range: range.clone(), kind: if is_optional { .Optional } else { kind } })
+            }
+        }
+    }
+    out
+}

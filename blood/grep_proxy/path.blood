@@ -1,0 +1,69 @@
+/// Paths as text, joined and compared the way Rust's `Path` does: a component
+/// at a time, so `/a//b/./c` and `/a/b/c` are one path.
+namespace grep_proxy
+
+/// `part` below `base`, or `part` itself when it is absolute.
+priv fn join_path(base: str, part: str) -> str {
+    if part.starts_with("/") || base.is_empty() { return part.clone() }
+    if base.ends_with("/") { "${base}${part}" } else { "${base}/${part}" }
+}
+
+/// The parts of `path` without `.` and empty ones; an absolute path starts
+/// with `/`.
+priv fn components(path: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    if path.starts_with("/") { parts.push("/") }
+    for part in path.split("/") {
+        if !part.is_empty() && part != "." { parts.push(part.clone()) }
+    }
+    parts
+}
+
+/// The path without `.` and `..`, by its text alone.
+priv fn normalize(path: str) -> str {
+    let kept: Vec<str> = []
+    for part in components(path) {
+        if part != ".." {
+            kept.push(part.clone())
+        } else if !kept.is_empty() && kept[kept.len() - 1] != "/" {
+            kept.truncate(kept.len() - 1)
+        }
+    }
+    if kept.is_empty() || kept[0] != "/" { return std.text.join(kept, "/") }
+    let _ = kept.try_remove(0)
+    "/${std.text.join(kept, "/")}"
+}
+
+/// `path` relative to `base`, empty when they are the same; `None` when it is
+/// not below it.
+priv fn below(path: str, base: str) -> Option<str> {
+    let parts = components(path)
+    let prefix = components(base)
+    if parts.len() < prefix.len() { return .None }
+    for i in 0..prefix.len() { if parts[i] != prefix[i] { return .None } }
+    .Some(std.text.join(parts.slice(prefix.len(), parts.len()), "/"))
+}
+
+/// What follows the last slash.
+priv fn base_name(path: str) -> str {
+    let .Some(slash) = (try path.rfind("/")).ok() else { return path.clone() }
+    path[slash + 1..]
+}
+
+/// The directory a relative path is in, empty at the top.
+priv fn directory_of(path: str) -> str { if (try path.rfind("/")).ok() is .Some(slash) { path[..slash].clone() } else { "" } }
+
+priv fn followed(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok()
+}
+
+/// What stands at `path` itself: for a link the link, not its target.
+priv fn itself(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } { (try std.sys.Fs.lstat(path)).ok() }
+
+priv fn is_directory(path: str) -> bool needs { std.sys.Fs } {
+    if followed(path) is .Some(stat) { stat.kind is .Dir } else { false }
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    if followed(path) is .Some(stat) { stat.kind is .File } else { false }
+}

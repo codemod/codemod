@@ -1,0 +1,70 @@
+/// Texts that change, files on their own, and projects that are none.
+namespace semantic_rust
+
+test "a file on its own still resolves its own names" {
+    provide { Live } {
+        std.r#test.with_temp_dir("semantic-rust", { dir =>
+            let shop_file = layout.join(layout.canonical(dir)?, "tool.rs")
+            let text = "fn helper() -> u32 { 1 }\nfn main() { let n = helper(); println!(\"{n}\"); }\n"
+            write(shop_file, text)?
+            with_provider(Scope {}, { provider =>
+                let shop = Shop { root: layout.directory_of(shop_file) ?? "", provider }
+                assert shop.definition("tool.rs", "helper()#2")? == .Some("tool.rs:helper")
+                assert provider.mode() == .FileScope
+            })?
+        })?
+    }
+}
+
+test "answers follow the text that a step gave a file" {
+    provide { Live } {
+        in_shop("", [("src/lib.rs", "mod tax;\npub fn total() -> u32 { tax::vat() }\n"), ("src/tax.rs", "pub fn vat() -> u32 { 1 }\n")], { shop =>
+            assert shop.callees("src/lib.rs", "total")? == ["src/tax.rs:pub fn vat() -> u32 (direct)"]
+            assert shop.callers("src/tax.rs", "vat")? == ["src/lib.rs:pub fn total() -> u32 (direct)"]
+            shop.provider.notify_file_processed(shop.path("src/tax.rs"), "// moved\npub fn vat() -> u32 { 2 }\n")
+            assert shop.callees("src/lib.rs", "total")? == ["src/tax.rs:pub fn vat() -> u32 (direct)"]
+            shop.provider.notify_file_processed(shop.path("src/tax.rs"), "pub fn other() -> u32 { 2 }\n")
+            assert shop.callees("src/lib.rs", "total")? == ["src/lib.rs:tax::vat() (unresolved)"]
+        })?
+    }
+}
+
+test "what a step writes to disk does not change its answers" {
+    provide { Live } {
+        in_shop("", [("src/lib.rs", "pub fn total() -> u32 { part() }\npub fn part() -> u32 { 1 }\n")], { shop =>
+            assert shop.definition("src/lib.rs", "part")? == .Some("src/lib.rs:part")
+            let range = shop.range("src/lib.rs", "part")?
+            write(shop.path("src/lib.rs"), "")?
+            assert shop.provider.get_definition(shop.path("src/lib.rs"), range, language_core.DefinitionOptions {})?.is_some()
+            assert shop.provider.snapshot_content(shop.path("src/lib.rs")) == .Some("pub fn total() -> u32 { part() }\npub fn part() -> u32 { 1 }\n")
+        })?
+    }
+}
+
+test "a folder without a file of Rust answers why" {
+    provide { Live } {
+        std.r#test.with_temp_dir("semantic-rust", { dir =>
+            let root = layout.canonical(dir)?
+            write("$root/lib.txt", "fn f() {}")?
+            with_provider(Scope { workspace: .Some(root.clone()) }, { provider =>
+                let nowhere = language_core.ByteRange { start: 3, end: 4 }
+                assert refusal(try provider.get_type("$root/lib.txt", nowhere)) == "Internal error: rust-analyzer could not load the workspace: no Rust files to analyze under $root"
+                // Questions about values find nothing.
+                assert provider.get_data_flow("$root/lib.txt", nowhere, language_core.FlowOptions {})?.files.is_empty()
+                assert refusal(try provider.get_type("$root/none.rs", nowhere)) == "Failed to read file '$root/none.rs': No such file or directory (os error 2)"
+            })?
+        })?
+    }
+}
+
+test "rules make functions entry points" {
+    provide { Live } {
+        in_shop("", [("src/lib.rs", "#[route(\"/\")]\nfn home() {}\npub fn run() {}\n")], { shop =>
+            shop.provider.set_entry_point_rules([
+                language_core.EntryPointRule { decorators: ["route"], kind: "http" },
+                language_core.EntryPointRule { files: .Some("src/*.rs"), exports: ["run"], kind: "job" },
+            ])
+            assert shop.entry_points()? == ["export shop::run", "http @route src/lib.rs:home", "job run src/lib.rs"]
+        })?
+    }
+}

@@ -1,0 +1,135 @@
+/// What one Python file says that the queries need, read off its syntax tree:
+/// how values flow (`facts_of`), the names and modules it has to do with
+/// (`outline_of`), and what entry points are read from (`summary_of`).
+namespace python_facts
+
+/// A text with its syntax tree.
+pub struct Code {
+    pub text: str
+    pub tree: engines.python.Tree
+    /// What the parser says is wrong first. Then the tree is only as far as
+    /// the parser got.
+    pub broken: Option<str>
+}
+
+pub fn read(text: str) -> Code needs { engines.Python } {
+    let engines.python.Parsed { broken, tree } = engines.Python.parse(text)
+    Code { text: text.clone(), tree, broken }
+}
+
+fn Code.kind(c: Code, node: u32) -> engines.python.Kind { c.tree.nodes[node].kind }
+
+fn Code.after(c: Code, node: u32) -> u32 { c.tree.nodes[node].after }
+
+/// Whether a node has more children after `child`.
+fn Code.is_end(c: Code, node: u32, child: u32) -> bool { child >= c.tree.nodes[node].after }
+
+fn Code.range(c: Code, node: u32) -> language_core.ByteRange {
+    let at = c.tree.nodes[node]
+    language_core.ByteRange { start: at.start, end: at.end }
+}
+
+/// The name of an identifier, the value of a string: see `Tree`.
+fn Code.name(c: Code, node: u32) -> view str from { c } { c.tree.text(node) }
+
+/// Which text of the tree that is. Equal texts are the same one.
+fn Code.id(c: Code, node: u32) -> u32 { c.tree.nodes[node].text ?? 0 }
+
+/// A node as it is written.
+fn Code.source(c: Code, node: u32) -> view str from { c } {
+    let at = c.tree.nodes[node]
+    c.text[at.start.to_u64()..at.end.to_u64()]
+}
+
+fn Code.is_name(c: Code, node: u32, name: str) -> bool { c.kind(node) is .ExprName && c.name(node) == name }
+
+/// The module of `from <module> import …` as written: dots, then the name.
+fn Code.from_module(c: Code, statement: u32) -> str {
+    let first = statement + 1
+    let module = ""
+    let end = c.tree.nodes[first].start.to_u64()
+    for at in c.tree.nodes[statement].start.to_u64()..end { if c.text.byte(at) == '.' { module.push(".") } }
+    if c.kind(first) is .Identifier { module.push(c.name(first)) }
+    module
+}
+
+/// The names that an import statement has, as `Alias` nodes.
+fn Code.aliases(c: Code, statement: u32) -> Vec<u32> { c.tree.children(statement).filter { child => c.kind(child) is .Alias } }
+
+/// The name after `as`.
+fn Code.as_name(c: Code, alias: u32) -> Option<u32> {
+    let name = c.after(alias + 1)
+    if c.is_end(alias, name) { .None } else { .Some(name) }
+}
+
+/// `a` of `a.b.c`.
+fn first_part(module: view str) -> view str from { module } {
+    if (try module.find(".")).ok() is .Some(dot) { module[..dot] } else { module }
+}
+
+/// The arguments of a call or class: those by position, and the `Keyword`s,
+/// which can be written before the last of the others.
+struct Arguments { positional: Vec<u32> = [], keywords: Vec<u32> = [] }
+
+fn Code.arguments(c: Code, arguments: u32) -> Arguments {
+    let found = Arguments {}
+    let child = arguments + 1
+    while !c.is_end(arguments, child) {
+        if c.kind(child) is .Keyword { found.keywords.push(child) } else { found.positional.push(child) }
+        child = c.after(child)
+    }
+    found
+}
+
+/// The name of a keyword argument; none for `**arguments`.
+fn Code.keyword_name(c: Code, keyword: u32) -> Option<u32> { if c.kind(keyword + 1) is .Identifier { .Some(keyword + 1) } else { .None } }
+
+fn Code.keyword_value(c: Code, keyword: u32) -> u32 { if c.kind(keyword + 1) is .Identifier { c.after(keyword + 1) } else { keyword + 1 } }
+
+/// A parameter: its name, annotation and default value.
+@derive(Copy)
+struct Parameter { name: u32, annotation: Option<u32>, default: Option<u32>, rest: Option<flow.Variadic> }
+
+/// In the order written, which is also that of their positions.
+fn Code.parameters(c: Code, parameters: u32) -> Vec<Parameter> { [c.parameter(child) for child in c.tree.children(parameters)] }
+
+priv fn Code.parameter(c: Code, node: u32) -> Parameter {
+    let is_rest = c.kind(node) is .Parameter
+    let own = if is_rest { node } else { node + 1 }
+    let name = own + 1
+    let annotation = c.after(name)
+    let default = c.after(own)
+    Parameter {
+        name
+        annotation: if c.is_end(own, annotation) { .None } else { .Some(annotation) }
+        default: if c.is_end(node, default) { .None } else { .Some(default) }
+        rest: if !is_rest { .None } else if c.name(node) == "*" { .Some(.Positional) } else { .Some(.Keywords) }
+    }
+}
+
+/// The parts of a function or class.
+struct Parts {
+    /// `Decorator`s; the expression is the first child.
+    decorators: Vec<u32> = []
+    name: u32 = 0
+    /// `Parameters` or `Arguments`.
+    given: Option<u32> = .None
+    /// The type that it returns.
+    returns: Option<u32> = .None
+    body: u32 = 0
+}
+
+fn Code.definition(c: Code, node: u32) -> Parts {
+    let found = Parts {}
+    for child in c.tree.children(node) {
+        match c.kind(child) {
+            .Decorator => found.decorators.push(child)
+            .Identifier => { found.name = child }
+            .TypeParams => {}
+            .Parameters | .Arguments => { found.given = .Some(child) }
+            .Suite => { found.body = child }
+            _ => { found.returns = .Some(child) }
+        }
+    }
+    found
+}

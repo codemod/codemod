@@ -1,0 +1,152 @@
+namespace command_line
+
+fn ai_command() -> args.Command {
+    args.Command {
+        name: "ai",
+        about: "Install and manage Codemod AI integrations (experimental)",
+        after_help: "Run `codemod ai` without a subcommand to install Codemod integrations.",
+        args_or_command: true,
+        args: [
+            args.Arg { global: true, ..args.flag("allow-feedback", "Opt in to anonymous Codemod AI and MCP feedback for this OS user") },
+            args.Arg { default: .Some("auto"), choices: [args.Choice { name: "auto" }, args.Choice { name: "claude" }, args.Choice { name: "goose" }, args.Choice { name: "opencode" }, args.Choice { name: "cursor" }, args.Choice { name: "codex" }, args.Choice { name: "antigravity", hidden: true }], ..args.option("harness", "HARNESS", "Target harness adapter") },
+            args.flag("no-interactive", "Disable interactive install wizard prompts"),
+            args.Arg { not_with: ["user"], ..args.flag("project", "Install into current repo workspace") },
+            args.Arg { not_with: ["project"], ..args.flag("user", "Install into user-level skills path") },
+            args.flag("force", "Overwrite existing skill files"),
+            args.Arg { default: .Some("auto-safe"), choices: names(["manual", "notify", "auto-safe"]), ..args.option("update-policy", "UPDATE_POLICY", "Managed update policy for this install and periodic harness checks") },
+            args.Arg { default: .Some("registry"), ..args.option("update-source", "UPDATE_SOURCE", "Remote source for managed update metadata: local, registry, or absolute URL") },
+            args.Arg { not_with: ["allow-unsigned-manifest"], ..args.flag("require-signed-manifest", "Require signed remote manifests for this install execution") },
+            args.Arg { not_with: ["require-signed-manifest"], ..args.flag("allow-unsigned-manifest", "Allow unsigned remote manifests for this install execution") },
+            args.Arg { default: .Some("logs"), choices: names(["logs", "table", "json", "yaml"]), ..args.option("format", "FORMAT", "Output format") },
+        ],
+        commands: [ai_dump_ast_command(), ai_node_types_command(), ai_docs_command(), ai_tools_command(), ai_tool_command(), ai_call_command(), ai_resources_command(), ai_resource_command(), ai_update_command(), ai_list_command(), ai_feedback_command()],
+    }
+}
+
+priv fn ai_dump_ast_command() -> args.Command {
+    args.Command {
+        name: "dump-ast",
+        about: "Dump AST nodes for source code from stdin or a file",
+        args: [
+            args.Arg { check: args.PATH, ..args.place("source", "FILE", "Source file to inspect. Omit or pass `-` to read from stdin") },
+            args.Arg { short: "l", ..args.option("language", "LANGUAGE", "Language to parse as. Defaults to file extension inference or `tsx` for stdin") },
+            args.flag("json", "Emit a JSON object with language and AST text"),
+        ],
+    }
+}
+
+priv fn ai_node_types_command() -> args.Command {
+    args.Command {
+        name: "node-types",
+        about: "Print tree-sitter node types for a language",
+        args: [
+            args.Arg { required: true, ..args.place("language", "LANGUAGE", "Language to inspect, such as tsx, typescript, javascript, python, or rust") },
+            args.flag("json", "Emit a JSON object with language and node type text"),
+        ],
+    }
+}
+
+priv fn ai_docs_command() -> args.Command {
+    args.Command {
+        name: "docs",
+        about: "List, read, or search Codemod AI documentation resources",
+        args: [
+            args.Arg { takes: .Many, ..args.place("query", "DOCS", "Resource name, URI, or search query. Omit to list docs resources") },
+            args.flag("json", "Emit JSON output"),
+        ],
+    }
+}
+
+priv fn ai_tools_command() -> args.Command {
+    args.Command {
+        name: "tools",
+        about: "List MCP-equivalent tools exposed by the CLI",
+        args: [
+            args.flag("json", "Emit JSON output"),
+        ],
+    }
+}
+
+priv fn ai_tool_command() -> args.Command {
+    args.Command {
+        name: "tool",
+        about: "Show metadata for one MCP-equivalent tool",
+        args: [
+            args.Arg { required: true, ..args.place("name", "NAME", "Tool name") },
+            args.flag("json", "Emit JSON output"),
+        ],
+    }
+}
+
+priv fn ai_call_command() -> args.Command {
+    args.Command {
+        name: "call",
+        about: "Call an MCP-equivalent tool with JSON input",
+        args: [
+            args.Arg { required: true, ..args.place("name", "NAME", "Tool name") },
+            args.option("input", "INPUT", "JSON input, `@path/to/request.json`, or `-` for stdin. Defaults to `{}`"),
+        ],
+    }
+}
+
+priv fn ai_resources_command() -> args.Command {
+    args.Command {
+        name: "resources",
+        about: "List MCP-equivalent resources exposed by the CLI",
+        args: [
+            args.flag("json", "Emit JSON output"),
+        ],
+    }
+}
+
+priv fn ai_resource_command() -> args.Command {
+    args.Command {
+        name: "resource",
+        about: "Read one MCP-equivalent resource by URI or name",
+        args: [
+            args.Arg { required: true, ..args.place("uri", "URI", "Resource URI or resource name") },
+            args.flag("json", "Emit a JSON object with resource metadata and content"),
+        ],
+    }
+}
+
+priv fn ai_update_command() -> args.Command {
+    args.Command {
+        name: "update",
+        about: "Reconcile/apply managed updates; falls back to install when not installed yet",
+        args: [
+            args.Arg { default: .Some("auto"), choices: [args.Choice { name: "auto" }, args.Choice { name: "claude" }, args.Choice { name: "goose" }, args.Choice { name: "opencode" }, args.Choice { name: "cursor" }, args.Choice { name: "codex" }, args.Choice { name: "antigravity", hidden: true }], ..args.option("harness", "HARNESS", "Target harness adapter") },
+            args.flag("no-interactive", "Disable interactive install wizard prompts"),
+            args.Arg { not_with: ["user"], ..args.flag("project", "Update within current repo workspace scope") },
+            args.Arg { not_with: ["project"], ..args.flag("user", "Update within user-level scope") },
+            args.flag("force", "If fallback install is needed, overwrite existing skill files"),
+            args.Arg { default: .Some("auto-safe"), choices: names(["manual", "notify", "auto-safe"]), ..args.option("update-policy", "UPDATE_POLICY", "Managed update policy for this update execution") },
+            args.Arg { default: .Some("registry"), ..args.option("update-source", "UPDATE_SOURCE", "Remote source for managed update metadata: local, registry, or absolute URL") },
+            args.Arg { not_with: ["allow-unsigned-manifest"], ..args.flag("require-signed-manifest", "Require signed remote manifests for this update execution") },
+            args.Arg { not_with: ["require-signed-manifest"], ..args.flag("allow-unsigned-manifest", "Allow unsigned remote manifests for this update execution") },
+            args.Arg { default: .Some("logs"), choices: names(["logs", "table", "json", "yaml"]), ..args.option("format", "FORMAT", "Output format") },
+        ],
+    }
+}
+
+priv fn ai_list_command() -> args.Command {
+    args.Command {
+        name: "list",
+        about: "List installed codemod skills for a harness",
+        args: [
+            args.Arg { default: .Some("auto"), choices: [args.Choice { name: "auto" }, args.Choice { name: "claude" }, args.Choice { name: "goose" }, args.Choice { name: "opencode" }, args.Choice { name: "cursor" }, args.Choice { name: "codex" }, args.Choice { name: "antigravity", hidden: true }], ..args.option("harness", "HARNESS", "Target harness adapter") },
+            args.Arg { default: .Some("logs"), choices: names(["logs", "table", "json", "yaml"]), ..args.option("format", "FORMAT", "Output format") },
+        ],
+    }
+}
+
+priv fn ai_feedback_command() -> args.Command {
+    args.Command {
+        name: "feedback",
+        about: "Submit short anonymous platform feedback after recording consent",
+        args: [
+            args.Arg { required: true, ..args.option("category", "CATEGORY", "Thematic feedback category, for example jssg, workflow, ai-docs, mcp, cli, registry, or other") },
+            args.Arg { required: true, ..args.option("message", "TEXT", "Short feedback message to submit anonymously") },
+        ],
+    }
+}

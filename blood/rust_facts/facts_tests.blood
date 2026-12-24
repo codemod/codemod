@@ -1,0 +1,69 @@
+namespace rust_facts
+
+priv layer Live = { std.sys.Host, engines.C, engines.Rust.Live }
+
+/// The facts of a file on its own.
+priv fn facts_of(text: str) -> FileFacts needs { std.sys.Fs, std.sys.Env, engines.Rust } fails { std.sys.IoError, language_core.SemanticError } {
+    std.r#test.with_temp_dir("rust-facts", { dir =>
+        let path = "$dir/lib.rs"
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+        let project = engines.Rust.open()
+        defer engines.Rust.close(project)
+        let _ = engines.Rust.take(project, .Files([path.clone()]))
+        let _ = engines.Rust.load(project)
+        let found: Vec<FileFacts> = []
+        engines.Rust.read(project, [path], .All, { path, move file => if move file is .Some(file) { found.push(read(path, move file, { _ => true })) } })
+        found.pop() ?? fail language_core.SemanticError.Told("the project does not have the file")
+    })?
+}
+
+/// The edges into the first node that is written like this, as `text kind`.
+priv fn into(facts: FileFacts, written: str) -> Vec<str> {
+    let source = facts.source
+    let texts = [source.text[node.range.start.to_u64()..node.range.end.to_u64()].clone() for node in source.facts.nodes]
+    let at = texts.find_index({ text => text == written }) ?? return []
+    ["${texts[edge.node]} ${edge.kind.as_str()}" for edge in source.facts.in_edges.of(at.to_u32())]
+}
+
+test "the parts of a pattern come from the elements and fields of the value" {
+    provide { Live } {
+        let facts = facts_of("struct Point { x: i32, y: i32 }\nfn f(p: Point, t: (i32, i32)) { let Point { x: left, .. } = p; let (_, second) = t; }")?
+        assert into(facts, "left") == ["p property"]
+        assert into(facts, "second") == ["t element"]
+        assert facts.source.facts.element_index.values() == [1u32]
+        assert [facts.source.names[key.id].clone() for key in facts.source.facts.property_keys.values()] == ["x"]
+    }
+}
+
+test "a macro is made from the locals in its arguments but not from fields" {
+    provide { Live } {
+        let facts = facts_of("struct Point { x: i32 }\nmacro_rules! sum { ($$a:expr, $$b:expr) => { $$a + $$b }; }\nfn f(p: Point, x: i32) { let all = sum!(p.x, x); }")?
+        assert into(facts, "sum!(p.x, x)") == ["p derive", "x derive"]
+    }
+}
+
+test "a function begins after its attributes and comments" {
+    provide { Live } {
+        let facts = facts_of("/// Doc.\n#[inline]\n// Note.\npub fn f() {}")?
+        let function = facts.source.facts.functions[0]
+        assert facts.source.text[function.range.start.to_u64()..function.range.end.to_u64()] == "pub fn f() {}"
+        assert [facts.source.names[name.id].clone() for name in facts.source.facts.decorators.of(0)] == ["inline"]
+    }
+}
+
+test "a constructor holds its arguments and is not a call" {
+    provide { Live } {
+        let facts = facts_of("struct Pair(i32, i32);\nfn g(a: i32) {}\nfn f(a: i32) { let p = Pair(a, 2); g(a); }")?
+        assert into(facts, "Pair(a, 2)") == ["a argument", "2 argument", "a capture", "2 capture"]
+        assert facts.source.facts.calls.len() == 1
+        assert facts.resolved.calls.len() == 1
+    }
+}
+
+test "what a file lacks at its end leaves the rest readable" {
+    provide { Live } {
+        let facts = facts_of("fn f(a: i32) { let größe = a; if { 1 }")?
+        assert into(facts, "größe") == ["a assign"]
+        assert facts_of("")?.source.facts.nodes.is_empty()
+    }
+}

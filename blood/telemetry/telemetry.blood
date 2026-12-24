@@ -1,0 +1,263 @@
+/// Anonymous usage events, sent to PostHog and to Scarf. Whether to send any
+/// is up to the caller.
+namespace telemetry
+
+priv const TIMEOUT_NS: u64 = 2_000_000_000
+priv const ATTEMPTS: u64 = 3
+
+pub const POSTHOG_URL: str = "https://us.i.posthog.com"
+
+pub enum SendError {
+    PostHog(str)
+    Configuration(str)
+    Scarf(str)
+    ScarfStatus(u16)
+}
+
+pub fn SendError.message(e: SendError) -> str {
+    match e {
+        .PostHog(why) => why.clone(),
+        .Configuration(why) => "Telemetry client configuration is invalid: ${why}",
+        .Scarf(why) => "Scarf request failed: ${why}",
+        .ScarfStatus(status) => "Scarf responded with status ${status}",
+    }
+}
+
+pub struct Event {
+    pub kind: str
+    pub properties: Map<str, str> = Map.new()
+}
+
+/// Who sends events, and from where.
+pub struct Origin {
+    pub distinct_id: str
+    /// Part of the events' names; `CLI`.
+    pub role: str
+    /// The version of the CLI.
+    pub version: str
+}
+
+/// Where events go. Without either, they go nowhere.
+pub struct Sender {
+    pub origin: Origin
+    pub posthog: Option<PostHog> = .None
+    pub scarf: Option<Scarf> = .None
+}
+
+pub struct PostHog { priv url: str, priv key: str }
+
+pub fn PostHog.new(url: str, key: str) -> PostHog fails { SendError } {
+    if key.trim().is_empty() { fail SendError.Configuration("POSTHOG_API_KEY is empty") }
+    PostHog { url: url.clone(), key: key.clone() }
+}
+
+pub struct Scarf { priv url: str }
+
+/// `url` is Scarf's gateway, for example
+/// `https://codemod.gateway.scarf.sh/telemetry`, with or without `https://`.
+pub fn Scarf.new(url: str) -> Scarf needs { std.sys.Env } fails { SendError } {
+    let base = url.trim()
+    while base.ends_with("/") { base = base[..base.len() - 1].clone() }
+    if base.is_empty() { fail SendError.Configuration("SCARF_GATEWAY_URL is empty") }
+    if !base.contains("://") { base = "https://${base}" }
+    if (try std.url.parse(base)).ok().is_none() { fail SendError.Configuration("SCARF_GATEWAY_URL: invalid URL") }
+    // What Scarf's own clients go by.
+    for name in ["DO_NOT_TRACK", "SCARF_NO_ANALYTICS"] {
+        let value = std.sys.Env.var(name) ?? ""
+        if value == "1" || value == "true" { fail SendError.Configuration("${name} opts out of Scarf telemetry") }
+    }
+    Scarf { url: base }
+}
+
+/// Send an event everywhere. The first place counts: what goes wrong at the
+/// second is not reported.
+pub fn Sender.send(s: Sender, event: Event) needs { web.Web, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Fs } fails { SendError } {
+    let .Some(posthog) = s.posthog else {
+        if s.scarf is .Some(scarf) { scarf.send(s.origin, event)? }
+        return
+    }
+    let first = try posthog.send(s.origin, event)
+    if s.scarf is .Some(scarf) {
+        let _unreported = (try scarf.send(s.origin, event)).ok()
+    }
+    first?
+}
+
+/// What is known about a user who is logged in. Only this is ever sent, and
+/// only to PostHog: Scarf has every property in the address of a request.
+pub struct Person { priv email: str }
+
+pub fn Person.new(email: str) -> Option<Person> {
+    let trimmed = email.trim()
+    if trimmed.is_empty() { .None } else { .Some(Person { email: trimmed }) }
+}
+
+/// The properties of the event that sets them.
+fn Person.properties(person: Person, distinct_id: str) -> std.json.ObjectBuilder {
+    let set = std.json.object()
+    set.push("email", std.json.Value.Str(person.email.clone()))
+    let properties = std.json.object()
+    properties.push("distinct_id", std.json.Value.Str(distinct_id.clone()))
+    properties.push("$$set", set.finish())
+    properties.push("$$process_person_profile", std.json.Value.Bool(true))
+    properties.push("$$geoip_disable", std.json.Value.Bool(true))
+    properties
+}
+
+/// Set what is known about the user whose id the sender has. It is not an
+/// identify: no anonymous history is joined to the user.
+pub fn Sender.set_person(s: Sender, person: Person) needs { web.Web, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { SendError } {
+    let .Some(posthog) = s.posthog else { return }
+    posthog.capture(s.origin, "$$set", person.properties(s.origin.distinct_id))?
+}
+
+// PostHog
+
+priv fn PostHog.send(p: PostHog, origin: Origin, event: Event) needs { web.Web, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { SendError } {
+    let properties = std.json.object()
+    for key in event.properties.keys_view() { properties.push(key, std.json.Value.Str(event.properties.lookup(key) ?? "")) }
+    p.capture(origin, "codemod.${origin.role}.${event.kind}", move properties)?
+}
+
+/// The request for an event, as version 0.21.0 of PostHog's Rust library makes
+/// it. The library's name stays, so that reports by library do not break.
+fn PostHog.request(p: PostHog, origin: Origin, name: str, move properties: std.json.ObjectBuilder) -> web.Request
+    needs { std.sys.Clock, std.sys.Random, std.sys.Fs } fails { SendError } {
+    let (os, version) = system()
+    properties.push("$$lib", std.json.Value.Str("posthog-rs"))
+    properties.push("$$lib_version", std.json.Value.Str("0.21.0"))
+    properties.push("$$lib_version__major", std.json.Value.from_u64(0))
+    properties.push("$$lib_version__minor", std.json.Value.from_u64(21))
+    properties.push("$$lib_version__patch", std.json.Value.from_u64(0))
+    properties.push("$$is_server", std.json.Value.Bool(true))
+    properties.push("$$os", std.json.Value.Str(os))
+    properties.push("$$os_version", std.json.Value.Str(version))
+    let id = std.Uuid.v7() catch { _ => fail SendError.PostHog("could not make an id for the event") }
+    let event = std.json.object()
+    event.push("uuid", std.json.Value.Str("${id}"))
+    event.push("event", std.json.Value.Str(name.clone()))
+    event.push("distinct_id", std.json.Value.Str(origin.distinct_id.clone()))
+    event.push("properties", properties.finish())
+    event.push("timestamp", std.json.Value.Null)
+    let events: Vec<std.json.Value> = [event.finish()]
+    let Vec { items } = events
+    let body = std.json.object()
+    body.push("api_key", std.json.Value.Str(p.key.clone()))
+    body.push("historical_migration", std.json.Value.Bool(false))
+    body.push("sent_at", std.json.Value.Str(std.time.format_rfc3339(std.sys.Clock.wall())))
+    body.push("batch", std.json.Value.List(items))
+    web.Request {
+        method: "POST"
+        url: "${p.url}/batch/"
+        headers: [("content-type", "application/json"), ("user-agent", "posthog-rs/0.21.0")]
+        body: std.bytes.of_str(body.finish().encode())
+        timeout_ns: TIMEOUT_NS
+    }
+}
+
+priv fn PostHog.capture(p: PostHog, origin: Origin, name: str, move properties: std.json.ObjectBuilder) needs { web.Web, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { SendError } {
+    let request = p.request(origin, name, move properties)?
+    for attempt in 1..=ATTEMPTS {
+        let last = attempt == ATTEMPTS
+        let answer = try web.Web.send(request)
+        match answer {
+            .Err(why) => { if last { fail SendError.PostHog("Connection Error: ${why.reason}") } },
+            .Ok(response) => {
+                if response.ok() { return }
+                let status = response.status
+                let again = status == 408 || status == 500 || (status >= 502 && status <= 504) ||
+                    (status == 429 && response.header("retry-after").is_some())
+                if last || !again { fail SendError.PostHog(posthog_error(response)) }
+            },
+        }
+        pause(attempt)
+    }
+}
+
+priv fn posthog_error(r: web.Response) -> str {
+    match r.status {
+        401 => "Unauthorized: invalid or missing API token",
+        402 => "Billing Limit Exceeded: ${r.text()}",
+        429 => "Rate limited",
+        400 | 413 => "Bad Request: ${r.text()}",
+        _ => if r.status >= 500 && r.status < 600 {
+            "Server Error (HTTP ${r.status}): ${r.text()}"
+        } else {
+            "Connection Error: Unexpected HTTP status ${r.status}: ${r.text()}"
+        },
+    }
+}
+
+/// Wait before the next attempt: 0.1 s, then 0.2 s.
+priv fn pause(attempt: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(100 * attempt.to_i64())) }
+
+/// The name and version of the operating system, as PostHog has them.
+priv fn system() -> (str, str) needs { std.sys.Fs } {
+    match std.os.target() {
+        .MacOs => {
+            let info = std.sys.Fs.read_text("/System/Library/CoreServices/SystemVersion.plist") ?? ""
+            ("Mac OS", after(after(info, "<key>ProductVersion</key>", "</string>") ?? "", "<string>", "\u{0}") ?? "Unknown")
+        },
+        .Windows => ("Windows", "Unknown"),
+        _ => {
+            let info = "\n${std.sys.Fs.read_text("/etc/os-release") ?? ""}\n"
+            let name = after(info, "\nNAME=", "\n") ?? "Linux"
+            (name.replace("\"", ""), (after(info, "\nVERSION_ID=", "\n") ?? "Unknown").replace("\"", ""))
+        },
+    }
+}
+
+/// The text after `mark`, up to `end`.
+priv fn after(text: str, mark: str, end: str) -> Option<str> {
+    let .Some(at) = (try text.find(mark)).ok() else { return .None }
+    let from = at + mark.len()
+    let .Some(to) = (try text.find_from(end, from)).ok() else { return .None }
+    .Some(text[from..to].clone())
+}
+
+// Scarf
+
+/// Scarf reads an event from the address: a POST without a body, with the
+/// properties in the query, as its own clients send it.
+fn Scarf.request(c: Scarf, origin: Origin, event: Event) -> web.Request needs { std.sys.Env } {
+    let url = "${c.url}/"
+    std.url.encode_component(mut url, origin.role)
+    url.push("/")
+    std.url.encode_component(mut url, event.kind)
+    let query = ""
+    for key in event.properties.keys_view() { add_to_query(mut query, key, event.properties.lookup(key) ?? "") }
+    // An event can have these of its own, and Scarf should not get two.
+    for (key, value) in [("distinctId", origin.distinct_id.clone()), ("cliVersion", origin.version.clone()), ("os", os_name()), ("arch", arch_name())] {
+        if !event.properties.contains(key) { add_to_query(mut query, key, value) }
+    }
+    web.Request { method: "POST", url: "${url}?${query}", timeout_ns: TIMEOUT_NS }
+}
+
+priv fn add_to_query(mut query: str, key: str, value: str) {
+    if !query.is_empty() { query.push("&") }
+    std.url.push_query(mut query, key, value)
+}
+
+pub fn os_name() -> str {
+    match std.os.target() { .MacOs => "macos", .Windows => "windows", .Wasm => "wasm", .Linux => "linux" }
+}
+
+pub fn arch_name() -> str needs { std.sys.Env } { if std.os.host_arch() is .Some(.Aarch64) { "aarch64" } else { "x86_64" } }
+
+priv fn Scarf.send(c: Scarf, origin: Origin, event: Event) needs { web.Web, std.sys.Clock, std.sys.Env } fails { SendError } {
+    let request = c.request(origin, event)
+    for attempt in 1..=ATTEMPTS {
+        let last = attempt == ATTEMPTS
+        let answer = try web.Web.send(request)
+        match answer {
+            .Err(why) => { if last { fail SendError.Scarf(why.reason.clone()) } },
+            .Ok(response) => {
+                if response.ok() { return }
+                // Anything else is about the event itself.
+                let again = response.status >= 500 || response.status == 429
+                if last || !again { fail SendError.ScarfStatus(response.status) }
+            },
+        }
+        pause(attempt)
+    }
+}

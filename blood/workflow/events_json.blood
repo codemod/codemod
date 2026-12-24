@@ -1,0 +1,168 @@
+/// Events as the CLI's JSONL output and the run's journal have them.
+namespace workflow
+
+pub fn Event.to_json(event: Event) -> std.json.Value {
+    let out = std.json.object()
+    match event {
+        .Experimental { api } => {
+            named(mut out, "experimental")
+            out.push("api", wire.text_value(api))
+        }
+        .Deprecated { api, instead } => {
+            named(mut out, "deprecated")
+            out.push("api", wire.text_value(api))
+            out.push("instead", wire.text_value(instead))
+        }
+        .Compat { package } => {
+            named(mut out, "compat")
+            out.push("package", wire.text_value(package))
+        }
+        .RunStarted { run_id, workflow, resumed, target, params, dry_run, settings } => {
+            named(mut out, "run_started")
+            out.push("run_id", wire.text_value(run_id))
+            out.push("workflow", wire.text_value(workflow))
+            out.push("resumed", std.json.Value.Bool(resumed))
+            out.push("target", wire.text_value(target))
+            out.push("params", params)
+            out.push("dry_run", std.json.Value.Bool(dry_run))
+            out.push("settings", record([
+                ("capabilities", wire.list_value(settings.capabilities)),
+                ("managed_git", std.json.Value.Bool(settings.managed_git)),
+                ("agent", wire.opt_value(settings.agent)),
+                ("host", wire.opt_value(settings.host)),
+            ]))
+        }
+        .StepStarted { at, label, kind } => {
+            step_event(mut out, "step_started", at)
+            out.push("label", wire.text_value(label))
+            out.push("kind", wire.opt_value(kind))
+        }
+        .StepReplayed { at, label, kind } => {
+            step_event(mut out, "step_replayed", at)
+            out.push("label", wire.text_value(label))
+            out.push("kind", wire.opt_value(kind))
+        }
+        .StepProgress { at, processed, total } => {
+            step_event(mut out, "step_progress", at)
+            out.push("processed", std.json.Value.from_u64(processed))
+            out.push("total", std.json.Value.from_u64(total))
+        }
+        .StepLog { at, line } => {
+            step_event(mut out, "step_log", at)
+            out.push("line", wire.text_value(line))
+        }
+        .RunLog { line, step } => {
+            named(mut out, "run_log")
+            out.push("line", wire.text_value(line))
+            out.push("step", wire.opt_value(step))
+        }
+        .StepAgent { at, agent, activity } => {
+            step_event(mut out, "step_agent", at)
+            out.push("agent", wire.text_value(agent))
+            out.push("activity", activity.to_json())
+        }
+        .StepRetrying { at, label, attempt, attempts, error } => {
+            step_event(mut out, "step_retrying", at)
+            out.push("label", wire.text_value(label))
+            out.push("attempt", std.json.Value.from_u64(attempt))
+            out.push("attempts", std.json.Value.from_u64(attempts))
+            out.push("error", wire.text_value(error))
+        }
+        .StepFinished { at, label, kind, status, error, duration_ms } => {
+            step_event(mut out, "step_finished", at)
+            out.push("label", wire.text_value(label))
+            out.push("kind", wire.opt_value(kind))
+            out.push("status", wire.text_value(status.as_str()))
+            out.push("error", wire.opt_value(error))
+            out.push("duration_ms", std.json.Value.from_u64(duration_ms))
+        }
+        .StepDiff { at, change } => {
+            step_event(mut out, "step_diff", at)
+            diff_fields(mut out, change)
+        }
+        .Question { id, kind, step, message, approval, choices } => {
+            named(mut out, "question")
+            out.push("id", wire.text_value(id))
+            out.push("kind", wire.text_value(match kind { .Approval => "approval", .Agent => "agent" }))
+            out.push("step", wire.opt_value(step))
+            out.push("message", wire.text_value(message))
+            if approval is .Some(approval) { out.push("approval", approval.to_json()) }
+            if choices is .Some(choices) {
+                out.push("choices", list_value([record([
+                    ("name", wire.text_value(choice.name)),
+                    ("label", wire.text_value(choice.label)),
+                    ("available", std.json.Value.Bool(choice.available)),
+                ]) for choice in choices]))
+            }
+        }
+        .QuestionClosed { id, answer, by } => {
+            named(mut out, "question_closed")
+            out.push("id", wire.text_value(id))
+            out.push("answer", answer)
+            out.push("by", wire.text_value(match by { .Answer => "answer", .Stop => "stop", .Eof => "eof" }))
+        }
+        .ControlError { message, line } => {
+            named(mut out, "control_error")
+            out.push("message", wire.text_value(message))
+            out.push("line", wire.text_value(line))
+        }
+        .RunDiff { change } => {
+            named(mut out, "run_diff")
+            diff_fields(mut out, change)
+        }
+        .RunFinished { run_id, status, error, awaiting, question, failed_files, partial_steps, output, steps } => {
+            named(mut out, "run_finished")
+            out.push("run_id", wire.text_value(run_id))
+            out.push("status", wire.text_value(status.as_str()))
+            out.push("error", wire.opt_value(error))
+            out.push("awaiting", wire.opt_value(awaiting))
+            out.push("question", wire.opt_value(question))
+            out.push("failed_files", std.json.Value.from_u64(failed_files))
+            out.push("partial_steps", list_value([record([
+                ("position", std.json.Value.from_u64(step.position)),
+                ("label", wire.text_value(step.label)),
+                ("failed_files", std.json.Value.from_u64(step.failed_files)),
+                ("files", std.json.Value.from_u64(step.files)),
+            ]) for step in partial_steps]))
+            bounded_field(mut out, "output", output)
+            out.push("steps", list_value([step.to_json() for step in steps]))
+        }
+    }
+    out.finish()
+}
+
+priv fn named(mut out: std.json.ObjectBuilder, event: str) { out.push("event", wire.text_value(event)) }
+
+priv fn step_event(mut out: std.json.ObjectBuilder, event: str, at: StepAt) {
+    named(mut out, event)
+    out.push("position", std.json.Value.from_u64(at.position))
+    out.push("step", wire.text_value(at.step))
+    out.push("parent", wire.opt_value(at.parent))
+}
+
+priv fn diff_fields(mut out: std.json.ObjectBuilder, change: FileDiff) {
+    out.push("path", wire.text_value(change.path))
+    out.push("diff", wire.text_value(change.diff))
+    out.push("additions", std.json.Value.from_u64(change.additions))
+    out.push("deletions", std.json.Value.from_u64(change.deletions))
+    if change.omitted is .Some(omitted) { out.push("diff_omitted", omitted.to_json()) }
+}
+
+/// A value, and beside it why it was left out.
+priv fn bounded_field(mut out: std.json.ObjectBuilder, name: str, bounded: Bounded) {
+    out.push(name, bounded.value)
+    if bounded.omitted is .Some(omitted) { out.push("${name}_omitted", omitted.to_json()) }
+}
+
+priv fn Omitted.to_json(o: Omitted) -> std.json.Value {
+    record([("bytes", std.json.Value.from_u64(o.bytes)), ("limit", std.json.Value.from_u64(o.limit))])
+}
+
+priv fn StepResult.to_json(step: StepResult) -> std.json.Value {
+    let out = std.json.object()
+    out.push("position", std.json.Value.from_u64(step.position))
+    out.push("label", wire.text_value(step.label))
+    out.push("status", wire.text_value(step.status.as_str()))
+    bounded_field(mut out, "result", step.result)
+    out.finish()
+}

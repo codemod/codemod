@@ -1,0 +1,208 @@
+namespace deps.manifests
+
+/// A project of these files with their texts.
+priv struct Fixture {
+    project: deps.project.Project
+    files: Map<str, str>
+}
+
+priv fn project_of(files: Vec<(str, str)>) -> Fixture {
+    let paths: Vec<str> = []
+    let texts: Map<str, str> = Map.new()
+    for (path, text) in files {
+        if path.ends_with("package.json") { paths.push(path.clone()) }
+        texts.insert(path.clone(), text.clone())
+    }
+    Fixture { project: deps.project.read(paths, [], { path => texts.lookup(path) }), files: texts }
+}
+
+priv fn Fixture.apply(fixture: Fixture, changes: Vec<Change>) -> Applied fails { deps.Failed } {
+    apply(fixture.project, changes, fixture.files)?
+}
+
+priv fn Applied.text_of(applied: Applied, file: str) -> str { applied.files.lookup(file) ?? "" }
+
+priv fn monorepo() -> Fixture {
+    project_of([
+        ("package.json", "{\n  \"name\": \"root\",\n  \"private\": true\n}\n"),
+        ("pnpm-workspace.yaml", "packages:\n  - packages/*\ncatalog:\n  react: ^18.2.0\n"),
+        ("packages/web/package.json", "{\n  \"name\": \"web\",\n  \"dependencies\": {\n    \"react\": \"catalog:\",\n    \"shared\": \"workspace:*\",\n    \"sw\": \"npm:string-width@^4.2.0\"\n  }\n}\n"),
+        ("packages/api/package.json", "{\n  \"name\": \"api\",\n  \"dependencies\": {\n    \"react\": \"catalog:\"\n  }\n}\n"),
+        ("packages/shared/package.json", "{\n  \"name\": \"shared\",\n  \"version\": \"1.0.0\"\n}\n"),
+    ])
+}
+
+priv fn bump(dir: str, name: str, range: str) -> Change {
+    .Set { dir: dir.clone(), kind: .Prod, name: name.clone(), range: range.clone(), scope: .None }
+}
+
+/// The name, range and reason of each skipped declaration.
+priv fn left_alone(applied: Applied) -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = []
+    for skipped in applied.skipped { out.push((skipped.name.clone(), skipped.range.clone(), skipped.reason.clone())) }
+    out
+}
+
+test "a catalog ref is bumped once in its catalog" {
+    let applied = monorepo().apply([bump("packages/web", "react", "^19.0.0"), bump("packages/api", "react", "^19.0.0")])?
+    assert applied.files.keys() == ["pnpm-workspace.yaml"]
+    assert applied.text_of("pnpm-workspace.yaml").contains("  react: ^19.0.0\n")
+    assert applied.edits.len() == 1
+    assert applied.edits[0].kind == "catalog"
+    assert applied.edits[0].from == .Some("^18.2.0")
+}
+
+test "workspace refs are left alone and aliases keep their target" {
+    let applied = monorepo().apply([bump("packages/web", "shared", "^2.0.0"), bump("packages/web", "sw", "^5.0.0")])?
+    assert applied.edits.len() == 1
+    assert applied.skipped == [Skipped {
+        file: "packages/web/package.json", package: "packages/web", name: "shared", kind: "prod", range: "workspace:*", reason: "workspace",
+    }]
+    let web = applied.text_of("packages/web/package.json")
+    assert web.contains("\"sw\": \"npm:string-width@^5.0.0\"")
+    assert web.contains("\"shared\": \"workspace:*\"")
+}
+
+test "renaming a catalog ref moves the catalog entry" {
+    let in_web: Change = .Rename { dir: "packages/web", kind: .Prod, from: "react", to: "preact", range: .None }
+    let in_api: Change = .Rename { dir: "packages/api", kind: .Prod, from: "react", to: "preact", range: .None }
+    // api still uses react from the catalog.
+    let applied = monorepo().apply([in_web.clone()])?
+    assert applied.text_of("pnpm-workspace.yaml").contains("  react: ^18.2.0\n  preact: ^18.2.0\n")
+    applied = monorepo().apply([move in_web, move in_api])?
+    assert applied.text_of("pnpm-workspace.yaml") == "packages:\n  - packages/*\ncatalog:\n  preact: ^18.2.0\n"
+    assert applied.text_of("packages/api/package.json").contains("\"preact\": \"catalog:\"")
+    let in_catalog: u64 = 0
+    for edit in applied.edits { if edit.kind == "catalog" { in_catalog += 1 } }
+    assert in_catalog == 2
+}
+
+test "adding creates the section" {
+    let applied = monorepo().apply([.Add { dir: ".", kind: .Dev, name: "vitest", range: "^3.0.0" }])?
+    assert applied.text_of("package.json") == "{\n  \"name\": \"root\",\n  \"private\": true,\n  \"devDependencies\": {\n    \"vitest\": \"^3.0.0\"\n  }\n}\n"
+    assert applied.edits[0].from == .None
+}
+
+test "renaming onto a declared name keeps one declaration" {
+    let fixture = project_of([
+        ("package.json", "{\n  \"dependencies\": {\n    \"react-router\": \"^6.20.0\",\n    \"react-router-dom\": \"^6.20.0\"\n  }\n}\n"),
+    ])
+    let applied = fixture.apply([
+        .Rename { dir: ".", kind: .Prod, from: "react-router-dom", to: "react-router", range: .Some("^7.0.0") },
+    ])?
+    assert applied.text_of("package.json") == "{\n  \"dependencies\": {\n    \"react-router\": \"^7.0.0\"\n  }\n}\n"
+    assert applied.edits[0].from == .Some("^6.20.0")
+    assert applied.edits[0].to == .Some("^7.0.0")
+}
+
+test "ranges from elsewhere than the registry are not bumped" {
+    let fixture = project_of([
+        ("package.json", "{\n  \"dependencies\": {\n    \"a\": \"file:../a\",\n    \"b\": \"link:../b\",\n    \"c\": \"github:o/c\",\n    \"d\": \"git+https://x.test/d.git\",\n    \"e\": \"https://x.test/e.tgz\",\n    \"f\": \"o/f#main\",\n    \"g\": \"npm:real-g@^1.0.0\",\n    \"h\": \"latest\"\n  }\n}\n"),
+    ])
+    let changes: Vec<Change> = []
+    for name in ["a", "b", "c", "d", "e", "f", "g", "h"] { changes.push(bump(".", name, "^2.0.0")) }
+    let applied = fixture.apply(changes)?
+    let left: Vec<(str, str)> = []
+    for skipped in applied.skipped { left.push((skipped.name.clone(), skipped.reason.clone())) }
+    assert left == [("a", "protocol"), ("b", "protocol"), ("c", "protocol"), ("d", "protocol"), ("e", "protocol"), ("f", "protocol")]
+    assert applied.edits.len() == 2
+    assert applied.text_of("package.json").contains("\"g\": \"npm:real-g@^2.0.0\"")
+    assert applied.text_of("package.json").contains("\"h\": \"^2.0.0\"")
+}
+
+priv fn scoped_bump(dirs: Vec<str>) -> Change {
+    .Set { dir: "packages/web", kind: .Prod, name: "react", range: "^19.0.0", scope: .Some(dirs.clone()) }
+}
+
+test "a scoped bump leaves a catalog entry other packages share" {
+    let applied = monorepo().apply([scoped_bump(["packages/web"])])?
+    assert applied.files.is_empty()
+    assert applied.edits.is_empty()
+    assert applied.skipped[0].package == "packages/web"
+    assert applied.skipped[0].reason == "catalog"
+    // Every package that uses the entry is in scope: it is set.
+    applied = monorepo().apply([scoped_bump(["packages/web", "packages/api"])])?
+    assert applied.skipped.is_empty()
+    assert applied.text_of("pnpm-workspace.yaml").contains("  react: ^19.0.0\n")
+}
+
+test "a catalog entry that aliases an anchor follows it" {
+    let fixture = project_of([
+        ("package.json", "{\n  \"dependencies\": {\n    \"react\": \"catalog:\",\n    \"react-dom\": \"catalog:\"\n  }\n}\n"),
+        ("pnpm-workspace.yaml", "catalog:\n  react: &react ^18.2.0\n  react-dom: *react\n"),
+    ])
+    let applied = fixture.apply([bump(".", "react", "^19.0.0"), bump(".", "react-dom", "^19.0.0")])?
+    assert applied.text_of("pnpm-workspace.yaml") == "catalog:\n  react: &react ^19.0.0\n  react-dom: *react\n"
+    let edited: Vec<(str, Option<str>)> = []
+    for edit in applied.edits { edited.push((edit.name.clone(), edit.to.clone())) }
+    assert edited == [("react", .Some("^19.0.0")), ("react-dom", .Some("^19.0.0"))]
+}
+
+priv const OVERRIDING: str = "{\n  \"dependencies\": {\n    \"react\": \"^18.2.0\"\n  },\n  \"overrides\": {\n    \"react\": \"^18.2.0\",\n    \"react-dom\": \"$$react\",\n    \"foo\": {\n      \"react\": \"18.2.0\"\n    }\n  },\n  \"resolutions\": {\n    \"**/react\": \"^18.2.0\",\n    \"bar/react\": \"18.0.0\"\n  },\n  \"pnpm\": {\n    \"overrides\": {\n      \"react@<18\": \"18.2.0\",\n      \"react\": \"link:../react\"\n    }\n  }\n}\n"
+
+test "a bump sets the overrides that pin the package and reports the rest" {
+    let fixture = project_of([
+        ("package.json", OVERRIDING.clone()),
+        ("pnpm-workspace.yaml", "packages:\n  - packages/*\noverrides:\n  react: ^18.2.0\n"),
+    ])
+    let applied = fixture.apply([
+        bump(".", "react", "^19.0.0"),
+        .Overrides { request: Overrides { name: "react", action: .Set, range: .Some("^19.0.0") } },
+    ])?
+    let json = applied.text_of("package.json")
+    assert json.contains("\"overrides\": {\n    \"react\": \"^19.0.0\",\n    \"react-dom\": \"$$react\"")
+    assert json.contains("\"**/react\": \"^19.0.0\"")
+    assert applied.text_of("pnpm-workspace.yaml").contains("overrides:\n  react: ^19.0.0\n")
+    let edited: Vec<(str, str, str)> = []
+    for edit in applied.edits { edited.push((edit.file.clone(), edit.name.clone(), edit.kind.clone())) }
+    assert edited == [
+        ("package.json", "react", "prod"),
+        ("package.json", "react", "override"),
+        ("package.json", "**/react", "override"),
+        ("pnpm-workspace.yaml", "react", "override"),
+    ]
+    assert left_alone(applied) == [
+        ("foo>react", "18.2.0", "override"),
+        ("bar/react", "18.0.0", "override"),
+        ("react@<18", "18.2.0", "override"),
+        ("react", "link:../react", "override"),
+    ]
+}
+
+test "a remove or rename brings the overrides along" {
+    let fixture = project_of([("package.json", OVERRIDING.clone())])
+    let applied = fixture.apply([.Overrides { request: Overrides { name: "react", action: .Remove } }])?
+    let json = applied.text_of("package.json")
+    assert json.contains("\"overrides\": {\n    \"react-dom\": \"$$react\"")
+    assert !json.contains("\"**/react\"")
+    // `$react` no longer has a declaration to follow.
+    assert applied.skipped.any({ skipped => skipped.name == "react-dom" && skipped.range == "$$react" })
+
+    let request = Overrides { name: "react", action: .Rename, to: .Some("preact"), range: .Some("^10.0.0") }
+    applied = fixture.apply([.Overrides { request: move request }])?
+    json = applied.text_of("package.json")
+    assert json.contains("\"preact\": \"^10.0.0\"")
+    assert json.contains("\"**/preact\": \"^10.0.0\"")
+    assert !applied.edits.any({ edit => edit.renamed_from.is_none() })
+
+    // Limited to some packages: reported, not edited.
+    applied = fixture.apply([
+        .Overrides { request: Overrides { name: "react", action: .Set, range: .Some("^19.0.0"), scoped: true } },
+    ])?
+    assert applied.files.is_empty()
+    assert applied.edits.is_empty()
+    assert applied.skipped.any({ skipped => skipped.name == "**/react" })
+}
+
+priv fn change_of(text: str) -> Change fails { deps.Failed } { Change.from_json(deps.json.document(text)?)? }
+
+test "changes are read from JSON with the optional fields left out" {
+    assert change_of(r#"{"op":"set","dir":".","kind":"dev","name":"a","range":"^1"}"#)? == Change.Set {
+        dir: ".", kind: .Dev, name: "a", range: "^1", scope: .None,
+    }
+    assert change_of(r#"{"op":"overrides","name":"a","action":"remove"}"#)? == Change.Overrides {
+        request: Overrides { name: "a", action: .Remove },
+    }
+    let .Err(deps.Failed { message }) = try change_of(r#"{"op":"add","dir":".","kind":"prod","name":"a"}"#) else { assert false; return }
+    assert message == "missing field `range`"
+}

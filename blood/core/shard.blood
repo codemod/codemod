@@ -1,0 +1,154 @@
+/// Splits files into shards, so that a large change becomes several pull
+/// requests.
+namespace core
+
+/// How the files are split.
+pub struct ShardPlan {
+    pub by: models.ShardBy
+    pub max_files: u64
+    /// A last shard smaller than this is joined to the one before it.
+    pub min_files: u64 = 0
+    /// The directory below the root whose subdirectories are the groups.
+    pub target: Option<str> = .None
+}
+
+/// One shard, as the workflow's state has it. The keys that start with
+/// `_meta_` are not part of which task a shard is.
+pub struct Shard {
+    pub name: str
+    /// Its place among the shards.
+    pub index: u64 = 0
+    pub files: Vec<str>
+    /// What the files have in common: a directory or a team.
+    pub directory: Option<str> = .None
+    pub team: Option<str> = .None
+    /// What a shard function added; steps see it as `matrix.*`.
+    pub extra: std.json.ObjectBuilder = std.json.object()
+}
+
+priv const KEYS: [str; 5] = ["name", "_meta_shard", "_meta_files", "directory", "team"]
+
+pub fn Shard.json(s: Shard) -> std.json.Value {
+    let out = std.json.object()
+    out.push("name", wire.text_value(s.name))
+    out.push("_meta_shard", std.json.Value.from_u64(s.index))
+    out.push("_meta_files", wire.list_value(s.files))
+    if s.directory is .Some(directory) { out.push("directory", wire.text_value(directory)) }
+    if s.team is .Some(team) { out.push("team", wire.text_value(team)) }
+    for i in 0..s.extra.keys.len() { out.push(s.extra.keys[i], s.extra.values[i]) }
+    out.finish()
+}
+
+/// Fails with what is wrong, in serde's words.
+pub fn shard_from_json(value: std.json.Value) -> Shard fails { Problem } {
+    if value.is_array() { fail Problem { message: "invalid type: sequence, expected struct ShardResult" } }
+    let shard = Shard { name: "", files: [] }
+    let keys = [wire.required(KEYS[0]), wire.required(KEYS[1]), wire.required(KEYS[2]), wire.optional(KEYS[3]), wire.optional(KEYS[4])]
+    try {
+        wire.parse(std.bytes.of_str(wire.compact(value)), { mut r =>
+            r.fields("ShardResult", keys, { mut r, field =>
+                match field {
+                    0 => shard.name = r.text()?
+                    1 => shard.index = r.unsigned("usize", wire.MAX_U64)?
+                    2 => shard.files = r.texts()?
+                    3 => shard.directory = r.opt_text()?
+                    _ => shard.team = r.opt_text()?
+                }
+            })?
+        })?
+    } catch {
+        // The place is one in the text made here, which nobody has seen.
+        wire.BadJson { message } => fail Problem { message: message[..(message.rfind(" at line ") ?? message.len())].clone() }
+    }
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() { if !std.slice.any(KEYS, { known => known == keys[i] }) { shard.extra.push(keys[i], values[i]) } }
+    }
+    shard
+}
+
+/// Splits `files`, paths relative to `root`. Files that are in one of the
+/// `previous` shards stay in it, so that a shard remains the same task; new
+/// files get new shards, and a shard without files left is dropped.
+pub fn shard_files(plan: ShardPlan, root: str, files: Vec<str>, previous: Vec<std.json.Value>) -> Vec<Shard>
+    needs { std.sys.Fs } fails { Problem } {
+    let base = root.clone()
+    if plan.target is .Some(target) {
+        base = paths.join(root, checked_path(target, "shard.target") catch { e => fail Problem { message: e.message() } })
+    }
+    if !paths.is_there(base) { fail Problem { message: "Shard target directory does not exist: ${base}" } }
+
+    let shards: Vec<Shard> = []
+    // The number the next shard of a group gets.
+    let next: Map<str, u64> = Map.new()
+    let fresh = files.clone()
+    if !previous.is_empty() {
+        let current: Set<str> = Set.new()
+        for file in files { current.insert(file.clone()) }
+        for value in previous {
+            let shard = shard_from_json(value) catch { Problem { message } => fail Problem { message: "Failed to parse previous shard: ${message}" } }
+            let group = shard.directory ?? (shard.team ?? ".")
+            if number_of(shard.name) is .Some(n) { next.insert(group.clone(), std.num.max(next.lookup(group) ?? 0, if n == wire.MAX_U64 { 0 } else { n + 1 })) }
+            let left = shard.files.filter { file => current.contains(file) }
+            if left.is_empty() { continue }
+            shards.push(Shard { name: shard.name, files: left, directory: shard.directory, team: shard.team })
+        }
+        for shard in shards { for file in shard.files { current.remove(file) } }
+        fresh = current.items()
+    }
+    let groups = if plan.by == .Directory { by_directory(fresh, paths.below(base, root) ?? base) } else { by_team(fresh, codeowners(root)) }
+    let names = groups.keys_view().to_vec()
+    names.sort()
+    for group in names {
+        let members = groups.get_cloned(group) ?? []
+        members.sort()
+        let stem = if plan.by == .Codeowner { team_slug(group) } else if names.len() == 1 && group == "." { "shard" } else { group.clone() }
+        let number = next.lookup(group) ?? 0
+        for chunk in chunks(members, plan.max_files, plan.min_files) {
+            let shard = Shard { name: "${stem}-${number}", files: chunk.clone() }
+            if plan.by == .Directory { shard.directory = .Some(group.clone()) } else { shard.team = .Some(group.clone()) }
+            shards.push(shard)
+            number += 1
+        }
+    }
+    for i in 0..shards.len() { shards[i].index = i }
+    shards
+}
+
+/// The number at the end of a shard's name: 2 for `components-2`.
+priv fn number_of(name: str) -> Option<u64> {
+    let last = name[(name.rfind("-") ?? 0)..]
+    let digits = last.strip_prefix("-") ?? last.clone()
+    (try std.num.parse_u64(digits.strip_prefix("+") ?? digits)).ok()
+}
+
+/// Files by the directory right below `base` they are in, `.` for the ones in
+/// `base` itself.
+priv fn by_directory(files: Vec<str>, base: str) -> Map<str, Vec<str>> {
+    let groups: Map<str, Vec<str>> = Map.new()
+    for file in files {
+        let parts = paths.components(paths.below(file, base) ?? file)
+        groups.push_entry(if parts.len() > 1 { parts[0].clone() } else { "." }, file.clone())
+    }
+    groups
+}
+
+priv fn by_team(files: Vec<str>, rules: Vec<OwnerRule>) -> Map<str, Vec<str>> {
+    let groups: Map<str, Vec<str>> = Map.new()
+    for file in files { groups.push_entry(owner_of(file, rules) ?? "unowned", file.clone()) }
+    groups
+}
+
+/// `files` in lists of at most `max`; a last one shorter than `min` is joined
+/// to the one before it.
+priv fn chunks(files: Vec<str>, max: u64, min: u64) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    if max == 0 { return out }
+    let from: u64 = 0
+    while from < files.len() {
+        let to = if files.len() - from > max { from + max } else { files.len() }
+        let chunk = files.slice(from, to)
+        if to == files.len() && to - from < min && from > 0 { out[out.len() - 1].append_move(chunk) } else { out.push(chunk) }
+        from = to
+    }
+    out
+}

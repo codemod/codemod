@@ -1,0 +1,92 @@
+/// Scopes, texts and failures.
+namespace semantic_python
+
+test "a provider has the language and mode of its scope" {
+    provide { Machine } {
+        on_disk([], Scope {}, { _w, p =>
+            for name in ["python", "Python", "py"] { assert p.supports_language(name) }
+            for name in ["javascript", "rust"] { assert !p.supports_language(name) }
+            assert p.mode() == .FileScope
+        })?
+        on_disk([], whole(), { _w, p => assert p.mode() == .WorkspaceScope })?
+    }
+}
+
+test "a file that is not there cannot be asked about" {
+    provide { Machine } {
+        on_disk([], whole(), { w, p =>
+            let refused = try p.get_type(w.path("a.py"), language_core.ByteRange { start: 0, end: 1 })
+            assert refused is .Err(.FileRead { path, .. }) && path == w.path("a.py")
+            assert p.snapshot_content(w.path("a.py")).is_none()
+        })?
+    }
+}
+
+test "the first text of a file is the one that stays, unless the run says another" {
+    provide { Machine } {
+        on_disk([("a.py", "x = 1\n")], whole(), { w, p =>
+            assert p.snapshot_content(w.path("a.py")) == .Some("x = 1\n")
+            std.sys.write_text(w.path("a.py"), "x = 'two'\n") ?? ()
+            assert p.snapshot_content(w.path("a.py")) == .Some("x = 1\n")
+            assert p.get_type(w.path("a.py"), language_core.ByteRange { start: 4, end: 5 })? == .Some("int")
+            p.notify_file_processed(w.path("a.py"), "x = 1.5\n")?
+            assert p.get_type(w.path("a.py"), language_core.ByteRange { start: 4, end: 7 })? == .Some("float")
+        })?
+    }
+}
+
+test "a file that is only a text can be asked about, but not from ty" {
+    provide { Machine } {
+        std.r#test.with_temp_dir("python", { made =>
+            let new = layout.join(std.sys.Fs.resolve(made)?, "new.py")
+            let provider = Provider.new(Scope { workspace: layout.directory_of(new), known: [new.clone()], texts: [(new.clone(), "x = 1\nx\n")] })
+            defer provider.release()
+            assert provider.snapshot_content(new) == .Some("x = 1\nx\n")
+            assert provider.get_type(new, language_core.ByteRange { start: 4, end: 5 })? == .Some("int")
+            let refused = try provider.get_definition(new, language_core.ByteRange { start: 6, end: 7 }, language_core.DefinitionOptions {})
+            assert refused is .Err(why) && why.message() == "Internal error: File not cached: $new"
+        })?
+    }
+}
+
+test "callers in file scope are in the files that were seen" {
+    provide { Machine } {
+        on_disk([("lib.py", "def f(): ...\n"), ("main.py", "from lib import f\nf()\n")], Scope {}, { w, p =>
+            let options = language_core.CallGraphOptions { direction: .Callers }
+            assert p.get_call_graph(w.path("lib.py"), w.find("lib.py", "f()"), options)?.files.is_empty()
+            let _ = p.get_type(w.path("main.py"), w.find("main.py", "f()"))?
+            assert p.get_call_graph(w.path("lib.py"), w.find("lib.py", "f()"), options)?.files.len() == 1
+        })?
+    }
+}
+
+test "many questions at once on a cold start have the answers of one after the other" {
+    provide { Machine, std.tasks.PoolTasks } {
+        let files: Vec<(str, str)> = [
+            ("app/__init__.py", "from .pagination import paginate\n")
+            ("app/pagination.py", "def paginate(rows):\n    return rows\n")
+            ("main.py", "from app import paginate\n\nif __name__ == \"__main__\":\n    paginate([])\n")
+        ]
+        on_disk(files, whole(), { w, p =>
+            let wrong: Shared<Atomic<u64>> = Shared.new(Atomic.new(0u64))
+            std.tasks.parallel_for(16, { at =>
+                let is_right = match at % 4 {
+                    0 => (p.exported(w, "app/__init__.py", "paginate") ?? "") == "app/pagination.py#paginate"
+                    1 => (p.importing(w, "app/pagination.py") ?? []) == ["app/__init__.py import: from .pagination import paginate"]
+                    2 => (p.reasons(w, "app/pagination.py", "paginate") ?? []) == ["main python main.py"]
+                    _ => (p.uses_of(w, "app/pagination.py", "paginate") ?? 0) == 4
+                }
+                if !is_right { let _ = Shared.with(wrong, { count => count.fetch_add(1, .Relaxed) }) }
+            })
+            let count = Shared.with(wrong, { count => count.load(.Relaxed) })
+            Shared.release(move wrong)
+            assert count == 0
+        })?
+    }
+}
+
+fn Provider.uses_of(p: Provider, w: Workspace, file: str, name: str) -> u64 needs { std.sys.Fs, engines.Python } fails { language_core.SemanticError } {
+    let count: u64 = 0
+    for found in p.find_references(w.path(file), w.find(file, name))?.files { count += found.locations.len() }
+    count
+}

@@ -1,0 +1,94 @@
+/// Running the code of a transform's file until it is over.
+namespace transforms
+
+/// The code threw, or was stopped.
+pub struct Failed {
+    pub message: str
+    /// What is behind it, the nearest first.
+    pub causes: Vec<str> = []
+    /// What the code threw, as it is.
+    thrown: Option<str> = .None
+}
+
+/// What every isolate here needs besides what it runs on.
+bundle Engine = { sandbox.Library, std.sys.Fs, std.sys.Clock, std.tasks.Tasks }
+
+/// How often someone who waits looks whether it is time to stop.
+priv const LOOK: u64 = 20_000_000
+
+/// The code failed while it ran, as the CLI has always said it.
+fn threw(why: str) -> Failed { because("JavaScript execution failed: ${why}") }
+
+fn because(why: str) -> Failed { Failed { message: "Runtime error ${why}", causes: [why.clone()] } }
+
+const CANCELED: str = "the transform was canceled"
+
+/// Nobody but the scope of the task that waits stops this code.
+layer Unstopped: sandbox.Wanted { fn is_canceled() -> bool { std.tasks.scope_cancelled() } }
+
+/// How an isolate is run.
+struct Limits {
+    /// Its code stops after this long.
+    milliseconds: Option<u64> = .None
+    /// It stops even in a loop, when the task's scope is canceled. A run
+    /// over many files is only ever ended with the process.
+    interrupted: bool = false
+}
+
+/// Run an isolate until it is over. `answer` answers what only its main module
+/// calls.
+fn finish(mut isolate: sandbox.Sandbox, limits: Limits, mut events: Vec<sandbox.Event>, answer: |mut sandbox.Sandbox, str, Vec<js.Value>| -> js.Value)
+    needs { sandbox.Machine, std.sys.Clock, std.tasks.Tasks } fails { Failed } {
+    let until: Option<u64> = if limits.milliseconds is .Some(ms) { .Some(std.sys.Clock.now() + ms * 1_000_000) } else { .None }
+    let end = if limits.interrupted || until.is_some() {
+        let id = isolate.isolate.id
+        scope {
+            let token = std.tasks.scope_token()
+            let watching = fork { interrupt(id, until) }
+            let end = hear(mut isolate, mut events, answer)
+            token.cancel()
+            std.tasks.Task.join_ok(move watching)
+            end
+        }
+    } else { hear(mut isolate, mut events, answer) }
+    if is_late(until) { fail because("Execution timeout: exceeded ${limits.milliseconds ?? 0}ms limit") }
+    let .Some(why) = end else { return }
+    // `failFile` and `failStep` throw, and say more than what they threw.
+    if isolate.effects().failure is .Some(failure) { fail Failed { message: failure.told(), causes: [failure.told()] } }
+    let thrown = without_internal(why)
+    let told = "JavaScript execution failed: ${thrown}"
+    fail Failed { message: "Runtime error ${told}", causes: [told], thrown: .Some(thrown) }
+}
+
+/// An error without the frames of the program's own modules: they say nothing
+/// about the transform.
+priv fn without_internal(error: str) -> str {
+    let kept = [line.clone() for line in error.split("\n") if !(line.starts_with("    at ") && line.contains("(codemod-internal:") && line.ends_with(")"))]
+    std.text.join(kept, "\n")
+}
+
+priv fn is_late(until: Option<u64>) -> bool needs { std.sys.Clock } { until is .Some(end) && std.sys.Clock.now() >= end }
+
+priv fn hear(mut isolate: sandbox.Sandbox, mut events: Vec<sandbox.Event>, answer: |mut sandbox.Sandbox, str, Vec<js.Value>| -> js.Value) -> Option<str> needs { sandbox.Machine } {
+    loop {
+        match isolate.next() {
+            .Over(why) => return why
+            .Idle => {
+                if sandbox.Wanted.is_canceled() { return .Some(CANCELED) }
+                let _ = engines.Isolates.wait(isolate.isolate.id, std.time.nanos(LOOK))
+            }
+            .Event(event) => events.push(move event)
+            .Call { name, args } => {
+                let value = answer(mut isolate, name, args)
+                isolate.answer(value)
+            }
+        }
+    }
+}
+
+/// Stop the code of an isolate when it is time, or when this scope is
+/// canceled. When the code is over, there is nothing left to stop.
+priv fn interrupt(isolate: u64, until: Option<u64>) needs { engines.Isolates, std.sys.Clock, std.tasks.Tasks } {
+    while !std.tasks.scope_cancelled() && !is_late(until) { let _ = try std.tasks.sleep(std.time.nanos(LOOK)) }
+    engines.Isolates.cancel(isolate, true)
+}

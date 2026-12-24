@@ -1,0 +1,184 @@
+/// The parts of an http(s) URL as the URL standard has them, which is how
+/// requests are sent: what a person is told about where files go must be the
+/// host that gets them, however oddly the URL is written.
+namespace assess
+
+priv struct Address {
+    scheme: str
+    /// In lower case, as the request names it.
+    host: str = ""
+    /// Whether it carries a user, a query or a fragment.
+    extras: bool = false
+    /// Whether the host has letters outside of ASCII; `host` is empty then.
+    /// Which name is asked for would take Unicode's tables to tell.
+    foreign: bool = false
+}
+
+/// None for what is not a URL. Of one that is nothing like http, only the
+/// scheme is looked at.
+priv fn read_address(given: str) -> Option<Address> {
+    // Control characters and spaces around it do not count, nor do tabs and
+    // line breaks anywhere.
+    let (from, to) = (0u64, given.len())
+    while from < to && given.byte(from) <= ' ' { from += 1 }
+    while to > from && given.byte(to - 1) <= ' ' { to -= 1 }
+    let inner: str = given[from..to].clone()
+    let text = inner.replace("\t", "").replace("\n", "").replace("\r", "")
+    let colon = text.find(":") ?? 0
+    if colon == 0 || !is_letter(text.byte(0)) { return .None }
+    for i in 0..colon {
+        let c = text.byte(i)
+        if !(is_letter(c) || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') { return .None }
+    }
+    let named: str = text[..colon].clone()
+    let scheme = std.text.ascii_lower_str(named)
+    match scheme {
+        "http" | "https" | "ws" | "wss" | "ftp" => {}
+        _ => return .Some(Address { scheme })
+    }
+    let at = colon + 1
+    while at < text.len() && is_slash(text.byte(at)) { at += 1 }
+    let end = at
+    while end < text.len() && !is_slash(text.byte(end)) && text.byte(end) != '?' && text.byte(end) != '#' { end += 1 }
+    let user_end = end
+    while user_end > at && text.byte(user_end - 1) != '@' { user_end -= 1 }
+    let user = if user_end > at { text[at..user_end - 1].clone() } else { "" }
+    let place = text[user_end..end].clone()
+    let port_at = port_start(place)
+    if port_at < place.len() && !is_port(place[port_at + 1..]) { return .None }
+    let written = percent_decoded(place[..port_at])
+    let foreign = !is_ascii(written.view_of())
+    let host = if foreign { "" } else { host_name(std.text.from_utf8_lossy(written.view_of()))? }
+    let rest = text[end..].clone()
+    .Some(Address { scheme, host, extras: !(user.is_empty() || user == ":") || rest.contains("?") || rest.contains("#"), foreign })
+}
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+priv fn is_slash(c: u8) -> bool { c == '/' || c == '\\' }
+
+/// Where the first colon outside of brackets is, or the end.
+priv fn port_start(place: str) -> u64 {
+    let bracketed = false
+    for i in 0..place.len() {
+        match place.byte(i) {
+            '[' => { bracketed = true }
+            ']' => { bracketed = false }
+            ':' => if !bracketed { return i }
+            _ => {}
+        }
+    }
+    place.len()
+}
+
+priv fn is_port(digits: str) -> bool {
+    let port = 0u64
+    for i in 0..digits.len() {
+        let c = digits.byte(i)
+        if c < '0' || c > '9' { return false }
+        port = port * 10 + (c - '0').to_u64()
+        if port > 65535 { return false }
+    }
+    true
+}
+
+priv fn host_name(written: str) -> Option<str> {
+    if written.starts_with("[") {
+        if !written.ends_with("]") { return .None }
+        let ip = (try std.sys.Ipv6Addr.parse(written[1..written.len() - 1])).ok()?
+        let text = ip.text()
+        if text.contains(".") {
+            // The standard writes no IPv4 address in an IPv6 one.
+            let last = text.rfind(":") ?? 0
+            text = "${text[..last]}:${std.text.fmt_hex_u64((ip.lo >> 16) & 65535, 1)}:${std.text.fmt_hex_u64(ip.lo & 65535, 1)}"
+        }
+        return .Some("[${text}]")
+    }
+    let host = std.text.ascii_lower_str(written)
+    let options = std.url.IdnaOptions { verify_dns_length: false, check_hyphens: false }
+    if host.contains("xn--") && (try std.url.domain_to_ascii_with(host, options)).is_err() { return .None }
+    if host.is_empty() { return .None }
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if c <= ' ' || c >= 127 || "#%/:<>?@[\\]^|".contains(host[i..i + 1]) { return .None }
+    }
+    if ends_in_number(host) { ipv4_text(host) } else { .Some(host) }
+}
+
+priv fn is_ascii(bytes: [u8]) -> bool {
+    for b in bytes { if b >= 128 { return false } }
+    true
+}
+
+/// `%61` as `a`; in brackets nothing is decoded.
+priv fn percent_decoded(text: str) -> Vec<u8> {
+    if text.starts_with("[") { return std.bytes.of_str(text) }
+    let out: Vec<u8> = []
+    let at = 0u64
+    while at < text.len() {
+        if text.byte(at) == '%' && at + 2 < text.len() && hex_digit(text.byte(at + 1)) < 16 && hex_digit(text.byte(at + 2)) < 16 {
+            out.push(hex_digit(text.byte(at + 1)) * 16 + hex_digit(text.byte(at + 2)))
+            at += 3
+        } else {
+            out.push(text.byte(at))
+            at += 1
+        }
+    }
+    out
+}
+
+/// 16 for what is not one.
+priv fn hex_digit(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { return c - '0' }
+    if c >= 'a' && c <= 'f' { return c - 'a' + 10 }
+    if c >= 'A' && c <= 'F' { return c - 'A' + 10 }
+    16
+}
+
+/// The labels of a host, without the empty one after a last dot.
+priv fn labels_of(host: str) -> Vec<str> {
+    let labels = host.split(".")
+    if labels.len() > 1 && labels[labels.len() - 1].is_empty() { labels.truncate(labels.len() - 1) }
+    labels
+}
+
+/// Whether the URL standard takes the host for an IPv4 address.
+priv fn ends_in_number(host: str) -> bool {
+    let labels = labels_of(host)
+    let last = labels[labels.len() - 1].clone()
+    if last.is_empty() { return false }
+    let digits = true
+    for i in 0..last.len() { if last.byte(i) < '0' || last.byte(i) > '9' { digits = false } }
+    digits || (last.starts_with("0x") && ipv4_part(last).is_some())
+}
+
+priv fn ipv4_text(host: str) -> Option<str> {
+    let labels = labels_of(host)
+    if labels.len() > 4 { return .None }
+    let address = 0u64
+    for i in 0..labels.len() {
+        let part = ipv4_part(labels[i])?
+        if i + 1 < labels.len() {
+            if part > 255 { return .None }
+            address += part << (24 - 8 * i)
+        } else {
+            if part >> (32 - 8 * i) != 0 { return .None }
+            address += part
+        }
+    }
+    .Some("${address >> 24}.${(address >> 16) & 255}.${(address >> 8) & 255}.${address & 255}")
+}
+
+/// A part of an IPv4 address: decimal, `0x` hexadecimal, or octal after a `0`.
+priv fn ipv4_part(label: str) -> Option<u64> {
+    if label.is_empty() { return .None }
+    let (digits, radix) = if label.starts_with("0x") { (label[2..].clone(), 16u64) } else if label.len() > 1 && label.starts_with("0") { (label[1..].clone(), 8u64) } else { (label.clone(), 10u64) }
+    let value = 0u64
+    for i in 0..digits.len() {
+        let digit = hex_digit(digits.byte(i)).to_u64()
+        if digit >= radix { return .None }
+        value = value * radix + digit
+        if value > 4294967295 { return .None }
+    }
+    .Some(value)
+}

@@ -1,0 +1,86 @@
+namespace strictness
+
+/// The languages whose trees can be compared.
+@derive(Copy, Eq)
+pub enum Language { JavaScript, TypeScript, Tsx, Python, Go, Rust, Json }
+
+pub const LANGUAGES: [Language; 7] = [.JavaScript, .TypeScript, .Tsx, .Python, .Go, .Rust, .Json]
+
+/// What the language is called, first its proper name.
+fn Language.names(l: Language) -> Vec<str> {
+    match l {
+        .JavaScript => ["javascript", "js", "jsx", "mjs", "cjs"]
+        .TypeScript => ["typescript", "ts"]
+        .Tsx => ["tsx"]
+        .Python => ["python", "py"]
+        .Go => ["go", "golang"]
+        .Rust => ["rust", "rs"]
+        .Json => ["json"]
+    }
+}
+
+pub fn Language.name(l: Language) -> str { l.names()[0].clone() }
+
+fn Language.extensions(l: Language) -> Vec<str> {
+    match l {
+        .JavaScript => ["js", "jsx", "mjs", "cjs"]
+        .TypeScript => ["ts", "mts", "cts"]
+        .Tsx => ["tsx"]
+        .Python => ["py", "pyw", "pyi"]
+        .Go => ["go"]
+        .Rust => ["rs"]
+        .Json => ["json", "jsonc"]
+    }
+}
+
+/// The language with this name, in any case.
+pub fn language_named(name: str) -> Option<Language> {
+    for l in LANGUAGES {
+        for known in l.names() {
+            if std.text.eq_ignore_ascii_case(known, name) { return .Some(l) }
+        }
+    }
+    .None
+}
+
+/// The language of a file, by its extension.
+pub fn language_of_path(path: str) -> Option<Language> {
+    let file = if (try path.rfind("/")) is .Ok(at) { path[at + 1..].clone() } else { path.clone() }
+    let .Ok(dot) = try file.rfind(".") else { return .None }
+    if dot == 0 { return .None }
+    for l in LANGUAGES {
+        for known in l.extensions() {
+            if std.text.eq_ignore_ascii_case(known, file[dot + 1..]) { return .Some(l) }
+        }
+    }
+    .None
+}
+
+/// Whether the indentation of a comment says something.
+fn Language.indentation_matters(l: Language) -> bool { l == .Python }
+
+/// Whether the order of comments that follow each other is ignored in nodes
+/// of this kind: the ones with statements or members in them.
+fn Language.has_comment_runs(l: Language, kind: str) -> bool {
+    match l {
+        .JavaScript => kind is "program" | "statement_block" | "class_body" | "switch_body" | "object" | "array"
+        .TypeScript | .Tsx => kind is "program" | "statement_block" | "class_body" | "switch_body" | "object" | "array" | "enum_body"
+        .Python => kind is "module" | "block" | "function_definition" | "class_definition" | "if_statement" | "for_statement" | "while_statement" | "try_statement" | "with_statement" | "match_statement"
+        .Go => kind is "source_file" | "block" | "function_declaration" | "method_declaration" | "type_declaration" | "const_declaration" | "var_declaration" | "if_statement" | "for_statement" | "select_statement"
+        .Rust => kind is "source_file" | "block" | "function_item" | "impl_item" | "mod_item" | "struct_item" | "enum_item" | "trait_item" | "match_block" | "if_expression" | "loop_expression" | "while_expression" | "for_expression"
+        .Json => false
+    }
+}
+
+/// Whether the order of the children means nothing in nodes of this kind.
+/// `ordered` knows the kinds where it depends on the children.
+fn Language.is_unordered(l: Language, kind: str) -> bool {
+    match l {
+        .JavaScript => kind is "named_imports" | "export_clause"
+        .TypeScript | .Tsx => kind is "object_type" | "named_imports" | "export_clause" | "interface_body"
+        .Python => kind == "set"
+        .Go => kind is "interface_type" | "type_elem"
+        .Rust => kind is "struct_expression" | "field_initializer_list" | "trait_bounds" | "where_clause" | "use_list"
+        .Json => kind == "object"
+    }
+}

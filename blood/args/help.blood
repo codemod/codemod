@@ -1,0 +1,159 @@
+namespace args
+
+/// What `--help` (`long`) or `-h` prints.
+fn Level.help(l: Level, long: bool) -> str {
+    let more = long && has_more_help(l.command, l.args.view_of())
+    let about = if more && !l.command.long_about.is_empty() { l.command.long_about } else { l.command.about }
+    let parts: Vec<str> = []
+    if !l.command.commands.is_empty() { parts.push("${heading("Commands:")}\n${l.commands_help()}") }
+    let places: Vec<Arg> = [arg.clone() for arg in l.args if !arg.named() && !arg.hidden]
+    if !places.is_empty() { parts.push("${heading("Arguments:")}\n${args_help(places.view_of(), more)}") }
+    parts.push("${heading("Options:")}\n${args_help(l.shown_options().view_of(), more)}")
+    if !l.command.after_help.is_empty() { parts.push(l.command.after_help.clone()) }
+    let head = if about.is_empty() { "" } else { "${about}\n\n" }
+    "${without_blank_start(head)}${heading("Usage:")} ${l.usage()}\n\n${std.text.join(parts, "\n\n")}\n"
+}
+
+/// Drawings begin with a line of blanks at times.
+priv fn without_blank_start(text: str) -> str {
+    let end = text.find("\n") catch { _ => return text.clone() }
+    if std.text.trim(text[..end]).is_empty() { text[end + 1..].clone() } else { text.clone() }
+}
+
+/// The options in the order of help: by their place, and those that share one
+/// by name.
+priv fn Level.shown_options(l: Level) -> Vec<Arg> {
+    let out: Vec<Arg> = [arg.clone() for arg in l.args if arg.named() && !arg.hidden]
+    out.sort_by { a, b => a.order.cmp(b.order).then(a.sorted_as().cmp(b.sorted_as())) }
+    out
+}
+
+priv fn Arg.sorted_as(arg: Arg) -> str {
+    if arg.short.is_empty() { return arg.long.clone() }
+    let lower = std.text.ascii_lower_str(arg.short)
+    if lower == arg.short { "${lower}0" } else { "${lower}1" }
+}
+
+priv const WIDTH: u64 = 100
+
+/// Whether help goes on lines of its own: names take much of the line, and
+/// some help does not fit beside them.
+priv fn is_crowded(names: u64, widest: u64) -> bool {
+    let taken = names + 4
+    WIDTH >= taken && taken * 10 > WIDTH * 4 && widest > WIDTH - taken
+}
+
+priv fn Level.commands_help(l: Level) -> str {
+    let shown: Vec<(str, str)> = [(command.name.clone(), command.about.clone()) for command in l.command.commands if !command.hidden]
+    shown.push(("help", "Print this message or the help of the given subcommand(s)"))
+    let names: u64 = 2
+    let widest: u64 = 0
+    for (name, about) in shown {
+        names = std.num.max(names, name.len())
+        widest = std.num.max(widest, std.text.str_width(about))
+    }
+    let crowded = is_crowded(names, widest)
+    std.text.join([if crowded { "  ${literal(name)}\n          ${about}" } else { "  ${literal(name)}${" ".repeat(names - name.len() + 2)}${about}" } for (name, about) in shown], "\n")
+}
+
+priv fn args_help(args: [Arg], more: bool) -> str {
+    let names: u64 = 2
+    let widest: u64 = 0
+    for arg in args {
+        names = std.num.max(names, std.text.str_width(plain(arg.head())))
+        widest = std.num.max(widest, std.text.str_width("${arg.help}${std.text.join(arg.notes(false), " ")}"))
+    }
+    if more { return std.text.join([arg.long_help() for arg in args], "\n\n") }
+    let crowded = is_crowded(names, widest)
+    let lines: Vec<str> = []
+    for arg in args {
+        let said: Vec<str> = if arg.help.is_empty() { [] } else { [arg.help.clone()] }
+        said.append_cloned(arg.notes(false))
+        let head = arg.head()
+        let gap = if crowded { "\n          " } else { " ".repeat(names - std.text.str_width(plain(head)) + 2) }
+        lines.push("  ${head}${gap}${std.text.join(said, " ")}")
+    }
+    std.text.join(lines, "\n")
+}
+
+/// `-t, --target <PATH>`
+priv fn Arg.head(arg: Arg) -> str {
+    if !arg.named() { return arg.suffix(arg.required) }
+    let short = if arg.short.is_empty() { "    " } else { literal("-${arg.short}") }
+    let between = if arg.short.is_empty() || arg.long.is_empty() { "" } else { ", " }
+    let long = if arg.long.is_empty() { "" } else { literal("--${arg.long}") }
+    "${short}${between}${long}${arg.suffix(arg.required)}"
+}
+
+/// Its default, and its values. `long`: values with help are not among them.
+priv fn Arg.notes(arg: Arg, long: bool) -> Vec<str> {
+    let notes: Vec<str> = []
+    if arg.default is .Some(value) { notes.push("[default: ${if has_blank(value) { "\"${value}\"" } else { value.clone() }}]") }
+    if !arg.choices.is_empty() && !(long && arg.explains_choices()) {
+        notes.push("[possible values: ${std.text.join([quoted_if_needed(name) for name in arg.shown_choices()], ", ")}]")
+    }
+    notes
+}
+
+fn quoted_if_needed(text: str) -> str { if has_blank(text) { "\"${text}\"" } else { text.clone() } }
+
+priv fn has_blank(text: str) -> bool { text.contains(" ") || text.contains("\t") || text.contains("\n") }
+
+priv fn Arg.long_help(arg: Arg) -> str {
+    let indent = "          "
+    let help = if arg.more.is_empty() { arg.help } else { arg.more }
+    let out = "  ${arg.head()}\n${indent}${help.replace("\n", "\n${indent}")}"
+    if arg.explains_choices() {
+        if !help.is_empty() { out.push("\n\n${indent}") }
+        out.push("Possible values:")
+        let names: u64 = 0
+        for name in arg.shown_choices() { names = std.num.max(names, std.text.str_width(name)) }
+        for choice in arg.choices {
+            if choice.hidden { continue }
+            let said = if choice.help.is_empty() { "" } else { ": ${" ".repeat(names - std.text.str_width(choice.name))}${choice.help}" }
+            out.push("\n${indent}- ${literal(choice.name)}${said}")
+        }
+    }
+    let notes = arg.notes(true)
+    if !notes.is_empty() {
+        if !help.is_empty() { out.push("\n${indent}\n${indent}") }
+        out.push(std.text.join(notes, "\n${indent}"))
+    }
+    out
+}
+
+/// The line that help shows: how to call the command.
+fn Level.usage(l: Level) -> str {
+    let out = l.usage_with([], [])
+    if l.command.commands.is_empty() { return out }
+    if l.command.args_or_command { return "${out}\n       ${literal(l.path)} <COMMAND>" }
+    if l.command.needs_command { "${out} <COMMAND>" } else { "${out} [COMMAND]" }
+}
+
+/// The line that messages show: with what was given, when that is known.
+fn Level.usage_for(l: Level, used: [str], missing: [str]) -> str {
+    if used.is_empty() && missing.is_empty() { return l.usage() }
+    let out = l.usage_with(used, missing)
+    if l.command.needs_command { "${out} <COMMAND>" } else { out }
+}
+
+/// What is required, `used` and `missing` with their names.
+priv fn Level.usage_with(l: Level, used: [str], missing: [str]) -> str {
+    let named: Vec<str> = [arg.id.clone() for arg in l.args if arg.required]
+    for id in used { named.push(id.clone()) }
+    for id in missing { named.push(id.clone()) }
+    let out: Vec<str> = [literal(l.path)]
+    let any = l.args.any({ arg => arg.named() && arg.id != "help" && arg.id != "version" && !arg.hidden && !arg.required })
+    if used.is_empty() && missing.is_empty() && any { out.push("[OPTIONS]") }
+    for id in named {
+        let .Some(arg) = l.find(id) else { continue }
+        let shown = arg.shown(true)
+        if arg.named() && !out.contains(shown) { out.push(shown) }
+    }
+    for arg in l.args {
+        if arg.named() { continue }
+        let known = named.contains(arg.id)
+        if known || !arg.hidden { out.push(arg.shown(known)) }
+    }
+    std.text.join(out, " ")
+}

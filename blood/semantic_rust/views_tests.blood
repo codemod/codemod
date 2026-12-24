@@ -1,0 +1,20 @@
+namespace semantic_rust
+
+test "views leave out conditions and show each of several items with a name" {
+    provide { std.sys.Host, engines.C, engines.Rust.Live } {
+        std.r#test.with_temp_dir("rust-views", { dir =>
+            let path = "$dir/lib.rs"
+            layout.write_text(path, "#[cfg(a)]\ntype T = A;\n#[cfg(b)]\ntype T = B;\n#[inline]\nfn f() {}\n")?
+            let project = engines.Rust.open()
+            defer engines.Rust.close(project)
+            assert engines.Rust.take(project, .Files([path.clone()])) is .Ok(_)
+            assert engines.Rust.load(project) is .Ok(_)
+            let found: Vec<ConditionalFile> = []
+            engines.Rust.syntax(project, [path], "cfg", { path, move tree => if ConditionalFile.read(path, move tree) is .Some(file) { found.push(file) } })
+            assert found.len() == 1
+            assert found[0].view_count() == 2
+            assert found[0].view_text(0) == "         \ntype T = A;\n         \n           \n#[inline]\nfn f() {}\n"
+            assert found[0].view_text(1) == "         \n           \n         \ntype T = B;\n#[inline]\nfn f() {}\n"
+        })?
+    }
+}

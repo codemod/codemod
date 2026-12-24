@@ -1,0 +1,34 @@
+/// Files that are written whole under another name and then renamed.
+namespace self_update
+
+/// Writes a new file in `dir`, which a rename can put in the place of another
+/// one there, and gives its path.
+priv fn write_beside(dir: str, data: [u8], mode: u32) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let turn: u64 = 0
+    loop {
+        // Windows runs only files named `.exe`, and the health check runs it.
+        let path = paths.join(dir, ".codemod-update-${std.sys.Process.pid()}-${turn}${EXE}")
+        if (try std.sys.Fs.exists(path)) is .Ok(true) && turn < 100 {
+            turn += 1
+            continue
+        }
+        write_new(path, data, mode)?
+        return path
+    }
+}
+
+/// Writes a file that is not there yet; it has its permissions before its name
+/// is given to anybody.
+priv fn write_new(path: str, data: [u8], mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?
+    let written = try {
+        std.sys.Fs.write_all(file, data)?
+        std.sys.set_file_mode(file, mode)?
+    }
+    // Closed: a file that is open for writing does not run.
+    std.sys.Fs.close_quiet(move file)
+    if written is .Err(_) { drop_file(path) }
+    written?
+}
+
+priv fn drop_file(path: str) needs { std.sys.Fs } { std.sys.Fs.remove(path) ?? () }

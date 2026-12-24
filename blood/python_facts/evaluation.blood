@@ -1,0 +1,91 @@
+/// The order in which Python evaluates code, which is not always that in
+/// which it is written.
+namespace python_facts
+
+/// The calls in a piece of code, each before those inside of it. With
+/// `is_run` only those that happen when the code runs: not those in the
+/// functions, classes and lambdas that it defines.
+fn Code.calls_in(c: Code, node: u32, is_run: bool) -> Vec<u32> {
+    let found: Vec<u32> = []
+    c.evaluate(node, is_run, mut found)
+    found
+}
+
+/// The same for the children of a node.
+fn Code.calls_inside(c: Code, node: u32, is_run: bool) -> Vec<u32> {
+    let found: Vec<u32> = []
+    for child in c.tree.children(node) { c.evaluate(child, is_run, mut found) }
+    found
+}
+
+priv fn Code.evaluate(c: Code, node: u32, is_run: bool, mut found: Vec<u32>) {
+    match c.kind(node) {
+        .ExprName | .Identifier => return
+        .StmtFunctionDef | .StmtClassDef | .ExprLambda => if is_run { return }
+        .ExprCall => found.push(node)
+        _ => {}
+    }
+    match c.kind(node) {
+        .StmtAssign | .StmtAugAssign | .StmtAnnAssign | .StmtFor | .StmtTypeAlias | .StmtIf | .ExprNamed | .ExprIf | .ExprListComp | .ExprSetComp | .ExprGenerator | .ExprDictComp | .Comprehension | .Arguments | .Parameters => {
+            for child in c.in_order(node) { c.evaluate(child, is_run, mut found) }
+        }
+        _ => {
+            let child = node + 1
+            while !c.is_end(node, child) {
+                c.evaluate(child, is_run, mut found)
+                child = c.after(child)
+            }
+        }
+    }
+}
+
+/// The children of a node, or what stands for them, as they are evaluated.
+priv fn Code.in_order(c: Code, node: u32) -> Vec<u32> {
+    let parts = c.tree.children(node)
+    match c.kind(node) {
+        .StmtAugAssign | .StmtAnnAssign | .StmtTypeAlias | .ExprNamed => parts.reverse()
+        // The value, and then the targets.
+        .StmtAssign => return from_place(parts, parts.len() - 1)
+        // The iterated value before the target, the condition before the value.
+        .StmtFor | .Comprehension | .ExprIf => parts.swap(0, 1)
+        // The loops before what they make.
+        .ExprListComp | .ExprSetComp | .ExprGenerator => return from_place(parts, 1)
+        .ExprDictComp => return from_place(parts, 2)
+        // As ruff's visitor has it, the test of an `elif` comes twice.
+        .StmtIf => return c.tests_twice(parts)
+        .Arguments => return c.keywords_last(parts)
+        .Parameters => return c.defaults_first(node)
+        _ => {}
+    }
+    parts
+}
+
+/// The parts from a place on, and then those before it.
+priv fn from_place(parts: Vec<u32>, place: u64) -> Vec<u32> {
+    let ordered = parts[place..].to_vec()
+    for part in parts[..place] { ordered.push(part) }
+    ordered
+}
+
+priv fn Code.tests_twice(c: Code, parts: Vec<u32>) -> Vec<u32> {
+    let ordered: Vec<u32> = []
+    for part in parts {
+        if c.kind(part) is .ElifElseClause && !(c.kind(part + 1) is .Suite) { ordered.push(part + 1) }
+        ordered.push(part)
+    }
+    ordered
+}
+
+priv fn Code.keywords_last(c: Code, parts: Vec<u32>) -> Vec<u32> {
+    let ordered = [part for part in parts if !(c.kind(part) is .Keyword)]
+    for part in parts { if c.kind(part) is .Keyword { ordered.push(part) } }
+    ordered
+}
+
+priv fn Code.defaults_first(c: Code, parameters: u32) -> Vec<u32> {
+    let all = c.parameters(parameters)
+    let ordered: Vec<u32> = []
+    for parameter in all { if parameter.default is .Some(default) { ordered.push(default) } }
+    for parameter in all { if parameter.annotation is .Some(annotation) { ordered.push(annotation) } }
+    ordered
+}

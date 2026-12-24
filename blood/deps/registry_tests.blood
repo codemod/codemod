@@ -1,0 +1,85 @@
+namespace deps
+
+test "a crate name that is not ascii gets an index path without panicking" {
+    assert sparse_index_path("serde") == "se/rd/serde"
+    assert sparse_index_path("syn") == "3/s/syn"
+    assert sparse_index_path("é") == "1/é"
+    assert sparse_index_path("aéb") == "3/a/aéb"
+    assert sparse_index_path("éàüö") == "éà/üö/éàüö"
+}
+
+priv fn npm_answers() -> Vec<(str, web.Response)> {
+    [
+        ("https://registry.npmjs.org/@a%2fb", web.Response { status: 200, body: std.bytes.of_str(r#"{ "versions": { "1.0.0": {} } }"#) }),
+        ("https://registry.npmjs.org/gone", web.Response { status: 404 }),
+        ("https://registry.npmjs.org/busy", web.Response { status: 503 }),
+    ]
+}
+
+test "releases come from the registry and an unknown package has none" {
+    provide { web.Web.Canned(npm_answers()), std.tasks.PoolTasks, Registry.Http } {
+        let releases = Registry.releases(.Npm, ["gone", "@a/b", "gone"])?
+        assert releases.keys() == ["@a/b", "gone"]
+        assert releases.lookup("@a/b") == .Some([Release { version: "1.0.0" }])
+        assert releases.lookup("gone") == .Some([])
+    }
+}
+
+test "a registry that cannot answer is an error" {
+    provide { web.Web.Canned(npm_answers()), std.tasks.PoolTasks, Registry.Http } {
+        let .Err(Failed { message }) = try Registry.releases(.Npm, ["busy"]) else { assert false; return }
+        assert message.starts_with("https://registry.npmjs.org/busy: HTTP status server error (503")
+    }
+}
+
+// `target.'cfg(…)'.dependencies` can name one crate with several ranges.
+test "a crate that lists a dependency twice shows its last range" {
+    let index = r#"{"vers":"1.0.0","deps":[{"name":"a","req":"^1"},{"name":"b","req":"^3"},{"name":"a","req":"^2"}]}"#
+    let described = describe(.Cargo, "x", crate_releases(index)?)
+    let .Some(versions) = described.get_view("versions") else { assert false; return }
+    let .Some(only) = versions.at_view(0) else { assert false; return }
+    let .Some(dependencies) = only.get_view("dependencies") else { assert false; return }
+    assert dependencies.encode() == r#"{"a":"^2","b":"^3"}"#
+}
+
+/// Counts what it is asked, and takes its time to answer.
+layer SlowWeb(asked: Shared<std.sync.Atomic<u64>>, pause_ms: i64): web.Web needs { std.tasks.Tasks } {
+    fn send(_request: web.Request) -> web.Response fails { web.Unreachable } {
+        let _ = asked.with { asked => asked.fetch_add(1, .SeqCst) }
+        std.tasks.sleep(std.time.millis(pause_ms)) ?? ()
+        web.Response { status: 200, body: std.bytes.of_str(r#"{"versions":{"1.0.0":{}}}"#) }
+    }
+}
+
+test "steps that ask for a package at the same time share one request" {
+    let asked = std.sync.Shared.new_atomic<u64>(0)
+    provide { std.tasks.PoolTasks } {
+        provide { SlowWeb(asked, 30) } {
+            provide { Registry.Http } {
+                let answers = std.tasks.for_n_bounded(4, 4, { i => (try Registry.releases(.Npm, ["shared", "own-${i}"])).ok() ?? Map.new() })
+                for answer in answers { assert answer.lookup("shared") == .Some([Release { version: "1.0.0" }]) }
+            }
+        }
+    }
+    let count = asked.with { asked => asked.load(.SeqCst) }
+    std.sync.Shared.release_atomic(move asked)
+    assert count == 5
+}
+
+test "canceling a lookup does not wait for the registry's answer" {
+    let asked = std.sync.Shared.new_atomic<u64>(0)
+    provide { std.tasks.PoolTasks } {
+        provide { SlowWeb(asked, 20_000) } {
+            provide { Registry.Http } {
+                scope {
+                    let lookup = fork { (try Registry.releases(.Npm, ["slow"])).err() }
+                    while asked.with({ asked => asked.load(.SeqCst) }) == 0 { std.tasks.sleep(std.time.millis(1)) ?? () }
+                    std.tasks.scope_token().cancel()
+                    let why = std.tasks.Task.join_ok(move lookup)
+                    assert why is .Some(Failed { message }) && message == "the registry lookup was canceled"
+                }
+            }
+        }
+    }
+    std.sync.Shared.release_atomic(move asked)
+}

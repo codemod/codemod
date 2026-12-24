@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "outDir": "./dist",
+    "lib": ["ES2022", "DOM"]
+  },
+  "include": ["js/**/*", "tests/**/*", "scripts/**/*"],
+  "extends": "@tsconfig/node22"
+}

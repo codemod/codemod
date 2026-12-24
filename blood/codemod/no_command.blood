@@ -1,0 +1,55 @@
+/// `codemod` without a command: a package to run, or else what to do next.
+namespace codemod
+
+fn without_command(typed: args.Typed, sender: telemetry.Sender) -> i32 needs { World } fails { console.Failure } {
+    let words = typed.all("trailing-args")
+    if command_line.implicit_run(words.view_of()) is .Some(run) {
+        let read = provide { command_line.Checked } { try args.read(command_line.program(workflow.VERSION), run.view_of()) }
+        if read is .Ok(run) { return ended(run_commands.run_package(run, run.has("disable-analytics"))?, run) }
+    }
+    console.say(if console.paint(" ", console.Look { color: .Green }) == " " { args.plain(command_line.banner()) } else { command_line.banner() })
+    if !(console.is_interactive(false) && std.sys.Stdio.is_tty(1)) { return next_steps() }
+    let options = [option.1.clone() for option in actions()]
+    match actions()[console.Prompts.select(console.Choice { message: "What would you like to do?", options }) catch { _ => return next_steps() }].0 {
+        "ai" => dispatch(reread(["ai"])?, sender)?
+        "init" => dispatch(reread(["init"])?, sender)?
+        _ => {
+            let package = console.Prompts.text(PACKAGE_QUESTION()) catch { why => fail console.failure(why.text()) }
+            // As if typed, except that the package's name is never a flag.
+            dispatch(reread(["run", "--", std.text.trim(package).clone()])?, sender)?
+        }
+    }
+}
+
+priv fn reread(words: [str]) -> args.Typed fails { console.Failure } {
+    provide { command_line.Checked } { args.read(command_line.program(workflow.VERSION), words) catch { why => fail console.failure(why.text) } }
+}
+
+priv fn PACKAGE_QUESTION() -> console.TextQuestion {
+    console.TextQuestion {
+        message: "Package name:"
+        help: .Some("Example: react/19/migration-recipe or @your-org/package")
+        rule: .Some(console.Rule { blank: .Some("Please enter a package name.") })
+    }
+}
+
+/// Commands to start with. They name this version: a bare `npx codemod` is the
+/// `latest` tag, which is 1.x while 2.x is a prerelease.
+fn actions() -> Vec<(str, str)> {
+    [
+        ("ai", "Install Master Codemod Skills (${npx("ai")})")
+        ("init", "Create a new codemod package (${npx("init")})")
+        ("run", "Run a published package (${npx("<package>")})")
+    ]
+}
+
+priv fn npx(arguments: str) -> str { hints.npx_codemod(workflow.VERSION, arguments) }
+
+fn no_command_message() -> str {
+    "No command provided.\n\nNext steps:\n  1. Install Master Codemod Skills: ${npx("ai")}\n  2. Create a new codemod package: ${npx("init")}\n  3. Run a published package: ${npx("<package>")}\n\nUse --help for more usage information."
+}
+
+priv fn next_steps() -> i32 needs { std.sys.Stdio } {
+    console.warn(no_command_message())
+    1
+}

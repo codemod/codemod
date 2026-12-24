@@ -1,0 +1,119 @@
+namespace each_file
+
+priv layer Unheard: Report { fn file(index: u64, done: Done) {} }
+
+/// `a.ts` and `b.ts` in `/t`, on no disk.
+priv fn two_files() -> staging.Base {
+    let files: Map<str, Option<str>> = Map.new()
+    let _ = files.insert("a.ts", .Some("a"))
+    let _ = files.insert("b.ts", .Some("b"))
+    .Earlier { target: "/t", root: "/t", files }
+}
+
+priv fn no_files() -> Files { Files { target: "/t", files: [] } }
+
+priv fn batch(size: u64) -> Batch { Batch { indices: [i + 7 for i in 0..size], texts: ["" for _i in 0..size] } }
+
+priv fn deletes(path: str) -> Effects { Effects { committed: [.Delete { path: path.clone() }] } }
+
+priv fn why(outcomes: Option<Vec<Result<Outcome, str>>>, i: u64) -> str {
+    let list = outcomes ?? return "again"
+    match list[i].clone() { .Ok(_) => "kept", .Err(error) => error }
+}
+
+const TWO: str = "[{\"ok\":true,\"hasOutput\":true,\"output\":1},{\"ok\":true}]"
+const ONE_OF_TWO: str = "[{\"ok\":false,\"error\":\"no\"},{\"ok\":true}]"
+
+test "a transform's changes and renames are kept together" {
+    provide { std.sys.Fs.Empty, std.sys.Clock.Live, Unheard, InOrder(1024) } {
+        provide { staging.InMemory(two_files()), OfFiles(no_files()) } {
+            let me = staging.new_worker()
+            staging.Staging.begin(me)
+            let current = Current.new()
+            current.start(File { path: "a.ts", file: "/t/a.ts" })
+            assert !current.may_transform()
+            assert (try current.begin(me, "b.ts", false)) is .Err(refused) && refused.why == "'b.ts' is not the file this callback runs on"
+            assert (try current.begin(me, "a.ts", false)) is .Ok(text) && text == "a"
+            assert current.may_transform()
+            assert (try current.begin(me, "a.ts", false)) is .Err(refused) && refused.why == "'a.ts' is being transformed already"
+            current.end()
+            assert !current.may_transform()
+            let json = "[{\"ok\":true,\"effects\":[{\"op\":\"write\",\"text\":\"A\"},{\"op\":\"rename\",\"to\":\"./c.ts\"}]}]"
+            assert why(settle(me, batch(1), 0, .Ok(json), Effects {}, current.finish()), 0) == "kept"
+            let changes = changed_files(me, Step.renames())
+            assert changes.len() == 1 && changes[0].path == "/t/a.ts" && changes[0].content == .Some("A") && changes[0].rename_to == .Some("/t/c.ts")
+        }
+    }
+}
+
+test "what is discarded or refused leaves no change" {
+    provide { std.sys.Fs.Empty, std.sys.Clock.Live, Unheard, InOrder(1024) } {
+        provide { staging.InMemory(two_files()), OfFiles(no_files()) } {
+            let me = staging.new_worker()
+            for (effect, discard, expected) in [
+                ("{\"op\":\"write\",\"text\":\"A\"}", true, "kept"),
+                ("{\"op\":\"delete\"}", false, "a jssg transform cannot delete its file"),
+                ("{\"op\":\"rename\",\"to\":\"../c\"}", false, "cannot rename to '../c': the path must be relative and stay inside the target"),
+            ] {
+                staging.Staging.begin(me)
+                let current = Current.new()
+                current.start(File { path: "a.ts", file: "/t/a.ts" })
+                let _ = try current.begin(me, "a.ts", discard)
+                assert why(settle(me, batch(1), 0, .Ok("[{\"ok\":true,\"effects\":[${effect}]}]"), Effects {}, current.finish()), 0) == expected
+                assert changed_files(me, Step.renames()).is_empty()
+            }
+        }
+    }
+}
+
+test "a transform that others wait for is an error" {
+    provide { std.sys.Fs.Empty, std.sys.Clock.Live, Unheard, InOrder(1024) } {
+        provide { staging.InMemory(two_files()), OfFiles(no_files()) } {
+            let me = staging.new_worker()
+            staging.Staging.begin(me)
+            assert (try staging.Staging.take(me, "/t/b.ts", false)).is_ok()
+            assert why(settle(me, batch(1), 0, .Ok("[{\"ok\":true}]"), Effects {}, .None), 0) == UNSETTLED
+            staging.Staging.begin(me)
+            assert why(settle(me, batch(1), 0, .Ok("[{\"ok\":true}]"), Effects { transformed: [Transformed { path: "/t/b.ts" }] }, .None), 0) == NOT_SUPPORTED
+        }
+    }
+}
+
+test "a failure that failStep reported is the file's when there is one" {
+    provide { std.sys.Fs.Empty, std.sys.Clock.Live, Unheard, InOrder(1024) } {
+        provide { staging.InMemory(two_files()), OfFiles(no_files()) } {
+            let me = staging.new_worker()
+            staging.Staging.begin(me)
+            assert why(settle(me, batch(1), 0, .Ok("[{\"ok\":true}]"), Effects { failure: .Some("stop") }, .None), 0) == "stop"
+            staging.Staging.begin(me)
+            assert why(settle(me, batch(2), 0, .Ok(TWO), Effects { failure: .Some("stop") }, .None), 0) == "kept"
+            assert why(settle(me, batch(2), 0, .Err("boom"), Effects {}, .None), 1) == "boom"
+        }
+    }
+}
+
+test "a batch shares its commits, or has none when a callback failed" {
+    provide { std.sys.Fs.Empty, std.sys.Clock.Live, Unheard, InOrder(1024) } {
+        provide { staging.InMemory(two_files()), OfFiles(no_files()) } {
+            let me = staging.new_worker()
+            staging.Staging.begin(me)
+            let outcomes = settle(me, batch(2), 0, .Ok(TWO), deletes("a.ts"), .None) ?? []
+            assert outcomes[0] is .Ok(first) && first.batch == .Some(7) && first.committed.len() == 1 && first.output.is_some()
+            assert outcomes[1] is .Ok(second) && second.batch == .Some(7) && second.committed.is_empty() && second.output.is_none()
+
+            staging.Staging.begin(me)
+            let refused = settle(me, batch(2), 0, .Ok(ONE_OF_TWO), deletes("a.ts"), .None)
+            assert why(refused, 0) == "no" && why(refused, 1) == BATCH_COMMIT
+
+            staging.Staging.begin(me)
+            staging.Staging.create(me, "/t/new.ts", "")?
+            assert why(settle(me, batch(2), 0, .Ok(ONE_OF_TWO), Effects {}, .None), 1) == NO_CREATED
+            assert staging.Staging.created().is_empty()
+        }
+    }
+}
+
+test "how many isolates and how far ahead" {
+    assert workers(10, 1, 8) == 8 && workers(10, 4, 8) == 3 && workers(0, 1, 8) == 1
+    assert window(8, 1) == 1024 && window(64, 8) == 2048
+}

@@ -1,0 +1,10 @@
+Package {
+    name: "agent_log"
+    deps: [
+        Dep { name: "agents", source: .Path { path: "../agents" }, allow_ffi: true }
+        Dep { name: "console", source: .Path { path: "../console" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "line_diff", source: .Path { path: "../line_diff" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+    ]
+}

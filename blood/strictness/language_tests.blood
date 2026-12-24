@@ -1,0 +1,83 @@
+/// Which language something is, and the rules on nodes made by hand.
+namespace strictness
+
+test "languages by name" {
+    assert LANGUAGES.len() == 7
+    for case in [
+        ("javascript", Language.JavaScript), ("js", .JavaScript), ("jsx", .JavaScript), ("JavaScript", .JavaScript),
+        ("typescript", .TypeScript), ("ts", .TypeScript), ("TypeScript", .TypeScript), ("tsx", .Tsx),
+        ("python", .Python), ("py", .Python), ("Python", .Python), ("PYTHON", .Python),
+        ("go", .Go), ("Go", .Go), ("golang", .Go), ("Golang", .Go),
+        ("rust", .Rust), ("rs", .Rust), ("Rust", .Rust), ("json", .Json), ("JSON", .Json),
+    ] { assert language_named(case.0) == .Some(case.1) }
+    for name in ["unknown", "css", "yaml"] { assert language_named(name).is_none() }
+}
+
+test "languages by file" {
+    for case in [
+        ("file.js", Language.JavaScript), ("file.jsx", .JavaScript), ("file.mjs", .JavaScript), ("file.cjs", .JavaScript), ("file.JS", .JavaScript),
+        ("file.ts", .TypeScript), ("file.mts", .TypeScript), ("file.cts", .TypeScript), ("file.tsx", .Tsx),
+        ("file.py", .Python), ("file.pyi", .Python), ("file.pyw", .Python), ("file.PY", .Python),
+        ("file.go", .Go), ("file.rs", .Rust), ("file.json", .Json), ("file.jsonc", .Json), ("a.b/c.d.ts", .TypeScript),
+    ] { assert language_of_path(case.0) == .Some(case.1) }
+    for path in ["file.css", "file.html", "file.yaml", "file", ".js", "a.js/file"] { assert language_of_path(path).is_none() }
+}
+
+test "a file's language decides, and another one when it has none" {
+    provide { std.sys.SystemFs, Trees.Recorded } {
+        for case in [("test.js", "const obj = { a: 1, b: 2 };", "const obj = { b: 2, a: 1 };"), ("test.py", "func(a=1, b=2)", "func(b=2, a=1)")] {
+            let language = language_of_path(case.0).map({ move l => l.name() }) ?? ""
+            assert compare(.Loose, case.1, case.2, language).same
+        }
+        let fallback = language_of_path("test.unknown").map({ move l => l.name() }) ?? "python"
+        assert compare(.Loose, "func(a=1, b=2)", "func(b=2, a=1)", fallback).same
+        assert compare(.Strict, "some code", "some code", "").same
+        assert !compare(.Strict, "some code", "different code", "").same
+    }
+}
+
+test "kinds whose order means nothing" {
+    for kind in ["named_imports", "export_clause"] { assert Language.JavaScript.is_unordered(kind) }
+    for kind in ["object_type", "interface_body", "named_imports"] { assert Language.TypeScript.is_unordered(kind) }
+    assert Language.Python.is_unordered("set")
+    for kind in ["interface_type", "type_elem"] { assert Language.Go.is_unordered(kind) }
+    for kind in ["struct_expression", "field_initializer_list", "trait_bounds", "where_clause", "use_list"] { assert Language.Rust.is_unordered(kind) }
+    assert Language.Json.is_unordered("object")
+    // The others are ordered, or their children decide it.
+    assert !Language.JavaScript.is_unordered("array") && !Language.Json.is_unordered("array")
+    assert !Language.Python.is_unordered("dictionary") && !Language.Python.is_unordered("list")
+    assert !Language.Go.is_unordered("literal_value")
+}
+
+priv fn with_key(kind: str, key_kind: str, key: str) -> Node { parent(kind, [leaf(key_kind, key)]) }
+
+/// The first text of each node, or its kind.
+priv fn seen(nodes: Vec<Node>) -> str { std.text.join([first_text(n) ?? n.kind.clone() for n in nodes], " ") }
+
+test "a spread keeps the order of members" {
+    assert seen(ordered(.JavaScript, "object", [with_key("pair", "property_identifier", "b"), with_key("pair", "property_identifier", "a")])) == "a b"
+    assert seen(ordered(.JavaScript, "object", [with_key("pair", "property_identifier", "b"), parent("spread_element", []), with_key("pair", "property_identifier", "a")])) == "b spread_element a"
+    assert seen(ordered(.Python, "dictionary", [with_key("pair", "string", "'b'"), with_key("pair", "string", "'a'")])) == "'a' 'b'"
+    assert seen(ordered(.Python, "dictionary", [with_key("pair", "string", "'b'"), parent("dictionary_splat", []), with_key("pair", "string", "'a'")])) == "'b' dictionary_splat 'a'"
+}
+
+test "keyword arguments come by name after the others" {
+    assert seen(ordered(.Python, "argument_list", [with_key("keyword_argument", "identifier", "b"), with_key("keyword_argument", "identifier", "a")])) == "a b"
+    assert seen(ordered(.Python, "argument_list", [leaf("integer", "1"), with_key("keyword_argument", "identifier", "z"), with_key("keyword_argument", "identifier", "a")])) == "1 a z"
+}
+
+test "Go's imports come by path" {
+    let content = "interpreted_string_literal_content"
+    assert seen(ordered(.Go, "import_spec_list", [with_key("import_spec", content, "os"), with_key("import_spec", content, "fmt")])) == "fmt os"
+}
+
+test "comments lose their indentation" {
+    for case in [
+        ("    const x = 1;", "const x = 1;"),
+        ("    const x = 1;\n    const y = 2;", "const x = 1;\nconst y = 2;"),
+        ("  line1\n    line2\n\tline3", "line1\nline2\nline3"),
+        ("    code\n\n    more", "code\n\nmore"),
+        ("no indent", "no indent"),
+        ("    line1\n    line2\n", "line1\nline2\n"),
+    ] { assert without_indentation(case.0) == case.1 }
+}

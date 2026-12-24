@@ -1,0 +1,199 @@
+/// Walking a directory for the files that globs pick and git does not ignore.
+///
+/// Blood's own `walk` package reads ignore files as git does. The CLI has
+/// always read them as ripgrep's library does without a repository: an ignore
+/// file above the directory counts wherever repositories start, and no
+/// `.git` file is followed.
+namespace selection
+
+/// A file that was found.
+@derive(Eq)
+pub struct Selected {
+    /// Below the directory, with `/`: what callbacks get.
+    pub path: str
+    /// Where to read it. `path` may not lead to it: a name can have a `\`.
+    pub file: str
+}
+
+/// The ignore files of one directory.
+priv struct Level {
+    /// What to put before a path (or a name, for a directory above the walked
+    /// one) to have it below this directory.
+    prefix: str = ""
+    /// How much of a path to take away.
+    skip: u64 = 0
+    /// `.ignore`, `.gitignore` and `.git/info/exclude`.
+    files: Vec<Rules>
+    /// Whether a repository starts here.
+    git: bool = false
+}
+
+priv struct Walk {
+    base: str
+    picker: Picker
+    /// From the outermost directory to the one being listed.
+    levels: Vec<Level> = []
+    everywhere: Rules
+    found: Vec<Selected> = []
+    /// Look for sources (`source_files`), not for what globs pick.
+    sources: bool = false
+    /// Which of the found files are links.
+    links: Vec<u64> = []
+}
+
+priv fn read_rules(file: str) -> Rules needs { std.sys.Fs } {
+    if (try std.sys.Fs.read(file)).ok() is .Some(bytes) { Rules.of(bytes) } else { Rules {} }
+}
+
+priv fn below(dir: str, name: str) -> str { if dir.is_empty() { name.clone() } else { "${dir}/${name}" } }
+
+/// Read the ignore files of `dir`, of those that are there.
+priv fn level(dir: str, ignore: bool, gitignore: bool, git: bool) -> Level needs { std.sys.Fs } {
+    Level {
+        files: [
+            if ignore { read_rules("${dir}/.ignore") } else { Rules {} },
+            if gitignore { read_rules("${dir}/.gitignore") } else { Rules {} },
+            if git { read_rules("${dir}/.git/info/exclude") } else { Rules {} },
+        ]
+        git
+    }
+}
+
+/// The ignore files of the directories above `base`, from the root down.
+priv fn levels_above(base: str) -> Vec<Level> needs { std.sys.Fs } {
+    let levels: Vec<Level> = []
+    let .Ok(real) = (try std.sys.Fs.resolve(base)) else { return levels }
+    for i in 0..real.len() {
+        if real.byte(i) != '/' || i + 1 == real.len() { continue }
+        let above = level(real[0..i], true, true, true)
+        // For a file in a directory below `base`, ripgrep's library forgets
+        // that directory: it asks about `base/name`, not `base/dir/name`.
+        above.prefix = "${real[i + 1..]}/"
+        above.git = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("${real[0..i]}/.git"))).ok().is_some()
+        levels.push(move above)
+    }
+    levels
+}
+
+/// Whether to leave out what is at `path`, the entry `name` of a directory.
+priv fn Walk.leaves_out(w: Walk, path: str, name: str, is_dir: bool) -> bool {
+    match w.picker.verdict(path, is_dir) {
+        .Ignored => return true
+        .Kept => return false
+        .None => {}
+    }
+    let verdict = w.ignore_verdict(path, name, is_dir)
+    verdict == .Ignored || (verdict == .None && w.sources && name.starts_with("."))
+}
+
+/// What the ignore files say. For sources, git's own count only in a
+/// repository, and up to where the innermost one starts.
+priv fn Walk.ignore_verdict(w: Walk, path: str, name: str, is_dir: bool) -> Verdict {
+    let in_repository = !w.sources || w.levels.any({ level => level.git })
+    for kind in 0u64..3 {
+        if kind > 0 && !in_repository { return .None }
+        let i = w.levels.len()
+        while i > 0 {
+            if kind > 0 && w.sources && i < w.levels.len() && w.levels[i].git { break }
+            i -= 1
+            if w.levels[i].files[kind].list.is_empty() { continue }
+            let verdict = if w.levels[i].prefix.is_empty() {
+                w.levels[i].files[kind].verdict(path[w.levels[i].skip..], is_dir)
+            } else {
+                w.levels[i].files[kind].verdict("${w.levels[i].prefix}${name}", is_dir)
+            }
+            if verdict != .None { return verdict }
+        }
+    }
+    if w.everywhere.list.is_empty() { return .None }
+    let whole = "${w.base}/${path}"
+    let start: u64 = if whole.starts_with("/") { 1 } else if whole.starts_with("./") { 2 } else { 0 }
+    w.everywhere.verdict(whole[start..], is_dir)
+}
+
+priv fn Walk.enter(mut w: Walk, dir: str) needs { std.sys.Fs } {
+    let here = if dir.is_empty() { w.base.clone() } else { "${w.base}/${dir}" }
+    let .Ok(entries) = (try std.sys.Fs.list(if here.is_empty() { "/" } else { here })) else { return }
+    entries.sort_by { a, b => a.name.cmp(b.name) }
+    let ignore = false
+    let gitignore = false
+    let git = false
+    for entry in entries {
+        if entry.name == ".ignore" { ignore = true }
+        if entry.name == ".gitignore" { gitignore = true }
+        if entry.name == ".git" { git = true }
+    }
+    let rules = level(here, ignore, gitignore, git)
+    rules.skip = if dir.is_empty() { 0 } else { dir.len() + 1 }
+    w.levels.push(move rules)
+    for entry in entries {
+        if entry.name == ".git" { continue }
+        let path = below(dir, entry.name)
+        let is_dir = entry.kind == .Dir
+        if !is_dir && entry.kind != .File && !w.sources { continue }
+        if w.leaves_out(path, entry.name, is_dir) { continue }
+        if !is_dir && entry.kind != .File {
+            if !links_to_file("${w.base}/${path}") { continue }
+            w.links.push(w.found.len())
+        }
+        if is_dir { w.enter(path) } else {
+            w.found.push(Selected { path: path.replace("\\", "/"), file: "${w.base}/${path}" })
+        }
+    }
+    w.levels.truncate(w.levels.len() - 1)
+}
+
+/// The regular files below `base` that the globs pick, in the order of their
+/// paths. Without `include` globs that is every file git does not ignore;
+/// what a glob asks for is picked even then. Hidden files count, git's own do
+/// not, links are not followed, and what cannot be read is left out.
+///
+/// `everywhere` are the user's own ignore rules (`global_rules`).
+pub fn select_files(base: str, include: [str], exclude: [str], everywhere: Rules) -> Vec<Selected> needs { std.sys.Fs } fails { Invalid } {
+    let picker = Picker.new(include, exclude)?
+    let .Ok(found) = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(base))) else { return [] }
+    if found.kind == .File { return [Selected { path: "", file: base.clone() }] }
+    if found.kind != .Dir { return [] }
+    let root = base.clone()
+    while root.ends_with("/") { root = root[0..root.len() - 1].clone() }
+    let walk = Walk { base: root, picker: move picker, levels: levels_above(base), everywhere: everywhere.clone() }
+    walk.enter("")
+    walk.found
+}
+
+priv fn links_to_file(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() is .Some(found) && found.kind == .File
+}
+
+/// A file that `source_files` found.
+pub struct SourceFile { pub path: str, pub is_link: bool = false }
+
+/// The files below `base` that an analysis of a workspace looks at: as
+/// `select_files` without globs, but hidden files only when an ignore file
+/// asks for them, links to files as well, and git's ignore files only in a
+/// repository.
+pub fn source_files(base: str, everywhere: Rules) -> Vec<SourceFile> needs { std.sys.Fs } {
+    let picker = Picker.new([], []) ?? return []
+    let walk = Walk { base: base.clone(), picker: move picker, levels: levels_above(base), everywhere: everywhere.clone(), sources: true }
+    walk.enter("")
+    let Walk { found, links, .. } = move walk
+    let files = [SourceFile { path: file.file.clone() } for file in found]
+    for link in links { files[link].is_link = true }
+    files
+}
+
+/// The order of paths: a component at a time, so `a/x` is before `a-b/x`.
+/// It is the order files are processed in and reducers see them.
+pub fn path_order(a: str, b: str) -> Ordering {
+    let n = std.num.min(a.len(), b.len())
+    for i in 0..n {
+        let x = a.byte(i)
+        let y = b.byte(i)
+        if x != y {
+            if x == '/' { return .Less }
+            if y == '/' { return .Greater }
+            return if x < y { .Less } else { .Greater }
+        }
+    }
+    a.len().cmp(b.len())
+}

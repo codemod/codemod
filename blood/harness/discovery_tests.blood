@@ -1,0 +1,101 @@
+namespace harness
+
+priv fn guides(harness: Harness, scope: Scope, runtime: Runtime) -> Vec<str> needs { std.sys.Fs } fails { HarnessError } {
+    install_discovery_guides(harness, scope, has_command(harness, scope), runtime)?
+}
+
+test "Claude's guide is CLAUDE.md" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        assert guides(.Claude, .Project, box.runtime)? == ["${box.runtime.cwd}/CLAUDE.md"]
+        assert !paths.is_there("${box.runtime.cwd}/AGENTS.md")
+        let text = file_text("${box.runtime.cwd}/CLAUDE.md")
+        for part in [DISCOVERY_BEGIN, DISCOVERY_END, "Core skill: `.claude/skills/codemod/SKILL.md`", "/codemod"] { assert text.contains(part) }
+        for part in ["Installed Codemod skills root", "Restart or reload your claude session"] { assert !text.contains(part) }
+    }
+}
+
+test "writing a guide again changes nothing and keeps what was there" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let path = "${box.runtime.cwd}/CLAUDE.md"
+        put_file(path, "# Existing guidance\n")?
+        assert guides(.Claude, .Project, box.runtime)?.len() == 1
+        assert guides(.Claude, .Project, box.runtime)?.is_empty()
+        let text = file_text(path)
+        assert text.contains("# Existing guidance")
+        assert occurrences(text, DISCOVERY_BEGIN) == 1
+        assert occurrences(text, DISCOVERY_END) == 1
+    }
+}
+
+test "Cursor's guide is AGENTS.md, for a project and for the user" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        for (scope, folder, skills) in [(Scope.Project, box.runtime.cwd.clone(), "`.cursor/skills/codemod/SKILL.md`"), (Scope.User, box.home.clone(), "`~/.cursor/skills/codemod/SKILL.md`")] {
+            assert guides(.Cursor, scope, box.runtime)? == ["${folder}/AGENTS.md"]
+            assert !paths.is_there("${folder}/CLAUDE.md")
+            let text = file_text("${folder}/AGENTS.md")
+            assert text.contains(skills)
+            assert text.contains("npx codemod ai list --harness cursor --format json")
+            assert text.contains("/codemod")
+        }
+    }
+}
+
+test "Goose reads AGENTS.md and .goosehints" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        for (scope, folder, skills) in [(Scope.Project, box.runtime.cwd.clone(), "`.goose/skills/codemod/SKILL.md`"), (Scope.User, "${box.home}/.config/goose", "`~/.config/goose/skills/codemod/SKILL.md`")] {
+            assert guides(.Goose, scope, box.runtime)? == ["${folder}/AGENTS.md", "${folder}/.goosehints"]
+            assert !paths.is_there("${folder}/CLAUDE.md")
+            for file in ["AGENTS.md", ".goosehints"] {
+                let text = file_text("${folder}/${file}")
+                assert text.contains(skills)
+                assert text.contains("npx codemod ai list --harness goose --format json")
+                assert text.contains("/codemod")
+            }
+        }
+    }
+}
+
+test "OpenCode's guide is AGENTS.md" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        assert guides(.Opencode, .Project, box.runtime)? == ["${box.runtime.cwd}/AGENTS.md"]
+        assert !paths.is_there("${box.runtime.cwd}/CLAUDE.md")
+        let text = file_text("${box.runtime.cwd}/AGENTS.md")
+        for part in [
+            DISCOVERY_BEGIN,
+            DISCOVERY_END,
+            "Core skill: `.opencode/skills/codemod/SKILL.md`",
+            "Codemod AI CLI tools: `npx codemod ai docs`",
+            "Codemod MCP: optional direct tool/resource integration for the same Codemod AI capabilities",
+            "/codemod",
+        ] { assert text.contains(part) }
+    }
+}
+
+test "a guide does not name a command that is not installed" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        assert install_discovery_guides(.Claude, .Project, false, box.runtime)?.len() == 1
+        assert !file_text("${box.runtime.cwd}/CLAUDE.md").contains("Codemod creation command: `/codemod`")
+    }
+}
+
+test "what to do next depends on the agent" {
+    let goose = restart_hint(.Goose)
+    assert goose.contains("Codemod MCP")
+    assert goose.contains("Summon extension")
+    assert next_steps(.Codex, .Project)[0].contains("trust the folder")
+    assert next_steps(.Claude, .Project)[0].contains("approve the `codemod` MCP server")
+    let cases: Vec<(Harness, Scope, bool)> = [(.Claude, .Project, true), (.Cursor, .Project, true), (.Codex, .Project, false), (.Goose, .Project, false), (.Goose, .User, true)]
+    for (harness, scope, uses_command) in cases { assert next_steps(harness, scope)[1].contains("/codemod") == uses_command }
+}

@@ -1,0 +1,90 @@
+/// Test runs: stopping after a step (`until`), and skipping steps with a given
+/// result (`given`).
+namespace workflow
+
+priv const THREE_STEPS: str = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const found = await step("Find files", forEachFile("**/*.ts", (file) => ({ path: file.path })));
+  await step("Rewrite", forEachFile("**/*.ts", (file) => {
+    file.write(file.text.replace("old", "new"));
+  }));
+  await step("Rename", forEachFile("**/*.ts", (file) => file.rename(file.path.replace(".ts", ".mts"))));
+  return { found: found.outputs.map((o) => o.path) };
+}
+"#
+
+test "until stops after the named step" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "old\n")?
+            let report = h.test(THREE_STEPS, TestPlan { until: .Some("Rewrite") })?
+            assert report.ending == .Stopped("Rewrite")
+            assert report.run.status == .Succeeded
+            assert labels(report) == ["Find files", "Rewrite"]
+            assert h.read("a.ts")? == "new\n"
+            assert !h.exists("a.mts")
+        })?
+    }
+}
+
+test "steps started alongside the until step still finish" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "old\n")?
+            let report = h.test(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const before = step("Before", forEachFile("**/*.ts", () => {}));
+  await Promise.all([before, step("Stop here", forEachFile("**/*.ts", () => {}))]);
+  await step("After", forEachFile("**/*.ts", (file) => file.write("changed")));
+}
+"#, TestPlan { until: .Some("Stop here") })?
+            assert report.ending == .Stopped("Stop here")
+            assert labels(report) == ["Before", "Stop here"]
+            assert h.read("a.ts")? == "old\n"
+        })?
+    }
+}
+
+test "a given step does not run, and later steps see its result" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "old\n")?
+            let given = json(r#"{ "Find files": { "outputs": [{ "path": "given.ts" }] } }"#)
+            let stopped = h.test(THREE_STEPS, TestPlan { until: .Some("Rewrite"), given })?
+            assert stopped.ending == .Stopped("Rewrite")
+            assert stopped.steps[0].given
+            assert stopped.steps[0].result == .Some(json(r#"{ "outputs": [{ "path": "given.ts" }] }"#))
+            assert !stopped.steps[1].given
+        })?
+    }
+}
+
+test "a run without until returns the workflow's output, and is not persisted" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "old\n")?
+            let given = json(r#"{ "Find files": { "outputs": [{ "path": "x.ts" }] } }"#)
+            let report = h.test(THREE_STEPS, TestPlan { given })?
+            assert report.ending == .Succeeded(json(r#"{ "found": ["x.ts"] }"#))
+            assert h.read("a.mts")? == "new\n"
+            assert state.RunStore.list_runs(10)?.is_empty()
+        })?
+    }
+}
+
+test "an until step that fails fails the run" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.test(r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  await step("Boom", () => { throw new Error("no"); });
+}
+"#, TestPlan { until: .Some("Boom") })?
+            assert report.ending is .Failed(_)
+            assert error_of(report).contains("no")
+        })?
+    }
+}

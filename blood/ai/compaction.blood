@@ -1,0 +1,161 @@
+/// Making room when a conversation outgrows the model: when to do it, and the
+/// history that comes out.
+namespace ai
+
+pub enum MemoryError {
+    Summarization(str)
+    Compaction(str)
+}
+
+pub fn MemoryError.message(e: MemoryError) -> str {
+    match e {
+        .Summarization(text) => "Memory summarization failed: $text"
+        .Compaction(text) => "Memory compaction failed: $text"
+    }
+}
+
+const MAX_COMPACTION_ATTEMPTS: u64 = 5
+const SOFT_TOKEN_BUDGET: u64 = 96_000
+priv const TARGET_TOKEN_BUDGET: u64 = 72_000
+const SOFT_CHAR_BUDGET: u64 = 120_000
+priv const TARGET_CHAR_BUDGET: u64 = 80_000
+
+@derive(Eq, Copy, Show)
+pub enum MemoryTrigger { Proactive, ReactiveProviderError }
+
+pub fn MemoryTrigger.name(t: MemoryTrigger) -> str { if t is .Proactive { "Proactive" } else { "ReactiveProviderError" } }
+
+@derive(Copy)
+pub struct CompactionStats {
+    pub attempt: u64
+    pub trigger: MemoryTrigger
+    pub before_chars: u64
+    pub after_chars: u64
+    pub archived_docs: u64
+    pub retrieved_docs: u64
+}
+
+pub struct Compaction {
+    pub history: Vec<Message>
+    pub stats: CompactionStats
+    /// What the model can look up later: the archived messages and their summary.
+    pub documents: Vec<SemanticDocument>
+}
+
+/// What a finished run used, to estimate tokens from characters.
+@derive(Copy)
+pub struct TokenSnapshot {
+    pub total_tokens: u64
+    pub context_chars: u64
+}
+
+/// Whether the context is over budget before it is even sent.
+pub fn over_budget(prompt: Message, history: Vec<Message>, snapshot: Option<TokenSnapshot>) -> bool {
+    let chars = context_chars(prompt, history)
+    if snapshot is .Some(known) && known.context_chars > 0 && known.total_tokens > 0 {
+        if chars.to_f64() * known.total_tokens.to_f64() / known.context_chars.to_f64() >= (SOFT_TOKEN_BUDGET + 1).to_f64() { return true }
+    }
+    chars > SOFT_CHAR_BUDGET
+}
+
+priv const LIMIT_PHRASES: [str; 9] = ["context length", "maximum context", "context window", "too many tokens", "token limit", "request too large", "input is too long", "prompt is too long", "context_length_exceeded"]
+
+priv fn mentions_limit(text: str) -> bool {
+    let lower = std.text.ascii_lower_str(text)
+    for phrase in LIMIT_PHRASES { if lower.contains(phrase) { return true } }
+    false
+}
+
+/// Whether an error says the conversation was too long for the model. The
+/// message may be a provider's JSON, or have it inside.
+pub fn is_context_limit_error(message: str) -> bool {
+    let candidates: Vec<std.json.Value> = []
+    if (try parse_json(message)).ok() is .Some(value) { candidates.push(value) }
+    if find_text(message, "{") is .Some(start) && last_text(message, "}") is .Some(end) && end > start {
+        if (try parse_json(message[start..end + 1].clone())).ok() is .Some(value) { candidates.push(value) }
+    }
+    for candidate in candidates {
+        let inner = if candidate.get_view("error") is .Some(error) { error.to_owned() } else { candidate.clone() }
+        let code = text_at(inner, "code") ?? text_at(candidate, "code") ?? ""
+        if std.text.ascii_lower_str(code) == "context_length_exceeded" { return true }
+        if mentions_limit(text_at(inner, "message") ?? text_at(candidate, "message") ?? "") { return true }
+    }
+    mentions_limit(message)
+}
+
+priv fn trim_to_target(move history: Vec<Message>, prompt: Message, attempt: u64) -> Vec<Message> {
+    if context_chars(prompt, history) <= TARGET_CHAR_BUDGET { return history }
+    let most: u64 = 8
+    let recent = std.num.max(most.saturating_sub(attempt), 2)
+    let kept: Vec<Message> = []
+    for i in 0..history.len() { if i == 0 || i + recent >= history.len() { kept.push(history[i].clone()) } }
+    while kept.len() > 2 && context_chars(prompt, kept) > TARGET_CHAR_BUDGET {
+        let _ = (try kept.remove(if kept.len() > 3 { 2 } else { 1 })).ok()
+    }
+    kept
+}
+
+fn Client.compact(client: Client, model: str, task: str, prompt: Message, history: Vec<Message>, attempt: u64, trigger: MemoryTrigger) -> Compaction needs { web.Web } fails { MemoryError } {
+    if attempt >= MAX_COMPACTION_ATTEMPTS { fail MemoryError.Compaction("Reached max compaction attempts ($MAX_COMPACTION_ATTEMPTS)") }
+    let pruned = prune(history, prompt, attempt)
+    let archived = pruned.archived.len()
+    if archived == 0 {
+        let shorter = trim_to_target(pruned.kept.clone(), prompt, attempt)
+        let after_chars = context_chars(prompt, shorter)
+        return Compaction { history: shorter, stats: CompactionStats { attempt, trigger, before_chars: pruned.chars_before, after_chars, archived_docs: 0, retrieved_docs: 0 }, documents: [] }
+    }
+    let summary = client.summarize(model, pruned.archived, task)?
+    let documents: Vec<SemanticDocument> = [SemanticDocument { id: d.id.clone(), text: d.text.clone() } for d in pruned.archived]
+    if !is_blank(summary) { documents.push(SemanticDocument { id: "memory-summary", text: summary.clone() }) }
+
+    let rebuilt = trim_to_target(rebuild(pruned, memory_packet(summary, [])), prompt, attempt)
+    let after_chars = context_chars(prompt, rebuilt)
+    // Longer than before: trim once more, keeping less.
+    if pruned.chars_before > 0 && after_chars.to_f64() * TARGET_TOKEN_BUDGET.to_f64() / pruned.chars_before.to_f64() >= (TARGET_TOKEN_BUDGET + 1).to_f64() {
+        rebuilt = trim_to_target(rebuilt, prompt, attempt + 1)
+        after_chars = context_chars(prompt, rebuilt)
+    }
+    Compaction { history: rebuilt, stats: CompactionStats { attempt, trigger, before_chars: pruned.chars_before, after_chars, archived_docs: archived, retrieved_docs: documents.len() }, documents }
+}
+
+// --- Summaries
+
+priv const SUMMARIZER: str = "You summarize prior AI tool-execution context. Preserve facts, file paths, commands, failures, and decisions. Keep output concise and structured."
+priv const CHUNK_CHARS: u64 = 6_000
+priv const SUMMARY_CHARS: u64 = 14_000
+
+/// Join documents into chunks of about `limit` characters; one that is longer
+/// is a chunk of its own.
+pub fn chunk_documents(documents: Vec<str>, limit: u64) -> Vec<str> {
+    let chunks: Vec<str> = []
+    let current = ""
+    for document in documents {
+        if !current.is_empty() && count_chars(current) + count_chars(document) + 2 > limit {
+            chunks.push(current.clone())
+            current = ""
+        }
+        current = if current.is_empty() { document.clone() } else { "$current\n\n$document" }
+    }
+    if !current.is_empty() { chunks.push(current) }
+    chunks
+}
+
+/// Summarize the documents, then the summaries, until one is left.
+priv fn Client.summarize(client: Client, model: str, documents: Vec<HistoryDocument>, focus: str) -> str needs { web.Web } fails { MemoryError } {
+    let level: Vec<str> = ["Doc ${d.id} (idx=${d.index} role=${if d.role is .User { "User" } else { "Assistant" }} tool_result=${d.is_tool_result}):\n${d.text}" for d in documents]
+    for _ in 0..4 {
+        if level.len() <= 1 && (level.is_empty() || count_chars(level[0]) <= SUMMARY_CHARS) { break }
+        let next: Vec<str> = []
+        for chunk in chunk_documents(level, CHUNK_CHARS) { next.push(client.summarize_chunk(model, focus, chunk)?) }
+        level = next
+    }
+    clip_chars(std.text.join(level, "\n\n"), SUMMARY_CHARS)
+}
+
+priv fn Client.summarize_chunk(client: Client, model: str, focus: str, chunk: str) -> str needs { web.Web } fails { MemoryError } {
+    let prompt = "Summarize this archived execution context.\nFocus: $focus\nOutput requirements:\n- Keep concrete facts only.\n- Include file paths, commands, and errors if present.\n- Keep under 350 words.\n\nContext:\n$chunk"
+    let completion = try {
+        client.complete(CompletionRequest { model: model.clone(), preamble: .Some(SUMMARIZER), history: [user_message(prompt)] })?
+    } catch { error => fail MemoryError.Summarization("CompletionError: ${error.message()}") }
+    clip_chars(answer_text(completion.content), SUMMARY_CHARS / 2)
+}

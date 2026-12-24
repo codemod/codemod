@@ -1,0 +1,117 @@
+/// What to say about a command line that cannot be read.
+namespace args
+
+fn Level.name_of(l: Level, id: str) -> str { if l.find(id) is .Some(arg) { arg.text() } else { id.clone() } }
+
+/// `error: …`, then `tips`, how to call the command, and where to read more.
+fn Level.mistake(_l: Level, what: str, tips: [str], usage: Option<str>) -> Printed {
+    let text = "${alarming("error:")} ${what}"
+    if !tips.is_empty() { text.push("\n") }
+    for tip in tips { text.push("\n  ${valid("tip:")} ${tip}") }
+    if usage is .Some(usage) { text.push("\n\n${heading("Usage:")} ${usage}") }
+    text.push("\n\nFor more information, try '${literal("--help")}'.\n")
+    Printed { text, exit_code: 2 }
+}
+
+/// One name on the same line, more on lines of their own.
+fn listed(names: [str]) -> str {
+    if names.is_empty() { return " one or more of the other specified arguments" }
+    if names.len() == 1 { return " '${invalid(names[0])}'" }
+    ":${std.text.join(["\n  ${invalid(name)}" for name in names], "")}"
+}
+
+fn Level.unknown(l: Level, word: str, may_be_value: bool, tips: [str]) -> Printed {
+    let all: Vec<str> = [tip.clone() for tip in tips]
+    if may_be_value { all.push("to pass '${invalid(word)}' as a value, use '${valid("-- ${word}")}'") }
+    l.mistake("unexpected argument '${invalid(word)}' found", all.view_of(), .Some(l.usage()))
+}
+
+/// `value` is not one of the argument's; an empty one is none at all.
+fn Level.bad_choice(l: Level, arg: Arg, value: str) -> Printed {
+    let what = if value.is_empty() {
+        "a value is required for '${invalid(arg.text())}' but none was supplied"
+    } else {
+        "invalid value '${invalid(value)}' for '${literal(arg.text())}'"
+    }
+    let choices = arg.shown_choices()
+    if !choices.is_empty() { what.push("\n  [possible values: ${std.text.join([valid(quoted_if_needed(name)) for name in choices], ", ")}]") }
+    let near = alike(value, choices.view_of())
+    let tips: Vec<str> = if near.is_empty() { [] } else { ["a similar value exists: '${valid(near[near.len() - 1])}'"] }
+    l.mistake(what, tips.view_of(), .None)
+}
+
+/// `--name` is no option here. `after`: the words that follow it.
+fn Reading.unknown_long(reading: Reading, name: str, after: [str]) -> Printed {
+    let l = reading.level
+    let word = "--${name}"
+    let longs: Vec<str> = [arg.long.clone() for arg in l.args if !arg.long.is_empty()]
+    let near = alike(name, longs.view_of())
+    let used = reading.used()
+    let tips: Vec<str> = []
+    let catches_all = false
+    for arg in l.places() { if arg.rest { catches_all = true } }
+    let may_be_value = !l.places().is_empty() && (catches_all || near.is_empty())
+    let elsewhere: Option<str> = .None
+    if !near.is_empty() {
+        let best = near[near.len() - 1]
+        tips.push("a similar argument exists: '${valid("--${best}")}'")
+        if l.long(best) is .Some(arg) && !arg.hidden {
+            if !used.contains(arg.id) { used.push(arg.id.clone()) }
+        }
+    } else {
+        elsewhere = l.known_below(name, after)
+        may_be_value = may_be_value && (catches_all || elsewhere.is_none())
+    }
+    if may_be_value { tips.push("to pass '${invalid(word)}' as a value, use '${valid("-- ${word}")}'") }
+    if elsewhere is .Some(there) { tips.push("'${valid(there)}' exists") }
+    l.mistake("unexpected argument '${invalid(word)}' found", tips.view_of(), .Some(l.usage_for(used.view_of(), [])))
+}
+
+/// An option like `name` of a command among `after`, the first of them.
+priv fn Level.known_below(l: Level, name: str, after: [str]) -> Option<str> {
+    for word in after {
+        let .Some(next) = l.below(word) else { continue }
+        let longs: Vec<str> = [arg.long.clone() for arg in next.args if !arg.long.is_empty()]
+        let near = alike(name, longs.view_of())
+        if !near.is_empty() { return .Some("${word} --${near[near.len() - 1]}") }
+    }
+    .None
+}
+
+/// A word that is no command, where no argument is expected (any more).
+fn Level.not_expected(l: Level, word: str, any: bool, only_places: bool, given: [(str, Vec<str>)]) -> Printed {
+    let dashed = word.starts_with("-") && word.len() > 1
+    let is_command = l.below(word).is_some() || (word == "help" && !l.command.commands.is_empty())
+    if only_places && is_command && !(l.command.args_or_command && any) {
+        return l.mistake(
+            "unexpected argument '${invalid(word)}' found", ["subcommand '${valid(word)}' exists; to use it, remove the '${invalid("--")}' before it"], .Some(l.usage()),
+        )
+    }
+    if !l.command.commands.is_empty() {
+        if l.command.args_or_command && any { return l.command_conflict(word, given) }
+        let near = alike(word, l.command_names().view_of())
+        if !near.is_empty() {
+            let names = std.text.join(["'${valid(name)}'" for name in near], ", ")
+            let tip = if near.len() == 1 { "a similar subcommand exists: ${names}" } else { "some similar subcommands exist: ${names}" }
+            return l.mistake("unrecognized subcommand '${invalid(word)}'", [tip], .Some(l.usage()))
+        }
+        if l.places().is_empty() { return l.mistake("unrecognized subcommand '${invalid(word)}'", [], .Some(l.usage())) }
+    }
+    l.unknown(word, !only_places && dashed && !l.places().is_empty(), [])
+}
+
+/// A command where only the arguments of the one above can be.
+fn Level.command_conflict(l: Level, name: str, given: [(str, Vec<str>)]) -> Printed {
+    let others: Vec<str> = [l.name_of(other.0) for other in given]
+    l.mistake("the subcommand '${invalid(name)}' cannot be used with${listed(others.view_of())}", [], .Some(l.usage()))
+}
+
+/// `help run`: the help of the command that `names` lead to.
+fn help_command(l: Level, names: [str]) -> Printed {
+    let at = l.clone()
+    for name in names {
+        let .Some(next) = at.below(name) else { return at.mistake("unrecognized subcommand '${invalid(name)}'", [], .Some(at.usage())) }
+        at = next
+    }
+    Printed { text: at.help(true), exit_code: 0 }
+}

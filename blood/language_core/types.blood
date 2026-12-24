@@ -1,0 +1,179 @@
+/// Core types for semantic analysis.
+namespace language_core
+
+/// A byte range in source code.
+@derive(Copy, Eq, Ord, Hash)
+pub struct ByteRange {
+    /// Start byte offset (inclusive)
+    pub start: u32
+    /// End byte offset (exclusive)
+    pub end: u32
+}
+
+pub fn ByteRange.contains(r: ByteRange, offset: u32) -> bool { offset >= r.start && offset < r.end }
+
+pub fn ByteRange.overlaps(r: ByteRange, other: ByteRange) -> bool { r.start < other.end && other.start < r.end }
+
+pub fn ByteRange.is_within(r: ByteRange, other: ByteRange) -> bool { r.start >= other.start && r.end <= other.end }
+
+pub fn ByteRange.len(r: ByteRange) -> u32 { if r.end > r.start { r.end - r.start } else { 0 } }
+
+pub fn ByteRange.is_empty(r: ByteRange) -> bool { r.start >= r.end }
+
+/// A position in source code.
+@derive(Copy, Eq)
+pub struct Position {
+    /// Line number (0-indexed)
+    pub line: u32
+    /// Column number (0-indexed, in UTF-8 bytes)
+    pub column: u32
+}
+
+/// The kind of symbol (variable, function, class, etc.).
+@derive(Copy, Eq, Hash)
+pub enum SymbolKind {
+    /// A variable declaration
+    Variable
+    /// A function declaration
+    Function
+    /// A class declaration
+    Class
+    /// A method (function inside a class)
+    Method
+    /// A property (field in a class or object)
+    Property
+    /// An import statement/binding
+    Import
+    /// An export statement/binding
+    Export
+    /// A type alias or type declaration
+    Type
+    /// An interface declaration (TypeScript)
+    Interface
+    /// An enum declaration
+    Enum
+    /// An enum member/variant
+    EnumMember
+    /// A namespace or module
+    Namespace
+    /// A constant declaration
+    Constant
+    /// A parameter in a function signature
+    Parameter
+    /// A type parameter (generic)
+    TypeParameter
+    /// Unknown or unclassified symbol
+    Unknown
+}
+
+/// The name JavaScript callers see.
+pub fn SymbolKind.as_str(k: SymbolKind) -> str {
+    match k {
+        .Variable => "variable"
+        .Function => "function"
+        .Class => "class"
+        .Method => "method"
+        .Property => "property"
+        .Import => "import"
+        .Export => "export"
+        .Type => "type"
+        .Interface => "interface"
+        .Enum => "enum"
+        .EnumMember => "enumMember"
+        .Namespace => "namespace"
+        .Constant => "constant"
+        .Parameter => "parameter"
+        .TypeParameter => "typeParameter"
+        .Unknown => "unknown"
+    }
+}
+
+/// Raw symbol location data - used internally by providers.
+/// This is converted to SgNode in the sandbox layer.
+@derive(Eq)
+pub struct SymbolLocation {
+    /// Path to the file containing the symbol
+    pub file_path: str
+    /// Byte range of the symbol in the file
+    pub range: ByteRange
+    /// The kind of symbol
+    pub kind: SymbolKind
+    /// The name of the symbol
+    pub name: str
+}
+
+/// References grouped by file path.
+/// Each entry contains the file path, its content, and the symbol locations in that file.
+@derive(Eq)
+pub struct FileReferences {
+    /// Path to the file
+    pub file_path: str
+    /// Source content of the file (needed to create SgRoot)
+    pub content: str
+    /// Symbol locations within this file
+    pub locations: Vec<SymbolLocation>
+}
+
+/// Result of finding references - grouped by file for easy SgRoot creation.
+@derive(Eq)
+pub struct ReferencesResult {
+    /// References grouped by file
+    pub files: Vec<FileReferences> = []
+}
+
+pub fn ReferencesResult.add_file(mut r: ReferencesResult, move file: FileReferences) { r.files.push(move file) }
+
+/// The references in all files.
+pub fn ReferencesResult.total_count(r: ReferencesResult) -> u64 {
+    let n: u64 = 0
+    for file in r.files { n += file.locations.len() }
+    n
+}
+
+pub fn ReferencesResult.is_empty(r: ReferencesResult) -> bool { r.files.all({ file => file.locations.is_empty() }) }
+
+/// The kind of definition that was found.
+@derive(Copy, Eq)
+pub enum DefinitionKind {
+    /// Definition is in the same file (local variable, function, class, etc.)
+    Local
+    /// Definition traced to an import statement but module couldn't be resolved
+    Import
+    /// Definition resolved to a different file in the workspace
+    External
+}
+
+/// The name JavaScript callers see.
+pub fn DefinitionKind.as_str(k: DefinitionKind) -> str {
+    match k {
+        .Local => "local"
+        .Import => "import"
+        .External => "external"
+    }
+}
+
+/// Options for definition lookup.
+@derive(Eq)
+pub struct DefinitionOptions {
+    /// If true, attempt to resolve imports to their source modules.
+    /// If false, stop at the import statement.
+    /// Default: true
+    pub resolve_external: bool = true
+    /// See [[CallSite]].
+    pub from: Option<CallSite> = .None
+}
+
+/// Result of getting a definition - includes file content for SgRoot creation.
+@derive(Eq)
+pub struct DefinitionResult {
+    /// The symbol location
+    pub location: SymbolLocation
+    /// Source content of the file (needed to create SgRoot)
+    pub content: str
+    /// The kind of definition (local, import, or external)
+    pub kind: DefinitionKind
+    /// The name the definition is exported under from its module
+    /// (`"default"` for a default export), when it is exported. A
+    /// declaration exported under several names reports one of them.
+    pub export_name: Option<str> = .None
+}

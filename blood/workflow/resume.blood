@@ -1,0 +1,326 @@
+/// Resuming, canceling and sending events to runs that are stored.
+namespace workflow
+
+/// What a resumed run is held by.
+priv linear struct Held { target: state.RunLease, state_lock: state.RunLease, run: state.RunLease }
+
+/// Continue a run that failed, was paused or interrupted, or waits for an
+/// approval. A run that was started with the check for uncommitted changes and
+/// never passed it (it wrote nothing) checks before its first write.
+pub fn resume(id: str, options: Resume) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { EngineError } {
+    // The workflow first: one that no longer builds leaves the run as it was.
+    let workflow = load(existing(id)?.workflow_path)?
+    provide { Body.Engine } { resume_in_store(id, workflow, options)? }
+}
+
+fn resume_in_store(id: str, workflow: Loaded, options: Resume) -> Report
+    needs { Body, workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { EngineError } {
+    let found = existing(id)?
+    let Held { target, state_lock, run } = hold(found)?
+    defer state.RunStore.release(move target)
+    defer state.RunStore.release(move run)
+    let Reopened { record, secrets } = reopen(id, workflow.built, options, move state_lock)?
+    // The state is not locked while someone is asked. A cancel request after
+    // this point belongs to this execution and won't be cleared.
+    resolve_interrupted_steps(id, options) catch {
+        EngineError.InterruptedStep { position, label } => {
+            // "Decide later" ends this resume without executing the run, so a
+            // `workflow cancel` that came while the question was open only
+            // left a request: honor it now, as `cancel` would for a run nobody
+            // executes, rather than leave it for the next resume to clear.
+            if cancel_if_requested(id)? { fail EngineError.Ended { run: id.clone(), status: .Canceled } }
+            fail EngineError.InterruptedStep { position, label }
+        }
+        _ => ?
+    }
+    // Steps recorded from here on are this version's.
+    record.codemod_version = .Some(VERSION)
+    // A run that already wrote is not checked again: it made the changes there
+    // may be.
+    if options.allow_dirty { record.settings.check_uncommitted = false }
+    let shared = Shared.new_mutex(move secrets)
+    provide { redact.Secrets.Store(shared.share()), Secrets.Of(move shared) } {
+        save_run(record)?
+        perform_run(record, workflow.built, Started { resumed: true, allowed: options.allowed.clone() })?
+    }
+}
+
+fn existing(id: str) -> state.RunRecord needs { state.RunStore } fails { EngineError } {
+    let .Some(run) = state.RunStore.get_run(id) catch { why => fail EngineError.Store(why) } else { fail EngineError.NotFound(id.clone()) }
+    run
+}
+
+/// Take the run and its target, in the order that a start takes them. A run's
+/// locks are file locks: a process that just let go of them, or a child process
+/// it was starting at that moment (which holds a copy of every open file until
+/// it starts its program), can keep them a little longer, so a busy run is
+/// tried for up to two seconds.
+priv fn hold(run: state.RunRecord) -> Held needs { state.RunStore, std.sys.Fs, std.sys.Clock } fails { EngineError } {
+    let until = std.sys.Clock.now() + 2_000_000_000
+    loop {
+        match move (try hold_once(run)) {
+            .Ok(held) => return held
+            .Err(why) => {
+                if !(why is .Busy(_)) || std.sys.Clock.now() >= until { fail why }
+                std.sys.Clock.sleep(std.time.millis(20))
+            }
+        }
+    }
+}
+
+priv fn hold_once(run: state.RunRecord) -> Held needs { state.RunStore, std.sys.Fs } fails { EngineError } {
+    let target = lock_target(run.target, run.id) catch {
+        EngineError.TargetBusy(holder) if holder.run_id == run.id => fail EngineError.Busy(run.id.clone())
+        _ => ?
+    }
+    errdefer state.RunStore.release(move target)
+    let state_lock = stored_lease(try state.RunStore.lock_run_state(run.id))?
+    errdefer state.RunStore.release(move state_lock)
+    let taken = take(run.id)?
+    Held { target: move target, state_lock: move state_lock, run: move taken }
+}
+
+priv struct Reopened { record: state.RunRecord, secrets: redact.Secrets }
+
+/// Mark the run as running again, when it can be continued here.
+priv fn reopen(id: str, built: workflow_build.Built, options: Resume, move state_lock: state.RunLease) -> Reopened
+    needs { Body, engines.TypeScript, state.RunStore, std.sys.Env, std.sys.Fs } fails { EngineError } {
+    defer state.RunStore.release(move state_lock)
+    // A cancel could have changed the record before the run was held.
+    let record = existing(id)?
+    // Step keys identify callbacks the way the host that ran them does.
+    if record.settings.host is .Some(started) && started != Body.host() {
+        fail EngineError.OtherHost { run: id.clone(), started: started.clone(), resuming: Body.host() }
+    }
+    // Function steps are keyed by a hash of the code that the build generates,
+    // which another version may generate differently. Then finished steps would
+    // silently run again: refused, unless forced.
+    if !options.force && (record.codemod_version ?? "") != VERSION {
+        let stale = [step.label.clone() for step in steps_of(id)? if step.status is .Succeeded | .Partial && names_other_code(step.key, built)]
+        if !stale.is_empty() { fail EngineError.OtherVersion { run: id.clone(), made_by: record.codemod_version.clone(), stale } }
+    }
+    // Secrets are not stored: what the run needs of them comes from this resume
+    // (`--param`, the environment), checked before anything changes.
+    let (secrets, params) = secrets_for_resume(record, options)?
+    // In memory the run has its parameters as given; the store writes them in
+    // stored form again.
+    record.params = move params
+    record.redactions = .None
+    record.reopen(options.force) catch {
+        state.NotResumable.AlreadySucceeded => fail EngineError.AlreadyFinished(id.clone())
+        state.NotResumable.Ended { status } => fail EngineError.Ended { run: id.clone(), status }
+    }
+    state.RunStore.clear_cancel(id) catch { why => fail EngineError.Store(why) }
+    Reopened { record, secrets }
+}
+
+fn steps_of(run: str) -> Vec<state.StepRecord> needs { state.RunStore } fails { EngineError } {
+    state.RunStore.load_steps(run) catch { why => fail EngineError.Store(why) }
+}
+
+/// Whether a step's key names a callback (`cb_<16 hex digits>`) that the
+/// workflow no longer has.
+priv fn names_other_code(key: str, built: workflow_build.Built) -> bool {
+    let parts = key.split("cb_")
+    for i in 1..parts.len() {
+        let part = parts[i]
+        if part.len() < 16 || !part.is_char_boundary(16) { continue }
+        let digits = part[..16]
+        let hex = true
+        for at in 0..16 {
+            let c = digits.byte(at)
+            if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { hex = false }
+        }
+        if hex && !built.callbacks.contains("cb_${digits}") { return true }
+    }
+    false
+}
+
+/// The secrets a resumed run knows, and its parameters with the secret ones
+/// given again. Fails, saying what to give, when the run was started with
+/// secret parameters that this resume does not give, or when its recorded steps
+/// used a value that it cannot get now.
+priv fn secrets_for_resume(record: state.RunRecord, options: Resume) -> (redact.Secrets, std.json.Value)
+    needs { engines.TypeScript, state.RunStore, std.sys.Env, std.sys.Fs } fails { EngineError } {
+    let run = record.id
+    let secrets = redact.Secrets.of_env()
+    secrets.set_key(local_key()?)
+    // Only what the engine recorded replacing counts: a parameter whose stored
+    // value merely looks like a marker is not taken for one.
+    let replaced: Vec<str> = if record.redactions is .Some(redactions) { redactions.params.clone() } else { [] }
+    let secret = params.secret_params(record.workflow_path)
+    for name in replaced { if !secret.contains(name) { secret.push(name.clone()) } }
+    let again = std.json.object()
+    for name in replaced { if options.params.get_view(name) is .Some(value) { again.push(name, value.clone()) } }
+    let given = again.finish()
+    secrets.add_params(secret, given)
+    // Nested codemods' steps too: they replay the same way.
+    let steps: Vec<state.StepRecord> = []
+    let runs = [run.clone()].to_vec()
+    let read = 0u64
+    while read < runs.len() {
+        let next = runs[read].clone()
+        read += 1
+        for step in steps_of(next)? {
+            if (step_kind(step.key) ?? "") == "codemod" { runs.push("${next}~${step.position}") }
+            steps.push(step.clone())
+        }
+    }
+    // A value recorded as an environment variable's comes back from that
+    // variable, whatever its name or length.
+    secrets.add_env_sources(redact.recorded_sources(record, steps))
+    let missing = secrets.missing_for_resume(record, given, steps)
+    if !missing.params.is_empty() || !missing.sources.is_empty() {
+        fail EngineError.MissingSecrets { run: run.clone(), params: missing.params.clone(), sources: missing.sources.clone() }
+    }
+    let params = secrets.restore_params(record) catch {
+        redact.Unreadable { reason } => fail EngineError.UnverifiableRecord { run: run.clone(), detail: "its parameters cannot be read back: ${reason}" }
+    }
+    let (params, refused) = params_again(params, replaced, options.params)
+    if !refused.is_empty() { fail EngineError.NotSecretParams { run: run.clone(), names: refused } }
+    // Every recorded step must read back as what it was, and a step the body
+    // replays must be able to match its record: refuse rather than guess, or
+    // let a finished step run again.
+    for step in steps {
+        let _ = secrets.restore_step(step) catch {
+            redact.Unreadable { reason } => fail EngineError.UnverifiableRecord { run: run.clone(), detail: "step ${step.position} ('${step.label}') cannot be replayed: ${reason}" }
+        }
+        let unkept = redact.unkept_in_key(step)
+        if !(step.status is .Failed) && !unkept.is_empty() {
+            let named = std.text.join([redact.marker(source) for source in unkept], ", ")
+            fail EngineError.UnverifiableRecord {
+                run: run.clone()
+                detail: "step ${step.position} ('${step.label}') was recorded with ${named} in place of a value that is not kept, so it cannot be matched to its record again without running it"
+            }
+        }
+    }
+    (secrets, params)
+}
+
+/// A run's parameters with the ones that were not stored as they are given
+/// again, and the names of others that this would change. The same value again
+/// (a host passing its options again) changes nothing.
+priv fn params_again(kept: std.json.Value, replaced: Vec<str>, given: std.json.Value) -> (std.json.Value, Vec<str>) {
+    let .Object { keys, values } = kept else { return (kept.clone(), []) }
+    let out = std.json.object()
+    let refused: Vec<str> = []
+    for i in 0..keys.len() {
+        let name = keys[i]
+        let value = values[i].clone()
+        if given.get_view(name) is .Some(again) {
+            if replaced.contains(name) { value = again.to_owned() } else if again != value { refused.push(name.clone()) }
+        }
+        out.push(name, value)
+    }
+    if given is .Object { keys: names, .. } {
+        for i in 0..names.len() { if kept.get_view(names[i]).is_none() { refused.push(names[i].clone()) } }
+    }
+    (out.finish(), refused)
+}
+
+/// Decide about every step whose outcome is unknown, before the body can issue
+/// new work. The original started marker stays for a rerun until its new
+/// outcome is saved: if this resume crashes too, it will ask again.
+priv fn resolve_interrupted_steps(run: str, options: Resume) needs { state.RunStore, Interaction } fails { EngineError } {
+    let history = steps_of(run)?
+    let started = [step.clone() for step in history if step.status is .Started]
+    for position in options.rerun_steps { if options.skip_steps.contains(position) { fail EngineError.ConflictingStepChoice(position) } }
+    for chosen in [options.rerun_steps.clone(), options.skip_steps.clone()] {
+        for position in chosen {
+            let known = false
+            for step in started { if step.position == position { known = true } }
+            if !known { fail EngineError.InvalidStepChoice(position) }
+        }
+    }
+    let next = 0u64
+    for step in history { if step.seq is .Some(seq) && seq >= next { next = seq + 1 } }
+    let skipped: Vec<state.StepRecord> = []
+    for step in started {
+        let position = step.position
+        let choice: Decision = if options.rerun_steps.contains(position) { .Approved }
+            else if options.skip_steps.contains(position) { .Denied }
+            else if Interaction.is_interactive() {
+                let question = Approval.InterruptedStep { label: step.label.clone(), position }
+                Interaction.ask(Ask { id: question.question_id(.None), step: .Some("${position}") }, question)
+            } else { .Deferred }
+        match choice {
+            .Approved => {}
+            .Denied => {
+                let skip = step.clone()
+                skip.status = .Skipped
+                skip.seq = .Some(next)
+                next += 1
+                skipped.push(skip)
+            }
+            .Deferred => fail EngineError.InterruptedStep { position, label: step.label.clone() }
+        }
+    }
+    for step in skipped { state.RunStore.put_step(run, step) catch { why => fail EngineError.Store(why) } }
+}
+
+/// Mark the run canceled if somebody asked for that.
+priv fn cancel_if_requested(id: str) -> bool needs { state.RunStore, std.sys.Clock } fails { EngineError } {
+    if !(state.RunStore.cancel_requested(id) catch { why => fail EngineError.Store(why) }) { return false }
+    let state_lock = stored_lease(try state.RunStore.lock_run_state(id))?
+    defer state.RunStore.release(move state_lock)
+    if stored(try state.RunStore.get_run(id))? is .Some(found) {
+        let run = found.clone()
+        run.conclude(.Canceled)
+        stored(try state.RunStore.put_run(run))?
+    }
+    state.RunStore.clear_cancel(id) catch { why => fail EngineError.Store(why) }
+    true
+}
+
+/// What asking a run to stop did.
+@derive(Copy, Eq)
+pub enum Canceled {
+    /// Something is executing the run: it was asked to stop, and stops after
+    /// the step it is on.
+    Requested
+    /// Nothing was executing it: it is marked canceled.
+    Marked
+    /// It had already succeeded, or been canceled or rejected.
+    AlreadyFinished(state.RunStatus)
+}
+
+/// Ask a run to stop, whichever process executes it.
+pub fn cancel(id: str) -> Canceled needs { state.RunStore, std.sys.Fs, std.sys.Clock } fails { EngineError } {
+    let found = existing(id)?
+    // Take the target's lock as a start or a resume does when it is free. If an
+    // executor has it, cancel remains available through the request; the short
+    // state lock still puts it in order with what the run does.
+    let on_target: Option<state.RunLease> = match move (try lock_target(found.target, id)) {
+        .Ok(lease) => .Some(lease)
+        .Err(.TargetBusy(_)) => .None
+        .Err(why) => fail why
+    }
+    defer release(move on_target)
+    let state_lock = stored_lease(try state.RunStore.lock_run_state(id))?
+    defer state.RunStore.release(move state_lock)
+    let run = existing(id)?
+    if !(run.status is .Succeeded) && stored(try state.RunStore.is_held(id))? {
+        state.RunStore.request_cancel(id) catch { why => fail EngineError.Store(why) }
+        return .Requested
+    }
+    if !(run.status.resumable() is .Yes) { return .AlreadyFinished(run.status) }
+    // Failed, paused, waiting for an approval, or interrupted (its record says
+    // running, but its process is gone).
+    run.conclude(.Canceled)
+    state.RunStore.put_run(run) catch { why => fail EngineError.Store(why) }
+    .Marked
+}
+
+/// Leave an event for a run: a `waitForEvent(name)` step in it takes the event,
+/// now if one is waiting, or when the run gets there or is resumed. `data` is
+/// what that step resolves to.
+pub fn send_event(id: str, name: str, data: std.json.Value) needs { state.RunStore } fails { EngineError } {
+    if !state.valid_event_name(name) { fail EngineError.EventName(name.clone()) }
+    let run = existing(id)?
+    match run.status.resumable() {
+        .Yes => state.RunStore.send_event(id, name, data) catch { why => fail EngineError.Store(why) }
+        .No => fail EngineError.AlreadyFinished(id.clone())
+        .WithForce => fail EngineError.Ended { run: id.clone(), status: run.status }
+    }
+}

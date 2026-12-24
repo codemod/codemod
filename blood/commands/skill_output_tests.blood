@@ -1,0 +1,31 @@
+namespace commands
+
+layer Leaves(declined: bool): Questions { fn confirm(question: str) -> bool fails { NoAnswer } { fail NoAnswer { declined, why: "not a terminal" } } }
+
+test "a failed installation is printed as asked, and sets the exit code" {
+    provide { std.sys.Stdio.Capture, AsJson } {
+        let e = SkillError { code: "E_X", exit_code: 23, message: "broken", hint: "mend it" }
+        assert e.report(.Table) == 23
+        assert std.sys.Stdio.Capture.stderr_text()? == "Error [E_X]: broken\nHint: mend it\n"
+        let _ = e.report(.Json)
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\n  \"ok\": false,\n  \"code\": \"E_X\",\n  \"exit_code\": 23,\n  \"message\": \"broken\",\n  \"hint\": \"mend it\"\n}\n"
+    }
+}
+
+test "leaving the question keeps the files" {
+    provide { Leaves(true) } { assert !may_overwrite_skills()? }
+    provide { Leaves(false) } {
+        let said = try { may_overwrite_skills()?; "" } catch { e => e.text() }
+        assert said == "interactive overwrite prompt failed: not a terminal"
+    }
+}
+
+test "a path is as short as it can be" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/home/ada")
+        let here = std.sys.Fs.resolve(".")?
+        assert short_path("${here}/a/b") == "a/b" && short_path(here) == ""
+        assert short_path("/home/ada/x") == "~/x"
+        assert short_path("/home/adam/x") == "/home/adam/x"
+    } }
+}

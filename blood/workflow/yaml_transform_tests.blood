@@ -1,0 +1,384 @@
+/// The js-ast-grep steps of a workflow.yaml: what a transform may do, to its
+/// own file and to others, stays as it was.
+namespace workflow
+
+/// The files of a js-ast-grep step that takes all of `src`.
+priv const SOURCES: str = "          include: [\"src/**/*.ts\"]"
+
+/// What workflow.yaml's js-ast-grep step did with a transform's result, it
+/// still does: a string replaces the file, `null` leaves it, `{ edit, data }`
+/// edits it, and `root.rename()` moves it.
+test "a yaml transform edits and renames files as before" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a.ts", "const a = 'OLD';\n")?
+            h.write("src/b.ts", "const b = 'OLD';\n")?
+            h.write("src/keep.ts", "const keep = 1;\n")?
+            let _ = h.run_transform(r#"
+export default function transform(root: any, options: any) {
+  const text = root.root().text();
+  if (!text.includes("OLD")) return null;
+  const edit = text.replace("OLD", options.params.replacement);
+  if (root.filename().endsWith("b.ts")) {
+    root.rename("renamed.ts");
+    return { edit, data: { renamed: true } };
+  }
+  return edit;
+}
+"#, SOURCES)?
+            assert h.read("src/a.ts")? == "const a = 'NEW';\n"
+            assert h.read("src/renamed.ts")? == "const b = 'NEW';\n"
+            assert !h.exists("src/b.ts")
+            assert h.read("src/keep.ts")? == "const keep = 1;\n"
+        })?
+    }
+}
+
+/// Files the transform fails on fail on their own; the step is partial, and
+/// says why.
+test "a yaml transform that fails on some files makes its step partial" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a.ts", "a\n")?
+            h.write("src/b.ts", "b\n")?
+            let report = h.run_transform(r#"
+export default function transform(root: any) {
+  if (root.filename().endsWith("a.ts")) throw new Error("cannot handle a");
+  return "done\n";
+}
+"#, SOURCES)?
+            assert report.steps[0].status == .Partial
+            assert report.failed_files() == 1
+            assert h.read("src/b.ts")? == "done\n"
+            let logged = [line.clone() for event in Said.take() if event is .StepLog { line, .. }]
+            assert logged.any({ line => line.contains("cannot handle a") })
+        })?
+    }
+}
+
+/// `getSelector` picks the files the transform runs on, and gives it the
+/// matches; a selector that cannot be read fails the files it runs on.
+test "a yaml transform's selector picks its files" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a.ts", "console.log(1);\n")?
+            h.write("src/b.ts", "const b = 1;\n")?
+            let _ = h.run_transform(r#"
+export function getSelector() {
+  return { rule: { pattern: "console.log($A)" } };
+}
+export default function transform(root: any, options: any) {
+  return `// ${options.matches.length} match\n` + root.root().text();
+}
+"#, SOURCES)?
+            assert h.read("src/a.ts")? == "// 1 match\nconsole.log(1);\n"
+            assert h.read("src/b.ts")? == "const b = 1;\n"
+        })?
+        in_harness({ h =>
+            h.write("src/a.ts", "a\n")?
+            let report = h.start_transform(r#"
+export function getSelector() { throw new Error("no selector today"); }
+export default function transform() { return null; }
+"#, SOURCES)?
+            let error = error_of(report)
+            assert error.contains("no selector today")
+        })?
+    }
+}
+
+/// Semantic analysis is on, over the whole target, with or without
+/// `semantic_analysis`; a step `dry_run` runs the transform (which sees `options.dryRun`) but changes
+/// nothing.
+test "a yaml transform gets semantic analysis and dry run as before" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        let transform = r#"
+import { symbols } from "codemod:semantic";
+
+export default function transform(root: any, options: any) {
+  const use = root.root().find({ rule: { pattern: "console.log($A)" } });
+  const [definition] = symbols("typescript").definition.get(use.getMatch("A")) ?? [];
+  const edit = `// defined: ${definition ? definition.node.text() : "unknown"}\n` + root.root().text();
+  return { edit, data: options.dryRun ? "dry run" : "run" };
+}
+"#
+        for (options, expected, ran) in [
+            ("", "// defined: value\n", "run")
+            ("          semantic_analysis: workspace", "// defined: value\n", "run")
+            ("          dry_run: true", "", "dry run")
+        ] {
+            in_harness({ h =>
+                h.write("src/a.ts", "const value = 1;\nconsole.log(value);\n")?
+                let report = h.run_transform(transform, "${SOURCES}\n${options}")?
+                assert h.read("src/a.ts")? == "${expected}const value = 1;\nconsole.log(value);\n"
+                // The transform ran, and saw whether it was a dry run.
+                assert report.result(0, "outputs") == list_value([wire.text_value(ran)])
+            })?
+        }
+    }
+}
+
+/// A transform that imports `types` gets the checker, whatever
+/// `semantic_analysis` says.
+test "a yaml transform that imports types gets the checker" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        let transform = r#"
+import { types } from "codemod:semantic";
+export default function transform(root: any) {
+  const use = root.root().find({ rule: { pattern: "console.log($A)" } });
+  return { edit: null, data: types("typescript").typeOf.get(use.getMatch("A")) ?? null };
+}
+"#
+        for options in [
+            "",
+            "          semantic_analysis:\n            mode: workspace\n            types: none",
+        ] {
+            in_harness({ h =>
+                h.write("src/a.ts", "const value: number = 1;\nconsole.log(value);\n")?
+                let report = h.run_transform(transform, "${SOURCES}\n${options}")?
+                assert report.result(0, "outputs") == json(r#"["number"]"#)
+            })?
+        }
+    }
+}
+
+/// A transform that changes other files with `jssgTransform`, driven by
+/// comments in the file it runs on:
+/// `// touch: <path>` appends `// touched by <file>` to `<path>` (relative
+/// to the target), `// rename-less: <path>` renames that `.less` file to
+/// `.css` and fixes the import, `// throw` fails after the touches, and
+/// `OLD` becomes `NEW` in the file itself.
+priv const CROSS_FILE: str = r#"
+import { jssgTransform } from "codemod:ast-grep";
+
+export default async function transform(root: any, options: any) {
+  const text: string = root.root().text();
+  const name = root.filename().split(/[\\/]/).pop();
+  for (const match of text.matchAll(/\/\/ touch: (\S+)/g)) {
+    await jssgTransform(
+      (r: any) => r.root().text() + `// touched by ${name}\n`,
+      `${options.targetDir}/${match[1]}`,
+      "typescript",
+    );
+  }
+  let edit = text;
+  for (const match of text.matchAll(/\/\/ rename-less: (\S+)/g)) {
+    await jssgTransform(
+      (r: any) => {
+        r.rename(r.filename().replace(/\.less$/, ".css"));
+        return r.root().text().replace("@color", "--color");
+      },
+      `${options.targetDir}/${match[1]}`,
+      "css",
+    );
+    edit = edit.replace(/'([^']*)\.less'/, "'$1.css'");
+  }
+  if (text.includes("// throw")) throw new Error(`${name} fails on purpose`);
+  edit = edit.replace("OLD", "NEW");
+  return edit === text ? null : edit;
+}
+"#
+
+/// Two files that change a third (outside the step's files), one that
+/// changes another of the step's files, and one that renames a stylesheet.
+priv fn cross_file_target(h: Harness) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.write("src/a.ts", "// touch: shared/index.ts\n// touch: src/b.ts\n// rename-less: src/styles.less\nimport './styles.less';\nconst a = 'OLD';\n")?
+    h.write("src/b.ts", "// touch: shared/index.ts\nconst b = 'OLD';\n")?
+    h.write("src/styles.less", "@color: red;\n")?
+    h.write("shared/index.ts", "export {};\n")?
+}
+
+/// A workflow.yaml transform may still change other files with
+/// `jssgTransform`: every change to a file adds up, whichever file's
+/// transform made it, and none is lost to another.
+test "a yaml transform changes other files with jssg transform" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            cross_file_target(h)?
+            let report = h.run_transform(CROSS_FILE, SOURCES)?
+            assert report.steps[0].status == .Succeeded
+            assert h.read("src/a.ts")? == "// touch: shared/index.ts\n// touch: src/b.ts\n// rename-less: src/styles.less\nimport './styles.css';\nconst a = 'NEW';\n"
+            // b.ts's own change and a.ts's change to it.
+            assert h.read("src/b.ts")? == "// touch: shared/index.ts\nconst b = 'NEW';\n// touched by a.ts\n"
+            // Both files' changes to a file outside the step's files, in either order.
+            let index = h.read("shared/index.ts")?
+            let lines = sorted_lines(index)
+            assert lines == ["// touched by a.ts", "// touched by b.ts", "export {};"]
+            assert !h.exists("src/styles.less")
+            assert h.read("src/styles.css")? == "--color: red;\n"
+            // The step's changes and the run's diffs name every file.
+            let changes = report.result(0, "changes")
+            let written = models.strings_of(at(changes, "written")) ?? []
+            written.sort()
+            assert written == ["shared/index.ts", "src/a.ts", "src/b.ts", "src/styles.css"]
+            assert at(changes, "renamed") == json(r#"[{ "from": "src/styles.less", "to": "src/styles.css" }]"#)
+            assert report.changed.diffs.len() == 4
+        })?
+    }
+}
+
+/// A dry run writes nothing, and reports each changed file once, with
+/// every change made to it.
+test "a dry run reports what yaml transforms would change in other files" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            cross_file_target(h)?
+            h.bundle_file("scripts/codemod.ts", CROSS_FILE)?
+            let workflow = h.workflow_file("workflow.yaml", r#"
+version: "1"
+nodes:
+  - id: apply
+    name: Apply
+    steps:
+      - name: Transform
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          include: ["src/**/*.ts"]
+"#)?
+            let report = h.start_loaded(workflow, json("{}"), true)?
+            let _ = output(report)?
+            assert h.read("shared/index.ts")? == "export {};\n"
+            assert h.read("src/b.ts")? == "// touch: shared/index.ts\nconst b = 'OLD';\n"
+            assert h.exists("src/styles.less") && !h.exists("src/styles.css")
+            let diffs = report.changed.diffs.clone()
+            assert diffs.len() == 4
+            let index = found(diffs.find({ diff => diff.path == "shared/index.ts" }))?.text
+            assert index.contains("+// touched by a.ts") && index.contains("+// touched by b.ts")
+        })?
+    }
+}
+
+/// A transform fails on its file, and none of its changes to other files
+/// are kept, when it throws, changes its own file with `jssgTransform`
+/// (it returns its file's new text instead), or reaches outside the target,
+/// through `..` or a symbolic link. The other files' changes are kept.
+test "a yaml transform's changes to other files are kept only when it succeeds" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let base = workflow_dir(h.target)
+            let outside = std.path.join(base, "outside")
+            write_file(outside, "escape.ts", "export {};\n")?
+            // Next to the target: `../escape.ts` from it.
+            write_file(base, "escape.ts", "export {};\n")?
+            std.sys.Fs.symlink(outside, std.path.join(h.target, "link"))?
+            h.write("src/symlink.ts", "// touch: shared/index.ts\n// touch: link/escape.ts\nconst l = 'OLD';\n")?
+            h.write("shared/index.ts", "export {};\n")?
+            h.write("src/ok.ts", "// touch: shared/index.ts\nconst ok = 'OLD';\n")?
+            h.write("src/throws.ts", "// touch: shared/index.ts\n// throw\nconst t = 'OLD';\n")?
+            h.write("src/self.ts", "// touch: shared/index.ts\n// touch: src/self.ts\nconst s = 'OLD';\n")?
+            h.write("src/dots.ts", "// touch: shared/index.ts\n// touch: ../escape.ts\nconst d = 'OLD';\n")?
+            let report = h.run_transform(CROSS_FILE, SOURCES)?
+            assert report.steps[0].status == .Partial
+            assert h.read("src/ok.ts")? == "// touch: shared/index.ts\nconst ok = 'NEW';\n"
+            assert h.read("shared/index.ts")? == "export {};\n// touched by ok.ts\n"
+            for (path, text) in [
+                ("src/throws.ts", "// touch: shared/index.ts\n// throw\nconst t = 'OLD';\n"),
+                ("src/self.ts", "// touch: shared/index.ts\n// touch: src/self.ts\nconst s = 'OLD';\n"),
+                ("src/dots.ts", "// touch: shared/index.ts\n// touch: ../escape.ts\nconst d = 'OLD';\n"),
+            ] {
+                assert h.read(path)? == text
+            }
+            for dir in [outside, base] { assert std.sys.Fs.read_text(std.path.join(dir, "escape.ts"))? == "export {};\n" }
+            let failures: Map<str, str> = Map.new()
+            for failure in deps.json.items(report.result(0, "failures")) { failures.insert(at(failure, "path").as_str() ?? "", at(failure, "error").as_str() ?? "") }
+            assert failures.get("src/throws.ts")?.contains("throws.ts fails on purpose")
+            assert failures.get("src/self.ts")?.contains("is being transformed already")
+            assert failures.get("src/dots.ts")?.contains("outside the target directory")
+            assert failures.get("src/symlink.ts")?.contains("outside the target directory")
+        })?
+    }
+}
+
+/// A transform that does not wait for its `jssgTransform` call fails on
+/// its file: the call would change the other file after the transform's
+/// changes were kept or dropped. Nothing of it is kept, and the other
+/// files' transforms are not affected by the late call.
+test "a yaml transform that does not await jssg transform fails" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("shared/index.ts", "export {};\n")?
+            h.write("src/late.ts", "// late\nconst l = 'OLD';\n")?
+            h.write("src/ok.ts", "// touch: shared/index.ts\nconst ok = 'OLD';\n")?
+            let transform = CROSS_FILE.replace("  let edit = text;", r#"  if (text.includes("// late")) {
+    jssgTransform(async (r: any) => {
+      // Timers fail in callbacks: reads wait for the event loop instead.
+      const fs = await import("fs");
+      for (let i = 0; i < 50; i++) await fs.promises.readFile(`${options.targetDir}/shared/index.ts`, "utf8");
+      return r.root().text() + "// late\n";
+    }, `${options.targetDir}/shared/index.ts`, "typescript");
+  }
+  let edit = text;"#)
+            let report = h.run_transform(transform, SOURCES)?
+            assert h.read("src/late.ts")? == "// late\nconst l = 'OLD';\n"
+            assert h.read("src/ok.ts")? == "// touch: shared/index.ts\nconst ok = 'NEW';\n"
+            assert h.read("shared/index.ts")? == "export {};\n// touched by ok.ts\n"
+            let failures = wire.compact(report.result(0, "failures"))
+            assert failures.contains("src/late.ts") && failures.contains("await it")
+        })?
+    }
+}
+
+/// Many files changing one file, and files changing each other, keep every
+/// change: a transform waiting for a file another holds while that one
+/// waits for its own gives way and runs again.
+test "yaml transforms that change the same files keep every change" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("shared/index.ts", "")?
+            for n in 0..24 {
+                // Pairs that change each other, and all of them the index.
+                let pair: u64 = n ^ 1
+                h.write("src/f${two_digits(n)}.ts", "// touch: shared/index.ts\n// touch: src/f${two_digits(pair)}.ts\nconst f = 'OLD';\n")?
+            }
+            let report = h.run_transform(CROSS_FILE, SOURCES)?
+            assert report.steps[0].status == .Succeeded
+            let index = h.read("shared/index.ts")?
+            let lines = sorted_lines(index)
+            assert lines == ["// touched by f${two_digits(n)}.ts" for n in 0..24]
+            for n in 0..24 {
+                let pair: u64 = n ^ 1
+                assert h.read("src/f${two_digits(n)}.ts")? == "// touch: shared/index.ts\n// touch: src/f${two_digits(pair)}.ts\nconst f = 'NEW';\n// touched by f${two_digits(pair)}.ts\n"
+            }
+        })?
+    }
+}
+
+/// A step `dry_run` changes nothing, in other files either.
+test "a yaml step dry run changes no other file" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            cross_file_target(h)?
+            let report = h.run_transform(CROSS_FILE, "${SOURCES}\n          dry_run: true")?
+            assert h.read("shared/index.ts")? == "export {};\n"
+            assert h.read("src/b.ts")? == "// touch: shared/index.ts\nconst b = 'OLD';\n"
+            assert h.exists("src/styles.less")
+            assert report.changed.diffs.len() == 0
+        })?
+    }
+}
+
+/// A YAML `js-ast-grep` step's run summary counts the files its transform
+/// left as they were, as 1.x printed them ("Unmodified").
+test "a yaml transform's untouched files count as unmodified" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a.ts", "foo();\n")?
+            h.write("src/b.ts", "bar();\n")?
+            h.write("src/c.ts", "baz();\n")?
+            h.bundle_file("scripts/codemod.ts", "export default function t(root) {\n  const n = root.root().find({ rule: { pattern: \"foo()\" } });\n  return n ? root.root().commitEdits([n.replace(\"qux()\")]) : null;\n}\n")?
+            let report = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: transform
+    name: Transform
+    steps:
+      - name: Apply
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          include: ["src/**/*.ts"]
+"#, .Null)?
+            assert h.read("src/a.ts")? == "qux();\n"
+            assert report.changed.files.modified == 1
+            assert report.changed.files.unmodified == 2
+        })?
+    }
+}

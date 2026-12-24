@@ -1,0 +1,143 @@
+/// The functions of a workflow that run in isolates of their own.
+namespace workflow_build
+
+@derive(Copy)
+struct Site { at: engines.script.Span, what: Extracted }
+
+/// What a walk through the calls of a workflow finds.
+struct Calls {
+    /// The functions to extract, in the order of the source.
+    sites: Vec<Site>
+    /// The 1.x transforms that `jssgFile` and `jssgWouldChange` are given.
+    transforms: Vec<GivenTransform>
+}
+
+/// A namespace import, and where a call names it.
+@derive(Copy)
+struct GivenTransform { at: engines.script.Span, symbol: u64 }
+
+/// Find the callbacks of `forEachFile` and the like, and functions that are
+/// steps. Notes the variables that hold functions on the way.
+fn Scope.calls(mut scope: Scope, imported: Imported) -> Calls fails { BuildError } {
+    let calls = Calls { sites: [], transforms: [] }
+    for node in 0..scope.source.tree.nodes.len() {
+        match scope.source.tree.kind(node) {
+            .VariableDeclarator => scope.note_function(node)
+            .StaticMemberExpression => scope.check_member(node)?
+            .CallExpression => calls.add(scope, imported, node)?
+            _ => ()
+        }
+    }
+    // Of functions inside of others only the outermost is extracted. What it
+    // may not do inside is told by what it uses.
+    calls.sites.sort_by { a, b => a.at.start.cmp(b.at.start) }
+    let outermost: Vec<Site> = []
+    for site in calls.sites { if !outermost.any({ outer => outer.at.holds(site.at) }) { outermost.push(site) } }
+    Calls { sites: outermost, transforms: calls.transforms }
+}
+
+priv fn Scope.note_function(mut scope: Scope, declarator: u64) {
+    let init = scope.source.tree.init(declarator) ?? return
+    if !(scope.source.tree.kind(scope.source.tree.inner(init)) is .Function | .ArrowFunctionExpression | .Class) { return }
+    for symbol in scope.source.tree.bindings(declarator + 1) { let _ = scope.functions.insert(symbol) }
+}
+
+/// `deps.dependencyGraph` through a namespace import cannot be found.
+priv fn Scope.check_member(scope: Scope, member: u64) fails { BuildError } {
+    let tree = scope.source.tree
+    if tree.member_name(member) != "dependencyGraph" || !(tree.kind(member + 1) is .IdentifierReference) { return }
+    let import = scope.import_of(member + 1) ?? return
+    if !import.is_namespace || !is_module(import.module, "deps") { return }
+    fail scope.source.error(tree.span(member).start, "import dependencyGraph by name (import { dependencyGraph } from \"${import.module}\"): the build finds its callbacks by that name")
+}
+
+priv fn Calls.add(mut calls: Calls, scope: Scope, imported: Imported, call: u64) fails { BuildError } {
+    let tree = scope.source.tree
+    if !(tree.kind(call + 1) is .IdentifierReference) { return }
+    let import = scope.import_of(call + 1) ?? return
+    let name = import.name ?? return
+    let given = tree.arguments(call)
+    if is_compat_module(import.module) && (name == "jssgFile" || name == "jssgWouldChange") && !given.is_empty() {
+        let transform = tree.inner(given[0])
+        if tree.kind(transform) is .IdentifierReference && scope.import_of(transform) is .Some(module) && tree.nodes[transform].symbol is .Some(symbol) {
+            if module.is_namespace && known_class(module.module) == .Some(.Package) { calls.transforms.push(GivenTransform { at: tree.span(transform), symbol }) }
+        }
+    }
+    if is_module(import.module, "deps") && name == "dependencyGraph" {
+        calls.sites.push(graph_callback(scope, call, given)?)
+    } else if is_module(import.module, "workflow") {
+        match name {
+            "forEachFile" => calls.add_for_each_file(scope, imported, call, given)?
+            "dependencyGraph" => calls.sites.push(graph_callback(scope, call, given)?)
+            "shard" => calls.add_shard(scope.source, call)
+            "step" => for argument in given.slice(0, std.num.min(given.len(), 2)) {
+                if scope.source.function_in(argument) is .Some(at) { calls.sites.push(Site { at, what: .Step }) }
+            }
+            _ => ()
+        }
+    }
+}
+
+/// Where a function stands that is written in place. `satisfies`, `as`, `!`
+/// and parentheses around it only say its type.
+fn Source.function_in(s: Source, argument: u64) -> Option<engines.script.Span> {
+    let inner = s.tree.inner(argument)
+    if s.tree.is_function(inner) { .Some(s.tree.span(inner)) } else { .None }
+}
+
+priv fn not_inline(scope: Scope, task: str, callback: u64) -> BuildError {
+    scope.source.error(scope.source.tree.span(callback).start, "${task}'s callback must be written inline as a function, so the build can extract it")
+}
+
+priv fn graph_callback(scope: Scope, call: u64, given: Vec<u64>) -> Site fails { BuildError } {
+    if given.is_empty() { fail scope.source.error(scope.source.tree.span(call).start, "dependencyGraph takes a callback, optionally after options") }
+    let callback = given[given.len() - 1]
+    Site { at: scope.source.function_in(callback) ?? fail not_inline(scope, "dependencyGraph", callback), what: .GraphCallback }
+}
+
+priv fn Calls.add_for_each_file(mut calls: Calls, scope: Scope, imported: Imported, call: u64, given: Vec<u64>) fails { BuildError } {
+    let tree = scope.source.tree
+    if given.len() > 2 {
+        let reducer = given[2]
+        if scope.source.function_in(reducer) is .Some(at) {
+            calls.sites.push(Site { at, what: .Reducer })
+        } else if !imported.callbacks.any({ callback => callback.argument == tree.span(reducer) }) {
+            fail scope.source.error(tree.span(reducer).start, "forEachFile's reducer must be written inline, as (result, output, path) => ..., or imported from its file (import count from \"./scripts/count.ts\"), so the build can extract it")
+        }
+    }
+    if given.is_empty() {
+        fail scope.source.error(tree.span(call).start, "forEachFile takes a callback, written inline or imported from its file, or astGrep(...), optionally after a selector")
+    }
+    let callback = callback_of(given)
+    if scope.source.function_in(callback) is .Some(at) {
+        calls.sites.push(Site { at, what: .Callback })
+        return
+    }
+    // `astGrep(...)`, a variable that holds it, or an imported callback.
+    let inner = tree.inner(callback)
+    let may_be_rules = match tree.kind(inner) {
+        .CallExpression => true
+        .IdentifierReference => if tree.nodes[inner].symbol is .Some(symbol) { !scope.is_function(symbol) } else { true }
+        _ => false
+    }
+    if !may_be_rules { fail not_inline(scope, "forEachFile", callback) }
+}
+
+/// The functions that `shard` is given: `method.function` and `filter`.
+priv fn Calls.add_shard(mut calls: Calls, s: Source, call: u64) {
+    let options = s.shard_options(call) ?? return
+    for property in s.tree.children(options) {
+        if (s.tree.key(property) ?? continue) != "method" { continue }
+        let method = s.tree.inner(s.tree.value(property))
+        if s.tree.kind(method) is .ObjectExpression && s.function_of(method, "function") is .Some(at) { calls.sites.push(Site { at, what: .ShardFunction }) }
+    }
+    if s.function_of(options, "filter") is .Some(at) { calls.sites.push(Site { at, what: .ShardFilter }) }
+}
+
+/// The function that an object has by this name.
+priv fn Source.function_of(s: Source, object: u64, name: str) -> Option<engines.script.Span> {
+    for property in s.tree.children(object) {
+        if (s.tree.key(property) ?? continue) == name && s.function_in(s.tree.value(property)) is .Some(at) { return .Some(at) }
+    }
+    .None
+}

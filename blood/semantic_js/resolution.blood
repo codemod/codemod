@@ -1,0 +1,92 @@
+/// The files that specifiers lead to.
+namespace semantic_js
+
+/// The numbers of the engine's resolvers. Each remembers what it reads of the
+/// disk.
+@derive(Copy)
+struct Resolvers {
+    /// By the root's tsconfig.json; without one, by the nearest.
+    first: u64 = 0
+    /// Without any tsconfig.json.
+    plain: u64 = 0
+    /// By the tsconfig.json that is nearest to the importing file.
+    nearest: u64 = 0
+}
+
+fn Resolvers.open(root: str) -> Resolvers needs { engines.JavaScript, std.sys.Fs } {
+    let config = layout.join(root, "tsconfig.json")
+    Resolvers {
+        first: engines.JavaScript.resolver_open(if layout.exists(config) { .File(config) } else { .Nearest }, resolver_rules())
+        plain: engines.JavaScript.resolver_open(.None, resolver_rules())
+        nearest: engines.JavaScript.resolver_open(.Nearest, resolver_rules())
+    }
+}
+
+/// TypeScript's modules import the name of the file that is made of another:
+/// `./a.js` is `./a.ts` in the sources.
+priv fn resolver_rules() -> engines.ResolverRules {
+    engines.ResolverRules {
+        extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]
+        instead: [(".js", [".ts", ".tsx", ".js"]), (".jsx", [".tsx", ".jsx"]), (".mjs", [".mts", ".mjs"]), (".cjs", [".cts", ".cjs"])]
+        main_fields: ["module", "main"]
+        conditions: ["import", "require", "node", "default"]
+    }
+}
+
+fn Resolvers.close(resolvers: Resolvers) needs { engines.JavaScript } {
+    engines.JavaScript.resolver_close(resolvers.first)
+    engines.JavaScript.resolver_close(resolvers.plain)
+    engines.JavaScript.resolver_close(resolvers.nearest)
+}
+
+/// The file that a specifier in a file of `directory` leads to.
+fn Workspace.resolve(w: Workspace, directory: str, specifier: str) -> Option<str> needs { engines.JavaScript, std.sys.Fs } {
+    let key = "${directory}\0${specifier}"
+    let known: Option<Option<str>> = w.memo.parts.view_linear()[part_of(key)].with_mutex({ part => part.modules.lookup(key) })
+    if known is .Some(answer) { return answer }
+    let answer = w.look_up(directory, specifier)
+    if answer is .Some(path) { answer = .Some(w.canonical(path)) }
+    w.memo.parts.view_linear()[part_of(key)].with_mutex({ mut part => part.modules.insert(key.clone(), answer.clone()) })
+    answer
+}
+
+/// The same for the importing file.
+fn Workspace.resolve_from(w: Workspace, file: str, specifier: str) -> Option<str> needs { engines.JavaScript, std.sys.Fs } {
+    w.resolve(w.directory_of(file), specifier)
+}
+
+priv fn Workspace.look_up(w: Workspace, directory: str, specifier: str) -> Option<str> needs { engines.JavaScript, std.sys.Fs } {
+    if engines.JavaScript.resolve(w.resolvers.first, directory, specifier) is .Some(path) { return .Some(path) }
+    // A tsconfig.json that extends one of a package that is not installed
+    // fails every lookup. What is written as a path can do without it.
+    if specifier.starts_with(".") || specifier.starts_with("/") { return engines.JavaScript.resolve(w.resolvers.plain, directory, specifier) }
+    // `paths` can be in a tsconfig.json further down than the root's.
+    if engines.JavaScript.resolve(w.resolvers.nearest, directory, specifier) is .Some(path) { return .Some(path) }
+    w.look_up_package(specifier)
+}
+
+/// The source of a package of this workspace, when nothing is installed or
+/// built.
+priv fn Workspace.look_up_package(w: Workspace, specifier: str) -> Option<str> needs { engines.JavaScript, std.sys.Fs } {
+    if w.found.with_mutex({ found => found.packages is .None }) {
+        let packages = workspace_packages(w.root, { path => w.text_on_disk(path) }, { directory => directories_on_disk(directory) })
+        w.found.with_mutex({ mut found => found.packages = .Some(packages.clone()) })
+    }
+    let named = w.found.with_mutex({ found =>
+        if found.packages is .Some(packages) { package_named(packages, specifier) } else { Option<(str, str)>.None }
+    })
+    let .Some((directory, subpath)) = named else { return .None }
+    for candidate in entry_candidates(directory, subpath, { path => w.text_on_disk(path) }) {
+        if engines.JavaScript.resolve(w.resolvers.plain, directory, "./${candidate}") is .Some(path) { return .Some(path) }
+    }
+    .None
+}
+
+priv fn directories_on_disk(directory: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    for entry in (try std.sys.Fs.list(directory)).ok() ?? [] {
+        let path = layout.join(directory, entry.name)
+        if entry.kind == .Dir || (entry.kind != .File && layout.is_dir(path)) { found.push(path) }
+    }
+    found
+}
