@@ -1,0 +1,13 @@
+Package {
+    name: "semantics"
+    deps: [
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true },
+        Dep { name: "language_core", source: .Path { path: "../language_core" } },
+        Dep { name: "layout", source: .Path { path: "../layout" } },
+        Dep { name: "semantic_js", source: .Path { path: "../semantic_js" }, allow_ffi: true },
+        Dep { name: "semantic_python", source: .Path { path: "../semantic_python" }, allow_ffi: true },
+        Dep { name: "semantic_rust", source: .Path { path: "../semantic_rust" }, allow_ffi: true },
+    ]
+    // The tests call the engine library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

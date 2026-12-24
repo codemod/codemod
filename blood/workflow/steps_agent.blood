@@ -1,0 +1,216 @@
+/// `agent(prompt, options)`: hand a prompt to a coding agent.
+///
+/// Which agent runs it:
+///
+/// 1. the one that the step names (`agent: "codex"`), or the run's (`--agent`,
+///    `LLM_AGENT`); it must be installed;
+/// 2. when the workflow itself runs inside a coding agent, that agent: the
+///    prompt is handed back to it in the step's log, and the step succeeds;
+/// 3. one that the person picks, when the run is interactive;
+/// 4. the built-in agent, when there is an API key.
+///
+/// Otherwise the prompt is logged as instructions and nothing runs.
+///
+/// A read-only step does not run an agent that cannot be kept read-only:
+/// naming one fails the step, and it is not offered to pick.
+///
+/// Before an agent starts, the run asks: the prompt is the package's, and an
+/// agent with full autonomy runs whatever commands it is told to. An
+/// unattended run of a package refuses without `--approve`, as it does a
+/// `shell()` step.
+namespace workflow
+
+fn run_agent(run: Run, step: Step, options: Options) -> Outcome
+    needs { System, std.sys.ProcSys, Interaction, Events, Secrets, Halt } fails { StepError } {
+    options.check([
+        ("prompt", .Text), ("agent", .MaybeText), ("systemPrompt", .MaybeText), ("model", .MaybeText), ("autonomy", .MaybeText),
+        ("timeoutSeconds", .MaybeCount), ("maxSteps", .MaybeSize), ("tools", .MaybeTexts), ("endpoint", .MaybeText), ("apiKey", .MaybeText),
+        ("llmProtocol", .MaybeText),
+    ])?
+    // Not in the step's key (the orchestrator leaves it out), and kept out of
+    // what the agent's output puts in the run's events and records.
+    if options.text("apiKey") is .Some(key) { Secrets.add("agent.apiKey", key) }
+    if run.dry_run {
+        step.log("skipped: agents do not run in a dry run")
+        return skipped()
+    }
+    let autonomy: agents.Autonomy = match options.text("autonomy") {
+        .None => .Full
+        .Some("full") => .Full
+        .Some("read-only") => .ReadOnly
+        .Some(other) => fail StepError.Failed("unknown autonomy '${other}'; use \"full\" or \"read-only\"")
+    }
+
+    let named = options.text("agent") ?? run.allowed.agent ?? std.sys.Env.var("LLM_AGENT") ?? ""
+    if !is_blank(named) {
+        let .Some(agent) = agents.find(named) else {
+            fail StepError.Failed("unknown coding agent '${named}'; supported: ${std.text.join([a.id.clone() for a in agents.all()], ", ")}")
+        }
+        return launch(run, step, agent, options, autonomy)?
+    }
+    if agents.parent_agent() is .Some(parent) {
+        step.log_instructions(options)
+        step.log("handed to ${parent.agent.label}, which runs this workflow")
+        return Outcome { result: record([("handedOff", .Bool(true)), ("agent", wire.text_value(parent.agent.id))]) }
+    }
+    if Interaction.is_interactive() {
+        let choices = [AgentChoice { name: a.id.clone(), label: a.label.clone(), available: can_run(a, autonomy) && a.installed().is_some() } for a in agents.all()]
+        let ask = Ask { id: "agent:${step.at.step}", step: .Some(step.at.step.clone()), trusted: run.trusted }
+        if Interaction.pick_agent(ask, choices) is .Some(choice) {
+            let .Some(agent) = agents.find(choice) else { fail StepError.Failed("unknown coding agent '${choice}'") }
+            return launch(run, step, agent, options, autonomy)?
+        }
+    }
+    built_in(run, step, options)?
+}
+
+/// Whether the agent may run a task with this autonomy: a read-only one needs
+/// an agent that can be kept read-only.
+fn can_run(agent: agents.Agent, autonomy: agents.Autonomy) -> bool { autonomy == .Full || agent.read_only != .Unsupported }
+
+/// Ask before an agent gets the step's prompt. `endpoint` is where the
+/// built-in agent sends it, and its API key.
+priv fn Step.approve_agent(step: Step, run: Run, label: str, options: Options, autonomy: agents.Autonomy, endpoint: Option<str>)
+    needs { Interaction, Secrets, Halt } fails { StepError } {
+    let approval = Approval.Agent {
+        agent: label.clone()
+        prompt: options.text("prompt") ?? ""
+        autonomy: if autonomy == .Full { "full" } else { "read-only" }
+        endpoint: endpoint.clone()
+    }
+    match step.approve(run, approval) {
+        .Approved => {}
+        .Denied => fail step.not_approved("running ${label}", approval)
+        .Deferred => fail StepError.AwaitingApproval("approve running ${label}")
+    }
+}
+
+priv fn launch(run: Run, step: Step, agent: agents.Agent, options: Options, autonomy: agents.Autonomy) -> Outcome
+    needs { System, std.sys.ProcSys, Interaction, Events, Secrets, Halt } fails { StepError } {
+    let label = agent.label.clone()
+    if !can_run(agent, autonomy) { fail StepError.Failed(agents.RunError.ReadOnlyUnsupported { agent: label }.message()) }
+    let .Some(executable) = agent.installed() else {
+        fail StepError.Failed("${label} is not installed (looked for ${std.text.join(agent.executables, ", ")} on PATH)")
+    }
+    step.approve_agent(run, label, options, autonomy, .None)?
+    step.log("running ${label}")
+    let task = agents.Task {
+        prompt: options.text("prompt") ?? ""
+        system_prompt: options.text("systemPrompt")
+        model: options.text("model")
+        cwd: work_dir(run)
+        autonomy
+    }
+    let timeout_ns: Option<u64> = if options.count("timeoutSeconds") is .Some(seconds) { .Some(seconds.saturating_mul(1_000_000_000)) } else { .None }
+    let outcome = provide { agents.Help.Live } {
+        let outcome = try agents.Run { agent: agent.clone(), executable, task, timeout_ns }.run({ => stopped() }, { move activity =>
+            Events.emit(.StepAgent { at: step.at.clone(), agent: agent.id.clone(), activity: move activity })
+        })
+        outcome
+    }
+    match move outcome {
+        .Ok(outcome) => Outcome { result: record([
+            ("agent", wire.text_value(outcome.agent)), ("result", wire.opt_value(outcome.result)), ("sessionId", wire.opt_value(outcome.session_id)),
+            ("model", wire.opt_value(outcome.model)), ("usage", if outcome.usage.is_empty() { .Null } else { usage_json(outcome.usage) }),
+        ]) }
+        .Err(error) => {
+            // The step's error is only a message: log the session that the
+            // agent had started and what it had used, which would be lost with
+            // it.
+            if error.partial() is .Some(partial) {
+                if partial.session_id is .Some(session) { step.log("${label} session: ${session}") }
+                if !partial.usage.is_empty() { step.log("usage until then: ${wire.compact(usage_json(partial.usage))}") }
+            }
+            fail (if error is .Canceled { .. } { StepError.Canceled } else { StepError.Failed(error.message()) })
+        }
+    }
+}
+
+priv fn usage_json(usage: agents.Usage) -> std.json.Value {
+    let fields: Vec<(str, std.json.Value)> = []
+    if usage.input_tokens is .Some(count) { fields.push(("inputTokens", std.json.Value.from_u64(count))) }
+    if usage.output_tokens is .Some(count) { fields.push(("outputTokens", std.json.Value.from_u64(count))) }
+    if usage.cost_usd is .Some(cost) { fields.push(("costUsd", std.json.Value.from_f64(cost))) }
+    record(fields)
+}
+
+/// Where an agent works: in the target, or next to a target that is a file.
+priv fn work_dir(run: Run) -> str needs { std.sys.Fs } { if is_file(run.target) { workflow_dir(run.target) } else { run.target.clone() } }
+
+fn built_in(run: Run, step: Step, options: Options) -> Outcome
+    needs { System, Interaction, Events, Secrets, Halt } fails { StepError } {
+    let key = options.text("apiKey")
+    // The machine's key goes where the machine says (LLM_BASE_URL,
+    // LLM_PROVIDER), never where the workflow says.
+    if key.is_none() && (options.text("endpoint").is_some() || options.text("llmProtocol").is_some()) {
+        fail StepError.Failed("the step sets the built-in agent's endpoint or llmProtocol without an apiKey: LLM_API_KEY is only sent to LLM_BASE_URL (or the provider's default). Set LLM_BASE_URL and LLM_PROVIDER for the run, or give the step its own apiKey")
+    }
+    let .Some(api_key) = (if key.is_some() { key } else { std.sys.Env.var("LLM_API_KEY") }) else {
+        step.log_instructions(options)
+        step.log("no coding agent chosen and no LLM_API_KEY set; the prompt above was not run")
+        return Outcome { result: record([("handedOff", .Bool(false))]) }
+    }
+    let protocol = options.text("llmProtocol") ?? std.sys.Env.var("LLM_PROVIDER") ?? "openai"
+    let endpoint = options.text("endpoint") ?? std.sys.Env.var("LLM_BASE_URL") ?? default_endpoint(protocol)
+    // It has a shell tool and does what the model at `endpoint` says, and both
+    // the endpoint and the key may be the step's.
+    step.approve_agent(run, "the built-in agent", options, .Full, .Some(endpoint.clone()))?
+
+    let tools: Option<Vec<str>> = if options.value.get_view("tools") is .Some(.List { .. }) { .Some(options.texts("tools")) } else { .None }
+    let work = ai.Step {
+        endpoint
+        api_key
+        model: options.text("model") ?? std.sys.Env.var("LLM_MODEL") ?? "gpt-4o"
+        system_prompt: options.text("systemPrompt")
+        max_steps: options.count("maxSteps")
+        tools
+        prompt: options.text("prompt") ?? ""
+        working_dir: work_dir(run)
+        llm_protocol: protocol
+    }
+    let seconds = options.count("timeoutSeconds")
+    let end = if seconds is .Some(seconds) { std.sys.Clock.now().saturating_add(seconds.saturating_mul(1_000_000_000)) } else { std.u64.MAX }
+    let done = provide { ai.Syntax.Engine, web.Web.Until(end) } { try ai.execute_ai_step(work, { => stopped() || std.sys.Clock.now() >= end }) }
+    match move done {
+        .Ok(done) => Outcome { result: record([("agent", wire.text_value("built-in")), ("data", wire.text_value(done.data))]) }
+        .Err(why) => {
+            if stopped() { fail StepError.Canceled }
+            if std.sys.Clock.now() >= end { fail StepError.Failed("the built-in agent did not finish within ${seconds ?? 0}s") }
+            fail StepError.Failed("the built-in agent failed: ${why.message()}")
+        }
+    }
+}
+
+/// Requests that give up at `end`, by the clock.
+layer web.Web.Until(end: u64): web.Web needs { web.Web, std.sys.Clock } {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        let left = std.num.max(end.saturating_sub(std.sys.Clock.now()), 1)
+        let soon = request.clone()
+        if soon.timeout_ns == 0 || soon.timeout_ns > left { soon.timeout_ns = left }
+        web.Web.send(soon)?
+    }
+}
+
+/// The code graph's declarations, from the engine library.
+layer ai.Syntax.Engine: ai.Syntax needs { engines.Syntax } {
+    fn declarations(language: str, kinds: Vec<str>, text: str) -> Vec<ai.Declaration> fails { ai.Unparsed } {
+        let .Some(found) = engines.Syntax.declarations(language, kinds, text) else { fail ai.Unparsed {} }
+        [ai.Declaration { kind: d.kind.clone(), name: d.name.clone(), start_line: d.start_line, end_line: d.end_line, start: d.start, end: d.end } for d in found]
+    }
+}
+
+priv fn default_endpoint(protocol: str) -> str {
+    match protocol {
+        "anthropic" => "https://api.anthropic.com"
+        "google_ai" => "https://generativelanguage.googleapis.com/v1beta"
+        "azure_openai" => "https://api.openai.com"
+        _ => "https://api.openai.com/v1"
+    }
+}
+
+priv fn Step.log_instructions(step: Step, options: Options) needs { Events } {
+    step.log("[AI INSTRUCTIONS]")
+    if options.text("systemPrompt") is .Some(system_prompt) { step.log(system_prompt) }
+    step.log(options.text("prompt") ?? "")
+    step.log("[/AI INSTRUCTIONS]")
+}

@@ -1,0 +1,181 @@
+namespace assess
+
+priv fn kept_api(replies: Vec<web.Response>) -> std.sync.Shared<std.sync.Mutex<Api>> { std.sync.Shared.new_mutex<Api>(Api { replies: replies.clone() }) }
+
+priv fn asking(provider: str, questions: Vec<(str, DecisionQuestion)>) -> DecisionRequest {
+    DecisionRequest { call: prefer(provider, ""), state: "File: a.ts", questions: questions.clone(), timeout_ms: 5000 }
+}
+
+priv fn is_fine() -> Vec<(str, DecisionQuestion)> { [("ok", DecisionQuestion.YesNo { instructions: "Handles errors?", yes: .Some("It catches them") })] }
+
+/// Models for these variables that retry without waiting long.
+priv fn quick_sources(env: [(str, str)]) -> Sources fails { Failed } {
+    let sources = Sources.new(Layers {}, env_of(env), "0.0.0", .Some("/config.json"))?
+    sources.retry = Retry { times: 2, first_ms: 1, longest_ms: 2 }
+    sources
+}
+
+/// Why nothing was decided; empty when something was.
+priv fn why_not(request: DecisionRequest) -> str needs { DecisionModel } {
+    try { let _ = DecisionModel.decide(request)?; "" } catch { Failed { message } => message.clone() }
+}
+
+priv const NOUL: str = r#"{"model":"jev-1","answers":{"ok":{"type":"noul","noul":0.9}},"usage":{"input_tokens":1,"output_tokens":1}}"#
+
+test "a run sends at most DECISION_MAX_CALLS requests" {
+    let api = kept_api([reply(200, NOUL), reply(200, NOUL)])
+    defer std.sync.Shared.release_mutex(move api)
+    let sources = quick_sources([("TYPESAFE_API_KEY", "k"), ("DECISION_MAX_CALLS", "1")])?
+    provide { std.sys.Host, std.tasks.PoolTasks, web.Web.Api(api.share()), ConsentPrompts.Nobody, DecisionModel.Run(Models.Unasked(sources)) } {
+        assert why_not(asking("", is_fine())) == ""
+        assert why_not(asking("", is_fine())) == "ask() from codemod/ai reached the run's limit of 1 decision model request (DECISION_MAX_CALLS); nothing was sent"
+    }
+    assert std.sync.Shared.with_mutex(api, { mut a => a.sent.len() }) == 1
+}
+
+/// The three kinds of question.
+priv fn three_kinds(described: bool) -> Vec<(str, DecisionQuestion)> {
+    let (bee, two): (Option<str>, Option<str>) = if described { (.Some("Bee"), .Some("two")) } else { (.None, .None) }
+    let questions = is_fine()
+    questions.push(("kind", DecisionQuestion.Choice { instructions: "Which?", options: [Described { name: "a" }, Described { name: "b", description: bee }] }))
+    questions.push(("n", DecisionQuestion.Score { instructions: "How many?", levels: [Described { name: "1" }, Described { name: "2", description: two }, Described { name: "3" }] }))
+    questions
+}
+
+test "System One gets a bearer key and noul questions, and rate limits are retried" {
+    let limited = reply(429, r#"{"detail":"slow down"}"#)
+    limited.headers.push(("retry-after-ms", "5"))
+    let api = kept_api([limited, reply(200, r#"{"model":"jev-1.13.0","answers":{
+        "ok":{"type":"noul","noul":0.25},
+        "kind":{"type":"choice","choice":"b","confidence":0.7,"probabilities":{"a":0.2,"b":0.8}},
+        "n":{"type":"score","score":1.5,"confidence":0.4,"legend":{},"probabilities":{"0":0.1,"1":0.3,"2":0.6,"+2":0.9}}
+    },"usage":{"input_tokens":120,"output_tokens":12}}"#)])
+    defer std.sync.Shared.release_mutex(move api)
+    let sources = quick_sources([("TYPESAFE_API_KEY", "secret-key"), ("TYPESAFE_BASE_URL", "http://127.0.0.1:9")])?
+    provide { std.sys.Host, std.tasks.PoolTasks, web.Web.Api(api.share()), ConsentPrompts.Nobody, DecisionModel.Run(Models.Unasked(sources)) } {
+        let response = DecisionModel.decide(asking("", three_kinds(true)))?
+        assert response.model == "jev-1.13.0"
+        assert response.provider == "systemone"
+        assert response.usage == TokenUsage { input: 120, output: 12 }
+        assert response.answers.lookup("ok") is .Some(.YesNo { probability }) && probability == 0.25
+        assert response.answers.lookup("n") is .Some(.Score { probabilities, .. }) && probabilities.lookup(2) == .Some(0.6)
+    }
+    let sent = std.sync.Shared.with_mutex(api, { mut a => a.sent.clone() })
+    // The 429 was retried.
+    assert sent.len() == 2
+    assert "${sent[1].method} ${sent[1].url}" == "POST http://127.0.0.1:9/v1/systemone"
+    assert sent[1].headers == [("authorization", "Bearer secret-key"), ("content-type", "application/json"), ("accept", "application/json"), ("user-agent", "codemod/0.0.0")]
+    assert std.text.from_utf8_lossy(sent[1].body.view_of()) == r#"{"model":"jev-latest","state":"File: a.ts","questions":{"ok":{"type":"noul","instructions":"Handles errors?","criteria":{"true":"It catches them","false":null}},"kind":{"type":"choice","instructions":"Which?","criteria":{"a":null,"b":"Bee"}},"n":{"type":"score","instructions":"How many?","criteria":["1","2: two","3"]}}}"#
+}
+
+test "OpenAI gets named questions, and answers come back by name" {
+    let api = kept_api([reply(200, r#"{"model":"gpt-6-luna","answers":[
+        {"type":"predicate","name":"ok","probability":0.9},
+        {"type":"refusal","name":"kind"},
+        {"type":"score","name":"n","score":0.2,"confidence":0.8,"probabilities":[{"label":"1","value":0,"probability":0.8},{"label":"2","value":1,"probability":0.2}]}
+    ],"usage":{"input_tokens":42,"output_tokens":0,"total_tokens":42}}"#)])
+    defer std.sync.Shared.release_mutex(move api)
+    let sources = quick_sources([("DECISION_PROVIDER", "openai"), ("OPENAI_API_KEY", "sk-test"), ("OPENAI_BASE_URL", "http://127.0.0.1:9")])?
+    provide { std.sys.Host, std.tasks.PoolTasks, web.Web.Api(api.share()), ConsentPrompts.Nobody, DecisionModel.Run(Models.Unasked(sources)) } {
+        let response = DecisionModel.decide(asking("", three_kinds(false)))?
+        assert response.answers.lookup("kind") is .Some(.Refused)
+        assert response.answers.lookup("ok") is .Some(.YesNo { probability }) && probability == 0.9
+        assert response.usage.input == 42
+    }
+    let sent = std.sync.Shared.with_mutex(api, { mut a => a.sent.clone() })
+    assert sent[0].url == "http://127.0.0.1:9/v1/decisions"
+    assert std.text.from_utf8_lossy(sent[0].body.view_of()) == r#"{"model":"gpt-6-luna","input":"File: a.ts","questions":[{"type":"predicate","name":"ok","instructions":"Handles errors?\n\nAnswer yes when: It catches them"},{"type":"choice","name":"kind","instructions":"Which?","choices":[{"value":"a","description":"a"},{"value":"b","description":"b"}]},{"type":"score","name":"n","instructions":"How many?","levels":[{"label":"1","description":"1"},{"label":"2","description":"2"},{"label":"3","description":"3"}]}]}"#
+}
+
+/// Replies that decide nothing, the reason a call gives, and how many requests
+/// it sent.
+priv struct Failing { env: Vec<(str, str)>, replies: Vec<web.Response> = [], why: str, sent: u64 }
+
+test "a call that fails says why, after retrying what may pass, and never shows the key" {
+    let key = [("TYPESAFE_API_KEY", "secret-key")].to_vec()
+    let cases = [
+        Failing { env: [], why: "no API key for System One (api.typesafe.ai): set TYPESAFE_API_KEY (or DECISION_API_KEY)", sent: 0 }
+        Failing { env: key.clone(), replies: [reply(401, r#"{"detail":"bad key"}"#)], why: "System One refused the key (401): check TYPESAFE_API_KEY (or DECISION_API_KEY)", sent: 1 }
+        Failing { env: key.clone(), replies: [reply(500, "{}"), reply(503, "{}"), reply(502, "upstream")], why: "System One responded 502: upstream", sent: 3 }
+        Failing { env: key.clone(), why: "could not reach System One at api.typesafe.ai: no more replies", sent: 3 }
+        Failing { env: key.clone(), replies: [reply(200, "oops")], why: "System One returned a body that is not JSON", sent: 1 }
+    ]
+    for case in cases {
+        let api = kept_api(case.replies)
+        defer std.sync.Shared.release_mutex(move api)
+        let sources = quick_sources(case.env)?
+        let why = provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, web.Web.Api(api.share()), ConsentPrompts.Nobody, DecisionModel.Run(Models.Unasked(sources)) } { why_not(asking("", is_fine())) }
+        let sent = std.sync.Shared.with_mutex(api, { mut a => a.sent.len() })
+        assert why == case.why
+        assert sent == case.sent
+    }
+}
+
+test "retry-after is read in milliseconds or seconds" {
+    let response = reply(429, "")
+    response.headers.push(("retry-after", "2"))
+    assert retry_after(response) == .Some(2_000_000_000)
+    response.headers.push(("retry-after-ms", "150"))
+    assert retry_after(response) == .Some(150_000_000)
+    response.headers[1].1 = "600000"
+    assert retry_after(response).is_none()
+    provide { std.sys.Host } { assert backoff(Retry {}, 10) <= 8_000_000_000 }
+}
+
+/// How many requests are in flight, and the most that ever were.
+priv struct Flight { now: u64 = 0, most: u64 = 0, done: u64 = 0, whys: Vec<str> = [] }
+
+/// Answers after a while.
+layer web.Web.Slow(move flight: std.sync.Shared<std.sync.Mutex<Flight>>, move ms: i64): web.Web needs { std.tasks.Tasks } {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        std.sync.Shared.with_mutex(flight, { mut f =>
+            f.now += 1
+            if f.now > f.most { f.most = f.now }
+        })
+        let slept = try std.tasks.sleep(std.time.millis(ms))
+        std.sync.Shared.with_mutex(flight, { mut f =>
+            f.now -= 1
+            if slept.is_ok() { f.done += 1 }
+        })
+        if slept.is_err() { fail web.Unreachable { url: request.url.clone(), reason: "canceled" } }
+        reply(200, NOUL)
+    }
+}
+
+/// Ask `calls` times at once, and keep why each call failed.
+priv fn ask_at_once(flight: std.sync.Shared<std.sync.Mutex<Flight>>, calls: u64) needs { DecisionModel, std.tasks.Tasks } {
+    scope {
+        let asking = [fork { ask_noting(flight) } for _ in 0..calls]
+        for one in move asking { std.tasks.Task.join_ok(move one) }
+    }
+}
+
+priv fn ask_noting(flight: std.sync.Shared<std.sync.Mutex<Flight>>) needs { DecisionModel } {
+    let why = why_not(asking("", is_fine()))
+    std.sync.Shared.with_mutex(flight, { mut f => f.whys.push(why.clone()) })
+}
+
+test "requests wait for their turn, and a canceled call stops waiting" {
+    let flight = std.sync.Shared.new_mutex<Flight>(Flight {})
+    defer std.sync.Shared.release_mutex(move flight)
+    let sources = quick_sources([("TYPESAFE_API_KEY", "k"), ("DECISION_CONCURRENCY", "2")])?
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, web.Web.Slow(flight.share(), 20), ConsentPrompts.Nobody, DecisionModel.Run(Models.Unasked(sources)) } {
+        ask_at_once(flight, 6)
+    }
+    let seen = std.sync.Shared.with_mutex(flight, { mut f => f.clone() })
+    assert (seen.most, seen.done) == (2, 6)
+    assert seen.whys == ["", "", "", "", "", ""]
+    // One call is in flight and one waits for its turn when both are canceled.
+    let sources = quick_sources([("TYPESAFE_API_KEY", "k"), ("DECISION_CONCURRENCY", "1")])?
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, web.Web.Slow(flight.share(), 20_000), ConsentPrompts.Nobody, DecisionModel.Run(Models.Unasked(sources)) } {
+        let finished = with_timeout(std.time.millis(100)) {
+            ask_at_once(flight, 2)
+            true
+        } catch { std.tasks.Timeout => false }
+        assert !finished
+        assert std.sys.Clock.now() < 5_000_000_000
+    }
+    let seen = std.sync.Shared.with_mutex(flight, { mut f => f.clone() })
+    assert seen.done == 6
+    assert seen.whys[6..] == ["the assessment was canceled", "the assessment was canceled"]
+}

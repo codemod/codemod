@@ -1,0 +1,73 @@
+namespace run_events
+
+/// The records so far; taking them forgets them.
+shareable service Said { fn take() -> Vec<std.json.Value>; }
+
+layer Kept: Stamped, Said {
+    let kept: Shared<Mutex<Vec<std.json.Value>>> = Shared.new_mutex([])
+
+    fn emit(_event: workflow.Event, record: std.json.Value) { kept.with_mutex({ mut all => all.push(record.clone()) }) }
+    fn take() -> Vec<std.json.Value> { kept.with_mutex({ mut all => std.mem.replace(mut all, []) }) }
+}
+
+priv fn save_run(id: str) needs { state.RunStore, std.sys.Clock } fails { state.StoreError } {
+    state.RunStore.put_run(state.RunRecord { id: id.clone(), workflow_path: "workflow.ts", target: ".", status: .Running, started_at: std.sys.Clock.wall() })?
+}
+
+/// One execution of the run, which reports these events.
+priv fn report(run_id: Option<str>, events: Vec<workflow.Event>) needs { Stamped, state.RunStore, std.sys.Clock } {
+    provide { Recorder(run_id.clone()) } { for event in events { workflow.Events.emit(event) } }
+}
+
+priv fn log(line: str) -> workflow.Event { .RunLog { line: line.clone(), step: .None } }
+
+priv fn text(record: std.json.Value, key: str) -> str { text_in(record, key) ?? "" }
+
+test "numbering goes on where the journal left off" {
+    provide { std.sys.Host, state.RunStore.At(.Memory), Kept } {
+        save_run("a")?
+        report(.Some("a"), [log("one"), log("two")])
+        report(.Some("a"), [log("three")])
+        let seqs: Vec<Option<u64>> = [seq_of(wire.compact(record)) for record in Said.take()]
+        assert seqs == [.Some(0), .Some(1), .Some(2)]
+        let lines = state.RunStore.read_journal("a", 0)?.lines
+        assert lines.len() == 3
+        let last = std.json.Value.parse(lines[2])?
+        assert text(last, "line") == "three" && seq_of(lines[2]) == .Some(2)
+    }
+}
+
+test "experimental notices are once per API, even across a resume" {
+    provide { std.sys.Host, state.RunStore.At(.Memory), Kept } {
+        save_run("a")?
+        report(.Some("a"), [.Experimental { api: "http()" }, .Experimental { api: "http()" }])
+        report(.Some("a"), [.Experimental { api: "http()" }, .Experimental { api: "sleep()" }])
+        let events = Said.take()
+        assert [text(event, "api") for event in events] == ["http()", "sleep()"]
+        assert seq_of(wire.compact(events[1])) == .Some(1)
+    }
+}
+
+test "deprecation notices are once per API, even across a resume" {
+    provide { std.sys.Host, state.RunStore.At(.Memory), Kept } {
+        save_run("a")?
+        let notice: workflow.Event = .Deprecated { api: "files.create", instead: "x" }
+        // An experimental notice of the same name is another notice.
+        report(.Some("a"), [notice.clone(), notice.clone(), .Experimental { api: "files.create" }])
+        report(.Some("a"), [notice, .Deprecated { api: "codemod/main", instead: "x" }])
+        let events = Said.take()
+        assert events.len() == 3
+        assert text(events[0], "event") == "deprecated" && text(events[0], "api") == "files.create" && text(events[0], "instead") == "x"
+        assert text(events[1], "event") == "experimental"
+        assert text(events[2], "api") == "codemod/main"
+    }
+}
+
+test "dry runs keep no journal" {
+    provide { std.sys.Host, state.RunStore.At(.Memory), Kept } {
+        save_run("a")?
+        report(.None, [log("one")])
+        assert seq_of(wire.compact(Said.take()[0])) == .Some(0)
+        assert state.RunStore.read_journal("a", 0)?.lines.is_empty()
+    }
+}

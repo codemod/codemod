@@ -1,0 +1,36 @@
+/// Error types for semantic analysis.
+namespace language_core
+
+/// Errors that can occur during semantic analysis.
+pub enum SemanticError {
+    FileRead { path: str, message: str }
+    Parse { path: str, message: str }
+    SymbolNotFound { path: str, line: u32, column: u32 }
+    ModuleResolution { specifier: str, from_path: str, message: str }
+    /// The query does not apply to the node it was asked about.
+    NotApplicable { reason: str }
+    /// The provider cannot answer this kind of query.
+    Unsupported { operation: str, reason: str }
+    Internal(str)
+    /// One that has its whole message already.
+    Told(str)
+    UnsupportedLanguage { language: str }
+    ProviderNotConfigured
+    Io(str)
+}
+
+pub fn SemanticError.message(e: SemanticError) -> str {
+    match e {
+        .FileRead { path, message } => "Failed to read file '${path}': ${message}"
+        .Parse { path, message } => "Failed to parse file '${path}': ${message}"
+        .SymbolNotFound { path, line, column } => "No symbol found at position ${line}:${column} in '${path}'"
+        .ModuleResolution { specifier, from_path, message } => "Failed to resolve module '${specifier}' from '${from_path}': ${message}"
+        .NotApplicable { reason } => reason.clone()
+        .Unsupported { operation, reason } => "${operation}: ${reason}"
+        .Internal(message) => "Internal error: ${message}"
+        .Told(message) => message.clone()
+        .UnsupportedLanguage { language } => "Language '${language}' is not supported by this provider"
+        .ProviderNotConfigured => "Semantic provider is not configured"
+        .Io(message) => "IO error: ${message}"
+    }
+}

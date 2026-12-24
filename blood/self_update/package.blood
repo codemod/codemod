@@ -1,0 +1,11 @@
+Package {
+    name: "self_update",
+    deps: [
+        Dep { name: "console", source: .Path { path: "../console" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "paths", source: .Path { path: "../paths" } }
+        Dep { name: "semver", source: .Blood }
+        Dep { name: "web", source: .Path { path: "../web" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+    ],
+}

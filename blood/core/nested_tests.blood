@@ -1,0 +1,120 @@
+namespace core
+
+/// A workflow.yaml that runs these codemods.
+priv fn runs(sources: Vec<str>) -> str {
+    let steps = if sources.is_empty() { "  - name: Done\n    run: echo done\n" } else { "" }
+    for source in sources { steps.push("  - name: Run ${source}\n    codemod:\n      source: ${source}\n") }
+    "version: '1'\nnodes:\n- id: test\n  name: Test\n  steps:\n${steps}"
+}
+
+priv fn write_package(dir: str, sources: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("${dir}/codemod.yaml", "name: local\n")?
+    std.sys.write_text("${dir}/workflow.yaml", runs(sources))?
+}
+
+/// A registry with these packages: name, codemods it runs, whether it may only
+/// be tried.
+priv fn serve(packages: Vec<(str, Vec<str>, bool)>) needs { std.sys.Fs } fails { std.sys.IoError, tar.Error } {
+    let routes = ""
+    for (name, sources, dry_run_only) in packages {
+        let archive = std.compress.gzip.compress(tarred([tar_file("codemod.yaml", "name: test\n"), tar_file("workflow.yaml", runs(sources))])?.view_of())
+        std.sys.write_text("/${name}.info", info_json(name, "null", archive, archive.len()))?
+        std.sys.write_text("/${name}.envelope", envelope("http://cdn/${name}.tgz", ", \"dry_run_only\": ${dry_run_only}"))?
+        std.sys.Fs.write("/${name}.tgz", archive)?
+        let url = "${HOST}/api/v1/registry/packages/${name}"
+        routes.push("/${name}.info ${url}\n/${name}.envelope ${url}/download/1.0.0\n/${name}.tgz http://cdn/${name}.tgz\n")
+    }
+    std.sys.write_text("/routes", routes)?
+}
+
+test "an error about a cycle names no other package" {
+    provide { std.sys.MemFs } {
+        let chain: Vec<Link> = [Link { source: "public-child", identity: "public-child" }, Link { source: "private-child", identity: "private-child" }]
+        let message = try { check_cycle("public-child", .None, chain, "Runtime codemod dependency cycle detected!", "This cycle was not caught during validation, indicating a dynamic dependency.")?; "" } catch { why => why.message() }
+        assert message == "Other error: Runtime codemod dependency cycle detected!\nCycle detected while resolving codemod dependency \"public-child\".\nThis cycle was not caught during validation, indicating a dynamic dependency.\nThis bundle cannot be executed because one of its nested codemod dependencies forms a cycle. Contact the package owner or try a different bundle version."
+    }
+}
+
+test "a codemod that may only be tried is found at any depth" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.Log.Null, std.tasks.PoolTasks, Served, Credentials.Nobody } {
+        serve([("child-public", ["child-pro"], false), ("child-pro", [], true)])?
+        let registry = Registry.new(HOST, "/cache", "2.2.0")
+        assert dry_run_only_codemod(mut registry, models.parse_yaml(runs(["child-public"]))?, .None) == .Some("child-pro")
+        assert dry_run_only_codemod(mut registry, models.parse_yaml(runs(["missing-child", "child-pro"]))?, .None) == .Some("child-pro")
+        assert dry_run_only_codemod(mut registry, models.parse_yaml(runs(["missing-child"]))?, .None).is_none()
+    }
+}
+
+test "every codemod is downloaded ahead, whatever goes wrong with one" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.Log.Null, std.tasks.PoolTasks, Served, Credentials.Nobody } {
+        serve([("a", ["b", "missing"], false), ("b", ["a"], false), ("c", [], false)])?
+        let registry = Registry.new(HOST, "/cache", "2.2.0")
+        prepare_codemods(mut registry, models.parse_yaml(runs(["missing", "a", "c", "a"]))?, .None)
+        let kept = [entry.name.clone() for entry in std.sys.Fs.list("/cache/global")?]
+        kept.sort()
+        assert kept == ["a", "b", "c"]
+    }
+}
+
+/// Takes a while to answer about a package, and makes the file
+/// `/together` when there are two such requests at once.
+layer Slow: web.Web needs { web.Web, std.sys.Fs, std.sys.Clock } {
+    let active: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        if !request.url.starts_with(HOST) || request.url.contains("/download/") { return web.Web.send(request)? }
+        let now = active.fetch_add(1, .SeqCst) + 1
+        if now > 1 { std.sys.write_text("/together", "") ?? () }
+        std.sys.Clock.sleep(std.time.millis(50))
+        active.fetch_sub(1, .SeqCst)
+        web.Web.send(request)?
+    }
+}
+
+test "independent codemods are looked up at once" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Live, std.Log.Null, std.tasks.PoolTasks, Served, Slow, Credentials.Nobody } {
+        serve([("child-a", [], false), ("child-b", [], false)])?
+        let registry = Registry.new(HOST, "/cache", "2.2.0")
+        prepare_codemods(mut registry, models.parse_yaml(runs(["child-a", "child-b"]))?, .None)
+        assert paths.is_there("/together")
+    }
+}
+
+test "a local source is a path from the package that names it" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.Log.Null, web.Web.Canned([]), Credentials.Nobody } {
+        write_package("/recipes/parent", ["../child"])?
+        write_package("/recipes/child", ["./grandchild"])?
+        write_package("/recipes/child/grandchild", [])?
+        let registry = Registry.new(HOST, "/cache", "2.2.0")
+        let child = load_codemod(mut registry, "../child", .Some("/recipes/parent"), [])?
+        assert std.path.resolve(child.package.dir)? == "/recipes/child"
+        let grandchild = load_codemod(mut registry, "./grandchild", .Some(child.package.dir.clone()), child.chain)?
+        assert std.path.resolve(grandchild.package.dir)? == "/recipes/child/grandchild"
+        // Without a package, the path is from the current directory.
+        assert (try load_codemod(mut registry, "../child", .None, [])).is_err()
+    }
+}
+
+test "the same path at another level is another package" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.Log.Null, web.Web.Canned([]), Credentials.Nobody } {
+        write_package("/parent", ["./child"])?
+        write_package("/parent/child", ["./child"])?
+        write_package("/parent/child/child", [])?
+        let registry = Registry.new(HOST, "/cache", "2.2.0")
+        let child = load_codemod(mut registry, "./child", .Some("/parent"), [])?
+        let grandchild = load_codemod(mut registry, "./child", .Some(child.package.dir.clone()), child.chain)?
+        assert std.path.resolve(grandchild.package.dir)? == "/parent/child/child"
+    }
+}
+
+test "local sources that lead back to a package are a cycle" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.Log.Null, web.Web.Canned([]), Credentials.Nobody } {
+        write_package("/a", ["../b"])?
+        write_package("/b", ["../a"])?
+        let registry = Registry.new(HOST, "/cache", "2.2.0")
+        let to_b = load_codemod(mut registry, "../b", .Some("/a"), [])?
+        let to_a = load_codemod(mut registry, "../a", .Some(to_b.package.dir.clone()), to_b.chain)?
+        let again = try { load_codemod(mut registry, "../b", .Some(to_a.package.dir.clone()), to_a.chain)?; "" } catch { why => why.message() }
+        assert again.starts_with("Other error: Runtime codemod dependency cycle detected!\n")
+    }
+}

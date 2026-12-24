@@ -1,0 +1,70 @@
+/// Options that the orchestrator passes on as the workflow gave them: they are
+/// checked here, and a wrong one fails the step in serde's words.
+namespace workflow
+
+@derive(Copy, Eq)
+enum Wanted {
+    Text
+    /// Text that may be left out or null; so may the others with `Maybe`.
+    MaybeText
+    MaybeCount
+    /// The same, by the name that 64-bit Rust has for a length.
+    MaybeSize
+    /// These may be left out, but are not null.
+    Flag
+    Texts
+    MaybeFlag
+    MaybeTexts
+}
+
+/// Check the known options, in the order they were given, and that none that
+/// has to be there is missing.
+fn Options.check(o: Options, known: [(str, Wanted)]) fails { StepError } {
+    let .Object { keys, values } = o.value else { return }
+    for i in 0..keys.len() {
+        for (name, wanted) in known {
+            if name != keys[i] { continue }
+            if mistake(values[i], wanted) is .Some(why) { fail StepError.Failed("invalid ${o.kind} options: ${why}") }
+        }
+    }
+    for (name, wanted) in known {
+        if wanted == .Text && o.value.get_view(name).is_none() { fail StepError.Failed("invalid ${o.kind} options: missing field `${name}`") }
+    }
+}
+
+priv fn mistake(value: std.json.Value, wanted: Wanted) -> Option<str> {
+    if value.is_null() && wanted is .MaybeText | .MaybeCount | .MaybeSize | .MaybeFlag | .MaybeTexts { return .None }
+    let expected = match wanted {
+        .Text | .MaybeText => if value.as_str().is_some() { return .None } else { "a string" }
+        .Flag | .MaybeFlag => if value.as_bool().is_some() { return .None } else { "a boolean" }
+        .MaybeCount => if value.as_u64().is_some() { return .None } else { "u64" }
+        .MaybeSize => if value.as_u64().is_some() { return .None } else { "usize" }
+        .Texts | .MaybeTexts => {
+            let .List { items } = value else { return .Some("invalid type: ${said(value)}, expected a sequence") }
+            for i in 0..items.len() { if mistake(items[i], .Text) is .Some(why) { return .Some(why) } }
+            return .None
+        }
+    }
+    let what = if value.as_i64().is_some() && wanted is .MaybeCount | .MaybeSize { "value" } else { "type" }
+    .Some("invalid ${what}: ${said(value)}, expected ${expected}")
+}
+
+/// JSON with its numbers as serde writes them: a value that comes from the
+/// workflow has them as JavaScript does ("1e+30").
+fn as_serde_writes(value: std.json.Value) -> str {
+    let text = wire.compact(value)
+    let read = wire.parse(std.bytes.of_str(text), { mut r => r.value()? }) ?? return text
+    wire.compact(read)
+}
+
+/// A value as serde names it.
+priv fn said(value: std.json.Value) -> str {
+    match value {
+        .Null => "null"
+        .Bool(it) => "boolean `${it}`"
+        .Str(it) => "string ${expr.quoted(it)}"
+        .List { .. } => "sequence"
+        .Object { .. } => "map"
+        _ => if value.as_i64().is_some() || value.as_u64().is_some() { "integer `${wire.compact(value)}`" } else { "floating point `${as_serde_writes(value)}`" }
+    }
+}

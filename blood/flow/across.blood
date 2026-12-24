@@ -1,0 +1,351 @@
+/// A walk that crosses calls: a parameter goes on at the callers' arguments,
+/// a call at what the callee returns. A value that enters a function
+/// through a call leaves it through that same call.
+namespace flow
+
+/// Deeper calls are treated as unknown: their result is made from their
+/// arguments.
+priv const MAX_CALL_STACK: u64 = 4
+/// How often a walk may leave a function that it did not enter.
+priv const MAX_ASCENTS: u32 = 4
+/// How many nodes a walk visits, each once per way it got there. A walk of a
+/// large workspace could go on for very long.
+priv const MAX_WALK_STATES: u64 = 20000
+
+/// The calls a walk came in through, innermost last, and how often it has
+/// left a function that it did not enter.
+@derive(Eq, Hash)
+priv struct Context { stack: Vec<NodeId> = [], ascents: u32 = 0 }
+
+/// The context in the function that a call calls. None when that is too
+/// deep.
+priv fn Context.enter(context: Context, call: NodeId) -> Option<Context> {
+    if context.stack.len() >= MAX_CALL_STACK { return .None }
+    let stack = context.stack.clone()
+    stack.push(call)
+    .Some(Context { stack, ascents: context.ascents })
+}
+
+@derive(Eq, Hash)
+priv struct Position { id: NodeId, context: Context }
+
+/// A step that was reported.
+@derive(Copy)
+priv struct StepId { file: File, index: u32 }
+
+priv struct Queued { at: Position, depth: u32, by: Option<StepId> }
+
+/// A step to report.
+priv struct Next { at: Position, via: language_core.FlowEdgeKind, index: Option<u32> = .None, boundary: bool = false, follow: bool = true }
+
+priv struct FileWalk { steps: Vec<language_core.FlowStep> = [], known: Map<StepKey, u32> = Map.new() }
+
+priv struct Crawl {
+    options: language_core.FlowOptions
+    backward: bool
+    /// In the order they came up.
+    files: Map<File, FileWalk> = Map.new()
+    step_count: u64 = 0
+    /// The answer is full.
+    truncated: bool = false
+    /// A limit cut the walk short; it goes on with what it has.
+    capped: bool = false
+}
+
+fn across_calls(mut p: Program, at: Place, options: language_core.FlowOptions) -> language_core.FlowResult needs { Files, Host } {
+    let crawl = Crawl { options: options.clone(), backward: options.direction is .Backward }
+    if !crawl.open(mut p, at.file) { return language_core.FlowResult {} }
+    let .Some(node) = p.at(at.file).locate(at.range) else { return language_core.FlowResult {} }
+    let start = Position { id: NodeId { file: at.file, node }, context: Context {} }
+    let seen: Set<Position> = Set.new()
+    let queue: std.VecDeque<Queued> = std.VecDeque.new()
+    seen.insert(start.clone())
+    queue.push_back(Queued { at: start, depth: 0, by: .None })
+    while !crawl.truncated {
+        let .Some(Queued { at: current, depth, by }) = queue.pop_front() else { break }
+        if options.max_depth is .Some(max) && depth >= max { continue }
+        for next in crawl.steps_from(mut p, current) {
+            let boundary = next.boundary && crawl.ends_at(mut p, next.at)
+            let key = StepKey { node: next.at.id.node, via: next.via, index: next.index }
+            let .Some(step) = crawl.report(p, next.at.id.file, key, depth + 1, by, boundary) else { break }
+            if !next.follow || options.stop_at.contains(next.via) { continue }
+            if seen.len() >= MAX_WALK_STATES {
+                crawl.capped = true
+                continue
+            }
+            if seen.insert(next.at.clone()) { queue.push_back(Queued { at: next.at.clone(), depth: depth + 1, by: .Some(step) }) }
+        }
+    }
+    crawl.result(p)
+}
+
+priv fn Crawl.open(mut crawl: Crawl, mut p: Program, file: File) -> bool needs { Files } {
+    if !p.open(file) { return false }
+    if !crawl.files.contains(file) { crawl.files.insert(file, FileWalk {}) }
+    true
+}
+
+/// The step, reported before or now. None when the answer is full.
+priv fn Crawl.report(mut crawl: Crawl, p: Program, file: File, key: StepKey, depth: u32, by: Option<StepId>, boundary: bool) -> Option<StepId> {
+    let .Some(slot) = crawl.files.index_of_opt(file) else { return .None }
+    if crawl.files.values_view()[slot].known.lookup(key) is .Some(index) { return .Some(StepId { file, index }) }
+    if crawl.step_count >= RESULT_LIMIT {
+        crawl.truncated = true
+        return .None
+    }
+    crawl.step_count += 1
+    let step = step_at(p, file, key, depth)
+    step.boundary = boundary
+    if by is .Some(by) {
+        step.from = .Some(by.index)
+        if by.file != file { step.from_file = crawl.files.index_of_opt(by.file).map({ move at => at.to_u32() }) }
+    }
+    let index = crawl.files.values_view()[slot].steps.len().to_u32()
+    crawl.files.with_value_mut(slot, { mut walk =>
+        walk.steps.push(step.clone())
+        walk.known.insert(key, index)
+    })
+    .Some(StepId { file, index })
+}
+
+priv fn Crawl.result(crawl: Crawl, p: Program) -> language_core.FlowResult {
+    let files: Vec<language_core.FileFlowSteps> = []
+    for at in 0..crawl.files.len() { files.push(file_steps(p, crawl.files.keys_view()[at], crawl.files.values_view()[at].steps)) }
+    language_core.FlowResult { files, truncated: crawl.truncated || crawl.capped }
+}
+
+/// The workspace functions that a call node calls: not JSX.
+priv fn Crawl.targets(mut crawl: Crawl, mut p: Program, call: NodeId) -> Vec<Invocation> needs { Files, Host } {
+    let .Some(index) = p.at(call.file).call_by_node.lookup(call.node) else { return [] }
+    let id = CallId { file: call.file, index }
+    if p.call(id).is_jsx { return [] }
+    let targets: Vec<Invocation> = []
+    for target in invocations(mut p, id, true) { if crawl.open(mut p, target.function.file) { targets.push(target.clone()) } }
+    targets
+}
+
+/// The nodes of the calls of a function.
+priv fn Crawl.call_nodes(mut crawl: Crawl, mut p: Program, id: FunctionId) -> Vec<NodeId> needs { Files, Host } {
+    let table = p.callers_table()
+    let nodes = Shared.with(table, { table =>
+        let nodes: Vec<NodeId> = []
+        for site in table.direct_calls(mut p, id) {
+            let file = site.call.file
+            if !crawl.open(mut p, file) || !table.has_call(mut p, site.call) { continue }
+            let facts = p.at(file)
+            if facts.exact(facts.calls[site.call.index].range) is .Some(node) { nodes.push(NodeId { file, node }) }
+        }
+        nodes
+    })
+    Shared.release(move table)
+    nodes
+}
+
+/// Where a walk goes when it leaves a function: back to the call it came in
+/// through, else to all callers, within the limits.
+priv fn Crawl.leave(mut crawl: Crawl, mut p: Program, id: FunctionId, context: Context) -> Vec<Position> needs { Files, Host } {
+    let stack = context.stack.clone()
+    if stack.try_pop() is .Some(call) { return [Position { id: call, context: Context { stack, ascents: context.ascents } }] }
+    crawl.ascend(mut p, id, context)
+}
+
+priv fn Crawl.ascend(mut crawl: Crawl, mut p: Program, id: FunctionId, context: Context) -> Vec<Position> needs { Files, Host } {
+    if context.ascents >= MAX_ASCENTS {
+        crawl.capped = true
+        return []
+    }
+    let calls = crawl.call_nodes(mut p, id)
+    let limit = (crawl.options.max_callers ?? DEFAULT_MAX_CALLERS).to_u64()
+    if calls.len() > limit {
+        crawl.capped = true
+        calls.truncate(limit)
+    }
+    [Position { id: call, context: Context { ascents: context.ascents + 1 } } for call in calls]
+}
+
+priv fn Crawl.steps_from(mut crawl: Crawl, mut p: Program, at: Position) -> Vec<Next> needs { Files, Host } {
+    let next: Vec<Next> = []
+    let id = at.id
+    // The result of a known call is what the callee returns, not something
+    // made from its arguments.
+    let is_known = p.kind(id) is .Call && crawl.returns_of(mut p, at, mut next)
+    if crawl.backward { crawl.inputs_of(mut p, at, mut next) }
+    let edges = if crawl.backward { p.at(id.file).in_edges.of(id.node).to_vec() } else { p.at(id.file).out_edges.of(id.node).to_vec() }
+    for edge in edges {
+        if !takes_edge(p.at(id.file), id.node, edge, crawl.options) { continue }
+        if crawl.backward {
+            if is_known && is_call_edge(edge.kind) { continue }
+        } else if edge.kind is .Argument {
+            crawl.into_bound(mut p, at, edge.node, mut next)
+            if crawl.into_callees(mut p, at, edge.node, mut next) { continue }
+        } else if edge.kind is .Return {
+            let .Some(index) = p.at(id.file).function_by_node.lookup(edge.node) else { continue }
+            for site in crawl.leave(mut p, FunctionId { file: id.file, index }, at.context) { next.push(Next { at: site.clone(), via: .Return }) }
+            continue
+        }
+        let facts = p.at(id.file)
+        let node = facts.nodes[edge.node]
+        let index = if edge.kind is .Argument { argument_position(facts, edge_ends(id.node, edge.node, crawl.backward)) } else { node.index }
+        let leaves = !crawl.backward && (edge.kind is .Store || is_call_edge(edge.kind) && !crawl.options.through_calls)
+        next.push(Next {
+            at: Position { id: NodeId { file: id.file, node: edge.node }, context: at.context.clone() },
+            via: edge.kind, index, boundary: crawl.backward && is_boundary(node.kind), follow: !leaves,
+        })
+    }
+    next
+}
+
+/// Backward, what the callees of a call return. Whether the call has any.
+priv fn Crawl.returns_of(mut crawl: Crawl, mut p: Program, at: Position, mut next: Vec<Next>) -> bool needs { Files, Host } {
+    let .Some(inner) = at.context.enter(at.id) else { return false }
+    let targets = crawl.targets(mut p, at.id)
+    if crawl.backward {
+        for target in targets {
+            let id = target.function
+            for node in p.sources(NodeId { file: id.file, node: p.function(id).node }, .Return) {
+                let value = NodeId { file: id.file, node }
+                next.push(Next { at: Position { id: value, context: inner.clone() }, via: .Return, boundary: is_boundary(p.kind(value)) })
+            }
+        }
+    }
+    !targets.is_empty()
+}
+
+/// Backward from a parameter or a `this`: what callers pass.
+priv fn Crawl.inputs_of(mut crawl: Crawl, mut p: Program, at: Position, mut next: Vec<Next>) needs { Files, Host } {
+    let id = at.id
+    let node = p.node(id)
+    let function = p.at(id.file).explicit_this.lookup(id.node)
+    let position: Option<u32> = .None
+    if node.binding && node.kind is .Parameter {
+        if node.index is .None { return }
+        function = node.function
+        position = node.index
+    }
+    let .Some(index) = function else { return }
+    let function = FunctionId { file: id.file, index }
+    for site in crawl.leave(mut p, function, at.context) {
+        let passed = crawl.passed_at(mut p, site.id, function, position)
+        for input in project_arguments(mut p, id, passed) {
+            if !crawl.open(mut p, input.file) { continue }
+            let given = p.node(input)
+            // What a bind captured may come from another function than the
+            // call, whose caller is not ours.
+            let is_here = input.file == site.id.file && given.function == p.node_call(site.id)
+            let context = if is_here { site.context.clone() } else { Context { ascents: site.context.ascents } }
+            next.push(Next { at: Position { id: input, context }, via: if position.is_some() { .Assign } else { .Receiver }, index: position, boundary: is_boundary(given.kind) })
+        }
+    }
+}
+
+/// The function that a call node is in.
+priv fn Program.node_call(p: Program, call: NodeId) -> Option<u32> {
+    let facts = p.at(call.file)
+    let .Some(index) = facts.call_by_node.lookup(call.node) else { return .None }
+    facts.calls[index].function
+}
+
+/// What a call passes to a function at a position, or as its receiver.
+priv fn Crawl.passed_at(mut crawl: Crawl, mut p: Program, site: NodeId, function: FunctionId, position: Option<u32>) -> Vec<NodeId> needs { Files, Host } {
+    let passed: Vec<NodeId> = []
+    let .Some(index) = p.at(site.file).call_by_node.lookup(site.node) else { return passed }
+    let id = CallId { file: site.file, index }
+    for target in crawl.targets(mut p, site) {
+        if target.function != function { continue }
+        let found = if position is .Some(position) { argument_at(p, id, target, position.to_u64()) } else { target.bound.receiver_at(id, p.call(id), target.mode) }
+        if found is .Some(found) { passed.push(found) }
+    }
+    passed
+}
+
+priv fn argument_at(p: Program, id: CallId, target: Invocation, position: u64) -> Option<NodeId> {
+    let .Some(bound) = target.bound.args.clone() else { return .None }
+    if position < bound.len() { return .Some(bound[position]) }
+    let call = p.call(id)
+    if !call.arg_names.is_empty() && p.rules.parameter_inputs { return .None }
+    let .Some(args) = target.mode.args(p.at(id.file), call) else { return .None }
+    args.get_cloned(position - bound.len()).map({ move node => NodeId { file: id.file, node } })
+}
+
+/// `f.bind(object, value)`: into `f`, at the calls of what bind returns.
+priv fn Crawl.into_bound(mut crawl: Crawl, mut p: Program, at: Position, call_node: u32, mut next: Vec<Next>) needs { Files, Host } {
+    let source = at.id
+    let .Some(index) = p.at(source.file).call_by_node.lookup(call_node) else { return }
+    for BoundFunction { function, bound } in bind_invocations(mut p, CallId { file: source.file, index }) {
+        let id = function
+        let captured = bound.clone()
+        if !crawl.open(mut p, id.file) { continue }
+        let is_receiver = captured.receiver == .Some(source)
+        let args = captured.args.clone() ?? []
+        let positions = [position.to_u32() for position in 0..args.len() if args[position] == source]
+        if !is_receiver && positions.is_empty() { continue }
+        for site in crawl.ascend(mut p, id, at.context) {
+            let .Some(inner) = at.context.enter(site.id) else { continue }
+            let runs = crawl.runs_bound(mut p, site.id, id, captured)
+            if is_receiver && runs.with_receiver { push_receivers(p, id, inner, mut next) }
+            if !runs.with_args { continue }
+            for position in positions { push_parameters(p, id, position, inner, mut next) }
+        }
+    }
+}
+
+/// Whether a call runs a function with what a bind captured.
+@derive(Copy)
+priv struct Runs { with_receiver: bool, with_args: bool }
+
+priv fn Crawl.runs_bound(mut crawl: Crawl, mut p: Program, site: NodeId, function: FunctionId, captured: BoundCall) -> Runs needs { Files, Host } {
+    let runs = Runs { with_receiver: false, with_args: false }
+    let is_new = p.at(site.file).call_by_node.lookup(site.node).map_or(false, { move index => p.at(site.file).calls[index].is_new })
+    for target in crawl.targets(mut p, site) {
+        if target.function != function { continue }
+        if !is_new && target.bound.receiver == captured.receiver { runs.with_receiver = true }
+        if captured.args is .Some(prefix) && target.bound.args is .Some(args) && starts_with(args, prefix) { runs.with_args = true }
+    }
+    runs
+}
+
+priv fn starts_with(args: Vec<NodeId>, prefix: Vec<NodeId>) -> bool { args.len() >= prefix.len() && args.slice(0, prefix.len()) == prefix }
+
+priv fn push_receivers(p: Program, id: FunctionId, context: Context, mut next: Vec<Next>) {
+    for node in p.at(id.file).receiver_nodes(id.index) { next.push(Next { at: Position { id: NodeId { file: id.file, node }, context: context.clone() }, via: .Receiver }) }
+}
+
+priv fn push_parameters(p: Program, id: FunctionId, position: u32, context: Context, mut next: Vec<Next>) {
+    let facts = p.at(id.file)
+    for node in facts.parameters_at(id.index, position) {
+        if facts.parameter_properties.contains(node) { continue }
+        next.push(Next { at: Position { id: NodeId { file: id.file, node }, context: context.clone() }, via: .Assign, index: .Some(position) })
+    }
+}
+
+/// Forward from an argument into the parameters it becomes. Whether the
+/// call has callees that the walk may enter.
+priv fn Crawl.into_callees(mut crawl: Crawl, mut p: Program, at: Position, call_node: u32, mut next: Vec<Next>) -> bool needs { Files, Host } {
+    let source = at.id
+    let call = NodeId { file: source.file, node: call_node }
+    let .Some(inner) = at.context.enter(call) else { return false }
+    let targets = crawl.targets(mut p, call)
+    let .Some(index) = p.at(source.file).call_by_node.lookup(call_node) else { return false }
+    let facts = p.at(source.file)
+    for target in targets {
+        let made = facts.calls[index]
+        if target.mode.receiver(made) == .Some(source.node) { push_receivers(p, target.function, inner, mut next) }
+        if p.rules.parameter_inputs && !made.arg_names.is_empty() { continue }
+        let args = target.mode.args(facts, made) ?? []
+        let .Some(position) = args.find_index({ node => node == source.node }) else { continue }
+        let .Some(bound) = target.bound.args.clone() else { continue }
+        push_parameters(p, target.function, (position + bound.len()).to_u32(), inner, mut next)
+    }
+    !targets.is_empty()
+}
+
+/// Whether the walk cannot go on from a boundary.
+priv fn Crawl.ends_at(mut crawl: Crawl, mut p: Program, at: Position) -> bool needs { Files, Host } {
+    let node = p.node(at.id)
+    if node.kind is .Call { return crawl.targets(mut p, at.id).is_empty() }
+    if node.kind is .Parameter && node.binding && node.function is .Some(index) {
+        if !at.context.stack.is_empty() { return false }
+        return at.context.ascents >= MAX_ASCENTS || crawl.call_nodes(mut p, FunctionId { file: at.id.file, index }).is_empty()
+    }
+    true
+}

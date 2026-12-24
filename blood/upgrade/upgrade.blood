@@ -1,0 +1,104 @@
+/// `codemod workflow upgrade`: turn workflow.yaml files into workflow.ts, and
+/// move a package to the modules that this version has.
+///
+/// The path may be a package (a directory with codemod.yaml or workflow.yaml),
+/// a workflow file, or a directory of packages such as a monorepo: then every
+/// package below it is upgraded.
+///
+/// The upgrade is a workflow of its own (`Upgrade.request`), so that every change
+/// goes through the engine: a diff for a dry run, one commit, exit code 2 when
+/// a package is blocked. `--legacy` (`Upgrade.run_legacy`) is the one from
+/// before that, which writes directly. Both have the translator of `compat`.
+namespace upgrade
+
+pub struct Upgrade {
+    /// The current directory without.
+    pub path: Option<str> = .None
+    /// Keep the YAML files next to the new workflow.ts files.
+    pub keep_yaml: bool = false
+    pub dry_run: bool = false
+}
+
+/// The run that upgrades. The command starts it the way `codemod workflow
+/// run` does, but nobody is asked: the run is trusted, everything it asks for
+/// is approved, and uncommitted changes are fine. In the text format it then
+/// says what happened with `Request.report`.
+///
+/// This is no service, as a run cannot be started from inside of a layer: its
+/// workers would reach what the layer needs.
+pub struct Request {
+    /// The workflow's file.
+    pub workflow: str
+    pub target: str
+    pub params: std.json.Value
+    pub name: str = "workflow upgrade"
+    pub dry_run: bool
+}
+
+/// The run for an upgrade that is not `legacy`; that one is `run_legacy`.
+pub fn Upgrade.request(args: Upgrade) -> Request needs { std.sys.Fs, std.sys.Env } fails { console.Failure } {
+    let (target, file) = target_of(entry_at(args.path ?? here()?)?)
+    let params = std.json.object()
+    params.push("keepYaml", std.json.Value.Bool(args.keep_yaml))
+    if file is .Some(file) { params.push("file", wire.text_value(file)) }
+    Request { workflow: workflow_file()?, target, params: params.finish(), dry_run: args.dry_run }
+}
+
+fn here() -> str needs { std.sys.Fs } fails { console.Failure } { std.sys.Fs.resolve(".") catch { why => fail broken(why) } }
+
+fn broken(why: std.sys.IoError) -> console.Failure { console.failure(wire.io_text(why.kind)) }
+
+/// `path` with the links of its directory resolved but not the file's own: a
+/// linked workflow is the planner's to refuse, not to swap for the file it
+/// points to.
+priv fn entry_at(path: str) -> str needs { std.sys.Fs } fails { console.Failure } {
+    let missing = console.failure("${path} does not exist")
+    if layout.file_name(path) is .Some(name) && !is_absent(path) {
+        let folder = layout.directory_of(path) ?? ""
+        let folder = layout.canonical(if folder.is_empty() { "." } else { folder }) catch { _ => fail missing }
+        return layout.join(folder, name)
+    }
+    layout.canonical(path) catch { _ => fail missing }
+}
+
+/// Whether nothing is at `path`, not even a link that leads nowhere.
+fn is_absent(path: str) -> bool needs { std.sys.Fs } { path.is_empty() || (try std.sys.Fs.stat(path)).ok().is_none() }
+
+/// The target to run on, and for a workflow file its path in it: the file's
+/// package (the nearest directory up with a codemod.yaml), else its directory.
+priv fn target_of(path: str) -> (str, Option<str>) needs { std.sys.Fs } {
+    if layout.is_dir(path) { return (path.clone(), .None) }
+    let folder = layout.directory_of(path) ?? "/"
+    let package = package_above(folder) ?? folder
+    let file = layout.below(path, package) ?? path
+    (package, .Some(file.replace("\\", "/")))
+}
+
+/// The nearest directory with a codemod.yaml, from `folder` up.
+fn package_above(folder: str) -> Option<str> needs { std.sys.Fs } {
+    let at = folder.clone()
+    loop {
+        if layout.is_file(layout.join(at, manifest.FILE)) { return .Some(at) }
+        let .Some(above) = layout.directory_of(at) else { return .None }
+        at = above
+    }
+}
+
+/// The workflow on disk, where a paused run can be resumed from.
+priv fn workflow_file() -> str needs { std.sys.Fs, std.sys.Env } fails { console.Failure } {
+    let .Some(data) = layout.data_folder() else { fail console.failure("Could not find the data directory") }
+    let folder = "${data}/codemod/cache/upgrade/${auth.VERSION}"
+    let file = "${folder}/workflow.ts"
+    let kept = (try layout.read_text(file)).ok()
+    if !(kept is .Some(text) && text == WORKFLOW) {
+        layout.make_dirs(folder) catch { why => fail cannot("write", folder, why) }
+        write(file, WORKFLOW)?
+    }
+    file
+}
+
+fn write(path: str, text: str) needs { std.sys.Fs } fails { console.Failure } {
+    layout.write_text(path, text) catch { why => fail cannot("write", path, why) }
+}
+
+fn cannot(do_what: str, path: str, why: std.sys.IoError) -> console.Failure { console.because("cannot ${do_what} ${path}", wire.io_text(why.kind)) }

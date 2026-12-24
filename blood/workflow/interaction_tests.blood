@@ -1,0 +1,77 @@
+namespace workflow
+
+priv fn capabilities() -> Approval { .Capabilities { modules: ["child_process"] } }
+priv fn manual() -> Approval { .Manual { message: "go?" } }
+
+/// What an unattended run answers, without and with `--approve`.
+priv fn unattended(ask: Ask, approval: Approval) -> (Decision, Decision) {
+    let without = provide { Interaction.Unattended(false) } { Interaction.ask(ask, approval) }
+    let with_all = provide { Interaction.Unattended(true) } { Interaction.ask(ask, approval) }
+    (without, with_all)
+}
+
+test "a blanket approval does not grant capabilities" {
+    assert unattended(Ask {}, capabilities()) == (Decision.Denied, Decision.Denied)
+    assert unattended(Ask {}, manual()) == (Decision.Deferred, Decision.Approved)
+}
+
+test "question ids name the kind and the step" {
+    assert manual().question_id(.Some("3/0")) == "approval:3/0"
+    assert capabilities().question_id(.Some("1")) == "capabilities:1"
+    assert Approval.UncommittedChanges { path: ".", not_a_repository: false }.question_id(.Some("2")) == "uncommitted-changes"
+    assert manual().unanswered() == Decision.Deferred
+    assert capabilities().unanswered() == Decision.Denied
+}
+
+/// What a package would run or send is never done unattended without
+/// `--approve`.
+test "unattended runs refuse what a package would run or send" {
+    let approvals: Vec<Approval> = [
+        .ShellCommand { command: "ls" },
+        .PullRequest { title: "Update", branch: "update" },
+        .Agent { agent: "Claude Code", prompt: "Migrate", autonomy: "full", endpoint: .None },
+        .HttpRequest { method: "POST", url: "https://example.com/", env: ["TOKEN"] },
+    ]
+    for approval in approvals { assert unattended(Ask {}, approval) == (Decision.Denied, Decision.Approved) }
+}
+
+test "an unattended run of one's own workflow runs its steps" {
+    let own = Ask { trusted: true }
+    let shell: Approval = .ShellCommand { command: "ls" }
+    let http: Approval = .HttpRequest { method: "GET", url: "https://example.com/", env: [] }
+    assert unattended(own, shell).0 == Decision.Approved
+    assert unattended(own, http).0 == Decision.Approved
+    // A package's steps, and a registry package nested in one's own.
+    assert unattended(Ask {}, shell).0 == Decision.Denied
+    assert unattended(Ask {}, http).0 == Decision.Denied
+    // Trust is not an answer to a manual approval, nor a capability.
+    assert unattended(own, manual()).0 == Decision.Deferred
+    assert unattended(own, capabilities()).0 == Decision.Denied
+    assert shell.scope() == .Some("shell")
+    assert http.scope() == .Some("http")
+    assert capabilities().scope() == .None
+}
+
+test "agent and http questions say what would run" {
+    let agent: Approval = .Agent {
+        agent: "the built-in agent"
+        prompt: "Do\n  this ${"x".repeat(400)}"
+        autonomy: "full"
+        endpoint: .Some("https://llm.example")
+    }
+    assert agent.question_id(.Some("2")) == "agent-run:2"
+    let prompt = agent.prompt()
+    assert prompt.starts_with("Run the built-in agent at https://llm.example (it edits files and runs commands without asking) with this prompt: Do this xxx")
+    assert prompt.ends_with("…?")
+    assert agent.to_json().encode().starts_with(r#"{"kind":"agent","#)
+
+    let http: Approval = .HttpRequest { method: "POST", url: "https://example.com/hook", env: ["GITHUB_TOKEN"] }
+    assert http.question_id(.Some("0")) == "http:0"
+    assert http.prompt() == "Send POST https://example.com/hook, with the environment variable GITHUB_TOKEN in its headers?"
+    assert http.to_json().encode() == r#"{"kind":"http-request","method":"POST","url":"https://example.com/hook","env":["GITHUB_TOKEN"]}"#
+}
+
+test "an excerpt is one line and says when it is cut" {
+    assert excerpt("one\u{a0}two\u{3000}\n three", 20) == "one two three"
+    assert excerpt("one two", 5) == "one t…"
+}

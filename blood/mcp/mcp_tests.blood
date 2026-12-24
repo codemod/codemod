@@ -1,0 +1,187 @@
+namespace mcp
+
+/// What a client says, and what it hears.
+struct Talk { lines: Vec<str> = [], due: u64 = 0, said: u64 = 0, heard: Vec<str> = [], trouble: Vec<str> = [] }
+
+shareable service Stage {
+    /// The client says these lines, and hangs up once it has `due` answers.
+    fn begin(lines: Vec<str>, due: u64);
+    fn ended() -> Talk;
+}
+
+layer Client.Staged: Client, Stage needs { std.sys.Clock } {
+    let talk: Shared<Mutex<Talk>> = Shared.new_mutex(Talk {})
+
+    fn begin(lines: Vec<str>, due: u64) { talk.with_mutex({ mut talk => talk = Talk { lines: lines.clone(), due } }) }
+    fn ended() -> Talk { talk.with_mutex({ mut talk => talk.clone() }) }
+
+    fn next() -> Option<Vec<u8>> {
+        let line: Option<str> = talk.with_mutex({ mut talk =>
+            talk.said += 1
+            if talk.said <= talk.lines.len() { Option<str>.Some(talk.lines[talk.said - 1].clone()) } else { Option<str>.None }
+        })
+        if line is .Some(line) { return .Some(std.bytes.of_str(line)) }
+        let deadline = std.sys.Clock.now() + 20_000_000_000
+        while std.sys.Clock.now() < deadline && talk.with_mutex({ mut talk => talk.heard.len() < talk.due }) { std.sys.Clock.sleep(std.time.millis(2)) }
+        .None
+    }
+    fn send(line: str) { talk.with_mutex({ mut talk => talk.heard.push(line.clone()) }) }
+    fn misunderstood(why: str) { talk.with_mutex({ mut talk => talk.trouble.push(why.clone()) }) }
+    fn remark(_text: str) {}
+}
+
+layer Machine = { System, std.sys.ProcSys, std.tasks.PoolTasks, workflow_build.Builder.Live, step_code.LibraryLive, engines.Syntax.Live, Trees.Exact, Feedback.Off, Docs.Bundled, Client.Staged }
+
+/// The tests here compare text by text.
+layer Trees.Exact: strictness.Trees { fn parse(_language: str, _text: str) -> strictness.Tree fails { strictness.NoTree } { fail .NoParser } }
+
+/// The published pages are left alone.
+layer Docs.Bundled: agent_docs.Docs {
+    fn read(guide: agent_docs.Guide, _wait_ns: u64) -> str { guide.bundled() }
+    fn serve() {}
+    fn close() {}
+}
+
+priv const HELLO: str = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#
+priv const READY: str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+priv const PING: str = r#"{"jsonrpc":"2.0","id":"p","method":"ping"}"#
+
+/// What a client hears that says these lines, and why the server gave up.
+priv fn hold(lines: Vec<str>, due: u64, log: Option<str>) -> (Talk, Option<str>) needs { Machine } {
+    Stage.begin(lines, due)
+    let gave_up = (try serve(log)).err().map({ move why => why.message.clone() })
+    (Stage.ended(), gave_up)
+}
+
+/// The text a tool answers with.
+priv fn text_of(tool: str, arguments: str) -> str needs { Machine } fails { std.NotFound, wire.BadJson } {
+    let request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"${tool}\",\"arguments\":${arguments}}}"
+    let (talk, _) = hold([HELLO, READY, request], 2, .None)
+    let answer = wire.parse(std.bytes.of_str(talk.heard[1]), { mut reader => reader.value()? })?
+    let result = at(answer, "result")
+    if at(result, "isError") is .Bool(false) && at(result, "content") is .List { items } && items.len() == 1 { return text_at(items[0], "text") ?? "" }
+    fail std.NotFound {}
+}
+
+test "the server introduces itself" {
+    provide { Machine } {
+        let (talk, gave_up) = hold([HELLO, READY], 1, .None)
+        assert gave_up.is_none() && talk.trouble.is_empty() && talk.heard.len() == 1
+        let answer = wire.parse(std.bytes.of_str(talk.heard[0]), { mut reader => reader.value()? })?
+        let result = at(answer, "result")
+        assert is_object(at(at(result, "capabilities"), "tools")) && is_object(at(at(result, "capabilities"), "resources"))
+        let instructions = text_at(result, "instructions") ?? ""
+        for words in [
+            "validate_codemod_package", "jssg-gotchas", "jssg-utils-instructions", "@jssg/utils", "semantic_analysis", "semanticAnalysis", "{ edit, data }", "{ edit: null, data }"
+            "data is any JSON value", "group by variant", "[{ file, data }] sorted by path", "Snapshot data.json", "no dots in the name segment"
+            "codemod-creation-workflow-instructions", "Insights mining", "Performant codemods", "direct codemod init", "auth-derived author", "anonymous feedback"
+        ] { assert instructions.contains(words) }
+        assert !instructions.contains("scaffold_codemod_package") && !instructions.contains("useMetricAtom")
+    }
+}
+
+test "a conversation has to begin as the protocol says" {
+    provide { Machine } {
+        for (lines, message) in [
+            (Vec<str>.new(), "connection closed: initialized request"), ([PING.clone()].to_vec(), "expect initialized request, but received: ping")
+            (["{"].to_vec(), "connection closed: initialized request"), ([HELLO.clone()].to_vec(), "connection closed: initialize notification")
+            ([HELLO.clone(), PING.clone()].to_vec(), "expect initialized notification, but received: ping")
+        ] {
+            let (_, gave_up) = hold(lines, 0, .None)
+            assert (gave_up ?? "") == message
+        }
+    }
+}
+
+test "what cannot be read ends the conversation" {
+    provide { Machine } {
+        let (talk, gave_up) = hold([HELLO, READY, r#"{"jsonrpc":"2.0","id":1,"method":"no/such"}"#, PING], 1, .None)
+        assert gave_up.is_none() && talk.heard.len() == 1 && talk.trouble == ["data did not match any variant of untagged enum JsonRpcMessage"]
+        let (talk, _) = hold([HELLO, READY, "nonsense"], 1, .None)
+        assert talk.trouble == ["expected ident at line 1 column 2"]
+    }
+}
+
+test "notifications of other protocols are passed over" {
+    provide { Machine } {
+        let (talk, _) = hold([HELLO, READY, r#"{"method":"window/logMessage","params":1}"#, r#"{"jsonrpc":"2.0","id":4,"method":"notifications/new"}"#, PING], 2, .None)
+        assert talk.heard[1] == r#"{"jsonrpc":"2.0","id":"p","result":{}}"# && talk.trouble.is_empty()
+    }
+}
+
+test "a request that cannot be fulfilled is refused" {
+    provide { Machine } {
+        for (request, error) in [
+            (r#""method":"tools/call","params":{"name":"nope"}"#, r#"{"code":-32602,"message":"tool not found"}"#)
+            (r#""method":"tools/call","params":{"name":"dump_ast"}"#, r#"{"code":-32602,"message":"failed to deserialize parameters: missing field `source_code`"}"#)
+            (r#""method":"resources/read","params":{"uri":"nope"}"#, r#"{"code":-32002,"message":"resource_not_found","data":{"uri":"nope"}}"#)
+            (r#""method":"logging/setLevel","params":{"level":"info"}"#, r#"{"code":-32601,"message":"logging/setLevel"}"#)
+        ] {
+            let (talk, _) = hold([HELLO, READY, "{\"jsonrpc\":\"2.0\",\"id\":1,${request}}"], 2, .None)
+            assert talk.heard[1] == "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":${error}}"
+        }
+    }
+}
+
+test "the tools of old read the guides" {
+    provide { Machine } {
+        assert text_of("get_jssg_instructions", "{}")?.contains("JSSG")
+        // `null` is as good as no arguments.
+        assert text_of("get_jssg_runtime_capabilities", "null")?.contains("Canonical JSSG Runtime Capabilities Documentation")
+        let troubleshooting = text_of("get_codemod_troubleshooting", "{}")?
+        for words in [
+            "Troubleshooting", "codemod telemetry off", "<!-- Local source: docs/community/cli/telemetry.mdx -->", "What to send your IT team", "Server won't start"
+            "<!-- Local source: docs/community/troubleshooting.mdx -->"
+        ] { assert troubleshooting.contains(words) }
+        assert text_of("get_codemod_creation_workflow", "{}")?.contains("Codemod Creation")
+        assert text_of("get_codemod_maintainer_monorepo", "{}")?.contains("Canonical Codemod Maintainer Documentation")
+    }
+}
+
+test "the kinds of nodes are shown between fences" {
+    provide { Machine } {
+        assert text_of("dump_ast", r#"{"source_code":"a","language":"tsx"}"#)? == "```\nprogram\n expression_statement\n  identifier\n\n```"
+    }
+}
+
+test "a transform is tried on texts and files" {
+    provide { Machine } {
+        std.r#test.with_temp_dir("mcp", { dir =>
+            std.sys.write_text("${dir}/t.ts", "export default (root) => root.root().text().replace('var', 'const');\n")?
+            std.sys.write_text("${dir}/in.ts", "var a;")?
+            let given = "\"language\":\"ts\",\"codemod_file\":\"${dir}/t.ts\""
+            let both = r#"["var b>>>const b",{"type":"file-system","input_file":"DIR/in.ts","expected_output_file":"DIR/in.ts"}]"#.replace("DIR", dir)
+            assert text_of("run_jssg_tests", "{${given},\"tests\":[\"var b>>>const b\"]}")? == "{\n  \"success\": \"true\",\n  \"message\": \"All 1 tests passed! 🎉\"\n}"
+            let failed = text_of("run_jssg_tests", "{${given},\"tests\":${both}}")?
+            assert failed.contains("\"message\": \"1 of 2 tests failed. 1 tests passed.\"") && failed.contains("\"message\": \"test_0 passed\"") && failed.contains("+const a;")
+            assert text_of("run_jssg_tests", "{\"language\":\"ts\",\"codemod_file\":\"${dir}/none.ts\",\"tests\":[]}")?.contains("Codemod file not found: ${dir}/none.ts")
+        })?
+    }
+}
+
+test "test cases come as texts or objects" {
+    let texts = "[\"const a = 1;>>>const a = 2;\",{\"type\":\"adhoc\",\"input_code\":\"const a = 1;\",\"expected_output_code\":\"const a = 2;\"}]"
+    let request = wire.parse(std.bytes.of_str("{\"language\":\"\",\"codemod_file\":\"\",\"tests\":${texts}}"), { mut reader => read_tests(mut reader)? })?
+    assert request.cases.len() == 2 && request.timeout_seconds == 30
+    for one in request.cases { assert one is .Texts { input, expected } && input == "const a = 1;" && expected == "const a = 2;" }
+}
+
+test "the use of tools is noted in the log" {
+    provide { Machine } {
+        std.r#test.with_temp_dir("mcp", { dir =>
+            let log = "${dir}/new/usage.log"
+            let _ = hold([HELLO, READY, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_node_types","arguments":{"language":"zz"}}}"#], 2, .Some(log.clone()))
+            let lines = layout.lines_of(layout.read_text(log)?)
+            assert lines.len() == 2 && lines[0].ends_with("\tserver:initialize") && lines[1].ends_with("\ttool:get_node_types")
+        })?
+        provide { std.sys.MemFs, std.sys.Clock.Live } {
+            note(.Some("usage.log"), "resource:jssg-instructions")
+            assert layout.read_text("usage.log")?.ends_with("\tresource:jssg-instructions\n")
+        }
+    }
+}
+
+test "a tool is found by what a person calls it" {
+    for (name, found) in [("node-types", "get_node_types"), ("Dump-AST", "dump_ast"), ("get_jssg_gotchas", "get_jssg_gotchas")] { assert tool_named(name) is .Some(tool) && tool.name == found }
+    assert tool_named("nope").is_none() && tools().len() == 18
+}

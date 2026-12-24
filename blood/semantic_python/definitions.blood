@@ -1,0 +1,131 @@
+/// Definitions and references, which ty finds.
+namespace semantic_python
+
+fn Tree.definition(tree: Tree, path: str, range: language_core.ByteRange) -> Option<language_core.DefinitionResult> needs { std.sys.Fs, engines.Python } fails { language_core.SemanticError } {
+    let asked = Asked.open(tree, path)?
+    let places = asked.definitions(asked.spot(range.start))?
+    let place = places.get_view(0) ?? return .None
+    let content = asked.content(tree, place)
+    .Some(language_core.DefinitionResult {
+        location: location_of(place, content)
+        // As text: another way to write the path is another file.
+        kind: if place.path == path { .Local } else { .External }
+        content
+    })
+}
+
+/// A question to ty about one file.
+priv struct Asked {
+    file: str
+    text: str
+    /// The workspace that ty has open. None when the file is on its own.
+    ty: Option<u64>
+}
+
+priv fn Asked.open(tree: Tree, path: str) -> Asked needs { std.sys.Fs, engines.Python } fails { language_core.SemanticError } {
+    let text = tree.text(path)?.text
+    let .Some(root) = tree.root else { return Asked { file: path.clone(), text, ty: .None } }
+    Asked { file: tree.texts.canonical(path), text, ty: .Some(tree.texts.indexed_ty(root)?) }
+}
+
+priv fn Asked.definitions(asked: Asked, spot: engines.PythonSpot) -> Vec<engines.PythonPlace> needs { engines.Python } fails { language_core.SemanticError } {
+    let found = if asked.ty is .Some(ty) { try engines.Python.definitions(ty, spot) } else { try engines.Python.definitions_in(spot.path, asked.text, spot.offset) }
+    match found {
+        .Ok(places) => places
+        .Err(refused) => fail failure_of(spot.path, refused.why)
+    }
+}
+
+/// None when there is no name there.
+priv fn Asked.references(asked: Asked, spot: engines.PythonSpot) -> Option<Vec<engines.PythonPlace>> needs { engines.Python } fails { language_core.SemanticError } {
+    let found = if asked.ty is .Some(ty) { try engines.Python.references(ty, spot) } else { try engines.Python.references_in(spot.path, asked.text, spot.offset) }
+    match found {
+        .Ok(places) => places
+        .Err(refused) => fail failure_of(spot.path, refused.why)
+    }
+}
+
+priv fn Asked.spot(asked: Asked, offset: u32) -> engines.PythonSpot { engines.PythonSpot { path: asked.file.clone(), offset } }
+
+priv fn failure_of(file: str, why: str) -> language_core.SemanticError { .Internal(if why == engines.NO_FILE { "File not cached: $file" } else { why.clone() }) }
+
+/// The text that ty read of a file.
+priv fn Asked.content(asked: Asked, tree: Tree, place: engines.PythonPlace) -> str needs { std.sys.Fs, engines.Python } {
+    if place.in_library { return engines.Python.library(place.path) ?? "" }
+    let .Some(ty) = asked.ty else { return asked.text.clone() }
+    // Of a notebook, ty reads the code.
+    if place.path.ends_with(".ipynb") { return engines.Python.source(ty, place.path) ?? "" }
+    tree.text_of(place.path) ?? engines.Python.source(ty, place.path) ?? ""
+}
+
+/// ty does not say what kind of symbol it is.
+priv fn location_of(place: engines.PythonPlace, content: str) -> language_core.SymbolLocation {
+    let name = ""
+    if std.text.get_view(content, place.start.to_u64(), place.end.to_u64()) is .Some(found) { name = found.to_owned() }
+    language_core.SymbolLocation {
+        file_path: place.path.clone()
+        range: language_core.ByteRange { start: place.start, end: place.end }
+        kind: .Unknown
+        name
+    }
+}
+
+fn Tree.references(tree: Tree, path: str, range: language_core.ByteRange) -> language_core.ReferencesResult needs { std.sys.Fs, engines.Python } fails { language_core.SemanticError } {
+    let asked = Asked.open(tree, path)?
+    let texts: Map<str, str> = Map.new()
+    let places = if asked.ty.is_some() { asked.through_aliases(tree, range.start, mut texts)? } else { asked.references(asked.spot(range.start))? ?? [] }
+    let by_file: Map<str, Vec<language_core.SymbolLocation>> = Map.new()
+    let in_library: Set<str> = Set.new()
+    for place in places {
+        if !texts.contains(place.path) { texts.insert(place.path.clone(), asked.content(tree, place)) }
+        by_file.push_entry(place.path.clone(), location_of(place, texts.get_view(place.path) ?? ""))
+        if place.in_library { in_library.insert(place.path.clone()) }
+    }
+    let files: Vec<language_core.FileReferences> = []
+    for (file, locations) in move by_file.into_entries() {
+        files.push(language_core.FileReferences { content: if in_library.contains(file) { "" } else { texts.lookup(file) ?? "" }, file_path: file, locations })
+    }
+    files.sort_by({ a, b => selection.path_order(a.file_path, b.file_path) })
+    language_core.ReferencesResult { files }
+}
+
+/// Enough for chains of imports under other names; real programs have few.
+priv const MAX_QUERIES: u64 = 64
+
+/// ty's own references stop at `from m import x as y`, in both directions.
+/// But the uses of `y` are uses of what `x` is, so go on from there.
+priv fn Asked.through_aliases(asked: Asked, tree: Tree, offset: u32, mut texts: Map<str, str>) -> Vec<engines.PythonPlace> needs { std.sys.Fs, engines.Python } fails { language_core.SemanticError } {
+    let queue: Vec<engines.PythonSpot> = [asked.spot(offset)]
+    let queried: Set<engines.PythonSpot> = Set.new()
+    let seen: Set<engines.PythonPlace> = Set.new()
+    let found: Vec<engines.PythonPlace> = []
+    while (try queue.pop()).ok() is .Some(spot) {
+        if queried.len() >= MAX_QUERIES || !queried.insert(spot.clone()) { continue }
+        for place in asked.references(spot)? ?? [] {
+            if !seen.insert(place.clone()) { continue }
+            if !texts.contains(place.path) { texts.insert(place.path.clone(), asked.content(tree, place)) }
+            for python_facts.Alias { name, alias } in tree.aliases_in(place.path, texts.get_view(place.path) ?? "") {
+                if name.start == place.start && name.end == place.end {
+                    queue.push(engines.PythonSpot { path: place.path.clone(), in_library: place.in_library, offset: alias.start })
+                } else if alias.start == place.start && alias.end == place.end {
+                    // ty answers `x` in `x as y` with the uses of `y`, so ask
+                    // where `x` is defined instead.
+                    let named = engines.PythonSpot { path: place.path.clone(), in_library: place.in_library, offset: name.start }
+                    for found in asked.definitions(named)? { queue.push(engines.PythonSpot { path: found.path.clone(), in_library: found.in_library, offset: found.start }) }
+                }
+            }
+            found.push(place.clone())
+        }
+    }
+    found
+}
+
+/// The aliases of a text, found out once.
+priv fn Tree.aliases_in(tree: Tree, path: str, text: str) -> Vec<python_facts.Alias> needs { engines.Python } {
+    let revision = std.hash.xxh64(text, 0)
+    let known = tree.aliases.with_mutex({ known => known.lookup(path) })
+    if known is .Some(known) && known.0 == revision { return known.1 }
+    let aliases = python_facts.outline_of(python_facts.read(text)).aliases
+    tree.aliases.with_mutex({ mut known => known.insert(path.clone(), (revision, aliases.clone())) })
+    aliases
+}

@@ -1,0 +1,48 @@
+/// The file texts a provider answers about during one step.
+namespace language_core
+
+/// File texts as they were when the step started. A file is pinned the first
+/// time a query reads it, or when the run tells the provider its text (an
+/// earlier step's edit in a dry run). Later reads return the pinned text, so
+/// every answer in a step describes the same workspace, whatever the step
+/// writes to disk meanwhile. Whoever makes one releases it: a layer with
+/// `defer FileSnapshot.release(move snapshot)`.
+pub struct FileSnapshot { priv files: Shared<Mutex<Map<str, str>>> }
+
+pub fn FileSnapshot.new() -> FileSnapshot { FileSnapshot { files: std.sync.Shared.new_mutex(Map.new()) } }
+
+pub fn FileSnapshot.release(move s: FileSnapshot) {
+    let FileSnapshot { files } = s
+    files.release_mutex()
+}
+
+/// The pinned text of `path`, reading and pinning it with `read` first. The
+/// lock is not held while reading: of two readers, the first to finish wins.
+pub fn FileSnapshot.get_or_read(s: FileSnapshot, path: str, read: () -> str fails E) -> str needs { std.sys.Fs } fails { E } {
+    let key = snapshot_key(path)
+    let pinned: Option<str> = s.files.with_mutex { mut files => files.lookup(key) }
+    if pinned is .Some(text) { return text }
+    let text = read()?
+    s.files.with_mutex { mut files =>
+        if files.lookup(key) is .Some(first) { first } else {
+            files.insert(key.clone(), text.clone())
+            text.clone()
+        }
+    }
+}
+
+/// Pin `path` to `content`.
+pub fn FileSnapshot.pin(s: FileSnapshot, path: str, content: str) needs { std.sys.Fs } {
+    let key = snapshot_key(path)
+    s.files.with_mutex { mut files => files.insert(key.clone(), content.clone()) }
+}
+
+/// Forget every pinned text.
+pub fn FileSnapshot.clear(s: FileSnapshot) { s.files.with_mutex { mut files => files = Map.new() } }
+
+/// One key for a file however its path is written; `path` itself where
+/// there is no file.
+priv fn snapshot_key(path: str) -> str needs { std.sys.Fs } {
+    let there = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok().is_some()
+    if there { std.path.resolve(path) ?? path.clone() } else { path.clone() }
+}

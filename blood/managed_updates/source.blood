@@ -1,0 +1,130 @@
+/// Where updates come from: nowhere, a registry or an address.
+namespace managed_updates
+
+pub enum Source {
+    /// Only what this CLI has in it.
+    Local
+    Registry { url: str }
+    Address { url: str }
+}
+
+/// What `--update-source` takes when it is not given.
+pub const DEFAULT_SOURCE: str = "registry"
+
+/// How output and the cache call it.
+pub fn Source.name(s: Source) -> str {
+    match s {
+        .Local => "local_embedded_only"
+        .Registry { url } => "registry:${url}"
+        .Address { url } => "url:${url}"
+    }
+}
+
+/// For statistics.
+pub fn Source.kind(s: Source) -> str {
+    match s {
+        .Local => "local"
+        .Registry { .. } => "registry"
+        .Address { .. } => "url"
+    }
+}
+
+/// Reads what `--update-source` says.
+pub fn parse_source(given: str) -> Source needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    let text = layout.trimmed(given)
+    if text.is_empty() { fail Problem { why: "update source cannot be empty; use `local`, `registry`, or an absolute URL" } }
+    let lower = std.text.ascii_lower_str(text)
+    if lower == "local" { return .Local }
+    if lower == "registry" {
+        let url = registry_url() catch {
+            Problem { why } => fail Problem { why: "could not resolve registry update source: ${why}. Use `--update-source <absolute-url>` or configure default registry." }
+        }
+        return .Registry { url }
+    }
+    if lower.starts_with("registry:") || lower.starts_with("url:") {
+        fail Problem { why: "unsupported update source `${text}`; use `local`, `registry`, or an absolute URL" }
+    }
+    let url = std.url.parse(text) catch {
+        _ => fail Problem { why: "unsupported update source `${text}` (${url_fault(text)}); use `local`, `registry`, or an absolute URL" }
+    }
+    if url.scheme != "http" && url.scheme != "https" { fail Problem { why: "unsupported update source `${text}`; only http/https URLs are supported" } }
+    .Address { url: url.href() }
+}
+
+/// The registry of this run, or else of the user's configuration.
+priv fn registry_url() -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    let preset = layout.trimmed(std.sys.Env.var(auth.REGISTRY_ENV) ?? "")
+    if !preset.is_empty() {
+        let url = std.url.parse(preset) catch { _ => fail Problem { why: "invalid ${auth.REGISTRY_ENV} `${preset}`: ${url_fault(preset)}" } }
+        return url.href()
+    }
+    let store = auth.open_store() catch { auth.Error { message, .. } => fail Problem { why: "failed to initialize token storage: ${message}" } }
+    let config = store.config() catch { auth.Error { message, .. } => fail Problem { why: "failed to load CLI config: ${message}" } }
+    let configured = layout.trimmed(config.default_registry)
+    if configured.is_empty() { fail Problem { why: "default registry is empty" } }
+    let url = std.url.parse(configured) catch { _ => fail Problem { why: "invalid default registry URL `${configured}`: ${url_fault(configured)}" } }
+    url.href()
+}
+
+/// What is wrong with an address that is none.
+priv fn url_fault(text: str) -> str {
+    let .Some((scheme, rest)) = cut(text, ":") else { return "relative URL without a base" }
+    if !is_scheme(scheme) { return "relative URL without a base" }
+    while rest.starts_with("/") || rest.starts_with("\\") { rest = rest[1..].clone() }
+    let host = rest
+    for mark in ["/", "\\", "?", "#"] { if cut(host, mark) is .Some((before, _)) { host = before } }
+    while cut(host, "@") is .Some((_, after)) { host = after }
+    if host.starts_with("[") {
+        let .Some((address, after)) = cut(host, "]") else { return "invalid IPv6 address" }
+        let known = (try std.url.parse("http://${address}]")).is_ok()
+        return if known && after.starts_with(":") { "invalid port number" } else { "invalid IPv6 address" }
+    }
+    if cut(host, ":") is .Some((name, port)) {
+        host = name
+        if !host.is_empty() && !port.is_empty() && (whole_number(port) ?? std.u64.MAX) > 65535 { return "invalid port number" }
+    }
+    if host.is_empty() { return "empty host" }
+    let labels = host.split(".")
+    let last = labels[labels.len() - 1].clone()
+    if last.is_empty() && labels.len() > 1 { last = labels[labels.len() - 2].clone() }
+    if last.starts_with("0x") || last.starts_with("0X") || whole_number(last).is_some() { return "invalid IPv4 address" }
+    "invalid international domain name"
+}
+
+priv fn is_scheme(text: str) -> bool {
+    for at in 0..text.len() {
+        let c = std.text.ascii_lower(text.byte(at))
+        let letter = c >= 'a' && c <= 'z'
+        if !(letter || (at > 0 && ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'))) { return false }
+    }
+    !text.is_empty()
+}
+
+/// Where the manifest is.
+fn Source.endpoint(s: Source) -> str {
+    match s {
+        .Local => ""
+        .Registry { url } => {
+            let base = url.clone()
+            while base.ends_with("/") { base = base[..base.len() - 1].clone() }
+            "${base}/api/v1/ai/managed-components/manifest"
+        }
+        .Address { url } => url.clone()
+    }
+}
+
+/// Gets something from the source, as the user that is logged in there.
+fn Source.get(s: Source, url: str) -> web.Response needs { std.sys.Env, std.sys.Fs, web.Web } fails { web.Unreachable } {
+    let request = web.get(url)
+    request.timeout_ns = 3_000_000_000
+    if s is .Registry { url: registry } {
+        if (try stored_token(registry)) is .Ok(.Some(token)) { return web.Web.send(auth.authorized(move request, token))? }
+    }
+    request.headers.push(("user-agent", auth.user_agent()))
+    web.Web.send(request)?
+}
+
+priv fn stored_token(registry: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } fails { auth.Error } {
+    let store = auth.open_store()?
+    if store.account(registry)? is .Some(account) { .Some(account.tokens.access_token.clone()) } else { .None }
+}

@@ -1,0 +1,37 @@
+/// Script installs and their updates.
+///
+/// `install.sh` and `install.ps1` put the binary in `~/.codemod/bin`, which
+/// the user owns, so that updating never needs sudo, and write
+/// `~/.codemod/install.json`. Only such an install updates itself: npm,
+/// Homebrew and cargo own the binaries they installed (see `ownership.blood`).
+///
+/// Releases are GitHub release assets. Each `codemod-cli@<version>` release
+/// has a `manifest.json` that describes it. Installs follow the release that
+/// GitHub marks as latest, which moves only together with npm's `latest`
+/// (`.github/scripts/promote-cli.sh`), so they get the same version as
+/// `npm install -g codemod`. Asset downloads do not count against the rate
+/// limit of GitHub's API.
+namespace self_update
+
+/// Why an update failed: what was being done, then what is behind it.
+pub struct UpdateError {
+    pub message: str
+    pub causes: Vec<str> = []
+}
+
+/// On one line, from the outside in.
+pub fn UpdateError.text(e: UpdateError) -> str {
+    let parts: Vec<str> = [e.message.clone()]
+    parts.append_move(e.causes.clone())
+    std.text.join(parts, ": ")
+}
+
+priv fn failed(message: str) -> UpdateError { UpdateError { message: message.clone() } }
+
+priv fn failed_by(message: str, cause: str) -> UpdateError { UpdateError { message: message.clone(), causes: [cause.clone()] } }
+
+priv fn unreachable(message: str, why: web.Unreachable) -> UpdateError {
+    let causes: Vec<str> = [why.reason.clone()]
+    causes.append_move(why.causes.clone())
+    UpdateError { message: message.clone(), causes }
+}

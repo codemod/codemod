@@ -1,0 +1,79 @@
+namespace run_commands
+
+test "a 1.x run's changes are found after its other output" {
+    let output = r#"- Fetching "jest/vitest"...
+✔ Successfully fetched "jest/vitest" from local cache.
+[
+  { "kind": "updateFile", "oldPath": "/a.js", "oldData": "const x = 1;", "newData": "const x = 2;" },
+  { "kind": "updateFile", "oldPath": "/b.js", "oldData": "jest.fn()", "newData": "vi.fn()", "more": 1 }
+]"#
+    let changes = legacy_changes(output)? ?? []
+    assert changes == [
+        LegacyChange { kind: "updateFile", old_path: "/a.js", old_data: "const x = 1;", new_data: "const x = 2;" }
+        LegacyChange { kind: "updateFile", old_path: "/b.js", old_data: "jest.fn()", new_data: "vi.fn()" }
+    ]
+    assert legacy_changes("nothing to do")? is .None
+    assert (try legacy_changes("[1]")) is .Err(_)
+}
+
+priv const MANIFEST: str = "schema_version: \"1.0\"\nname: p\nversion: 1.0.0\ndescription: d\nauthor: a\n"
+
+/// The workflow that is run, or why none is.
+priv fn chosen(manifest_text: str, wanted: Option<str>) -> str needs { console.Prompts, std.sys.Host } {
+    let package: Option<manifest.Manifest> = (try manifest.parse("${MANIFEST}${manifest_text}")).ok()
+    match (try choose_workflow("/pkg", package, wanted, true)) { .Ok(found) => "${found.path} ${found.name ?? "-"}", .Err(why) => why.message.clone() }
+}
+
+test "the workflow is the one that is named, else the default" {
+    provide { std.sys.Host } { provide { console.Prompts.Script([]) } {
+        let two = "workflows:\n  - { name: plain, path: workflow.yaml, default: true }\n  - { name: sharded, path: workflows/sharded.yaml }\n"
+        assert chosen(two, .None) == "/pkg/workflow.yaml plain"
+        assert chosen(two, .Some("sharded")) == "/pkg/workflows/sharded.yaml sharded"
+        assert chosen(two, .Some("missing")).contains("not found")
+    } }
+}
+
+test "a package's only workflow is the file that its manifest names" {
+    provide { std.sys.Host } { provide { console.Prompts.Script([]) } {
+        std.r#test.with_temp_dir("package", { dir =>
+            let root = std.sys.Fs.resolve(dir)?
+            layout.write_text("${root}/codemod.yaml", "${MANIFEST}workflow: custom/workflow.yaml\n")?
+            let package = manifest.parse("${MANIFEST}workflow: custom/workflow.yaml\n")?
+            let .Err(why) = try choose_workflow(root, .Some(package.clone()), .None, true) else { assert false; return }
+            assert why.message.contains("custom/workflow.yaml")
+            std.sys.Fs.make_dir_all("${root}/custom")?
+            layout.write_text("${root}/custom/workflow.yaml", "version: \"1\"\nnodes: []\n")?
+            assert choose_workflow(root, .Some(package), .None, true)?.path == "${root}/custom/workflow.yaml"
+        })?
+    } }
+}
+
+test "a package without a manifest has no workflow to name" {
+    provide { std.sys.Host } { provide { console.Prompts.Script([]) } {
+        let .Err(why) = try choose_workflow("/pkg", .None, .Some("x"), true) else { assert false; return }
+        assert why.message == "Cannot select a named workflow without a codemod.yaml manifest."
+    } }
+}
+
+test "a private package's page is the registry's" {
+    let package = core.ResolvedPackage {
+        spec: core.parse_package_spec("@acme/one")?, version: "1.0.0", dir: "/x"
+        origin: .Some(core.PackageOrigin { registry: "https://app.codemod.com", path: "@acme/one", access: .Some("public") })
+    }
+    assert page_of("https://other", .Some(package.clone())) == "https://app.codemod.com/registry/@acme/one"
+    package.origin = .Some(core.PackageOrigin { registry: " ", path: "@acme/one", access: .Some("private") })
+    assert page_of("https://other", .Some(package)) == "https://other/registry"
+}
+
+test "a parameter that is declared as text keeps its text" {
+    let read = parsed(["a=4", "b=4", "c=x=y"], { name => name == "a" })?
+    assert read.encode() == r#"{"a":"4","b":4,"c":"x=y"}"#
+    assert (try parsed(["nothing"], { _name => false })) is .Err(_)
+}
+
+test "labels of a summary are as wide as each other" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        assert row("Modified", console.Look {}, "1") == "  Modified     1"
+        assert row("Would modify", console.Look {}, files_text(2)) == "  Would modify 2 files"
+    } }
+}

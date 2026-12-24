@@ -1,0 +1,86 @@
+/// Ported from the Rust crate's `tests/direct_runner.rs`, but for what only
+/// runs on Windows; the last two are new.
+namespace runners
+
+priv fn environment() -> Map<str, str> needs { std.sys.Env } {
+    let env: Map<str, str> = Map.new()
+    for (key, value) in std.sys.Env.vars() { env.insert(key.clone(), value.clone()) }
+    env
+}
+
+priv fn output_of(command: str) -> CommandOutput needs { std.sys.Host, std.sys.ProcSys } fails { models.Error } {
+    Run { command: command.clone(), env: environment() }.run({ => false }, { _, _ => () })?
+}
+
+test "every line of a step runs, whatever the ones before it do" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        assert output_of("echo message1\necho message2\n")?.stdout == "message1\nmessage2\n"
+        assert output_of("echo before\nexit-is-not-a-command-butterflow\necho after")?.stdout == "before\nafter\n"
+        assert output_of("echo one\nexit 3")?.exit_code == 3
+        assert output_of("echo \"scripts.dev=pulse dev\"")?.stdout == "scripts.dev=pulse dev\n"
+    }
+}
+
+test "the streams are kept apart" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let output = output_of("echo out\necho err >&2")?
+        assert output.stdout == "out\n"
+        assert output.stderr == "err\n"
+    }
+}
+
+test "line endings are kept, and each line is passed on without its own" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let run = Run { command: "printf 'first\\r\\n\\nbad\\377 byte\\r\\nlast\\r'; printf 'bad\\376\\nfinal' >&2", env: environment() }
+        let out: Vec<str> = []
+        let err: Vec<str> = []
+        let output = run.run({ => false }, { stream, line => if stream == .Stdout { out.push(line.clone()) } else { err.push(line.clone()) } })?
+        assert output.exit_code == 0
+        assert !output.cut
+        assert output.stdout == "first\r\n\nbad\u{fffd} byte\r\nlast\r"
+        assert output.stderr == "bad\u{fffd}\nfinal"
+        assert out == ["first", "", "bad\u{fffd} byte", "last\r"]
+        assert err == ["bad\u{fffd}", "final"]
+    }
+}
+
+test "the end of output that is too long is kept" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let many = output_of("yes line | head -n 400000\necho last")?
+        assert many.cut
+        assert many.stdout.len() <= KEPT_OUTPUT
+        assert many.stdout.ends_with("line\nlast\n")
+
+        let one = output_of("head -c 2000000 /dev/zero | tr '\\0' a; echo b")?
+        assert one.cut
+        assert one.stdout.len() == KEPT_OUTPUT
+        assert one.stdout.ends_with("aab\n")
+
+        // The first character has two bytes, and only one would fit.
+        let wide = output_of("printf '\\303\\251'; head -c ${KEPT_OUTPUT - 1} /dev/zero | tr '\\0' a")?
+        assert wide.cut
+        assert wide.stdout.len() == KEPT_OUTPUT - 1
+        assert wide.stdout.starts_with("aaa")
+    }
+}
+
+test "a script runs with the program it names, in the directory it is given" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let run = Run { command: "#!/bin/bash\necho \"$${BASH_VERSION:+bash}\"; pwd; exit 4", env: Map.new(), cwd: .Some("/usr") }
+        let output = run.run({ => false }, { _, _ => () })?
+        assert output.stdout == "bash\n/usr\n"
+        assert output.exit_code == 4
+    }
+}
+
+test "canceling stops the command and what it started" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let pid = std.sync.Atomic.new<u64>(0)
+        let run = Run { command: "sleep 60 & echo $$!; wait", env: environment() }
+        let begun = std.sys.Clock.now()
+        let result = try run.run({ => pid.load(.SeqCst) != 0 }, { _, line => pid.store(std.num.parse_u64(line) ?? 0, .SeqCst) })
+        assert result is .Err(.Canceled)
+        assert std.sys.Clock.now() - begun < 10_000_000_000
+        assert std.sys.ProcSys.kill(pid.load(.SeqCst).to_i32(), 0) != 0
+    }
+}

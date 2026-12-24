@@ -1,0 +1,109 @@
+/// The packages of the workspace, as seen from their files: what they are
+/// called, and what they export to others.
+namespace semantic_js
+
+struct Package {
+    directory: str
+    name: Option<str>
+    exports: Option<std.json.Value>
+    /// `main`, `module`, `types`, `typings` and `source`, as written.
+    entries: Vec<str>
+}
+
+/// A declaration that a package exports, and as what: `@acme/ui#Button`.
+struct PublicName { declared: Declared, label: str }
+
+/// The package that a file is in: the nearest `package.json` in the workspace.
+/// None when that is no JSON.
+fn Workspace.package_of(w: Workspace, file: str) -> Option<Package> needs { std.sys.Fs } {
+    let home = layout.directory_of(file) ?? return .None
+    let known: Option<Option<Package>> = w.memo.parts.view_linear()[part_of(home)].with_mutex({ part => part.homes.lookup(home) })
+    if known is .Some(package) { return package }
+    let package = w.read_package(home)
+    w.memo.parts.view_linear()[part_of(home)].with_mutex({ mut part => part.homes.insert(home.clone(), package.clone()) })
+    package
+}
+
+priv fn Workspace.read_package(w: Workspace, home: str) -> Option<Package> needs { std.sys.Fs } {
+    let directory = home.clone()
+    while w.contains(directory) {
+        if w.text_on_disk(layout.join(directory, "package.json")) is .Some(text) {
+            let json = parsed(.Some(text)) ?? return .None
+            let entries: Vec<str> = []
+            for field in ["main", "module", "types", "typings", "source"] { if text_in(json, field) is .Some(entry) { entries.push(entry) } }
+            let exports: Option<std.json.Value> = .None
+            if json.get_view("exports") is .Some(value) { exports = .Some(value.to_owned()) }
+            return .Some(Package { directory, name: text_in(json, "name"), exports, entries })
+        }
+        directory = layout.directory_of(directory) ?? return .None
+    }
+    .None
+}
+
+/// Why a declaration is called from outside: its package exports it.
+fn Workspace.exported_as(w: Workspace, declared: Declared) -> Vec<language_core.EntryPoint> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    let package = w.package_of(declared.path) ?? return []
+    let labels = [public.label.clone() for public in w.public_names(package) if public.declared == declared]
+    // Its own file can be public, by an `exports` pattern. That also has the
+    // names that an entry module passes on with `export *`.
+    if see(w.files, declared.path, { file => file.symbols.export_name_at(declared.range) }) is .Some(.Some(name)) {
+        for specifier in w.public_specifiers(declared.path) { labels.push("${specifier}#${name}") }
+    }
+    labels.sort()
+    labels.dedup()
+    [language_core.EntryPoint { kind: "export", label: label.clone() } for label in labels]
+}
+
+/// What the modules export that a package has as its entries, without
+/// patterns.
+priv fn Workspace.public_names(w: Workspace, package: Package) -> Vec<PublicName> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    let known: Option<Vec<PublicName>> = w.found.with_mutex({ found => found.exported.lookup(package.directory) })
+    if known is .Some(names) { return names }
+    let targets: Vec<str> = []
+    if package.exports is .Some(exports) { add_all_texts(exports, mut targets) } else { targets = package.entries.clone() }
+    let modules: Vec<str> = []
+    for target in targets {
+        if target.contains("*") || target.ends_with(".d.ts") { continue }
+        if w.resolve(package.directory, "./${without_dots(target)}") is .Some(module) { modules.push(module) }
+    }
+    modules.sort_by({ a, b => selection.path_order(a, b) })
+    modules.dedup()
+    let names: Vec<PublicName> = []
+    for module in modules {
+        let specifiers = w.public_specifiers(module)
+        if specifiers.is_empty() { continue }
+        for name in w.export_names(module) {
+            let landing = w.export_of(module, name) ?? continue
+            for specifier in specifiers { names.push(PublicName { declared: landing.declared(), label: "${specifier}#${name}" }) }
+        }
+    }
+    w.found.with_mutex({ mut found => found.exported.insert(package.directory.clone(), names.clone()) })
+    names
+}
+
+/// How far up to look for the package of an installed module.
+priv const LEVELS: u64 = 8
+
+/// The type declarations for a JavaScript module: `foo.d.ts` beside `foo.js`,
+/// else what its package has as `types`.
+fn Workspace.declarations_for(w: Workspace, module: str) -> Option<str> needs { std.sys.Fs } {
+    let beside = declarations_beside(module) ?? return .None
+    if w.text_on_disk(beside).is_some() { return .Some(beside) }
+    let directory = module.clone()
+    for _ in 0..LEVELS {
+        directory = layout.directory_of(directory) ?? return .None
+        let text = w.text_on_disk(layout.join(directory, "package.json")) ?? continue
+        let json = parsed(.Some(text)) ?? return .None
+        let entry = text_in(json, "types") ?? text_in(json, "typings") ?? return .None
+        let path = layout.join(directory, without_dots(entry))
+        return if w.text_on_disk(path).is_some() { .Some(path) } else { .None }
+    }
+    .None
+}
+
+priv fn declarations_beside(module: str) -> Option<str> {
+    for (extension, declarations) in [(".mjs", ".d.mts"), (".cjs", ".d.cts"), (".jsx", ".d.ts"), (".js", ".d.ts")] {
+        if module.ends_with(extension) { return .Some("${module[..module.len() - extension.len()]}${declarations}") }
+    }
+    .None
+}

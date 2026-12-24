@@ -1,0 +1,137 @@
+namespace commands
+
+priv const REGISTRY: str = "https://app.codemod.com"
+
+/// `body` with a home directory of its own, without the variables of who runs
+/// the tests, and with what is printed kept.
+priv fn at_home(body: () -> () fails E) needs { std.sys.Fs, std.sys.Env.TestControl, std.sys.Env } fails { std.sys.IoError, E } {
+    let dir = std.r#test.TempDir.with_prefix("codemod-commands")?
+    defer dir.close_quiet()
+    std.sys.Env.Test.set("HOME", dir.path())
+    std.sys.Env.Test.set("XDG_CONFIG_HOME", "")
+    body()?
+}
+
+test "without a terminal, or in CI, nobody can be asked" {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.set_tty(true)
+        assert console.is_interactive(false)
+        for ci in ["false", "0", "", " False "] {
+            std.sys.Env.Test.set("CI", ci)
+            assert console.is_interactive(false)
+        }
+        for ci in ["true", "1"] {
+            std.sys.Env.Test.set("CI", ci)
+            assert !console.is_interactive(false)
+        }
+        std.sys.Env.Test.set("CI", "")
+        std.sys.Stdio.Capture.set_tty(false)
+        assert !console.is_interactive(false)
+    }
+}
+
+test "hints name this version, not the latest" {
+    assert hints.npx_codemod(auth.VERSION, "login") == "npx codemod@2.2.0 login"
+}
+
+priv const ADA: str = r#"{"id":"u1","username":"ada","email":"ada@example.com","organizations":[{"name":"acme","role":"admin"},{"name":"solo","role":"member"}]}"#
+
+/// Answers every request with this.
+layer Always(status: u16, body: str): web.Web {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } { web.Response { status, body: std.bytes.of_str(body) } }
+}
+
+layer NoBrowserHere: auth.Browser { fn open(url: str) fails { auth.NoBrowser } { fail auth.NoBrowser { why: "none" } } }
+
+/// What a command prints, on both outputs, and its exit code or its error.
+priv fn printed(run: () -> std.Result<u8, auth.Error>) -> str needs { std.sys.Stdio.CaptureControl } fails { std.Malformed } {
+    std.sys.Stdio.Capture.clear_stdout()
+    let end = match run() {
+        .Ok(code) => "${code}"
+        .Err(e) => e.text()
+    }
+    "${std.sys.Stdio.Capture.stdout_text()?}= ${end}"
+}
+
+priv fn logo_and(text: str) -> str {
+    let lines: Vec<str> = [line.clone() for line in LOGO]
+    "${std.text.join(lines, "\n")}\n${text}"
+}
+
+test "an API key signs in, and whoever has signed in is known until they sign out" {
+    provide { std.sys.Host, std.Log.Null, NoBrowserHere } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        at_home({ =>
+            assert printed({ => try Whoami {}.run() })? == "✗ Not logged in to https://app.codemod.com\n\nRun 'npx codemod@2.2.0 login' to authenticate\n= 1"
+            assert printed({ => try Whoami { format: .Json }.run() })? == "{\"registry\":\"https://app.codemod.com\",\"logged_in\":false,\"user\":null}\n= 1"
+            assert printed({ => try Logout {}.run() })? == "✓ Not logged in to https://app.codemod.com\n= 0"
+            let login = Login { api_key: .Some("s3cret") }
+            provide { Always(401, "{}") } {
+                assert printed({ => try login.run() })? == "= API key validation failed: HTTP 401 Unauthorized - Please check your API key"
+            }
+            provide { Always(200, "s3cret") } {
+                assert printed({ => try login.run() })? == "= Failed to parse user information: error decoding response body"
+            }
+            provide { Always(200, ADA) } {
+                let said = printed({ => try login.run() })?
+                assert said.starts_with("✓ Successfully logged in with API key as ada\nThis API key can only publish to the following organizations:\n  - acme (admin)\n  - solo (member)\n\nYou can now publish packages using 'codemod publish'\n")
+                assert said.ends_with(logo_and("= 0")) && !said.contains("s3cret")
+                // The key is not asked for again.
+                assert printed({ => try Login {}.run() })? == "✓ Already logged in as ada (https://app.codemod.com)\nOrganizations: acme (admin), solo (member)\nUse 'npx codemod@2.2.0 logout' to log out or 'npx codemod@2.2.0 login --registry <url>' to log in to a different registry.\n= 0"
+            }
+            assert printed({ => try Whoami { detailed: true }.run() })? == logo_and("✓ Logged in to: https://app.codemod.com
+Username: ada
+Email: ada@example.com
+User ID: u1
+
+Organizations:
+  - acme (admin)
+  - solo (member)
+
+Token Details:
+Type: Bearer
+Scopes: read, write, publish
+Expires: Never
+Refresh token: None
+= 0")
+            let status = printed({ => try Whoami { detailed: true, format: .Json }.run() })?
+            assert status == "{\"registry\":\"https://app.codemod.com\",\"logged_in\":true,\"user\":${ADA},\"token\":{\"type\":\"Bearer\",\"scopes\":[\"read\",\"write\",\"publish\"],\"expires_at\":null,\"has_refresh_token\":false}}\n= 0"
+            assert printed({ => try Logout {}.run() })? == "✓ Logged out successfully\n✓ Cleared private package cache\n= 0"
+            assert printed({ => try Whoami { format: .Json }.run() })?.contains("\"logged_in\":false")
+            assert printed({ => try Logout { all: true }.run() })? == "✓ Logged out successfully\n✓ Cleared private package cache\n✓ Logged out from all registries\n✓ Cleared all package caches\n= 0"
+        })?
+    } }
+}
+
+test "signing in with the browser needs somebody there, and a known registry" {
+    provide { std.sys.Host, std.Log.Null, NoBrowserHere, Always(200, ADA) } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        at_home({ =>
+            assert printed({ => try Login { format: .Json }.run() })? == "{\"registry\":\"https://app.codemod.com\",\"logged_in\":false,\"user\":null}\n= Browser login requires an interactive terminal. Pass --api-key to log in without one."
+            assert printed({ => try Login { registry: .Some("https://x.test") }.run() })? == "= Unknown registry: https://x.test"
+        })?
+    } }
+}
+
+test "the time a token has left is in hours and minutes" {
+    provide { std.sys.Clock.Test } {
+        let now = std.sys.Clock.wall()
+        assert time_left(.Some(std.time.add(now, std.time.seconds(26 * 3600 + 61))?)) == "in 26h 1m"
+        assert time_left(.Some(std.time.add(now, std.time.seconds(59))?)) == "in 0h 0m"
+        assert time_left(.Some(now)) == "⚠️  Token expired"
+        assert time_left(.None) == "Never"
+    }
+}
+
+test "colors are for terminals, and as the user wants them" {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        assert !in_color()
+        std.sys.Stdio.Capture.set_tty(true)
+        assert !in_color()
+        std.sys.Env.Test.set("TERM", "xterm")
+        assert in_color()
+        std.sys.Env.Test.set("CLICOLOR", "0")
+        assert !in_color()
+        std.sys.Env.Test.set("CLICOLOR_FORCE", "1")
+        std.sys.Env.Test.set("NO_COLOR", "1")
+        assert in_color()
+    }
+}

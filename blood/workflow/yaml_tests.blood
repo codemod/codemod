@@ -1,0 +1,508 @@
+/// workflow.yaml files run through the compatibility layer.
+namespace workflow
+
+priv const TRANSFORM: str = r#"
+export default function transform(root: any, options: any) {
+  const text = root.root().text();
+  if (!text.includes("OLD")) return null;
+  const suffix = options.matrixValues?.suffix ?? "";
+  return text.replace("OLD", options.params.replacement + suffix);
+}
+"#
+
+test "two plain yaml shell steps use the native shell without a state wrapper" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: echo
+    name: Echo
+    steps:
+      - name: First
+        run: echo first
+      - name: Second
+        run: echo second
+"#, .Null)?
+            assert report.steps.len() == 2
+            assert found(report.result(0, "stdout").as_str())?.trim() == "first"
+            assert found(report.result(1, "stdout").as_str())?.trim() == "second"
+        })?
+    }
+}
+
+test "yaml shell state is rejected before any step runs on windows" {
+    if !(std.os.target() is .Windows) { return }
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start_yaml(r#"
+version: "1"
+nodes:
+  - id: stateful
+    name: Stateful
+    steps:
+      - name: First
+        run: echo first
+      - name: Record
+        run: echo seen=true >> "%STATE_OUTPUTS%"
+"#, .Null)?
+            let error = error_of(report)
+            assert error.contains("not supported on Windows")
+            assert error.contains("$$STATE_OUTPUTS")
+            assert report.steps.is_empty()
+        })?
+    }
+}
+
+test "a yaml workflow runs with params state and conditions" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a.ts", "const a = 'OLD';\n")?
+            h.write("src/b.ts", "const b = 'OLD';\n")?
+            h.write("src/c.ts", "const c = 'keep';\n")?
+            h.bundle_file("scripts/codemod.ts", TRANSFORM)?
+            let report = h.run_yaml(r#"
+version: "1"
+params:
+  schema:
+    replacement:
+      type: string
+      default: NEW
+nodes:
+  - id: transform
+    name: Transform
+    steps:
+      - name: Apply
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          include: ["src/**/*.ts"]
+  - id: follow-up
+    name: Follow up
+    depends_on: [transform]
+    steps:
+      - name: Count
+        run: echo "seen=2" >> "$STATE_OUTPUTS"
+      - name: Runs when two files changed
+        if: ${{ state.seen == 2 }}
+        run: echo "done=true" >> "$STATE_OUTPUTS"
+      - name: Never runs
+        if: params.replacement == "other"
+        run: exit 1
+"#, .Null)?
+            assert h.read("src/a.ts")? == "const a = 'NEW';\n"
+            assert h.read("src/b.ts")? == "const b = 'NEW';\n"
+            assert report.labels() == ["Apply", "Count", "Runs when two files changed"]
+        })?
+    }
+}
+
+/// The YAML engine skipped a step whose condition could not be evaluated,
+/// such as one reading a parameter left unset (its default is null). Packages
+/// rely on that, so the condition must not be read as true.
+test "a condition that cannot be evaluated skips its step" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a")?
+            let report = h.run_yaml(r#"
+version: "1"
+params:
+  schema:
+    customName:
+      type: string
+      default: null
+nodes:
+  - id: only
+    name: Only
+    steps:
+      - name: Needs a custom name
+        if: params.customName != "null" && params.customName != ""
+        run: echo unexpected
+      - name: Always
+        run: echo always
+"#, .Null)?
+            assert report.labels() == ["Always"]
+        })?
+    }
+}
+
+/// A node whose only use of the params is handing them to a template.
+test "a node that only uses a template still gets the params" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a")?
+            let report = h.run_yaml(r#"
+version: "1"
+templates:
+  - id: greet
+    name: Greet
+    steps:
+      - name: Say it
+        run: echo "hello ${{ params.who }}" >> "$STATE_OUTPUTS.log"; echo "said=${{ params.who }}" >> "$STATE_OUTPUTS"
+nodes:
+  - id: only
+    name: Only
+    steps:
+      - name: Use the template
+        use:
+          template: greet
+          inputs:
+            who: world
+"#, .Null)?
+            let stdout = found(report.result(0, "stdout").as_str())?
+            assert stdout.ends_with("said=world\n")
+        })?
+    }
+}
+
+test "matrix values run once each" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("one/a.ts", "x = 'OLD'\n")?
+            h.write("two/a.ts", "x = 'OLD'\n")?
+            h.bundle_file("scripts/codemod.ts", TRANSFORM)?
+            let report = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: each
+    name: Each directory
+    strategy:
+      type: matrix
+      values:
+        - dir: one
+          suffix: "-1"
+        - dir: two
+          suffix: "-2"
+    steps:
+      - name: Apply in ${{ matrix.dir }}
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          base_path: "${{ matrix.dir }}"
+"#, json(r#"{ "replacement": "NEW" }"#))?
+            assert h.read("one/a.ts")? == "x = 'NEW-1'\n"
+            assert h.read("two/a.ts")? == "x = 'NEW-2'\n"
+            let labels = report.labels()
+            labels.sort()
+            assert labels == ["Apply in one", "Apply in two"]
+        })?
+    }
+}
+
+/// The YAML names its rule file by path; the translation imports it.
+test "a yaml ast grep step applies its imported rule file" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a.js", "var x = 1;\nold();\n")?
+            h.bundle_file("rules/config.yml", "id: no-var\nlanguage: javascript\nrule:\n  pattern: var $$A = $$B\nfix: let $$A = $$B;\n---\nid: rename\nlanguage: javascript\nrule:\n  pattern: old()\nfix: fresh()\n")?
+            let _ = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: apply
+    name: Apply
+    steps:
+      - name: Rules
+        ast-grep:
+          config_file: rules/config.yml
+"#, .Null)?
+            assert h.read("src/a.js")? == "let x = 1;\nfresh();\n"
+        })?
+    }
+}
+
+/// A `typescript` rule file runs on `.js` files too, as TypeScript.
+test "a yaml ast grep step runs typescript rules on js files" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "console.log(1);\n")?
+            h.write("b.ts", "console.log(1);\n")?
+            h.bundle_file("rules/config.yml", "id: x\nlanguage: typescript\nrule:\n  pattern: console.log($$A)\nfix: logger.info($$A)\n")?
+            let _ = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: apply
+    name: Apply
+    steps:
+      - name: Rules
+        ast-grep:
+          config_file: rules/config.yml
+"#, .Null)?
+            assert h.read("a.js")? == "logger.info(1);\n"
+            assert h.read("b.ts")? == "logger.info(1);\n"
+        })?
+    }
+}
+
+/// `base_path` and the globs under it select the same files as in the YAML
+/// engine, also when the base comes from the matrix.
+test "a yaml ast grep step keeps its base path" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for dir in ["one", "two", "three"] {
+                h.write("${dir}/src/a.js", "var x = 1;\n")?
+                h.write("${dir}/a.js", "var y = 2;\n")?
+                h.write("${dir}/README.md", "var z = 3;\n")?
+            }
+            h.bundle_file("rules/config.yml", "id: no-var\nlanguage: javascript\nrule:\n  pattern: var $$A = $$B\nfix: let $$A = $$B;\n")?
+            let _ = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: fixed
+    name: Fixed base
+    steps:
+      - name: Only src
+        ast-grep:
+          config_file: rules/config.yml
+          base_path: one
+          include: ["src/**"]
+  - id: each
+    name: Each directory
+    strategy:
+      type: matrix
+      values:
+        - dir: two
+    steps:
+      - name: Whole base
+        ast-grep:
+          config_file: rules/config.yml
+          base_path: "${{ matrix.dir }}"
+"#, .Null)?
+            assert h.read("one/src/a.js")? == "let x = 1;\n"
+            assert h.read("one/a.js")? == "var y = 2;\n"
+            assert h.read("two/src/a.js")? == "let x = 1;\n"
+            assert h.read("two/a.js")? == "let y = 2;\n"
+            assert h.read("two/README.md")? == "var z = 3;\n"
+            assert h.read("three/a.js")? == "var y = 2;\n"
+        })?
+    }
+}
+
+test "a manual node waits for approval" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a")?
+            let first = h.start_yaml(r#"
+version: "1"
+nodes:
+  - id: first
+    name: First
+    steps:
+      - name: One
+        run: echo one
+  - id: gated
+    name: Gated
+    type: manual
+    depends_on: [first]
+    steps:
+      - name: Two
+        run: echo two
+"#, .Null)?
+            assert first.ending is .AwaitingApproval("Run 'Gated'?")
+
+            provide { Interaction.Unattended(true) } {
+                let second = h.resume(first, .None)?
+                let _ = output(second)?
+                assert second.labels() == ["One", "approval: Run 'Gated'?", "Two"]
+            }
+        })?
+    }
+}
+
+test "invalid yaml reports the validation error" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let error = h.load_error("workflow.yaml", "version: \"1\"\nnodes:\n  - id: a\n    name: A\n    depends_on: [missing]\n    steps: []\n")?
+            assert error.contains("missing")
+        })?
+    }
+}
+
+/// What a shell step writes to `$STATE_OUTPUTS` reaches a shell step in a
+/// later node as `CODEMOD_STATE_<KEY>`, JSON-encoded, as in the YAML engine.
+test "state a shell step writes reaches a later shell step" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: detect
+    name: Detect
+    steps:
+      - name: Pick
+        run: echo 'replacement=NEW' >> "$STATE_OUTPUTS"
+  - id: apply
+    name: Apply
+    depends_on: [detect]
+    steps:
+      - name: Read
+        run: echo "$CODEMOD_STATE_REPLACEMENT"
+"#, .Null)?
+            assert report.printed(1) == "\"NEW\""
+        })?
+    }
+}
+
+test "a script with its own interpreter can write state" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let printed = h.last_printed(r#"      - name: Pick
+        run: |
+          #!/bin/sh
+          echo "picked=yes" >> "$STATE_OUTPUTS"
+      - name: Read
+        run: echo "$CODEMOD_STATE_PICKED"
+"#)?
+            assert printed == "\"yes\""
+        })?
+    }
+}
+
+test "a script with its own interpreter may contain any line" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let printed = h.last_printed(r#"      - name: Pick
+        run: |
+          #!/bin/sh
+          choice=yes
+          cat > /dev/null <<'CODEMOD_SCRIPT_END'
+          CODEMOD_SCRIPT_END
+          echo "picked=$choice" >> "$STATE_OUTPUTS"
+      - name: Read
+        run: echo "$CODEMOD_STATE_PICKED"
+"#)?
+            assert printed == "\"yes\""
+        })?
+    }
+}
+
+test "a state line is split at its first equals sign" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let printed = h.last_printed(r#"      - name: Note
+        run: echo 'note=a@=b' >> "$STATE_OUTPUTS"
+      - name: Read
+        run: echo "$CODEMOD_STATE_NOTE"
+"#)?
+            assert printed == "\"a@=b\""
+        })?
+    }
+}
+
+test "setting state to null removes the key" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let printed = h.last_printed(r#"      - name: Set
+        run: echo 'flag=1' >> "$STATE_OUTPUTS"
+      - name: Clear
+        run: echo 'flag=null' >> "$STATE_OUTPUTS"
+      - name: Read
+        run: echo "[${CODEMOD_STATE_FLAG-unset}]"
+"#)?
+            assert printed == "[unset]"
+        })?
+    }
+}
+
+test "state lines longer than a step keeps fail the run" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start_yaml(r#"
+version: "1"
+nodes:
+  - id: only
+    name: Only
+    steps:
+      - name: Write
+        run: yes 'key@=value' | head -n 200000 >> "$STATE_OUTPUTS"
+      - name: Read
+        run: echo "${CODEMOD_STATE_KEY-unset}" | head -c 20
+"#, .Null)?
+            let error = error_of(report)
+            assert error.contains("more than 1 MiB to $$STATE_OUTPUTS")
+        })?
+    }
+}
+
+/// `${{ }}` in a string prints arrays and objects as compact JSON, in their
+/// own key order, and null as nothing, as workflow.yaml did (codemod 1.x).
+test "expressions print arrays and objects as json" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: set
+    name: Set
+    steps:
+      - name: Set
+        run: |
+          echo 'arr=["x",1,{"b":2,"a":1},null,true,1.5]' >> "$STATE_OUTPUTS"
+          echo 'obj={"z":1,"a":[1,2],"s":"t","n":null}' >> "$STATE_OUTPUTS"
+          echo 'num=3' >> "$STATE_OUTPUTS"
+          echo 'flt=2.50' >> "$STATE_OUTPUTS"
+          echo 'bool=true' >> "$STATE_OUTPUTS"
+          echo 'str=hello' >> "$STATE_OUTPUTS"
+          echo 'empty=[]' >> "$STATE_OUTPUTS"
+          echo 'eobj={}' >> "$STATE_OUTPUTS"
+      - name: Show ${{ state.arr }} ${{ state.empty }}
+        run: |
+          printf '%s\n' 'ARR=${{ state.arr }}' 'OBJ=${{ state.obj }}' 'OBJA=${{ state.obj.a }}' 'NUM=${{ state.num }}' 'FLT=${{ state.flt }}' 'BOOL=${{ state.bool }}' 'STR=${{ state.str }}' 'EMPTY=${{ state.empty }}' 'EOBJ=${{ state.eobj }}' 'P=${{ params.p }}' 'ZEROS=${{ params.zeros }}' 'NULL=[${{ params.nothing }}]'
+  - id: each
+    name: Each
+    depends_on: [set]
+    strategy:
+      type: matrix
+      values:
+        - name: one
+          tags: ["a", "b"]
+          meta: { k: 2, a: 1 }
+          n: 4
+    steps:
+      - name: Matrix
+        run: printf '%s\n' 'MNAME=${{ matrix.name }}' 'MTAGS=${{ matrix.tags }}' 'MMETA=${{ matrix.meta }}' 'MN=${{ matrix.n }}'
+"#, json(r#"{ "p": { "q": [1, 2] }, "zeros": "007", "nothing": null }"#))?
+            assert report.labels() == ["Set", r#"Show ["x",1,{"b":2,"a":1},null,true,1.5] []"#, "Matrix"]
+            // `ZEROS`: a string is printed as it is, never as a number.
+            assert report.printed(1).split("\n") == [
+                r#"ARR=["x",1,{"b":2,"a":1},null,true,1.5]"#, r#"OBJ={"z":1,"a":[1,2],"s":"t","n":null}"#, "OBJA=[1,2]", "NUM=3", "FLT=2.5", "BOOL=true"
+                "STR=hello", "EMPTY=[]", "EOBJ={}", r#"P={"q":[1,2]}"#, "ZEROS=007", "NULL=[]"
+            ]
+            assert report.printed(2).split("\n") == ["MNAME=one", r#"MTAGS=["a","b"]"#, r#"MMETA={"k":2,"a":1}"#, "MN=4"]
+        })?
+    }
+}
+
+/// A `${{ }}` naming a value that is not set fails, as in workflow.yaml,
+/// instead of printing `undefined`.
+test "an expression naming an unset value fails its step" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        // A missing value, a value under a missing parent, and a missing value
+        // in a step's name.
+        for (expression, name, command) in [
+            ("state.missing", "Show", "echo '$${{ state.missing }}'")
+            ("state.missing.child", "Show", "echo '$${{ state.missing.child }}'")
+            ("state.missing", "Show $${{ state.missing }}", "echo shown")
+        ] {
+            in_harness({ h =>
+                let report = h.start_yaml("version: \"1\"\nnodes:\n  - id: only\n    name: Only\n    steps:\n      - name: \"${name}\"\n        run: \"${command}\"\n", .Null)?
+                assert error_of(report).contains("$${{ ${expression} }} is not set")
+                // The command never ran.
+                for step in report.steps { assert step.result.is_none() }
+            })?
+        }
+    }
+}
+
+test "a multi line command with an expression keeps its lines as written" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let printed = h.last_printed(r#"      - name: Pick
+        run: echo 'who=world' >> "$STATE_OUTPUTS"
+      - name: Heredoc
+        run: |
+          cat <<END
+          hello ${{ state.who }}
+          END
+"#)?
+            assert printed.starts_with("hello world")
+        })?
+    }
+}

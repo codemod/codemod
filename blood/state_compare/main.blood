@@ -1,0 +1,252 @@
+/// Writes and reads a run store, to compare with the Rust crate in both
+/// directions: `state_compare write|dump DIR`, `state_compare decode` (cases
+/// from standard input, separated by NUL), `state_compare hold|try DIR
+/// run|state|target` (`hold` keeps the lease until a line arrives).
+namespace state_compare
+
+const TRICKY: str = r#"{"z":1,"a":[1.5,-2,1e300,0.1,100000000000000000000.0,1e-7,-0.0,18446744073709551615,true,null],"text":"q\"uo\\te \b\f\n\r\t\u0001\u007f é 日本 😀 </script> \u2028","empty":{},"none":[],"nested":{"k":[{}]}}"#
+
+fn say(text: str) needs { std.sys.Host } { std.sys.Stdio.write_out("${text}\n") ?? () }
+
+fn tricky() -> std.json.Value { wire.parse(std.bytes.of_str(TRICKY), { mut r => r.value()? }) ?? .Null }
+
+fn small(text: str) -> std.json.Value { wire.parse(std.bytes.of_str(text), { mut r => r.value()? }) ?? .Null }
+
+fn plain(id: str, ns: i64) -> state.RunRecord {
+    state.RunRecord { id: id.clone(), workflow_path: "workflow.ts", target: "/work/app", status: .Running, started_at: std.time.Timestamp { ns: ns } }
+}
+
+fn full(id: str) -> state.RunRecord {
+    let r = plain(id, 1_700_000_000_123_456_789)
+    r.name = .Some("démo \"x\"")
+    r.params = tricky()
+    r.status = .AwaitingApproval
+    r.ended_at = .Some(std.time.Timestamp { ns: 1_700_000_001_120_000_000 })
+    r.awaiting = .Some("ship?")
+    r.question = .Some("approval:3")
+    r.error = .Some("line\nbreak")
+    r.output = .Some(small(r#"[1,{"b":2}]"#))
+    r.exit_code = .Some(-3)
+    r.settings = state.RunSettings { capabilities: ["fs", "fetch"], managed_git: true, agent: .Some("codex"), host: .Some("quickjs"), check_uncommitted: true, trusted: true }
+    r.codemod_version = .Some("2.2.0")
+    r.redactions = .Some(state.Redactions { format: 1, sources: ["param.token"], params: ["token"] })
+    r
+}
+
+fn step(position: u64, status: state.StepStatus) -> state.StepRecord {
+    state.StepRecord { position: position, label: "step ${position}", key: "{}", status: status, result: .Some(std.json.Value.from_u64(position)) }
+}
+
+fn full_step(position: u64) -> state.StepRecord {
+    let s = step(position, .Partial)
+    s.result = .Some(tricky())
+    s.error = .Some("2 of 10 files failed")
+    s.finished_at = .Some(-5)
+    s.seq = .Some(9)
+    s.given = true
+    s.since = .Some(1_700_000_000_000)
+    s.attempts = .Some(3)
+    s.files = .Some(state.FileCount { failed: 2, total: 10 })
+    s.duration_ms = .Some(77)
+    s.redactions = .Some(state.Redactions { format: 1, shared: [state.SharedValue { sources: ["param.a", "param.b"], fingerprint: "hmac-sha256:00" }] })
+    s
+}
+
+fn write() needs { state.RunStore } fails { state.StoreError } {
+    state.RunStore.put_run(plain("plain", 60_000_000_000))?
+    state.RunStore.put_run(full("full"))?
+    state.RunStore.put_step("full", step(1, .Succeeded))?
+    state.RunStore.put_step("full", full_step(0))?
+    state.RunStore.put_step("full", step(1, .AwaitingApproval))?
+    state.RunStore.send_event("full", "ready", tricky())?
+    state.RunStore.send_event("full", "ready", small("2"))?
+    state.RunStore.append_journal("full", r#"{"seq":0}"#)?
+    state.RunStore.append_journal("full", r#"{"seq":1,"t":"é"}"#)?
+    state.RunStore.request_cancel("full")?
+    let _ = state.RunStore.local_key()?
+}
+
+fn dump() needs { state.RunStore, std.sys.Host } fails { state.StoreError } {
+    for r in state.RunStore.list_runs(100)? {
+        say("run ${wire.compact(r.to_json())}")
+        for x in state.RunStore.load_steps(r.id)? { say("step ${wire.compact(x.to_json())}") }
+        say("cancel ${state.RunStore.cancel_requested(r.id)?}")
+        let part = state.RunStore.read_journal(r.id, 0)?
+        // As Rust shows a list of strings.
+        let shown: Vec<str> = ["\"${line.replace("\\", "\\\\").replace("\"", "\\\"")}\"" for line in part.lines]
+        say("journal ([${std.text.join(shown, ", ")}], ${part.cursor})")
+        while state.RunStore.take_event(r.id, "ready")? is .Some(event) { say("event ${wire.compact(event)}") }
+    }
+    for u in state.RunStore.list_unreadable()? {
+        let version = if u.codemod_version is .Some(v) { "Some(\"${v}\")" } else { "None" }
+        say("unreadable ${u.id} ${version} ${u.error}")
+    }
+    let hex = ""
+    std.enc.push_hex(mut hex, state.RunStore.local_key()?, 32)
+    say("key ${hex}")
+}
+
+fn decode_case(kind: u8, body: Vec<u8>) -> str fails { wire.BadJson } {
+    let value = match kind {
+        'r' => wire.parse(body.clone(), { mut r => state.read_run(mut r)?.to_json() })?
+        's' => wire.parse(body.clone(), { mut r => state.read_step(mut r)?.to_json() })?
+        'h' => wire.parse(body.clone(), { mut r => state.read_holder(mut r)?.to_json() })?
+        'l' => {
+            let items = std.buf.new<std.json.Value>()
+            wire.parse(body.clone(), { mut r => r.items({ mut r => items.push(state.read_step(mut r)?.to_json()) })? })?
+            std.json.Value.List { items: move items }
+        }
+        _ => wire.parse(body.clone(), { mut r => r.value()? })?
+    }
+    wire.compact(value)
+}
+
+fn decode() needs { std.sys.Host } {
+    let text = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut text) ?? 0) > 0 {}
+    let bytes = text.view_of()
+    let from: u64 = 0
+    let out = ""
+    while from < bytes.len() {
+        let end = from
+        while end < bytes.len() && bytes[end] != 0 { end += 1 }
+        if end > from {
+            match (try decode_case(bytes[from], bytes[from + 1..end].to_vec())) {
+                .Ok(shown) => out.push("ok ${shown}\n")
+                .Err(e) => out.push("err ${e.message}\n")
+            }
+        }
+        from = end + 1
+    }
+    std.sys.Stdio.write_out(out) ?? ()
+}
+
+fn lock(what: str, hold: bool) needs { state.RunStore, std.sys.Host } fails { state.StoreError } {
+    let lease: Option<state.RunLease> = match what {
+        "run" => state.RunStore.acquire("full")?
+        "state" => .Some(state.RunStore.lock_run_state("full")?)
+        _ => match move state.RunStore.lock_target("/work/app", "blood")? {
+            .Ok(lease) => .Some(move lease)
+            .Err(by) => {
+                say("held by ${by.run_id} ${if by.pid is .Some(pid) { "Some(${pid})" } else { "None" }} ${by.target}")
+                return
+            }
+        }
+    }
+    match move lease {
+        .Some(taken) => {
+            say("locked ${std.sys.Process.pid()}")
+            if hold {
+                let line = std.bytes.Bytes.new()
+                let _ = std.sys.Stdio.read_in(mut line) ?? 0
+            }
+            state.RunStore.release(move taken)
+            say("released")
+        }
+        .None => say("held")
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    if args.len() == 1 && args[0] == "decode" {
+        decode()
+        return 0
+    }
+    if args.len() == 1 && args[0] == "language" {
+        language()
+        return 0
+    }
+    if args.len() < 2 { return 2 }
+    provide { state.RunStore.At(.Local { root: args[1].clone() }) } {
+        try {
+            match args[0] {
+                "write" => write()?
+                "dump" => dump()?
+                "hold" => lock(args[2], true)?
+                "try" => lock(args[2], false)?
+                _ => return 2
+            }
+        } catch { e => { say("failed: ${e.message()}"); return 1 } }
+    }
+    0
+}
+
+priv fn quoted(text: str) -> str { wire.compact(wire.text_value(text)) }
+
+priv fn list(text: str) -> Vec<str> { [part.clone() for part in std.text.split(text, "|") if !part.is_empty()] }
+
+/// One question a line, as a JSON list; one answer a line.
+priv fn language() needs { std.sys.Host } {
+    let read = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut read) ?? 0) > 0 {}
+    let input = std.text.from_utf8_lossy(read.view_of())
+    for line in input.lines() {
+        let q = wire.parse(std.bytes.of_str(line), { mut r => r.texts()? }) ?? []
+        if q.is_empty() { continue }
+        say(answer(q) catch { e => "failed: ${e.message()}" })
+    }
+}
+
+priv fn answer(q: Vec<str>) -> str needs { std.sys.Host } fails { language_core.VfsError } {
+    match q[0] {
+        "glob" => "${language_core.glob_matches(q[1], q[2])}"
+        "rules" => {
+            let rules = language_core.read_entry_point_rules(q[1]) catch { wire.BadJson { message } => return "failed: ${message}" }
+            let name: Option<str> = if q[3].is_empty() { .None } else { .Some(q[3].clone()) }
+            let function = language_core.FunctionEntry { file: q[2].clone(), name, exports: list(q[4]), decorators: list(q[5]) }
+            let found: Vec<str> = ["${quoted(e.kind)}=${quoted(e.label)}" for e in language_core.declared_entry_points(rules, function)]
+            std.text.join(found, ";")
+        }
+        "join" => {
+            let p = language_core.physical_path("/r").join(q[1])?.join(q[2])?
+            "${quoted(p.path)} < ${quoted(p.parent().path)}"
+        }
+        "read" => {
+            let p = language_core.physical_path(q[1]).join(q[2])?
+            let entries: Vec<str> = []
+            match (try p.read_dir()) {
+                .Ok(found) => for e in found { entries.push(e.path.clone()) }
+                .Err(e) => entries.push(e.message())
+            }
+            entries.sort()
+            let kind = if p.kind() is .Some(k) { if k is .Dir { "dir" } else { "file" } } else { "none" }
+            let text = match (try p.read_to_string()) {
+                .Ok(t) => quoted(t)
+                .Err(e) => "failed: ${e.message()}"
+            }
+            "${kind} ${quoted(std.text.join(entries, "|"))} ${text}"
+        }
+        "names" => {
+            let n: Vec<str> = []
+            let nodes: Vec<language_core.FlowNodeKind> = [.Variable, .Parameter, .Import, .Reference, .Function, .Class, .Call, .Member, .Literal, .Global, .This, .Object, .Array, .Jsx, .JsxAttribute, .Expression]
+            for k in nodes { n.push(k.as_str()) }
+            for k in language_core.FLOW_EDGE_KINDS { n.push(k.as_str()) }
+            for k in language_core.CALL_EDGE_KINDS { n.push(k.as_str()) }
+            let mutations: Vec<language_core.MutationKind> = [.Reassign, .Update, .PropertyWrite, .Delete, .MethodCall, .Escape]
+            for k in mutations { n.push(k.as_str()) }
+            let sure: Vec<language_core.MutationConfidence> = [.Definite, .Likely, .Maybe]
+            for k in sure { n.push(k.as_str()) }
+            let symbols: Vec<language_core.SymbolKind> = [.Variable, .Function, .Class, .Method, .Property, .Import, .Export, .Type, .Interface, .Enum, .EnumMember, .Namespace, .Constant, .Parameter, .TypeParameter, .Unknown]
+            for k in symbols { n.push(k.as_str()) }
+            let definitions: Vec<language_core.DefinitionKind> = [.Local, .Import, .External]
+            for k in definitions { n.push(k.as_str()) }
+            let imports: Vec<language_core.ImportKind> = [.Import, .Export, .Require, .Dynamic, .Mock]
+            for k in imports { n.push(k.as_str()) }
+            std.text.join(n, " ")
+        }
+        _ => {
+            let errors: Vec<language_core.SemanticError> = [
+                .FileRead { path: "a b.ts", message: "why" },
+                .Parse { path: "a b.ts", message: "why" },
+                .SymbolNotFound { path: "a b.ts", line: 3, column: 4 },
+                .ModuleResolution { specifier: "./x", from_path: "a b.ts", message: "why" },
+                .NotApplicable { reason: "why" },
+                .Unsupported { operation: "op", reason: "why" },
+                .Internal("why"),
+            ]
+            let texts: Vec<str> = [e.message() for e in errors]
+            std.text.join(texts, "; ")
+        }
+    }
+}

@@ -1,0 +1,117 @@
+/// Which nodes to ask ty about.
+namespace python_facts
+
+/// The tree of a text that is not at hand.
+pub fn of_tree(move tree: engines.python.Tree) -> Code { Code { text: "", tree, broken: .None } }
+
+/// What a range is, to ask for its type: an expression with exactly that
+/// range, or the definition whose name or whole it is. Else the smallest
+/// expression around it.
+pub fn type_target(c: Code, range: language_core.ByteRange) -> Option<engines.python.Node> { .Some(c.tree.nodes[c.target(range)?]) }
+
+priv fn Code.target(c: Code, range: language_core.ByteRange) -> Option<u32> {
+    let exact: Option<u32> = .None
+    let around: Option<u32> = .None
+    let at = engines.python.BODY + 1
+    while at < c.tree.nodes.len().to_u32() {
+        if c.is_wrapping(at) {
+            at += 1
+        } else if !c.has_inside(at, range) {
+            at = c.after(at)
+        } else if c.is_defined(at, range) {
+            exact = .Some(at)
+            at = c.after(at)
+        } else {
+            // From outside to inside, so the innermost one stays.
+            if c.is_expression(at) { if c.range(at) == range { exact = .Some(at) } else { around = .Some(at) } }
+            at += 1
+        }
+    }
+    if exact.is_some() { exact } else { around }
+}
+
+/// Nodes that ruff does not have.
+priv fn Code.is_wrapping(c: Code, node: u32) -> bool { c.kind(node) is .Suite | .DictItem }
+
+priv fn Code.has_inside(c: Code, node: u32, range: language_core.ByteRange) -> bool {
+    let whole = c.range(node)
+    whole.start <= range.start && range.end <= whole.end
+}
+
+/// Whether a range is that of a definition, or of a name in it.
+priv fn Code.is_defined(c: Code, node: u32, range: language_core.ByteRange) -> bool {
+    match c.kind(node) {
+        .StmtFunctionDef | .StmtClassDef | .Parameter | .Alias => c.range(node) == range || c.tree.children(node).any({ child => c.kind(child) is .Identifier && c.range(child) == range })
+        _ => false
+    }
+}
+
+priv fn Code.is_expression(c: Code, node: u32) -> bool {
+    match c.kind(node) {
+        .ExprBoolOp | .ExprNamed | .ExprBinOp | .ExprUnaryOp | .ExprLambda | .ExprIf | .ExprDict | .ExprSet => true
+        .ExprListComp | .ExprSetComp | .ExprDictComp | .ExprGenerator | .ExprAwait | .ExprYield | .ExprYieldFrom => true
+        .ExprCompare | .ExprCall | .ExprFString | .ExprTString | .ExprStringLiteral | .ExprBytesLiteral | .ExprNumberLiteral | .ExprBooleanLiteral => true
+        .ExprNoneLiteral | .ExprEllipsisLiteral | .ExprAttribute | .ExprSubscript | .ExprStarred | .ExprName | .ExprList | .ExprTuple | .ExprSlice | .ExprIpyEscapeCommand => true
+        _ => false
+    }
+}
+
+/// What says the type of an attribute that `range` reads through the first
+/// parameter (`self`, `cls`) of a method of its class: the annotation it is
+/// declared with, else the name that a plain assignment binds.
+pub fn declared_attribute(c: Code, range: language_core.ByteRange) -> Option<engines.python.Node> {
+    let node = c.target(range)?
+    if !(c.kind(node) is .ExprAttribute && c.kind(node + 1) is .ExprName) { return .None }
+    let (class, method) = c.method_around(c.range(node))?
+    let first = c.first_parameter(method)?
+    if c.id(first) != c.id(node + 1) { return .None }
+    let declared = c.declaration(class, c.id(c.after(node + 1)))?
+    .Some(c.tree.nodes[declared])
+}
+
+/// The innermost function around a range that is directly in the body of a
+/// class, with that class.
+priv fn Code.method_around(c: Code, range: language_core.ByteRange) -> Option<(u32, u32)> {
+    let classes: Vec<u32> = []
+    let found: Option<(u32, u32)> = .None
+    let at = engines.python.BODY + 1
+    while at < c.tree.nodes.len().to_u32() {
+        if !c.is_wrapping(at) && !c.has_inside(at, range) {
+            at = c.after(at)
+            continue
+        }
+        while !classes.is_empty() && at >= c.after(classes[classes.len() - 1]) { classes.truncate(classes.len() - 1) }
+        if c.kind(at) is .StmtFunctionDef && !classes.is_empty() {
+            let class = classes[classes.len() - 1]
+            if c.tree.children(c.definition(class).body).contains(at) { found = .Some((class, at)) }
+        }
+        if c.kind(at) is .StmtClassDef { classes.push(at) }
+        at += 1
+    }
+    found
+}
+
+/// The name of the first parameter that is passed by position.
+priv fn Code.first_parameter(c: Code, function: u32) -> Option<u32> {
+    let parameters = c.definition(function).given?
+    let first = parameters + 1
+    if c.is_end(parameters, first) || c.kind(first) is .Parameter || c.name(first) == "*" { return .None }
+    .Some(first + 2)
+}
+
+/// Where the body of a class says what the attribute with a name is.
+priv fn Code.declaration(c: Code, class: u32, name: u32) -> Option<u32> {
+    let statements = c.tree.children(c.definition(class).body)
+    for statement in statements { if c.kind(statement) is .StmtAnnAssign && c.is_called(statement + 1, name) { return .Some(c.after(statement + 1)) } }
+    for statement in statements {
+        if !(c.kind(statement) is .StmtAssign) { continue }
+        let target = statement + 1
+        while !c.is_end(statement, c.after(target)) {
+            if c.is_called(target, name) { return .Some(target) }
+            target = c.after(target)
+        }
+    }
+    .None
+}
+
+priv fn Code.is_called(c: Code, node: u32, name: u32) -> bool { c.kind(node) is .ExprName && c.id(node) == name }

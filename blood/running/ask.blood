@@ -1,0 +1,117 @@
+namespace running
+
+/// The keyboard: one question at a time. A question closes once the step that
+/// asks it is stopped.
+pub shareable service Keyboard {
+    fn confirm(question: str) -> bool fails { console.NoAnswer };
+    /// The chosen option; the first is under the cursor.
+    fn select(question: str, options: Vec<str>) -> str fails { console.NoAnswer };
+    fn secret(message: str) -> str fails { console.NoAnswer };
+}
+
+/// Asks in the terminal, with the run's progress out of the way. `interactive`:
+/// there is somebody to ask.
+pub layer Terminal(interactive: bool, move approvals: run_control.Approvals, move look: std.sys.EnvMap): workflow.Interaction, assess.PromptScreen needs { Screen, Keyboard, std.sys.Stdio } {
+    // Steps that run at the same time do not ask at the same time.
+    let turn: Shared<Mutex<bool>> = Shared.new_mutex(false)
+
+    fn is_interactive() -> bool { interactive }
+
+    fn ask(ask: workflow.Ask, approval: workflow.Approval) -> workflow.Decision {
+        if approvals.gives(ask.id, approval) { return .Approved }
+        if !interactive {
+            // One's own workflow, with nobody to ask: its steps run.
+            return if ask.trusted && approval.runs_or_sends() { .Approved } else { approval.unanswered() }
+        }
+        turn.with_mutex({ _asking => decide(approval) })
+    }
+
+    fn choose(_ask: workflow.Ask, message: str, options: Vec<str>) -> Option<str> {
+        if !interactive { return .None }
+        turn.with_mutex({ _asking => pick(message, options) })
+    }
+
+    fn pick_agent(_ask: workflow.Ask, choices: Vec<workflow.AgentChoice>) -> Option<str> {
+        if !interactive { return .None }
+        let labels = [choice.label.clone() for choice in choices if choice.available]
+        if labels.is_empty() { return .None }
+        labels.push(BUILT_IN.clone())
+        let picked = turn.with_mutex({ _asking => pick("Which coding agent should run this step?", labels) })?
+        for choice in choices { if choice.available && choice.label == picked && picked != BUILT_IN { return .Some(choice.name.clone()) } }
+        .None
+    }
+
+    fn confirm(notes: Vec<assess.Note>, question: str) -> bool {
+        turn.with_mutex({ _asking => {
+            Screen.hold()
+            defer Screen.go_on()
+            provide { std.sys.Env.Fixed(look.clone()) } { write_notes(notes) }
+            Keyboard.confirm(question) ?? false
+        } })
+    }
+
+    fn secret(notes: Vec<assess.Note>, label: str) -> Option<str> {
+        turn.with_mutex({ _asking => {
+            Screen.hold()
+            defer Screen.go_on()
+            provide { std.sys.Env.Fixed(look.clone()) } { write_notes(notes) }
+            (try Keyboard.secret(label)).ok()
+        } })
+    }
+}
+
+priv const BUILT_IN: str = "Built-in agent"
+
+priv fn write_notes(notes: Vec<assess.Note>) needs { std.sys.Stdio, std.sys.Env } {
+    console.warn("")
+    for note in notes {
+        match note {
+            .Warning(text) => console.warn("  ${bold(.Yellow, "⚠")} ${bold(.Yellow, text)}")
+            .Dim(text) => console.warn("  ${dim(text)}")
+        }
+    }
+}
+
+priv fn pick(message: str, options: Vec<str>) -> Option<str> needs { Screen, Keyboard } {
+    Screen.hold()
+    defer Screen.go_on()
+    (try Keyboard.select(message, options)).ok()
+}
+
+priv fn decide(approval: workflow.Approval) -> workflow.Decision needs { Screen, Keyboard, std.sys.Stdio } {
+    let question = approval.prompt()
+    // Rejecting a manual approval ends the run; deciding later stops it there,
+    // to be resumed. Enter decides later.
+    let options: Vec<str> = match approval {
+        .InterruptedStep { .. } => ["Decide later", "Rerun", "Skip"]
+        .Manual { .. } => ["Decide later", "Approve", "Reject"]
+        // Enter never approves: every one of these runs or publishes something.
+        _ => return confirm(approval, question)
+    }
+    let picked = pick_or_close(question, options)
+    if picked == options[1] { .Approved } else if picked == options[2] { .Denied } else { .Deferred }
+}
+
+priv fn pick_or_close(question: str, options: Vec<str>) -> str needs { Screen, Keyboard, std.sys.Stdio } {
+    Screen.hold()
+    defer Screen.go_on()
+    Keyboard.select(question, options) catch { why => {
+        if why is .Closed { say_closed() }
+        ""
+    } }
+}
+
+priv fn confirm(approval: workflow.Approval, question: str) -> workflow.Decision needs { Screen, Keyboard, std.sys.Stdio } {
+    Screen.hold()
+    defer Screen.go_on()
+    let yes = Keyboard.confirm(question) catch { why => {
+        if why is .Closed {
+            say_closed()
+            return approval.unanswered()
+        }
+        false
+    } }
+    if yes { .Approved } else { .Denied }
+}
+
+priv fn say_closed() needs { std.sys.Stdio } { console.warn("\nThe step was stopped; the question is closed.") }

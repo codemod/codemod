@@ -1,0 +1,146 @@
+/// The tools of one run, with what they keep between calls.
+namespace ai
+
+pub struct Toolbox {
+    /// The shell once it runs: none or one.
+    priv shell: Vec<Shell>
+    priv thoughts: Thoughts
+    priv servers: Vec<Server>
+    /// The code graph's database once it is open: none or one.
+    priv graph: Vec<bsqlite.Database>
+}
+
+pub fn Toolbox.new() -> Toolbox { Toolbox { shell: Vec.new_linear<Shell>(), thoughts: Thoughts {}, servers: Vec.new_linear<Server>(), graph: Vec.new_linear<bsqlite.Database>() } }
+
+/// Stop everything the tools started.
+pub fn Toolbox.close(move tools: Toolbox) needs { std.sys.Process, std.sys.Fs } {
+    let Toolbox { shell, servers, graph, .. } = move tools
+    shell.drain_with({ move running => running.stop() })
+    servers.drain_with({ move server => server.kill() })
+    graph.drain_with({ move db => bsqlite.Database.close(move db) })
+}
+
+/// Use the tool `name`. What it answers goes to the model, and so does its
+/// failure.
+pub fn Toolbox.call(mut tools: Toolbox, name: str, call: std.json.Value, canceled: () -> bool) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, Syntax } fails { ToolFailure } {
+    match name {
+        "bash" => tools.use_shell(call, canceled)?
+        "str_replace_based_edit_tool" => edit_file(call)?
+        "glob" => find_files(call)?
+        "sequentialthinking" => tools.thoughts.think(call)
+        "task_done" => task_done(call)?
+        "json_edit_tool" => edit_json(call)?
+        "ckg_tool" => {
+            // The first call decides which file it is.
+            if tools.graph.is_empty() {
+                let _ = text_param(call, "operation")?
+                tools.graph.push_linear(open_graph(text_or_none(call, "db_path") ?? "./ckg.db")?)
+            }
+            use_graph(mut tools.graph[0], call)?
+        }
+        "mcp_tool" => tools.use_servers(call, canceled)?
+        _ => fail failure("ToolNotFoundError: $name")
+    }
+}
+
+priv fn Toolbox.use_shell(mut tools: Toolbox, call: std.json.Value, canceled: () -> bool) -> str needs { std.sys.Process, std.sys.Clock } fails { ToolFailure } {
+    if bool_or(call, "restart", false) {
+        if move (tools.shell.try_pop()) is .Some(old) { old.stop() }
+        tools.shell.push_linear(Shell.start()?)
+        return "tool has been restarted."
+    }
+    let command = text_param(call, "command")?
+    if tools.shell.is_empty() { tools.shell.push_linear(Shell.start()?) }
+    let (code, output) = try { tools.shell[0].run(command, canceled)? } catch {
+        ToolFailure { message } => return refusal("Error running shell command: $message")
+    }
+    if output.is_empty() { "Command completed with exit code: $code" } else { clip_output(output) }
+}
+
+priv fn Toolbox.use_servers(mut tools: Toolbox, call: std.json.Value, canceled: () -> bool) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { ToolFailure } {
+    let operation = text_param(call, "operation")?
+    if operation == "list_servers" {
+        if tools.servers.is_empty() { return "No MCP servers are currently running" }
+        let out = "Running MCP servers:\n\n"
+        for i in 0..tools.servers.len() {
+            let command = [debug_text(part) for part in tools.servers[i].command]
+            out.push("- ${tools.servers[i].name} (command: [${std.text.join(command, ", ")}], started: true)\n")
+        }
+        return out
+    }
+    if operation != "start_server" && operation != "stop_server" && operation != "list_tools" && operation != "call_tool" {
+        return refusal("Unknown operation: $operation. Supported operations: start_server, stop_server, list_servers, list_tools, call_tool")
+    }
+
+    let name = text_param(call, "server_name")?
+    let known: Option<u64> = .None
+    for i in 0..tools.servers.len() { if tools.servers[i].name == name { known = .Some(i) } }
+    if operation == "start_server" {
+        let command = texts_param(call, "command")?
+        if command.is_empty() { return refusal("Command cannot be empty") }
+        let timeout = if call.get_view("timeout_seconds") is .Some(seconds) { seconds.as_u64() ?? 30 } else { 30 }
+        let server = try { Server.start(name, command, texts_param(call, "args") ?? [], text_fields(call, "env"), timeout, canceled)? } catch {
+            ToolFailure { message } => return refusal("Failed to start MCP server '$name': $message")
+        }
+        // One of the same name is replaced.
+        if known is .Some(i) { if move (tools.servers.try_remove(i)) is .Some(old) { old.kill() } }
+        tools.servers.push_linear(move server)
+        return "MCP server '$name' started successfully"
+    }
+    // A missing parameter is told before a missing server.
+    let tool = if operation == "call_tool" { text_param(call, "tool_name")? } else { "" }
+    let arguments = if operation == "call_tool" { param(call, "tool_arguments")? } else { std.json.Value.Null }
+    let .Some(at) = known else { return refusal("MCP server '$name' not found") }
+    match operation {
+        "stop_server" => {
+            if move (tools.servers.try_remove(at)) is .Some(server) { server.stop() }
+            "MCP server '$name' stopped successfully"
+        }
+        "list_tools" => try { tool_list(name, tools.servers[at].tools(canceled)?) } catch {
+            ToolFailure { message } => refusal("Failed to list tools from MCP server '$name': $message")
+        }
+        _ => try {
+            let result = tools.servers[at].call(tool, arguments, canceled)?
+            "Tool '$tool' executed successfully on MCP server '$name':\n\n${to_json_pretty(result)}"
+        } catch {
+            ToolFailure { message } => refusal("Failed to call tool '$tool' on MCP server '$name': $message")
+        }
+    }
+}
+
+/// The parameter as names and texts; empty unless all of it is that.
+priv fn text_fields(call: std.json.Value, key: str) -> Vec<(str, str)> {
+    let .Some(value) = call.get_view(key) else { return [] }
+    let fields: Vec<(str, str)> = []
+    for (name, field) in fields_of(value) {
+        let .Some(text) = field.as_str() else { return [] }
+        fields.push((name.clone(), text))
+    }
+    fields
+}
+
+/// A text in quotes, as programmers write it.
+priv fn debug_text(text: str) -> str {
+    let out = "\""
+    for c in std.text.chars(text) {
+        let code: u32 = c
+        match code {
+            0 => out.push("\\0")
+            9 => out.push("\\t")
+            10 => out.push("\\n")
+            13 => out.push("\\r")
+            34 => out.push("\\\"")
+            92 => out.push("\\\\")
+            _ => if code < 32 || code == 127 { out.push("\\u{${hex(code)}}") } else { out.push_char(c) }
+        }
+    }
+    out.push("\"")
+    out
+}
+
+priv fn hex(code: u32) -> str {
+    let digits = "0123456789abcdef"
+    let high = (code / 16).to_u64()
+    let low = (code % 16).to_u64()
+    if high == 0 { digits[low..low + 1].clone() } else { "${digits[high..high + 1]}${digits[low..low + 1]}" }
+}

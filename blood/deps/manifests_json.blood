@@ -1,0 +1,100 @@
+/// The changes a workflow asks for and what it hears back, as JSON.
+namespace deps.manifests
+
+pub fn Change.from_json(value: std.json.Value) -> Change fails { deps.Failed } {
+    match required(value, "op")? {
+        "set" => .Set {
+            dir: required(value, "dir")?, kind: kind_of(value)?, name: required(value, "name")?, range: required(value, "range")?,
+            scope: scope_of(value)?,
+        },
+        "add" => .Add {
+            dir: required(value, "dir")?, kind: kind_of(value)?, name: required(value, "name")?, range: required(value, "range")?,
+        },
+        "remove" => .Remove { dir: required(value, "dir")?, kind: kind_of(value)?, name: required(value, "name")? },
+        "rename" => .Rename {
+            dir: required(value, "dir")?, kind: kind_of(value)?, from: required(value, "from")?, to: required(value, "to")?,
+            range: optional(value, "range")?,
+        },
+        "overrides" => .Overrides {
+            request: Overrides {
+                name: required(value, "name")?, action: action_of(value)?, to: optional(value, "to")?, range: optional(value, "range")?,
+                scoped: flag(value, "scoped")?,
+            },
+        },
+        other => fail unknown(other, "`set`, `add`, `remove`, `rename`, `overrides`"),
+    }
+}
+
+priv fn unknown(variant: str, expected: str) -> deps.Failed {
+    deps.Failed { message: "unknown variant `${variant}`, expected one of ${expected}" }
+}
+
+priv fn mistyped(key: str, expected: str) -> deps.Failed { deps.Failed { message: "`${key}` is not ${expected}" } }
+
+priv fn required(value: std.json.Value, key: str) -> str fails { deps.Failed } {
+    let .Some(found) = value.get_view(key) else { fail deps.Failed { message: "missing field `${key}`" } }
+    let .Some(text) = found.as_str() else { fail mistyped(key, "a string") }
+    text
+}
+
+priv fn optional(value: std.json.Value, key: str) -> Option<str> fails { deps.Failed } {
+    let .Some(found) = value.get_view(key) else { return .None }
+    if found.is_null() { return .None }
+    .Some(required(value, key)?)
+}
+
+priv fn flag(value: std.json.Value, key: str) -> bool fails { deps.Failed } {
+    let .Some(found) = value.get_view(key) else { return false }
+    let .Some(on) = found.as_bool() else { fail mistyped(key, "a boolean") }
+    on
+}
+
+priv fn kind_of(value: std.json.Value) -> deps.Kind fails { deps.Failed } {
+    let text = required(value, "kind")?
+    let .Some(kind) = deps.Kind.parse(text) else { fail unknown(text, "`prod`, `dev`, `peer`, `optional`, `build`") }
+    kind
+}
+
+priv fn action_of(value: std.json.Value) -> OverrideAction fails { deps.Failed } {
+    match required(value, "action")? {
+        "set" => .Set,
+        "remove" => .Remove,
+        "rename" => .Rename,
+        other => fail unknown(other, "`set`, `remove`, `rename`"),
+    }
+}
+
+priv fn scope_of(value: std.json.Value) -> Option<Vec<str>> fails { deps.Failed } {
+    let .Some(found) = value.get_view("scope") else { return .None }
+    if found.is_null() { return .None }
+    if !found.is_array() { fail mistyped("scope", "a list of strings") }
+    let dirs: Vec<str> = []
+    for item in deps.json.items(found) {
+        let .Some(dir) = item.as_str() else { fail mistyped("scope", "a list of strings") }
+        dirs.push(dir.clone())
+    }
+    .Some(move dirs)
+}
+
+pub fn Edit.to_json(edit: Edit) -> std.json.Value {
+    let out = std.json.object()
+    out.push("file", deps.json.text(edit.file))
+    out.push("package", deps.json.maybe(edit.package))
+    out.push("name", deps.json.text(edit.name))
+    out.push("kind", deps.json.text(edit.kind))
+    out.push("from", deps.json.maybe(edit.from))
+    out.push("to", deps.json.maybe(edit.to))
+    if edit.renamed_from is .Some(name) { out.push("renamedFrom", deps.json.text(name)) }
+    out.finish()
+}
+
+pub fn Skipped.to_json(skipped: Skipped) -> std.json.Value {
+    let out = std.json.object()
+    out.push("file", deps.json.text(skipped.file))
+    out.push("package", deps.json.text(skipped.package))
+    out.push("name", deps.json.text(skipped.name))
+    out.push("kind", deps.json.text(skipped.kind))
+    out.push("range", deps.json.text(skipped.range))
+    out.push("reason", deps.json.text(skipped.reason))
+    out.finish()
+}

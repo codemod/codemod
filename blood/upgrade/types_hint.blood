@@ -1,0 +1,64 @@
+/// The hint to depend on the `codemod` package, which has the types that the
+/// generated files refer to.
+namespace upgrade
+
+/// Said when no package.json from `folder` up to its workspace root has it. In
+/// a workspace it names the root, so a monorepo of recipes gets it once, not
+/// once per recipe.
+fn say_types_hint(folder: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    if missing_codemod(folder) is .Some(file) {
+        console.say("${console.paint("i", console.Look { color: .Cyan })} ${types_hint(shown(file))}")
+    }
+}
+
+/// Names the running version, not bare `codemod`: npm's `latest` tag can
+/// still be an older major, whose CLI can't run the generated workflow.
+priv fn types_hint(package_json: str) -> str {
+    "Add codemod to ${package_json}, so its scripts run that CLI and editors get the workflow types: npm install --save-dev codemod@${auth.VERSION}"
+}
+
+/// The package.json to add `codemod` to: the workspace root's, else the
+/// nearest one; nothing when one of them has it already, or there is none.
+priv fn missing_codemod(folder: str) -> Option<str> needs { std.sys.Fs } {
+    let nearest: Option<str> = .None
+    let at = (try layout.canonical(folder)).ok() ?? folder
+    loop {
+        let file = layout.join(at, "package.json")
+        if layout.is_file(file) {
+            let package = parsed(file)
+            for field in ["dependencies", "devDependencies"] {
+                if package.get_view(field) is .Some(listed) { if listed.get_view("codemod").is_some() { return .None } }
+            }
+            if package.get_view("workspaces").is_some() || layout.is_file(layout.join(at, "pnpm-workspace.yaml")) { return .Some(file) }
+            if nearest.is_none() { nearest = .Some(file) }
+        }
+        if layout.exists(layout.join(at, ".git")) { return nearest }
+        let .Some(above) = layout.directory_of(at) else { return nearest }
+        at = above
+    }
+}
+
+priv fn parsed(file: str) -> std.json.Value needs { std.sys.Fs } {
+    let text = (try layout.read_text(file)).ok() ?? ""
+    (try wire.parse(std.bytes.of_str(text), { mut r => r.value()? })).ok() ?? std.json.Value.Null
+}
+
+/// `path` from the current directory, when that is at most a few levels up
+/// (`../../package.json`).
+priv fn shown(path: str) -> str needs { std.sys.Fs } {
+    let .Some(here) = (try layout.canonical(".")).ok() else { return path.clone() }
+    relative_to(path, here) ?? path
+}
+
+priv fn relative_to(path: str, base: str) -> Option<str> {
+    let up = ""
+    let at = base.clone()
+    for _ in 0..=3 {
+        // Next to the root, a path from it says more.
+        let above = layout.directory_of(at)?
+        if layout.below(path, at) is .Some(inside) { return .Some("${up}${inside}") }
+        up.push("../")
+        at = above
+    }
+    .None
+}

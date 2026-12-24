@@ -1,0 +1,176 @@
+/// The `str_replace_based_edit_tool`: view, create and change text files.
+namespace ai
+
+/// How many lines around a change its answer shows.
+priv const SNIPPET_LINES: u64 = 4
+
+/// The longest output a tool gives the model, in characters.
+priv const MAX_OUTPUT: u64 = 16_000
+priv const CLIPPED: str = "<response clipped><NOTE>To save on context only part of this file has been shown to you. You should retry this tool after you have searched inside the file with `grep -n` in order to find the line numbers of what you are looking for.</NOTE>"
+
+fn clip_output(text: str) -> str { if count_chars(text) <= MAX_OUTPUT { text.clone() } else { "${clip_chars(text, MAX_OUTPUT)}$CLIPPED" } }
+
+fn need_absolute(path: str) fails { ToolFailure } {
+    if !path.starts_with("/") { fail failure("The path $path is not an absolute path, it should start with `/`. Maybe you meant /$path?") }
+}
+
+/// Whether the path leads to something, through links.
+fn exists(path: str) -> bool needs { std.sys.Fs } { kind_of(path).is_some() }
+
+fn is_dir(path: str) -> bool needs { std.sys.Fs } { kind_of(path) == .Some(std.sys.FileKind.Dir) }
+
+fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind) } catch { std.sys.IoError { .. } => .None }
+}
+
+fn edit_file(call: std.json.Value) -> str needs { std.sys.Fs, std.sys.Process } fails { ToolFailure } {
+    let command = text_param(call, "command")?
+    let path = text_param(call, "path")?
+    try {
+        need_absolute(path)?
+        let known = exists(path)
+        if command == "create" && known { fail failure("File already exists at: $path. Cannot overwrite files using command `create`.") }
+        if command != "create" && !known { fail failure("The path $path does not exist. Please provide a valid path.") }
+        if command != "view" && is_dir(path) { fail failure("The path $path is a directory and only the `view` command can be used on directories") }
+    } catch { ToolFailure { message } => return refusal(message) }
+
+    match command {
+        "view" => view(path, lines_wanted(call))?
+        "create" => {
+            let text = text_param(call, "file_text") ?? fail failure("Parameter `file_text` is required and must be a string for command: create")
+            write_text(path, text)?
+            "File created successfully at: $path"
+        }
+        "str_replace" => {
+            let old = text_param(call, "old_str") ?? fail failure("Parameter `old_str` is required and should be a string for command: str_replace")
+            replace_text(path, old, text_or_none(call, "new_str") ?? "")?
+        }
+        "insert" => {
+            let line = int_param(call, "insert_line") ?? fail failure("Parameter `insert_line` is required and should be integer for command: insert")
+            let text = text_param(call, "new_str") ?? fail failure("Parameter `new_str` is required for command: insert")
+            insert_text(path, line, text)?
+        }
+        _ => refusal("Unrecognized command $command. The allowed commands for the str_replace_based_edit_tool tool are: view, create, str_replace, insert")
+    }
+}
+
+/// The `view_range` parameter; none when it is not a list of whole numbers.
+priv fn lines_wanted(call: std.json.Value) -> Option<Vec<i64>> {
+    let range = call.get_view("view_range")?.to_owned()
+    if !range.is_array() { return .None }
+    let numbers: Vec<i64> = []
+    for item in items_of(range) { numbers.push(int32(item)?) }
+    .Some(numbers)
+}
+
+priv fn view(path: str, range: Option<Vec<i64>>) -> str needs { std.sys.Fs, std.sys.Process } fails { ToolFailure } {
+    if is_dir(path) {
+        if range.is_some() { return refusal("The `view_range` parameter is not allowed when `path` points to a directory.") }
+        return view_directory(path)?
+    }
+    let content = read_text(path)?
+    if range is .Some(asked) {
+        if asked.len() != 2 { return refusal("Invalid `view_range`. It should be a list of two integers.") }
+        let lines = text_lines(content)
+        let count = lines.len().to_i64()
+        let first = asked[0]
+        let last = asked[1]
+        let invalid = "Invalid `view_range`: [$first, $last]."
+        if first < 1 || first > count { return refusal("$invalid Its first element `$first` should be within the range of lines of the file: [1, $count]") }
+        if last > count { return refusal("$invalid Its second element `$last` should be smaller than the number of lines in the file: `$count`") }
+        if last != -1 && last < first { return refusal("$invalid Its second element `$last` should be larger or equal than its first `$first`") }
+        let shown: Vec<str> = []
+        for i in (first - 1).to_u64()..(if last == -1 { count } else { last }).to_u64() { shown.push(lines[i].clone()) }
+        return numbered(std.text.join(shown, "\n"), path, first.to_u64())
+    }
+    numbered(content, path, 1)
+}
+
+priv fn view_directory(path: str) -> str needs { std.sys.Process } fails { ToolFailure } {
+    let script = "find $path -maxdepth 2 -not -path '*/\\.*'"
+    let command = std.sys.command("sh")
+    command.args = ["-c", script.clone()]
+    command.timeout_ns = 30 * SECOND
+    let output = try { std.sys.Process.run_status(command)? } catch {
+        std.sys.IoError { kind, path: at } => {
+            if kind is .TimedOut { fail failure("Command '$script' timed out after 30 seconds") }
+            fail failure(io_text(std.sys.IoError { kind, path: at }))
+        }
+    }
+    if (output.status is .Code { code: 0 }) && output.stderr.is_empty() {
+        return "Here's the files and directories up to 2 levels deep in $path, excluding hidden items:\n${clip_output(output.stdout)}\n"
+    }
+    refusal(clip_output(output.stderr))
+}
+
+priv fn replace_text(path: str, old: str, new: str) -> str needs { std.sys.Fs } fails { ToolFailure } {
+    let content = expand_tabs(read_text(path)?)
+    let wanted = expand_tabs(old)
+    // An empty text is found around every character.
+    let found = if wanted.is_empty() { count_chars(content) + 1 } else { std.text.count(content, wanted) }
+    if found == 0 { return refusal("No replacement was performed, old_str `$old` did not appear verbatim in $path.") }
+    if found > 1 {
+        let lines = text_lines(content)
+        let at: Vec<str> = []
+        for i in 0..lines.len() { if lines[i].contains(wanted) { at.push("${i + 1}") } }
+        return refusal("No replacement was performed. Multiple occurrences of old_str `$old` in lines [${std.text.join(at, ", ")}]. Please ensure it is unique")
+    }
+    let edited = if wanted.is_empty() { expand_tabs(new) } else { std.text.replace(content, wanted, expand_tabs(new)) }
+    write_text(path, edited)?
+    let line = text_lines(content[..find_text(content, wanted) ?? 0].clone()).len()
+    "The file $path has been edited. ${numbered(snippet(edited, line), "a snippet of $path", snippet_start(line) + 1)}\nReview the changes and make sure they are as expected. Edit the file again if necessary."
+}
+
+priv fn insert_text(path: str, line: i64, text: str) -> str needs { std.sys.Fs } fails { ToolFailure } {
+    let lines = text_lines(expand_tabs(read_text(path)?))
+    let count = lines.len()
+    if line < 0 || line > count.to_i64() { return refusal("Invalid `insert_line` parameter: $line. It should be within the range of lines of the file: [0, $count]") }
+    let after = line.to_u64()
+    let edited: Vec<str> = []
+    for i in 0..after { edited.push(lines[i].clone()) }
+    for added in text_lines(expand_tabs(text)) { edited.push(added.clone()) }
+    for i in after..count { edited.push(lines[i].clone()) }
+    let content = std.text.join(edited, "\n")
+    write_text(path, content)?
+    "The file $path has been edited. ${numbered(snippet(content, after), "a snippet of the edited file", snippet_start(after) + 1)}\nReview the changes and make sure they are as expected (correct indentation, no duplicate lines, etc). Edit the file again if necessary."
+}
+
+priv fn read_text(path: str) -> str needs { std.sys.Fs } fails { ToolFailure } {
+    try { read_file(path)? } catch { ToolFailure { message } => fail failure("Ran into $message while trying to read $path") }
+}
+
+/// Write the file, and the folders it is in.
+priv fn write_text(path: str, text: str) needs { std.sys.Fs } fails { ToolFailure } {
+    try { std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")? } catch {
+        std.sys.IoError { kind, path: at } => fail failure("Failed to create parent directories for $path: ${io_text(std.sys.IoError { kind, path: at })}")
+    }
+    try { write_file(path, text)? } catch { ToolFailure { message } => fail failure("Ran into $message while trying to write to $path") }
+}
+
+priv fn expand_tabs(text: str) -> str { std.text.replace(text, "\t", "    ") }
+
+priv fn snippet_start(line: u64) -> u64 { line.saturating_sub(SNIPPET_LINES) }
+
+/// The lines around `line`, each with its number.
+priv fn snippet(content: str, line: u64) -> str {
+    let lines = text_lines(content)
+    let shown: Vec<str> = []
+    for i in snippet_start(line)..std.num.min(line + SNIPPET_LINES + 1, lines.len()) { shown.push(lines[i].clone()) }
+    number_lines(shown, snippet_start(line) + 1)
+}
+
+/// `cat -n`, clipped to what a model should be given.
+priv fn numbered(content: str, name: str, first: u64) -> str {
+    "Here's the result of running `cat -n` on $name:\n${number_lines(text_lines(clip_output(content)), first)}\n"
+}
+
+priv fn number_lines(lines: Vec<str>, first: u64) -> str {
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        let text = ""
+        text.push_u64_pad_start(first + i, 6, std.text.Char(32))
+        text.push("\t${lines[i]}")
+        out.push(text)
+    }
+    std.text.join(out, "\n")
+}

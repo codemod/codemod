@@ -1,0 +1,67 @@
+/// Answers from the files that were processed so far, without reading others.
+/// A file is known by the path it was given with.
+namespace semantic_js
+
+/// Take a text for what a file says. The answer is as in `put_text`.
+fn process_file(files: Shared<Mutex<Files>>, path: str, text: str, values: bool) -> Option<flow.Source> needs { engines.JavaScript } fails { language_core.SemanticError } {
+    if see(files, path, { file => file.text == text }) == .Some(true) { return .None }
+    put_text(files, path, path, text, values)?
+}
+
+/// As `Workspace.definition`. A file that was processed keeps its symbols
+/// here even when `text` is another one.
+fn file_definition(files: Shared<Mutex<Files>>, path: str, text: str, range: language_core.ByteRange, follows: bool) -> Definition {
+    see(files, path, { file => file_definition_in(files, file, text, range, follows) }) ?? .Unnamed
+}
+
+priv fn file_definition_in(files: Shared<Mutex<Files>>, file: Parsed, text: str, range: language_core.ByteRange, follows: bool) -> Definition {
+    match named_at(file.symbols, range, false) {
+        .Declaration(id) => .Found(local_definition(file.path, text, file.symbols.all[id]))
+        .Import(at) => {
+            let import: view javascript_facts.Imported = file.symbols.imports[at]
+            if follows && processed_export(files, file.path, import) is .Some(elsewhere) { return .Found(elsewhere) }
+            .Found(import_definition(file.path, text, import))
+        }
+        .Forwarded(_) | .Other => .Unnamed
+    }
+}
+
+priv const ENDINGS: [str; 8] = ["", ".ts", ".tsx", ".js", ".jsx", "/index.ts", "/index.tsx", "/index.js"]
+
+/// What a relative import binds, if its module was processed: an export with
+/// the name that the import gives it.
+priv fn processed_export(files: Shared<Mutex<Files>>, path: str, import: javascript_facts.Imported) -> Option<language_core.DefinitionResult> {
+    if !import.module.starts_with(".") { return .None }
+    let home = layout.directory_of(path) ?? ""
+    for ending in ENDINGS {
+        let candidate = without_dot_parts(layout.join(home, "${without_dots(import.module)}${ending}"))
+        if see(files, candidate, { file => export_in(file, import.local_name) }) is .Some(.Some(answer)) { return .Some(answer) }
+    }
+    .None
+}
+
+priv fn export_in(file: Parsed, name: str) -> Option<language_core.DefinitionResult> {
+    let at = file.symbols.export_named(name) ?? return .None
+    let export: view javascript_facts.Exported = file.symbols.exports[at]
+    let id = export.symbol ?? return .Some(definition(file.path, file.text, export.range, .Export, export.name, .External))
+    let symbol: view javascript_facts.Symbol = file.symbols.all[id]
+    .Some(definition(file.path, file.text, symbol.range, symbol.kind, symbol.name, .External))
+}
+
+/// A path without `.` in the middle, as paths compare.
+priv fn without_dot_parts(path: str) -> str {
+    let parts = std.text.split(path, "/")
+    let kept: Vec<str> = []
+    for at in 0..parts.len() { if at == 0 || (parts[at] != "." && !parts[at].is_empty()) { kept.push(parts[at].clone()) } }
+    std.text.join(kept, "/")
+}
+
+/// Imports of the same name in the other files. Whether they mean this symbol
+/// is not looked at.
+fn same_name_imports(files: Shared<Mutex<Files>>, subject: Subject, mut usages: Usages) {
+    for path in read_paths(files) {
+        if path == subject.path { continue }
+        let imports = see(files, path, { file => [import.clone() for import in file.symbols.imports if import.local_name == subject.name || import.imported_name == .Some(subject.name.clone())] }) ?? []
+        for import in imports { usages.add(path, import.range, .Import, import.local_name) }
+    }
+}

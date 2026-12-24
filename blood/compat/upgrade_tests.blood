@@ -1,0 +1,486 @@
+namespace compat
+
+/// Reads imports and calls as text, as for a file that does not parse, and
+/// takes the rest from the test, by the end of the file's path.
+layer Scripts.Canned(move transforms: Vec<(str, TransformModule)>, move without_fs: Vec<(str, str)>): Scripts {
+    fn imports(_file: str, _source: str) -> Option<Vec<Import>> { .None }
+    fn callers(_file: str, _source: str, _method: str) -> Option<Vec<str>> { .None }
+    fn transform(file: str, _source: str) -> DefaultExport {
+        for (name, module) in transforms { if file.ends_with(name) { return .Transform(module) } }
+        .Transform(TransformModule {})
+    }
+    fn files_for_fs(file: str, _source: str) -> Option<str> {
+        for (name, text) in without_fs { if file.ends_with(name) { return .Some(text.clone()) } }
+        .None
+    }
+}
+
+priv fn write_package(dir: str, files: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (name, text) in files {
+        std.sys.Fs.make_dir_all(parent_of(join_path(dir, name)))?
+        std.sys.Fs.write(join_path(dir, name), std.bytes.of_str(text))?
+    }
+}
+
+/// What a test sees of an upgrade: paths are relative to the package.
+priv struct Upgraded { result: Translated, error: str }
+
+/// Upgrade a package's workflow.yaml, write what the upgrade writes, and
+/// check that the result builds.
+priv fn upgraded(yaml: str, files: Vec<(str, str)>, transforms: Vec<(str, TransformModule)>, without_fs: Vec<(str, str)>) -> Upgraded needs { std.sys.Env, std.sys.Fs, workflow_build.Builder } fails { std.sys.IoError, workflow_build.BuildError } {
+    provide { PackageFiles.Disk, Scripts.Canned(transforms.clone(), without_fs.clone()) } {
+        std.r#test.with_temp_dir("upgrade", { dir =>
+            write_package(dir, files)?
+            write_package(dir, [("workflow.yaml", yaml.clone())])?
+            match (try upgrade_file(join_path(dir, "workflow.yaml"))) {
+                .Ok(done) => {
+                    let result = done
+                    for i in 0..result.files.len() {
+                        let name = relative(dir, result.files[i].path)
+                        write_package(dir, [(name.clone(), result.files[i].text.clone())])?
+                        result.files[i].path = name
+                    }
+                    let _ = workflow_build.Builder.build(join_path(dir, "workflow.ts"), result.source)?
+                    Upgraded { result, error: "" }
+                }
+                .Err(e) => Upgraded { result: Translated { source: "" }, error: e.why }
+            }
+        })?
+    }
+}
+
+priv fn jssg_yaml(js_file: str) -> str {
+    steps_yaml("      - name: Rewrite\n        js-ast-grep:\n          js_file: ${js_file}\n          language: typescript\n")
+}
+
+priv const TRANSFORM: str = "export default function transform(root) {\n  return null;\n}\n"
+
+priv const TS_FILES: str = r#"          include:
+            - "**/*.cjs"
+            - "**/*.cts"
+            - "**/*.js"
+            - "**/*.jsx"
+            - "**/*.mjs"
+            - "**/*.mts"
+            - "**/*.ts"
+            - "**/*.tsx"
+          exclude:
+            - "**/node_modules/**"
+          language: typescript
+"#
+
+test "an upgraded ai step imports agent from codemod/ai" {
+    provide { std.sys.Host, workflow_build.Builder.Live } {
+        let source = upgraded(steps_yaml("      - name: Ask the agent\n        ai:\n          prompt: \"Fix the tests\"\n"), [], [], [])?.result.source
+        assert has(source, "import { agent } from \"codemod/ai\";")
+        assert has(source, "agent(\"Fix the tests\")")
+        assert !source.contains("agent } from \"codemod/workflow\"")
+    }
+}
+
+test "an upgraded transform is called from a plain callback" {
+    provide { std.sys.Host, workflow_build.Builder.Live } {
+        let yaml = """
+        version: "1"
+        nodes:
+          - id: apply-transforms
+            name: Apply AST Transformations
+            type: automatic
+            steps:
+              - name: Handle DEP0147 via transforming `fs.rmdir` to `fs.rm`.
+                js-ast-grep:
+                  js_file: src/workflow.ts
+                  base_path: .
+        ${TS_FILES}
+        """
+        let result = upgraded(yaml, [("src/workflow.ts", TRANSFORM)], [], [])?.result
+        assert result.source == r#"// Generated from workflow.yaml by `codemod workflow upgrade`.
+import { parse } from "codemod/ast-grep";
+import { forEachFile, step } from "codemod/workflow";
+import transform from "./src/workflow.ts";
+
+type JssgResult = string | { edit?: unknown, data?: unknown } | null | void;
+
+export default async function main() {
+  // Apply AST Transformations
+  await step(
+    "Handle DEP0147 via transforming `fs.rmdir` to `fs.rm`.",
+    forEachFile(
+      {
+        include: [
+          "**/*.cjs",
+          "**/*.cts",
+          "**/*.js",
+          "**/*.jsx",
+          "**/*.mjs",
+          "**/*.mts",
+          "**/*.ts",
+          "**/*.tsx",
+        ],
+        exclude: ["**/node_modules/**"],
+        language: "typescript",
+      },
+      (file) => {
+        const result = transform(parse(file)) as JssgResult;
+        if (typeof result === "string") return file.write(result);
+        if (typeof result?.edit === "string") file.write(result.edit);
+        return result?.data;
+      },
+    ),
+  );
+}
+"#
+        assert result.warnings.is_empty()
+    }
+}
+
+test "upgraded transforms keep their options, but not capabilities, which are gone" {
+    provide { std.sys.Host, workflow_build.Builder.Live } {
+        let yaml = """
+        version: "1"
+        nodes:
+          - id: apply-transforms
+            name: Apply AST Transformations
+            type: automatic
+            steps:
+              - name: Migrate from chalk
+                js-ast-grep:
+                  js_file: src/workflow.ts
+                  base_path: .
+        ${TS_FILES}
+          - id: remove-dependencies
+            name: Remove chalk dependency
+            type: automatic
+            steps:
+              - name: Remove the chalk dependency
+                js-ast-grep:
+                  js_file: src/remove-dependencies.ts
+                  base_path: .
+                  include:
+                    - "**/package.json"
+                  exclude:
+                    - "**/node_modules/**"
+                  language: typescript
+                  capabilities:
+                    - child_process
+                    - fs
+        """
+        let done = upgraded(
+            yaml
+            [("src/workflow.ts", TRANSFORM), ("src/remove-dependencies.ts", TRANSFORM)]
+            [("remove-dependencies.ts", TransformModule { takes_options: true, is_async: true })]
+            []
+        )?
+        assert done.result.source == r#"// Generated from workflow.yaml by `codemod workflow upgrade`.
+import { parse } from "codemod/ast-grep";
+import { forEachFile, step } from "codemod/workflow";
+import type { WorkflowContext } from "codemod/workflow";
+import workflowTransform from "./src/workflow.ts";
+import removeDependenciesTransform from "./src/remove-dependencies.ts";
+
+type Params = Record<string, string>;
+type JssgResult = string | { edit?: unknown, data?: unknown } | null | void;
+
+export default async function main({ params, target }: WorkflowContext<Params>) {
+  await Promise.all([
+    applyTransformsNode(),
+    removeDependenciesNode(params, target),
+  ]);
+}
+
+/** Apply AST Transformations */
+async function applyTransformsNode() {
+  await step(
+    "Migrate from chalk",
+    forEachFile(
+      {
+        include: [
+          "**/*.cjs",
+          "**/*.cts",
+          "**/*.js",
+          "**/*.jsx",
+          "**/*.mjs",
+          "**/*.mts",
+          "**/*.ts",
+          "**/*.tsx",
+        ],
+        exclude: ["**/node_modules/**"],
+        language: "typescript",
+      },
+      (file) => {
+        const result = workflowTransform(parse(file)) as JssgResult;
+        if (typeof result === "string") return file.write(result);
+        if (typeof result?.edit === "string") file.write(result.edit);
+        return result?.data;
+      },
+    ),
+  );
+}
+
+/** Remove chalk dependency */
+async function removeDependenciesNode(params: Params, target: string) {
+  await step(
+    "Remove the chalk dependency",
+    forEachFile(
+      {
+        include: ["**/package.json"],
+        exclude: ["**/node_modules/**"],
+        language: "typescript",
+      },
+      async (file) => {
+        const result = await removeDependenciesTransform(parse(file), {
+          params,
+          language: "typescript",
+          targetDir: target,
+        }) as JssgResult;
+        if (typeof result === "string") return file.write(result);
+        if (typeof result?.edit === "string") file.write(result.edit);
+        return result?.data;
+      },
+    ),
+  );
+}
+"#
+    }
+}
+
+test "a selector that several steps share is one const" {
+    provide { std.sys.Host, workflow_build.Builder.Live } {
+        let steps = ""
+        let files: Vec<(str, str)> = []
+        for name in ["enroll", "unenroll", "cleanup"] {
+            steps.push("      - name: ${name}\n        js-ast-grep:\n          js_file: src/${name}.ts\n${TS_FILES}")
+            files.push(("src/${name}.ts", TRANSFORM))
+        }
+        let source = upgraded(steps_yaml(steps), files, [], [])?.result.source
+        assert places(source, "\"**/*.tsx\"").len() == 1
+        assert source.contains("const files = {\n  include: [\n    \"**/*.cjs\",")
+        assert source.contains("  await step(\n    \"enroll\",\n    forEachFile(files, (file) => {\n      const result = enrollTransform(parse(file)) as JssgResult;\n")
+        assert places(source, "language: \"typescript\"").len() == 1
+    }
+}
+
+test "selectors, results, matrices and bases are kept in the plain callback" {
+    provide { std.sys.Host, workflow_build.Builder.Live } {
+        let yaml = r#"version: "1"
+nodes:
+  - id: report
+    name: Report
+    strategy:
+      type: matrix
+      values:
+        - team: a
+    steps:
+      - name: Report
+        js-ast-grep:
+          js_file: src/report.ts
+          base_path: ./packages/app/
+          language: tsx
+"#
+        let module = TransformModule { takes_options: true, is_async: true, returns_result: true, get_selector: true }
+        let source = upgraded(yaml, [("src/report.ts", "export const getSelector = () => ({});\n${TRANSFORM}")], [("report.ts", module)], [])?.result.source
+        for wanted in [
+            "import transform, { getSelector } from \"./src/report.ts\";"
+            "if (!file.path.startsWith(\"packages/app/\")) return;"
+            "const root: Parameters<typeof transform>[0] = parse(file);"
+            "const matches = root.root().findAll(getSelector({ params }));"
+            "if (matches.length === 0) return;"
+            "const result = await transform(root, { params, language: \"tsx\", targetDir: target, matches, matrixValues: matrix ?? undefined });"
+            "if (typeof result === \"string\") return file.write(result);"
+            "if (typeof result?.edit === \"string\") file.write(result.edit);"
+            "return result?.data;"
+            "forEachFile({ language: \"tsx\" }, async (file) => {"
+        ] {
+            assert has(source, wanted)
+        }
+        assert !source.contains("codemod/compat")
+    }
+}
+
+test "a transform that renames its file keeps the adapter, with a reason" {
+    provide { std.sys.Host, workflow_build.Builder.Live } {
+        let yaml = steps_yaml("      - name: Move styles\n        js-ast-grep:\n          js_file: src/move.ts\n          include: [\"**/*.less\"]\n          language: css\n")
+        let transform = "export default function transform(root) {\n  root.rename(root.filename().replace('.less', '.css'));\n  return null;\n}\n"
+        let result = upgraded(yaml, [("src/move.ts", transform)], [], [])?.result
+        assert has(result.source, "(file) => jssgFile(moveTransform, file, { params })")
+        assert result.source.contains("import { jssgFile } from \"codemod/compat\";")
+        assert result.warnings == ["src/move.ts runs through jssgFile, which runs a jssg transform as workflow.yaml did: move.ts calls root.rename()"]
+    }
+}
+
+test "templates pass the target to transforms that take options" {
+    provide { std.sys.Host, workflow_build.Builder.Live } {
+        let yaml = r#"version: "1"
+templates:
+  - id: fix
+    name: Fix
+    steps:
+      - name: Fix
+        js-ast-grep:
+          js_file: src/fix.ts
+nodes:
+  - id: apply
+    name: Apply
+    steps:
+      - name: Fix it
+        use:
+          template: fix
+"#
+        let source = upgraded(yaml, [("src/fix.ts", TRANSFORM)], [("fix.ts", TransformModule { takes_options: true })], [])?.result.source
+        for wanted in [
+            "async function fixTemplate(params: Params, matrix: Matrix, state: State, target: string) {"
+            "await fixTemplate(params, matrix, state, target);"
+            "export default async function main({ params, target }: WorkflowContext<Params>) {"
+            "targetDir: target"
+        ] {
+            assert has(source, wanted)
+        }
+    }
+}
+
+test "transforms with the same file name get their own names" {
+    provide { std.sys.Host, workflow_build.Builder.Live } {
+        let transform = "export const getSelector = () => ({});\n${TRANSFORM}"
+        let yaml = steps_yaml("      - name: A\n        js-ast-grep:\n          js_file: a/codemod.ts\n      - name: B\n        js-ast-grep:\n          js_file: b/codemod.ts\n")
+        let source = upgraded(yaml, [("a/codemod.ts", transform.clone()), ("b/codemod.ts", transform)], [("codemod.ts", TransformModule { get_selector: true })], [])?.result.source
+        assert source.contains("import codemodTransform, { getSelector as codemodSelector } from \"./a/codemod.ts\";")
+        assert source.contains("import codemodTransform2, { getSelector as codemodSelector2 } from \"./b/codemod.ts\";")
+    }
+}
+
+test "containers are refused by run and upgrade" {
+    let yaml = steps_yaml("      - name: uname\n        run: uname -s\n").replace("    name: A\n", "    name: A\n    runtime:\n      type: docker\n      image: alpine\n")
+    provide { std.sys.Host, PackageFiles.Disk, Scripts.Canned([], []) } {
+        std.r#test.with_temp_dir("container", { dir =>
+            write_package(dir, [("workflow.yaml", yaml)])?
+            for result in [try translate_file("${dir}/workflow.yaml"), try upgrade_file("${dir}/workflow.yaml")] {
+                let .Err(error) = result else { fail refused("translated") }
+                assert error.why.contains("node 'a' runs its steps in a docker container (`runtime: docker`)")
+                assert error.why.contains("npx codemod@1")
+            }
+        })?
+    }
+}
+
+// workflow.ts has no public function to install a skill: a run of the
+// workflow.yaml takes it from the module that only such runs have, and
+// `codemod workflow upgrade` keeps the workflow.yaml.
+test "install-skill steps run from the YAML and are not upgraded" {
+    let yaml = steps_yaml("      - name: Install package skill\n        install-skill:\n          package: \"@codemod/sample\"\n          path: ./agents/skill/sample/SKILL.md\n")
+    provide { std.sys.Host, workflow_build.Builder.Live, PackageFiles.Disk, Scripts.Canned([], []) } {
+        std.r#test.with_temp_dir("skill", { dir =>
+            write_package(dir, [("workflow.yaml", yaml)])?
+            let source = translate_file("${dir}/workflow.yaml")?.source
+            assert has(source, "import { installSkill } from \"codemod-internal:yaml-steps\";")
+            assert !source.contains("installSkill } from \"codemod/workflow\"") && !source.contains(", installSkill")
+            assert has(source, "installSkill({ package: \"@codemod/sample\", path: \"./agents/skill/sample/SKILL.md\" })")
+            let _ = workflow_build.Builder.build("workflow.yaml", source)?
+            let seen = workflow_build.Builder.inspect("workflow.yaml", source)?
+            assert seen.calls.contains("installSkill")
+            assert seen.install_skills.len() == 1
+            let .Err(error) = (try upgrade_file("${dir}/workflow.yaml")) else { fail refused("upgraded") }
+            assert error.why.contains("step 'Install package skill' installs an agent skill (install-skill), which workflow.ts has no function for")
+        })?
+    }
+}
+
+// The header marks an upgraded workflow wherever it is among the comments that
+// the file starts with, as below a license comment; not after code.
+test "the generated header is found among the leading comments" {
+    let header = GENERATED_HEADER
+    for source in [
+        "${header}\nimport x from \"y\";\n"
+        "// SPDX-License-Identifier: MIT\n\n${header}\nimport x from \"y\";\n"
+        "/**\n * Copyright\n */\n${header}\n"
+        "/* one line */\n${header}\n"
+        "\u{feff}#!/usr/bin/env node\n${header}\n"
+    ] {
+        assert has_generated_header(source)
+    }
+    for source in [
+        "import x from \"y\";\n${header}\n"
+        "/* a */ const a = 1;\n${header}\n"
+        "// Generated from workflow.yaml by hand.\n"
+        "const header = `\n${header}\n`;\n"
+    ] {
+        assert !has_generated_header(source)
+    }
+}
+
+// ---- what 1.x transforms used that 2.0 removed ----
+
+test "metrics imports point at the added module, and the transform is wrapped" {
+    provide { std.sys.Host, workflow_build.Builder.Live } {
+        let transform = "import { useMetricAtom } from \"codemod:metrics\";\nconst seen = useMetricAtom(\"seen\");\nexport default function transform(root) {\n  seen.increment({ kind: \"x\" });\n  return null;\n}\n"
+        let result = upgraded(jssg_yaml("scripts/codemod.ts"), [("scripts/codemod.ts", transform)], [], [])?.result
+        let written: Map<str, str> = Map.new()
+        for file in result.files { written.insert(file.path.clone(), file.text.clone()) }
+        assert (written.lookup("scripts/codemod.ts") ?? "").contains("from \"../__codemod_v1/metrics.ts\"")
+        assert written.contains("__codemod_v1/metrics.ts")
+        let wrapper = written.lookup("__codemod_v1/scripts__codemod.ts") ?? ""
+        assert wrapper.contains("import transform from \"../scripts/codemod.ts\"")
+        assert result.source.contains("./__codemod_v1/scripts__codemod.ts")
+        assert !result.source.contains("codemod/compat")
+        assert result.notes.any({ note => note.contains("codemod:metrics") })
+        // The transform itself is changed in place.
+        assert [file.path.clone() for file in result.files.filter({ file => !file.added })] == ["scripts/codemod.ts"]
+    }
+}
+
+test "workflow state in a transform stops the upgrade" {
+    provide { std.sys.Host, workflow_build.Builder.Live } {
+        let transform = "import { setState } from \"codemod:workflow\";\nexport default function transform(root) { setState(\"x\", 1); return null; }\n"
+        let error = upgraded(jssg_yaml("scripts/codemod.ts"), [("scripts/codemod.ts", transform)], [], [])?.error
+        assert error.contains("cannot be upgraded")
+        assert error.contains("scripts/codemod.ts calls setState")
+        assert state_calls("import { getState } from 'codemod:workflow';\ngetState('a');") == ["getState"]
+        assert state_calls("const getStateful = 1; // codemod:workflow").is_empty()
+        assert state_calls("setState(1)").is_empty()
+    }
+}
+
+test "fs reads are converted, and other fs imports get warnings" {
+    provide { std.sys.Host, workflow_build.Builder.Live } {
+        let files: Vec<(str, str)> = [
+            ("scripts/helper.ts", "import fs from \"fs\";\nexport const read = (p) => JSON.parse(fs.readFileSync(p, \"utf8\"));\nimport './needs-review.ts';\n")
+            ("scripts/needs-review.ts", "import { statSync } from 'fs';\nexport const isFile = (path) => statSync(path).isFile();\n")
+            // 1.x writes overwrote: they stay on the fs shim, which does too.
+            ("scripts/writer.ts", "import fs from \"fs\";\nexport const create = (p) => fs.writeFileSync(p, \"x\");\n")
+            ("scripts/codemod.ts", "import { read } from \"./helper.ts\";\nimport { create } from \"./writer.ts\";\n${TRANSFORM}")
+        ]
+        let converted = "import { files } from \"codemod/files\";\nexport const read = (p) => JSON.parse(files.read(p));\nimport './needs-review.ts';\n"
+        let result = upgraded(jssg_yaml("scripts/codemod.ts"), files, [], [("helper.ts", converted.clone())])?.result
+        assert !result.source.contains("capabilities:")
+        assert result.files == [TextFile { path: "scripts/helper.ts", text: converted }]
+        for file in ["needs-review.ts", "writer.ts"] {
+            let found = result.warnings.filter({ warning => warning.contains("scripts/${file} imports fs in transform scripts/codemod.ts") })
+            assert found.len() > 0
+            assert found[0].contains("keeps its 1.x behaviour") && !found[0].contains("left unchanged")
+        }
+    }
+}
+
+// Its calls would only fail when they run, after the YAML (and `codemod run
+// --v1`) are gone: the package is not upgraded.
+test "child_process imports stop the upgrade" {
+    provide { std.sys.Host, workflow_build.Builder.Live } {
+        let transform = "import { execSync } from \"node:child_process\";\nexport default function transform(root) { return String(execSync(\"echo hi\")); }\n"
+        let error = upgraded(jssg_yaml("scripts/codemod.ts"), [("scripts/codemod.ts", transform)], [], [])?.error
+        assert error.contains("scripts/codemod.ts imports child_process") && error.contains("keeps workflow.yaml")
+    }
+}
+
+test "the 1.x APIs a package uses are found" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("usage", { dir =>
+            let metrics = "import { useMetricAtom } from \"codemod:metrics\";"
+            write_package(dir, [("scripts/a.txt", ""), ("node_modules/x/index.js", metrics.clone())])?
+            write_package(dir, [("scripts/types.d.ts", "declare module \"codemod:metrics\" {}")])?
+            assert v1_usage(dir) == V1Usage {}
+            write_package(dir, [("scripts/codemod.ts", metrics)])?
+            assert v1_usage(dir) == V1Usage { metrics: true }
+            write_package(dir, [("scripts/state.ts", "import { getState } from 'codemod:workflow';")])?
+            assert v1_usage(dir) == V1Usage { state: true, metrics: true }
+        })?
+    }
+}

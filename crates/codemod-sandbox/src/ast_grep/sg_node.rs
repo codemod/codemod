@@ -2017,7 +2017,7 @@ impl<'js> SgNodeRjs<'js> {
 
     /// The type of the expression at this node's range, printed by the
     /// TypeScript 7 checker. Experimental; JavaScript/TypeScript in workspace
-    /// scope with types on (`types: "ts7"`).
+    /// scope with types on.
     ///
     /// Returns null if:
     /// - No semantic provider is configured
@@ -2437,7 +2437,10 @@ impl<'js> SgNodeRjs<'js> {
                     let found = (|| {
                         let content = match contents.get(declaration.file_path.as_path()) {
                             Some(content) => (*content).to_string(),
-                            None => std::fs::read_to_string(&declaration.file_path).ok()?,
+                            None => match provider.library_text(&declaration.file_path) {
+                                Some(text) => text.to_string(),
+                                None => std::fs::read_to_string(&declaration.file_path).ok()?,
+                            },
                         };
                         let root = self.root_for(&mut roots, &declaration.file_path, &content)?;
                         let node = Self::node_in(&root, declaration.range)?;

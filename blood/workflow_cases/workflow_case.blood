@@ -1,0 +1,74 @@
+namespace workflow_cases
+
+/// A line that a run logged.
+priv struct LogLine {
+    /// The label of the step that logged it; none for the workflow's body.
+    step: Option<str> = .None
+    line: str
+}
+
+priv struct Logged {
+    lines: Vec<LogLine> = []
+    /// Of the steps so far, by position.
+    labels: Map<u64, str> = Map.new()
+}
+
+shareable service Logs { fn all() -> std.json.Value; }
+
+/// Keeps what the run logs, and nothing else of it.
+layer Logs.Kept: workflow.Events, Logs {
+    let kept: Shared<Mutex<Logged>> = Shared.new_mutex(Logged {})
+
+    fn emit(event: workflow.Event) { kept.with_mutex({ mut logged => note(mut logged, event) }) }
+    fn all() -> std.json.Value { kept.with_mutex({ logged => list([line.to_json() for line in logged.lines]) }) }
+}
+
+/// A nested codemod's steps log as their parent step's.
+priv fn note(mut logged: Logged, event: workflow.Event) {
+    match event.top_level() {
+        .Some(.StepStarted { at, label, .. }) => { logged.labels.insert(at.position, label.clone()) }
+        .Some(.StepLog { at, line }) => logged.lines.push(LogLine { step: logged.labels.lookup(at.position), line: line.clone() })
+        .Some(.RunLog { line, .. }) => logged.lines.push(LogLine { line: line.clone() })
+        _ => {}
+    }
+}
+
+fn LogLine.to_json(line: LogLine) -> std.json.Value {
+    let out = std.json.object()
+    out.push("step", wire.opt_value(line.step))
+    out.push("line", wire.text_value(line.line))
+    out.finish()
+}
+
+/// A line logged outside any step.
+fn body_line(line: str) -> std.json.Value { LogLine { line: line.clone() }.to_json() }
+
+/// Run a workflow as a test, in a directory that the test prepared: steps are
+/// stopped at (`until`) or given a result (`given`), and nothing is saved. The
+/// result is the run's report, and what the run logged.
+fn run_case(path: str, spec: Spec, allowed: Vec<str>) -> std.json.Value needs { step_code.Library, running.World } fails { console.Failure } {
+    let request = workflow.Start {
+        workflow: workflow.load(path) catch { why => fail console.failure(why.message()) }
+        target: spec.target.clone()
+        params: spec.params.clone()
+        plan: .Some(workflow.TestPlan { until: spec.until.clone(), given: spec.given.clone() })
+        allowed: workflow.Allowed { capabilities: allowed.clone() }
+    }
+    // A test asks the decision model only when it is set up in the
+    // environment; a missing key fails the call that needs it.
+    let models = assess.test_models(running.model_setup(path))
+    provide { Logs.Kept, workflow.Interaction.Unattended(spec.approve), workflow.Stop.Live, assess.ConsentPrompts.Nobody, workflow.Skills.Unavailable } {
+        provide { assess.DecisionModel.Run(models) } {
+            let report = workflow.start(request) catch { why => fail console.failure(why.message()) }
+            with(report.to_json(), "logs", Logs.all())
+        }
+    }
+}
+
+priv fn with(object: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = object else { return object.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() { out.push(keys[i], values[i]) }
+    out.push(key, value)
+    out.finish()
+}

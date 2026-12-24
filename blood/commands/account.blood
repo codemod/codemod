@@ -1,0 +1,166 @@
+/// `codemod login`, `logout` and `whoami`.
+namespace commands
+
+/// Signs in with the browser, or with an API key.
+pub struct Login {
+    pub registry: Option<str> = .None
+    /// Accepted, but without effect.
+    pub scope: Option<str> = .None
+    pub api_key: Option<str> = .None
+    pub format: Format = .Text
+}
+
+pub fn Login.run(args: Login) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.Log, web.Web, auth.Browser }
+    fails { auth.Error } {
+    let store = auth.open_store()?
+    let config = store.config()?
+    let registry = (args.registry ?? config.default_registry).clone()
+    let settings = config.registry(registry)?
+    if args.api_key is .Some(key) {
+        let account = account_of_key(registry, key)?
+        store.save_account(account)?
+        args.greet(account, "logged in with API key", "This API key can only publish to the following organizations:")
+        return 0
+    }
+    if (try store.account(registry)) is .Ok(.Some(account)) && account.tokens.valid() {
+        if args.format == .Json { say_json(auth.status_json(registry, .Some(account)).finish()) } else { say_already_in(account) }
+        return 0
+    }
+    if !console.is_interactive(false) {
+        if args.format == .Json { say_json(auth.status_json(registry, .None).finish()) }
+        fail auth.plain("Browser login requires an interactive terminal. Pass --api-key to log in without one.")
+    }
+    let account = auth.login(store, registry, settings, { link =>
+        complain("Please open the following URL in your browser:")
+        complain(link)
+    }) catch {
+        auth.Error { message, .. } => {
+            std.Log.warn("Authentication failed: ${message}")
+            fail auth.plain("Login failed: ${message}")
+        }
+    }
+    args.greet(account, "logged in", "Available organizations:")
+    0
+}
+
+/// The account of who an API key belongs to. Such a key does not run out.
+priv fn account_of_key(registry: str, key: str) -> auth.Account needs { web.Web } fails { auth.Error } {
+    let user = auth.user_of(registry, key) catch {
+        auth.NoUser.Unreachable(why) => fail auth.plain("Failed to validate API key: ${why.reason}")
+        auth.NoUser.Status(status) => fail auth.plain("API key validation failed: HTTP ${web.status_text(status)} - Please check your API key")
+        auth.NoUser.Unreadable(_) => fail auth.plain("Failed to parse user information: ${auth.BAD_BODY}")
+    }
+    auth.Account { tokens: auth.Tokens { access_token: key.clone(), scope: ["read", "write", "publish"] }, user, registry: registry.clone() }
+}
+
+fn Login.greet(args: Login, account: auth.Account, how: str, organizations: str) needs { std.sys.Env, std.sys.Stdio } {
+    if args.format == .Json { return say_json(auth.status_json(account.registry, .Some(account.clone())).finish()) }
+    say("✓ Successfully ${how} as ${account.user.username}")
+    if account.user.organizations is .Some(all) {
+        say(organizations)
+        say_organizations(all)
+    }
+    say("\nYou can now publish packages using 'codemod publish'")
+    say_logo()
+}
+
+priv fn say_organizations(all: Vec<auth.Organization>) needs { std.sys.Stdio } { for one in all { say("  - ${one.text()}") } }
+
+priv fn say_already_in(account: auth.Account) needs { std.sys.Stdio } {
+    say("✓ Already logged in as ${account.user.username} (${account.registry})")
+    if account.user.organizations is .Some(all) { say("Organizations: ${std.text.join([one.text() for one in all], ", ")}") }
+    say("Use '${hints.npx_codemod(auth.VERSION, "logout")}' to log out or '${hints.npx_codemod(auth.VERSION, "login --registry <url>")}' to log in to a different registry.")
+}
+
+/// Forgets an account, or all of them, and private packages.
+pub struct Logout {
+    pub registry: Option<str> = .None
+    pub all: bool = false
+}
+
+pub fn Logout.run(args: Logout) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { auth.Error } {
+    let store = auth.open_store()?
+    let config = store.config()?
+    if args.all {
+        // One that fails does not keep the others.
+        for (registry, _) in config.registries { log_out(store, registry) ?? () }
+        store.clear_cache()?
+        say("✓ Logged out from all registries")
+        say("✓ Cleared all package caches")
+        return 0
+    }
+    let registry = (args.registry ?? config.default_registry).clone()
+    let _ = config.registry(registry)?
+    if store.account(registry)?.is_none() { say("✓ Not logged in to ${registry}") } else { log_out(store, registry)? }
+    0
+}
+
+priv fn log_out(store: auth.Store, registry: str) needs { std.sys.Fs, std.sys.Stdio } fails { auth.Error } {
+    store.remove_account(registry)?
+    store.clear_cache()?
+    say("✓ Logged out successfully")
+    say("✓ Cleared private package cache")
+}
+
+/// Shows who is signed in.
+pub struct Whoami {
+    pub registry: Option<str> = .None
+    pub detailed: bool = false
+    pub format: Format = .Text
+}
+
+pub fn Whoami.run(args: Whoami) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { auth.Error } {
+    let store = auth.open_store()?
+    let config = store.config()?
+    let registry = (args.registry ?? config.default_registry).clone()
+    let _ = config.registry(registry)?
+    let account = store.account(registry)?
+    if account is .Some(known) && !known.tokens.valid() { account = .None }
+    if args.format == .Json {
+        let status = auth.status_json(registry, account)
+        if args.detailed && account is .Some(known) { status.push("token", token_json(known.tokens)) }
+        say_json(status.finish())
+        return if account.is_some() { 0 } else { 1 }
+    }
+    let .Some(known) = account else {
+        say("✗ Not logged in to ${registry}")
+        say("\nRun '${hints.npx_codemod(auth.VERSION, "login")}' to authenticate")
+        return 1
+    }
+    say_logo()
+    say("✓ Logged in to: ${registry}")
+    say("Username: ${known.user.username}")
+    say("Email: ${known.user.email}")
+    say("User ID: ${known.user.id}")
+    if known.user.organizations is .Some(all) {
+        say("\nOrganizations:")
+        say_organizations(all)
+    }
+    if args.detailed {
+        say("\nToken Details:")
+        say("Type: ${known.tokens.token_type}")
+        say("Scopes: ${std.text.join(known.tokens.scope, ", ")}")
+        say("Expires: ${time_left(known.tokens.expires_at)}")
+        say("Refresh token: ${if known.tokens.refresh_token.is_some() { "Available" } else { "None" }}")
+    }
+    0
+}
+
+/// About the tokens, without them.
+priv fn token_json(tokens: auth.Tokens) -> std.json.Value {
+    let token = std.json.object()
+    token.push("type", wire.text_value(tokens.token_type))
+    token.push("scopes", wire.list_value(tokens.scope))
+    token.push("expires_at", auth.expiry_json(tokens.expires_at))
+    token.push("has_refresh_token", std.json.Value.Bool(tokens.refresh_token.is_some()))
+    token.finish()
+}
+
+priv fn time_left(expires_at: Option<std.time.Timestamp>) -> str needs { std.sys.Clock } {
+    let .Some(expires) = expires_at else { return "Never" }
+    let left = expires.ns - std.sys.Clock.wall().ns
+    if left <= 0 { return "⚠️  Token expired" }
+    let minutes = left / 60_000_000_000
+    "in ${minutes / 60}h ${minutes % 60}m"
+}

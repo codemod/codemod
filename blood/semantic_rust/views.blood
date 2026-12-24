@@ -1,0 +1,63 @@
+/// Code under `#[cfg]`s. An analysis has one set of features, so it leaves out
+/// the other code, and of two items with one name (a type alias for each of
+/// two features) it can only know one. Views are the same project again, each
+/// with all `#[cfg]`s blanked and with another item of every such group.
+namespace semantic_rust
+
+struct ConditionalFile {
+    path: str
+    text: str
+    /// Where the `#[cfg]`s are.
+    gates: Vec<language_core.ByteRange>
+    /// Items that cannot be there at the same time.
+    conflicts: Vec<Vec<language_core.ByteRange>>
+}
+
+/// None for a file without a `#[cfg]`.
+fn ConditionalFile.read(path: str, move tree: engines.ra.Tree) -> Option<ConditionalFile> {
+    let gates: Vec<language_core.ByteRange> = []
+    // Items that share a parent, a kind and a name.
+    let alike: Map<(u32, str, str), Vec<u32>> = Map.new()
+    let parents: Vec<u32> = []
+    for number in 0..tree.elements.len() {
+        let at = number.to_u32()
+        while !parents.is_empty() && tree.elements[parents[parents.len() - 1]].after <= at { let _ = try parents.pop() }
+        if is_gate(tree, at) { gates.push(tree.range(at)) }
+        if is_named_item(tree.kind(at)) && !parents.is_empty() && tree.name(at) is .Some(name) {
+            alike.push_entry((parents[parents.len() - 1], tree.kind_name(at), tree.name_text(name).to_owned()), at)
+        }
+        parents.push(at)
+    }
+    if gates.is_empty() { return .None }
+    let conflicts: Vec<Vec<language_core.ByteRange>> = []
+    for items in alike.values_view() {
+        let is_conditional = items.any({ item => tree.children(item, { kind => kind is .Attr }).any({ attribute => is_gate(tree, attribute) }) })
+        if is_conditional && items.len() > 1 { conflicts.push([tree.range(item) for item in items]) }
+    }
+    .Some(ConditionalFile { path: path.clone(), text: tree.text, gates, conflicts })
+}
+
+priv fn is_gate(tree: engines.ra.Tree, at: u32) -> bool { tree.kind(at) is .Attr && tree.attribute_name(at) == .Some("cfg") }
+
+priv fn is_named_item(kind: engines.ra.Kind) -> bool { kind is .Const | .Enum | .Fn | .Module | .Static | .Struct | .Trait | .TypeAlias | .Union }
+
+/// How many views it takes to see every item.
+fn ConditionalFile.view_count(file: ConditionalFile) -> u64 {
+    let count: u64 = 1
+    for items in file.conflicts { count = std.num.max(count, items.len()) }
+    count
+}
+
+/// The text of the file in a view. Places stay where they are.
+fn ConditionalFile.view_text(file: ConditionalFile, view_number: u64) -> str {
+    let bytes = std.bytes.of_str(file.text)
+    for gate in file.gates { blank(mut bytes, gate) }
+    for items in file.conflicts {
+        for at in 0..items.len() { if at != view_number % items.len() { blank(mut bytes, items[at]) } }
+    }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+priv fn blank(mut bytes: Vec<u8>, range: language_core.ByteRange) {
+    for at in range.start.to_u64()..range.end.to_u64() { if bytes[at] != '\r' && bytes[at] != '\n' { bytes[at] = ' ' } }
+}

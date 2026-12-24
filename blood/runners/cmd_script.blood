@@ -1,0 +1,239 @@
+/// Windows `run` steps as a batch file, run by cmd the way `sh -c` runs them
+/// elsewhere.
+///
+/// Two things about cmd need handling:
+///
+/// - A batch file that runs another one by name hands control to it and
+///   never returns, so with `npm install` (npm is `npm.cmd`) followed by
+///   another line, the step would stop after npm. A command that is a `.bat`
+///   or `.cmd` file is therefore run with `call`, and so is one that is not
+///   found. Commands are looked up from the directory the step has changed to
+///   with `cd`, `chdir` or `pushd`. After a change that cannot be followed
+///   (`popd`, a `PATH` change, a directory named by a variable), every
+///   command that is not built in is run with `call`.
+/// - cmd reads a batch file in the console's code page, so the script is
+///   UTF-8 and switches to code page 65001 first.
+namespace runners
+
+/// Commands that cmd runs itself, whatever files there are of the same name.
+priv const BUILTINS: str = " assoc break call cd chdir cls color copy date del dir echo endlocal erase exit for ftype goto if md mkdir mklink move path pause popd prompt pushd rd rem ren rename rmdir set setlocal shift start time title type ver verify vol "
+
+priv const DEFAULT_PATHEXT: str = ".COM;.EXE;.BAT;.CMD"
+
+/// The batch file for a step that runs in `cwd`, which cmd searches first,
+/// before the step's own `PATH`.
+pub fn script_for(command: str, env: Map<str, str>, cwd: str) -> str needs { std.sys.Fs } {
+    let dirs: Vec<str> = [cwd.clone()]
+    for dir in std.path.split_paths(variable(env, "PATH") ?? "") { dirs.push(dir.clone()) }
+    let extensions: Vec<str> = []
+    for extension in (variable(env, "PATHEXT") ?? DEFAULT_PATHEXT).split(";") {
+        if !extension.is_empty() { extensions.push(extension.clone()) }
+    }
+    build_script(command, dirs, extensions)
+}
+
+/// The value of a variable, whose name can be in any case.
+priv fn variable(env: Map<str, str>, name: str) -> Option<str> {
+    for key in env.keys_view() { if same_word(key, name) { return env.get_cloned(key) } }
+    .None
+}
+
+priv fn same_word(a: str, b: str) -> bool { std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) }
+
+/// `dirs` starts with the directory the step runs in.
+fn build_script(command: str, dirs: Vec<str>, extensions: Vec<str>) -> str needs { std.sys.Fs } {
+    let script = "@echo off\r\nchcp 65001 >nul\r\n"
+    let lookup = Lookup { dirs: dirs.clone(), extensions: extensions.clone(), unknown: dirs.is_empty() }
+    let lines: Vec<str> = command.split("\n")
+    // Text that ends in a line break has no line after it.
+    if lines.len() > 0 && lines[lines.len() - 1].is_empty() { lines.truncate(lines.len() - 1) }
+    let open: Vec<str> = []
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        if line.ends_with("\r") { line = line[..line.len() - 1].clone() }
+        open.push(line)
+        // cmd joins a line that ends in `^` with the next one, so commands
+        // are looked for in the joined text.
+        if i + 1 < lines.len() && continues(std.text.join(open, "")) { continue }
+        script.push(with_calls(open, mut lookup))
+        open.clear()
+    }
+    script
+}
+
+/// Where the step's commands are found, following its `cd`s.
+struct Lookup {
+    /// The current directory, then those of `PATH`.
+    dirs: Vec<str>
+    extensions: Vec<str>
+    /// Whether the directory or `PATH` changed in a way that is not
+    /// followed, so that a command can be any file.
+    unknown: bool
+}
+
+/// Whether there is something of a kind at a path, through links.
+priv fn is(path: str, kind: std.sys.FileKind) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind == kind } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn is_batch(path: str) -> bool {
+    let lower = std.text.ascii_lower_str(path)
+    lower.ends_with(".bat") || lower.ends_with(".cmd")
+}
+
+priv fn is_one_of(c: u8, marks: str) -> bool {
+    for i in 0..marks.len() { if marks.byte(i) == c { return true } }
+    false
+}
+
+priv fn has_any(text: str, marks: str) -> bool {
+    for i in 0..text.len() { if is_one_of(text.byte(i), marks) { return true } }
+    false
+}
+
+/// Whether a command is run with `call`.
+fn Lookup.needs_call(l: Lookup, name: str) -> bool needs { std.sys.Fs } {
+    // Neither labels, nor commands named by a variable, nor built-ins.
+    if name.is_empty() || name.starts_with(":") || has_any(name, "%!") { return false }
+    if !name.contains(" ") && BUILTINS.contains(" ${std.text.ascii_lower_str(name)} ") { return false }
+    if l.unknown { return true }
+    let complete = false
+    for extension in l.extensions {
+        if std.text.ascii_lower_str(name).ends_with(std.text.ascii_lower_str(extension)) { complete = true }
+    }
+    let searched = if has_any(name, "\\/:") { 1 } else { l.dirs.len() }
+    for i in 0..searched {
+        let base = std.path.join(l.dirs[i], name)
+        if complete && is(base, .File) { return is_batch(base) }
+        for extension in l.extensions {
+            let candidate = "${base}${extension}"
+            if is(candidate, .File) { return is_batch(candidate) }
+        }
+    }
+    true
+}
+
+/// Follow a command that changes the directory or `PATH`. `rest` is what
+/// comes after its name; a conditional one, after `&&` or `||`, may not run.
+fn Lookup.follow(mut l: Lookup, name: str, rest: str, conditional: bool) needs { std.sys.Fs } {
+    let word = std.text.ascii_lower_str(name)
+    let args = rest.trim()
+    if word == "cd" || word == "chdir" || word == "pushd" {
+        // Without `/D`, `cd` stays on the current drive.
+        let switches_drive = word == "pushd"
+        if std.text.ascii_lower_str(args).starts_with("/d") {
+            switches_drive = true
+            args = args[2..].clone()
+        }
+        // A redirection or a closing `)` can follow the directory.
+        let end: u64 = 0
+        while end < args.len() && !is_one_of(args.byte(end), "<>)") { end += 1 }
+        let dir = args[..end].trim()
+        while dir.starts_with("\"") { dir = dir[1..].clone() }
+        while dir.ends_with("\"") { dir = dir[..dir.len() - 1].clone() }
+        // Without a directory, `cd` prints the current one.
+        if dir.is_empty() { return }
+        let other_drive = dir.len() > 1 && dir.byte(1) == ':'
+        let target = std.path.join(l.dirs[0], dir)
+        if conditional || has_any(dir, "%!^") || (other_drive && !switches_drive) || !is(target, .Dir) {
+            l.unknown = true
+        } else {
+            l.dirs[0] = target
+        }
+        return
+    }
+    let assigned = std.text.ascii_lower_str(args)
+    while assigned.starts_with("\"") { assigned = assigned[1..].clone() }
+    if word == "popd" || (word == "path" && !args.is_empty()) || (word == "set" && assigned.starts_with("path=")) {
+        l.unknown = true
+    }
+}
+
+/// The lines of one command, with `call` before each batch file in it.
+fn with_calls(lines: Vec<str>, mut lookup: Lookup) -> str needs { std.sys.Fs } {
+    let calls = call_positions(std.text.join(lines, ""), mut lookup)
+    let script = ""
+    let next: u64 = 0
+    let offset: u64 = 0
+    for line in lines {
+        let copied: u64 = 0
+        while next < calls.len() && calls[next] < offset + line.len() {
+            script.push(line[copied..calls[next] - offset])
+            script.push("call ")
+            copied = calls[next] - offset
+            next += 1
+        }
+        script.push(line[copied..])
+        script.push("\r\n")
+        offset += line.len()
+    }
+    script
+}
+
+/// Whether a text ends in a `^` that is outside quotes and not escaped, and
+/// so escapes the line break.
+fn continues(text: str) -> bool {
+    let quoted = false
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '"' { quoted = !quoted }
+        if text.byte(i) == '^' && !quoted {
+            i += 1
+            if i == text.len() { return true }
+        }
+        i += 1
+    }
+    false
+}
+
+@derive(Copy)
+struct Piece { from: u64, to: u64, conditional: bool }
+
+/// Where `call` goes in a line: before the first command, and before each
+/// one after `&`, `&&` or `||`. Commands inside `if` or `for`, or after a `(`
+/// in the middle, are left as they are.
+fn call_positions(line: str, mut lookup: Lookup) -> Vec<u64> needs { std.sys.Fs } {
+    let pieces: Vec<Piece> = [Piece { from: 0, to: line.len(), conditional: false }]
+    let quoted = false
+    let i: u64 = 0
+    while i < line.len() {
+        let c = line.byte(i)
+        if c == '"' {
+            quoted = !quoted
+        } else if c == '^' && !quoted {
+            i += 1
+        } else if c == '&' && i > 0 && (line.byte(i - 1) == '>' || line.byte(i - 1) == '<') {
+            // `2>&1` redirects to a handle.
+        } else if (c == '&' || c == '|') && !quoted {
+            let at = i
+            let doubled = i + 1 < line.len() && line.byte(i + 1) == c
+            if doubled { i += 1 }
+            // A single `|` is a pipe: each side runs in its own cmd.
+            if c == '&' || doubled {
+                pieces[pieces.len() - 1].to = at
+                pieces.push(Piece { from: i + 1, to: line.len(), conditional: doubled })
+            }
+        }
+        i += 1
+    }
+    let calls: Vec<u64> = []
+    for piece in pieces {
+        let at = piece.from
+        while at < piece.to && is_one_of(line.byte(at), " \t@(") { at += 1 }
+        let rest = line[at..piece.to].clone()
+        let name = command_name(rest)
+        if lookup.needs_call(name) { calls.push(at) }
+        if rest.starts_with(name) { lookup.follow(name, rest[name.len()..], piece.conditional) }
+    }
+    calls
+}
+
+fn command_name(rest: str) -> str {
+    if rest.starts_with("\"") {
+        let end = rest.find_from("\"", 1) ?? rest.len()
+        return rest[1..end].clone()
+    }
+    let end: u64 = 0
+    while end < rest.len() && !is_one_of(rest.byte(end), " \t&|<>()^\"") { end += 1 }
+    rest[..end].clone()
+}

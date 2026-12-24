@@ -1,0 +1,159 @@
+namespace launcher_ui
+
+/// The text of a frame, without the white space at the ends of its lines.
+fn shown(frame: screen.Frame) -> str {
+    let out = ""
+    for y in 0..frame.height {
+        let row = ""
+        for x in 0..frame.width { row.push(frame.cell(x, y).symbol) }
+        out.push("${std.text.trim_end(row)}\n")
+    }
+    out
+}
+
+priv fn RunView.shown(v: RunView) -> str {
+    let frame = screen.Frame.new(100, 14)
+    v.draw(mut frame)
+    shown(frame)
+}
+
+test "the setup screen" {
+    let state = Setup.of(setup_input("/work/demo"))
+    let frame = screen.Frame.new(100, 24)
+    state.draw(mut frame)
+    assert shown(frame) == SETUP
+}
+
+fn demo_run() -> RunView {
+    let view = RunView.new("moment-to-dayjs", false)
+    view.agent = .Some("claude-code")
+    view.model = .Some("systemone/jev-latest")
+    view.apply(started("e7470df3-ef6b-4b4b-b20b-cc00d35ddcae"))
+    view.apply(step_started(0, "Who uses moment?"))
+    view.apply(.RunLog { step: .None, line: "moment@2.30.1" })
+    view.apply(step_finished(0, "Who uses moment?", .Succeeded, .None, 240))
+    view.apply(step_started(1, "Migrate packages/api"))
+    view.apply(.StepProgress { at: workflow.StepAt.top(1), processed: 2, total: 4 })
+    view.apply(.StepLog { at: workflow.StepAt.top(1), line: "orders.ts: 3 calls" })
+    view
+}
+
+test "the run screen" { assert demo_run().shown() == RUN }
+
+test "an approval on the run screen" {
+    let view = demo_run()
+    view.ask(1, manual("Rewrite moment → dayjs in packages/api (4 files)?"))
+    assert view.shown() == APPROVAL
+}
+
+test "the question whether to stop" {
+    let view = demo_run()
+    view.press([.Char('q')])
+    assert view.shown() == CONFIRM_STOP
+}
+
+test "the changes of a dry run" {
+    let view = RunView.new("moment-to-dayjs", true)
+    view.apply(started("03609be7-1c2d-4e5f-8a9b-0c1d2e3f4a5b"))
+    view.apply(step_started(0, "Rename toMoment → toDayjs"))
+    view.apply(step_finished(0, "Rename toMoment → toDayjs", .Failed, .Some("1 file failed"), 1200))
+    view.apply(.RunDiff { change: workflow.FileDiff {
+        path: "packages/api/src/orders.ts"
+        diff: "--- a/packages/api/src/orders.ts\n+++ b/packages/api/src/orders.ts\n@@ -1,2 +1,2 @@\n-import moment from \"moment\";\n+import dayjs from \"dayjs\";\n const x = 1;\n"
+        additions: 1
+        deletions: 1
+    } })
+    view.apply(finished(.Succeeded, .None))
+    view.pane = .Diff
+    assert view.shown() == DRY_RUN_DIFF
+}
+
+priv const SETUP: str = r#"┌ codemod · moment-to-dayjs ───────────────────────────────────────────────────────────────────────┐
+│Workflow  workflows/moment-to-dayjs.ts                                                            │
+│                                                                                                  │
+│  Target          /work/demo                                                                      │
+│  Dry run         [ ]  changes are written                                                        │
+│  Params                                                                                          │
+│    package       api  string · Only migrate this package.                                        │
+│    agent         —  boolean | string                                                             │
+│    extra         3                                                                               │
+│  Coding agent    ‹ Codex ›  2 installed                                                          │
+│  Decision model  ‹ systemone/jev-latest ›  2 models                                              │
+│                                                                                                  │
+│   Start run                                                                                      │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+↑↓ move · ←→/space change · enter edit/start · s start · q quit
+"#
+
+priv const RUN: str = r#"codemod · moment-to-dayjs · run e7470df3 · agent claude-code · model systemone/jev-latest   running
+┌ Steps ─────────────────────────────┐┌ Logs │ Diff · whole run ───────────────────────────────────┐
+│▣ Whole run 2 steps                 ││moment@2.30.1                                               │
+│✓ Who uses moment? 0.2s             ││orders.ts: 3 calls                                          │
+│⠋ Migrate packages/api ████░░░░ 2/4 ││                                                            │
+│                                    ││                                                            │
+│                                    ││                                                            │
+│                                    ││                                                            │
+│                                    ││                                                            │
+│                                    ││                                                            │
+│                                    ││                                                            │
+│                                    ││                                                            │
+└────────────────────────────────────┘└────────────────────────────────────────────────────────────┘
+↑↓ step · tab logs/diff · pgup/pgdn scroll · q stop
+"#
+
+priv const APPROVAL: str = r#"codemod · moment-to-dayjs · run e7470df3 · agent claude-code · model systemone/jev-latest needs you
+┌ Steps ─────────────────────────────┐┌ Logs │ Diff · whole run ───────────────────────────────────┐
+│▣ Whole run 2 steps                 ││moment@2.30.1                                               │
+│✓ Who uses moment? 0.2s             ││orders.ts: 3 calls                                          │
+│⠋ Migrate pac┌ Approval needed ─────────────────────────────────────────────────────┐             │
+│             │Rewrite moment → dayjs in packages/api (4 files)?                     │             │
+│             │                                                                      │             │
+│             │y approve   n reject   l later (pause; resume with --approve)         │             │
+│             └──────────────────────────────────────────────────────────────────────┘             │
+│                                    ││                                                            │
+│                                    ││                                                            │
+│                                    ││                                                            │
+└────────────────────────────────────┘└────────────────────────────────────────────────────────────┘
+y approve · n reject · l later
+"#
+
+priv const CONFIRM_STOP: str = r#"codemod · moment-to-dayjs · run e7470df3 · agent claude-code · model systemone/jev-latest   running
+┌ Steps ─────────────────────────────┐┌ Logs │ Diff · whole run ───────────────────────────────────┐
+│▣ Whole run 2 steps                 ││moment@2.30.1                                               │
+│✓ Who uses moment? 0.2s             ││orders.ts: 3 calls                                          │
+│⠋ Migrate pac┌ Stop the run? ───────────────────────────────────────────────────────┐             │
+│             │The run stops and can be resumed later.                               │             │
+│             │                                                                      │             │
+│             │y stop   n keep running                                               │             │
+│             └──────────────────────────────────────────────────────────────────────┘             │
+│                                    ││                                                            │
+│                                    ││                                                            │
+│                                    ││                                                            │
+└────────────────────────────────────┘└────────────────────────────────────────────────────────────┘
+y stop · n keep running
+"#
+
+priv const DRY_RUN_DIFF: str = r#"codemod · moment-to-dayjs · run 03609be7 · dry run                                             done
+┌ Steps ─────────────────────────────┐┌ Logs │ Diff · whole run ───────────────────────────────────┐
+│▣ Whole run 1 step · 1 file · 1 step││packages/api/src/orders.ts +1 -1                            │
+│✗ Rename toMoment → toDayjs 1.2s    ││@@ -1,2 +1,2 @@                                             │
+│    1 file failed                   ││-import moment from "moment";                               │
+│                                    ││+import dayjs from "dayjs";                                 │
+│                                    ││ const x = 1;                                               │
+│                                    ││                                                            │
+│                                    ││                                                            │
+│                                    ││                                                            │
+│                                    ││                                                            │
+│                                    ││                                                            │
+└────────────────────────────────────┘└────────────────────────────────────────────────────────────┘
+↑↓ step · tab logs/diff · pgup/pgdn scroll · a apply for real · q quit
+"#

@@ -1,0 +1,137 @@
+/// Which modules the code of a workflow may import, and where. The body runs
+/// again on every resume, so it only gets modules that always do the same.
+namespace workflow_build
+
+/// Where code from a module may run.
+@derive(Copy, Eq)
+pub enum ModuleClass {
+    /// `codemod/workflow` itself.
+    Workflow
+    /// It always does the same, so the body may use it.
+    Pure
+    /// It touches files, the network, processes, the clock or randomness:
+    /// only for steps and callbacks.
+    StepsOnly
+    /// A package or a file: what it is depends on its own imports.
+    Package
+}
+
+/// Code cannot import a module, or a name of it.
+pub struct NotImportable { pub why: str }
+
+priv fn not_importable(why: str) -> NotImportable { NotImportable { why: why.clone() } }
+
+/// What only the translation of a workflow.yaml imports.
+const YAML_STEPS: str = "codemod-internal:yaml-steps"
+
+/// Node.js's own modules that the body may use.
+priv const PURE_BUILTINS: [str; 9] = ["path", "url", "util", "buffer", "string_decoder", "assert", "events", "zlib", "stream/web"]
+
+/// Those that steps and callbacks have besides (`child_process` there only
+/// says to use `shell()`). `MODULES_IN_CALLBACKS` in the Node.js host's
+/// `runtime/guards.mts` lists the same.
+priv const CALLBACK_BUILTINS: [str; 7] = ["crypto", "os", "perf_hooks", "tty", "module", "child_process", "console"]
+
+/// Node.js's other modules, which no code of a workflow has, in the CLI or in
+/// the Node.js host. Any other `node:` module is refused too.
+priv const NODE_BUILTINS: [str; 36] = [
+    "async_hooks", "cluster", "constants", "dgram", "diagnostics_channel", "dns", "dns/promises", "domain", "http", "http2", "https",
+    "inspector", "inspector/promises", "net", "path/posix", "path/win32", "assert/strict", "process", "punycode", "querystring", "readline",
+    "readline/promises", "repl", "stream", "stream/consumers", "stream/promises", "sys", "timers", "timers/promises", "tls", "trace_events",
+    "util/types", "v8", "vm", "wasi", "worker_threads",
+]
+
+fn is_module(specifier: str, name: str) -> bool { (capabilities.codemod_module(specifier) ?? return false) == name }
+
+/// `codemod/compat`, whose `jssgFile` and `jssgWouldChange` run 1.x
+/// transforms; also by the name it had before.
+fn is_compat_module(specifier: str) -> bool {
+    specifier == "codemod/compat" || specifier == "codemod:compat" || specifier == "codemod-internal:jssg-compat"
+}
+
+/// The module that `codemod/ai` replaced.
+fn is_assess_module(specifier: str) -> bool { specifier == "codemod/assess" || specifier == "codemod:assess" }
+
+/// The class of an import, as far as its name tells.
+pub fn module_class(specifier: str) -> ModuleClass fails { NotImportable } {
+    if target_fs.is_fs(specifier) { fail not_importable(target_fs.NO_FS) }
+    if specifier == YAML_STEPS { return .Pure }
+    if is_assess_module(specifier) { fail not_importable(ASSESS_MOVED) }
+    if capabilities.codemod_module(specifier) is .Some(name) {
+        return match name {
+            "llm" => fail not_importable(LLM_MOVED)
+            "workflow" => .Workflow
+            // These only describe steps and lookups; what does something
+            // outside of a step refuses to when it is called.
+            "ast-grep" | "semantic" | "deps" | "git" | "ai" => .Pure
+            _ => .StepsOnly
+        }
+    }
+    if specifier.starts_with("codemod/") || specifier.starts_with("codemod:") {
+        let name = specifier[8..]
+        // The language maps are types, so an import of one is gone once they
+        // are.
+        if name.starts_with("ast-grep/langs/") || name.starts_with("langs/") { return .Pure }
+        if name == "compat" { return .StepsOnly }
+        if name == "metrics" {
+            fail not_importable("'${specifier}' was removed: a transform reports counts by returning `{ edit, data }`, and a callback returns them as its output")
+        }
+        let modules = [capabilities.codemod_specifier(module) for module in capabilities.CODEMOD_MODULES if module != "llm"]
+        fail not_importable("'${specifier}' is not a module workflows can import: those are ${std.text.join(modules, ", ")}. The codemod package's other exports are for Node.js")
+    }
+    let bare = specifier.strip_prefix("node:") ?? specifier
+    if PURE_BUILTINS.any({ known => known == bare }) { return .Pure }
+    if CALLBACK_BUILTINS.any({ known => known == bare }) { return .StepsOnly }
+    if specifier.starts_with("node:") || NODE_BUILTINS.any({ known => known == bare }) { fail not_importable(unavailable_module(specifier)) }
+    .Package
+}
+
+/// The class, when code may import it.
+fn known_class(specifier: str) -> Option<ModuleClass> { (try module_class(specifier)).ok() }
+
+/// Why code cannot import a module of Node.js, and what to use instead: the
+/// words of `unavailableModule` in the Node.js host's `runtime/guards.mts`.
+priv fn unavailable_module(specifier: str) -> str {
+    let instead = match specifier.strip_prefix("node:") ?? specifier {
+        "net" | "http" | "https" | "http2" | "dns" | "dns/promises" | "dgram" | "tls" => HTTP_STEP,
+        "timers" | "timers/promises" => SLEEP_STEP,
+        "worker_threads" | "cluster" => "run commands with await step(\"label\", shell(command))",
+        _ => "the built-in modules it may import are ${builtins(PURE_BUILTINS)}, and in steps and callbacks also ${builtins(CALLBACK_BUILTINS)}",
+    }
+    "'${specifier}' is not available to workflow code: ${instead}"
+}
+
+priv fn builtins(names: [str]) -> str { std.text.join(["node:${name}" for name in names], ", ") }
+
+const HTTP_STEP: str = "declare the request as a step, await step(\"label\", http(url, options)), so it is recorded and not sent again on resume"
+const SLEEP_STEP: str = "wait between steps with await sleep(\"10s\")"
+
+/// Where a global stands.
+@derive(Copy, Eq)
+enum CodeSite { Body, Callback }
+
+/// Why the code of a workflow cannot use a global, when it cannot: the words
+/// of `unavailable` in `js/orchestrator.ts`, for when it runs.
+fn unavailable_global(name: str, site: CodeSite) -> Option<str> {
+    let instead = match name {
+        "fetch" | "XMLHttpRequest" | "WebSocket" => HTTP_STEP
+        "setTimeout" | "setInterval" | "setImmediate" => SLEEP_STEP
+        _ => return .None
+    }
+    let place = match site {
+        .Body => "the workflow body, which runs again on every resume"
+        .Callback => "workflow callbacks (function steps, forEachFile callbacks and reducers)"
+    }
+    .Some("${name} is not available in ${place}: ${instead}")
+}
+
+test "modules by where they may run" {
+    assert module_class("codemod:workflow")? is .Workflow
+    assert module_class("codemod/ast-grep/langs/tsx")? is .Pure
+    assert module_class("node:path")? is .Pure
+    assert module_class("codemod/files")? is .StepsOnly
+    assert module_class("os")? is .StepsOnly
+    assert module_class("./helper.ts")? is .Package
+    assert module_class("lodash")? is .Package
+    assert (try module_class("node:nothing")) is .Err(why) && why.why.starts_with("'node:nothing' is not available to workflow code: the built-in modules it may import are node:path, ")
+}

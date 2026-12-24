@@ -1,0 +1,63 @@
+/// Whether a workflow may ask a decision model, which gets files to read: the
+/// program checks before any step runs that it may. A run that does not ask,
+/// as far as this tells, has no such model, so an `ask()` that is missed fails.
+namespace workflow_build
+
+/// The workflow and the files it imports, but for packages.
+fn uses_ask(file: str) -> bool needs { engines.script.Oxc, engines.Resolver, std.sys.Fs } {
+    let start = absolute(file) ?? return false
+    let resolver = engines.Resolver.open(.None)
+    defer engines.Resolver.close(resolver)
+    let open: Vec<str> = [start]
+    let seen: Set<str> = Set.new()
+    while (try open.pop()).ok() is .Some(path) {
+        if !seen.insert(path.clone()) { continue }
+        let text = layout.read_text(path) ?? continue
+        let modules = modules_of(script_of(path, text))
+        if modules.any({ module => is_ai(module) }) && may_ask(path, text) { return true }
+        for module in modules {
+            if !is_relative(module) { continue }
+            let found = resolve(resolver, path, module) ?? continue
+            if is_script(found) && !layout.parts_of(found).contains("node_modules") { open.push(found) }
+        }
+    }
+    false
+}
+
+priv fn is_ai(module: str) -> bool { is_module(module, "ai") || is_assess_module(module) }
+
+/// Whether a file that names `codemod/ai` may call its `ask`. It does not when
+/// it only imports other names, or only reads those from the whole module
+/// (`ai.agent(...)`). Where the module goes anywhere else, it may.
+priv fn may_ask(path: str, text: str) -> bool needs { engines.script.Oxc } {
+    let parsed = engines.script.Oxc.parse(.Of { path: path.clone(), otherwise: "ts" }, text)
+    if parsed.broken.is_some() { return true }
+    let tree = parsed.tree
+    let modules: Set<u64> = Set.new()
+    for statement in tree.body() {
+        if !(tree.kind(statement) is .ImportDeclaration | .ExportNamedDeclaration | .ExportAllDeclaration) || tree.nodes[statement].is_type { continue }
+        let module = tree.name(tree.module(statement) ?? continue)
+        if !is_ai(module) { continue }
+        if tree.kind(statement) is .ExportAllDeclaration || (tree.kind(statement) is .ImportDeclaration && is_assess_module(module)) { return true }
+        for specifier in tree.specifiers(statement) {
+            match tree.kind(specifier) {
+                .ImportDefaultSpecifier => return true
+                .ImportNamespaceSpecifier => if tree.nodes[tree.local(specifier)].symbol is .Some(symbol) { let _ = modules.insert(symbol) }
+                _ => if !tree.nodes[specifier].is_type && tree.name(specifier + 1) == "ask" { return true }
+            }
+        }
+    }
+    for node in 0..tree.nodes.len() {
+        if module_loaded(tree, node) is .Some(module) && is_ai(module) { return true }
+        let used = tree.nodes[node]
+        if !used.is_value || !modules.contains(used.symbol ?? continue) { continue }
+        if !tree.reads_other_than(node, "ask") { return true }
+    }
+    false
+}
+
+/// Whether a name stands before a dot and another name than this.
+priv fn engines.script.Tree.reads_other_than(tree: engines.script.Tree, object: u64, name: str) -> bool {
+    let member = tree.nodes[object].parent ?? return false
+    tree.kind(member) is .StaticMemberExpression && tree.member_name(member) != name
+}

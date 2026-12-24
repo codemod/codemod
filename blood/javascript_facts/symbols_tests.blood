@@ -1,0 +1,49 @@
+/// The names of a file, as the parser gives them.
+namespace javascript_facts
+
+priv fn names_of(path: str, text: str) -> Symbols needs { engines.JavaScript } fails { engines.Unparsed } { read(path, text, .Symbols)?.symbols }
+
+priv fn place(start: u64, len: u64) -> language_core.ByteRange { language_core.ByteRange { start: start.to_u32(), end: (start + len).to_u32() } }
+
+priv fn place_of(text: str, name: str) -> language_core.ByteRange { place(std.text.find(text, name) ?? 0, name.len()) }
+
+test "declarations and their uses" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let symbols = names_of("test.ts", "\nfunction greet(name: string): string {\n    return \"Hello, \" + name;\n}\n")?
+        assert symbols.all.any({ symbol => symbol.name == "greet" && symbol.kind == .Function })
+        assert symbols.all.any({ symbol => symbol.name == "name" })
+        let text = "\nconst x = 1;\nconst y = x + 2;\nconsole.log(x, y);\n"
+        let more = names_of("test.ts", text)?
+        let x = more.at(place_of(text, "x")) ?? 99
+        assert more.all[x].name == "x"
+        assert more.all[x].references.len() == 2
+        // Any place inside of a use is that use, and one outside is none.
+        assert more.used_at(place(std.text.find(text, "x + 2") ?? 0, 1)) == .Some(x)
+        assert more.at(place(text.len() + 90, 5)).is_none()
+    }
+}
+
+test "imports" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let symbols = names_of("test.tsx", "\nimport React from 'react';\nimport { useState, useEffect } from 'react';\nimport * as utils from './utils';\n")?
+        assert symbols.imports.len() == 4
+        assert symbols.imports.any({ import => import.local_name == "React" && import.is_default })
+        assert symbols.imports.any({ import => import.local_name == "useState" && !import.is_default })
+        assert symbols.imports.any({ import => import.local_name == "utils" && import.is_namespace })
+    }
+}
+
+test "exports" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let symbols = names_of("test.ts", "\nexport const FOO = 'foo';\nexport function bar() {}\nexport default class MyClass {}\nexport { something } from './other';\n")?
+        assert symbols.exports.any({ export => export.name == "FOO" && !export.is_default })
+        assert symbols.exports.any({ export => export.is_default })
+        assert symbols.exports.any({ export => export.name == "something" && export.from == .Some("./other") })
+    }
+}
+
+test "a file that does not parse says why" {
+    provide { engines.C, engines.JavaScript.Live } {
+        assert (try names_of("test.ts", "\nfunction broken( {\n    // Missing closing paren\n}\n")) is .Err(engines.Unparsed { message }) && !message.is_empty()
+    }
+}

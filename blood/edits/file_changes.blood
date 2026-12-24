@@ -1,0 +1,32 @@
+/// `createFile`, `moveFile` and `deleteFile` from `codemod/files`: whole-file
+/// changes for `commitChanges()`, which checks that their paths stay inside of
+/// the target. The objects are frozen.
+namespace edits
+
+pub fn create_file(path: std.json.Value, text: std.json.Value) -> std.json.Value fails { Thrown } {
+    let call = "createFile(path, text)"
+    let checked = path_argument(call, path)?
+    let content = text.as_str() ?? fail Thrown { message: "${call} expects text", type_error: true }
+    change([("op", "create"), ("path", checked), ("text", content)])
+}
+
+pub fn move_file(from: std.json.Value, to: std.json.Value) -> std.json.Value fails { Thrown } {
+    let call = "moveFile(from, to)"
+    let checked = path_argument(call, from)?
+    change([("op", "move"), ("from", checked), ("to", path_argument(call, to)?)])
+}
+
+pub fn delete_file(path: std.json.Value) -> std.json.Value fails { Thrown } {
+    change([("op", "delete"), ("path", path_argument("deleteFile(path)", path)?)])
+}
+
+priv fn path_argument(call: str, value: std.json.Value) -> str fails { Thrown } {
+    if value.as_str() is .Some(path) && !path.is_empty() { return path.clone() }
+    fail Thrown { message: "${call} expects a non-empty path relative to the target", type_error: true }
+}
+
+priv fn change(fields: Vec<(str, str)>) -> std.json.Value {
+    let made = std.json.object()
+    for (name, value) in fields { made.push(name, wire.text_value(value)) }
+    made.finish()
+}

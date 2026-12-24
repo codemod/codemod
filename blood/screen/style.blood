@@ -1,0 +1,103 @@
+/// Drawing on the whole terminal: styled text, the cells it fills, the bytes
+/// that show them, and the keys that come back.
+namespace screen
+
+/// `Unset` leaves the color that is there; in a cell, it is the terminal's own.
+@derive(Copy, Eq)
+pub enum Color { Unset, Black, Red, Green, Yellow, Blue, Cyan, Gray }
+
+@derive(Copy, Eq)
+pub struct Style {
+    pub fg: Color = .Unset
+    pub bg: Color = .Unset
+    pub bold: bool = false
+    pub reversed: bool = false
+}
+
+/// This style with what `over` sets on top.
+pub fn Style.with(s: Style, over: Style) -> Style {
+    Style {
+        fg: if over.fg == .Unset { s.fg } else { over.fg }
+        bg: if over.bg == .Unset { s.bg } else { over.bg }
+        bold: s.bold || over.bold
+        reversed: s.reversed || over.reversed
+    }
+}
+
+@derive(Eq)
+pub struct Span { pub text: str, pub style: Style = Style {} }
+
+/// One line of text. Its style is under those of its spans.
+@derive(Eq)
+pub struct Line { pub spans: Vec<Span>, pub style: Style = Style {} }
+
+pub fn styled(text: str, style: Style) -> Span { Span { text: text.clone(), style } }
+
+pub fn plain(text: str) -> Span { Span { text: text.clone() } }
+
+/// A line of one text. Line ends in it are left out.
+pub fn text_line(text: str, style: Style) -> Line { Line { spans: [plain(part) for part in text.replace("\r\n", "\n").split("\n")], style } }
+
+pub fn Line.width(line: Line) -> u64 {
+    let all: u64 = 0
+    for span in line.spans { all += text_width(span.text) }
+    all
+}
+
+/// The cells `text` takes. A control character counts as one, though it is
+/// not drawn.
+pub fn text_width(text: str) -> u64 {
+    let all: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let next = std.text.next_grapheme(text, at)
+        all += cluster_width(text[at..next])
+        at = next
+    }
+    all
+}
+
+/// The cells one character, as a person sees it, takes: an emoji of several
+/// characters is one, but the marks of other scripts can take room beside
+/// their letter.
+priv fn cluster_width(cluster: str) -> u64 {
+    if is_control(cluster) { return 1 }
+    let all: u64 = 0
+    for c in cluster.chars() {
+        let joins = c == 0x200D || c == 0xFE0E || c == 0xFE0F || (c >= 0x1F3FB && c <= 0x1F3FF)
+        if joins && cluster.len() > 4 { return std.text.grapheme_width(cluster) }
+        // A flag is two of these letters.
+        all += if c >= 0x1F1E6 && c <= 0x1F1FF { 1 } else { std.text.char_width(c) }
+    }
+    all
+}
+
+/// A character on its own, or the two of a Windows line end.
+priv fn is_control(cluster: str) -> bool {
+    let first = cluster.byte(0)
+    first < 32 || first == 127 || (first == 0xC2 && cluster.byte(1) < 0xA0)
+}
+
+/// A character as a person sees it, with its style.
+struct Glyph {
+    symbol: str
+    width: u64
+    style: Style
+}
+
+/// The characters of a line, without its control characters.
+fn Line.glyphs(line: Line) -> Vec<Glyph> {
+    let out: Vec<Glyph> = []
+    for span in line.spans { span_glyphs(span.text, line.style.with(span.style), mut out) }
+    out
+}
+
+fn span_glyphs(text: str, style: Style, mut out: Vec<Glyph>) {
+    let at: u64 = 0
+    while at < text.len() {
+        let next = std.text.next_grapheme(text, at)
+        let symbol = text[at..next].clone()
+        at = next
+        if !is_control(symbol) { out.push(Glyph { width: cluster_width(symbol), symbol, style }) }
+    }
+}

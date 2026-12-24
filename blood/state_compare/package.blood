@@ -1,0 +1,5 @@
+Package {
+    name: "state_compare",
+    entry: "state_compare.main",
+    deps: [Dep { name: "language_core", source: .Path { path: "../language_core" } }, Dep { name: "state", source: .Path { path: "../state" } }, Dep { name: "wire", source: .Path { path: "../wire" } }],
+}

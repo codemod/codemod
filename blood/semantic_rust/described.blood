@@ -1,0 +1,145 @@
+/// A project from its manifests alone: the sources of its crates, and which of
+/// them know each other because one names the directory of the other. That is
+/// less than Cargo knows, but names are still resolved by the engine, not by
+/// how they look.
+namespace semantic_rust
+
+/// What a `rust-project.json` in `base` would say.
+struct Described { base: str, project: std.json.Value }
+
+/// The packages of the workspace that a manifest belongs to. None when none
+/// of them has a source. `library` is where the standard library is.
+fn described(manifest: str, library: Option<(str, str)>) -> Option<Described> needs { std.sys.Fs } {
+    let start = (try layout.canonical(layout.directory_of(manifest) ?? return .None)).ok() ?? return .None
+    let workspace = workspace_of(start) ?? return .None
+    let packages = packages_of(workspace, start)
+    let project = std.json.object()
+    let crates = crates_of(packages)
+    if crates.is_empty() { return .None }
+    project.push("crates", json_list(move crates))
+    project.push("sysroot", if library is .Some((sysroot, _)) { json_text(sysroot) } else { std.json.Value.Null })
+    project.push("sysroot_src", if library is .Some((_, source)) { json_text(source) } else { std.json.Value.Null })
+    .Some(Described { base: workspace.directory.clone(), project: project.finish() })
+}
+
+/// The manifest of the workspace that the package in `start` is of, which can
+/// be its own.
+priv fn workspace_of(start: str) -> Option<Manifest> needs { std.sys.Fs } {
+    let seed = manifest_in(start) ?? return .None
+    if seed.workspace().is_some() { return .Some(seed) }
+    if seed.table.get_table("package") is .Some(package) && package.get_str("workspace") is .Some(path) {
+        return manifest_in((try layout.canonical(layout.join(start, path))).ok() ?? return .None)
+    }
+    let directory = start.clone()
+    while layout.directory_of(directory) is .Some(above) {
+        directory = above
+        let found = manifest_in(directory) ?? continue
+        if found.workspace().is_none() { continue }
+        if matching(directory, found.workspace_list("members")).contains(start) { return .Some(found) }
+        break
+    }
+    .Some(seed)
+}
+
+/// The packages of a workspace in the order of their directories. As for
+/// Cargo, that has those that members name by their path.
+priv fn packages_of(workspace: Manifest, start: str) -> Map<str, Package> needs { std.sys.Fs } {
+    let root = workspace.directory.clone()
+    let excluded = matching(root, workspace.workspace_list("exclude"))
+    let waiting: Vec<str> = [root.clone(), start.clone()]
+    waiting.append_move(matching(root, workspace.workspace_list("members")))
+    let seen: Set<str> = Set.new()
+    let found: Vec<Package> = []
+    while (try waiting.pop()).ok() is .Some(directory) {
+        if layout.below(directory, root).is_none() || is_in(directory, excluded) || !seen.insert(directory.clone()) { continue }
+        let manifest = manifest_in(directory) ?? continue
+        let is_member = directory != root && workspace.workspace().is_some()
+        let package = manifest.package(if is_member { .Some(workspace.clone()) } else { .None }) ?? continue
+        for dependency in package.dependencies { if real_directory(package, dependency) is .Some(path) { waiting.push(path) } }
+        found.push(move package)
+    }
+    found.sort_by({ a, b => selection.path_order(a.directory, b.directory) })
+    let packages: Map<str, Package> = Map.new()
+    for package in found { packages.insert(package.directory.clone(), package.clone()) }
+    packages
+}
+
+priv fn real_directory(package: Package, dependency: PathDependency) -> Option<str> needs { std.sys.Fs } { (try layout.canonical(layout.join(package.directory, dependency.path))).ok() }
+
+/// The library of a package: its place among the crates, and its name.
+priv struct Library { number: u64, name: str }
+
+priv struct CrateSource { package: Package, target: CargoTarget }
+
+priv fn crates_of(packages: Map<str, Package>) -> Vec<std.json.Value> needs { std.sys.Fs } {
+    let sources: Vec<CrateSource> = []
+    let libraries: Map<str, Library> = Map.new()
+    for package in packages.values_view() {
+        for target in package.targets {
+            if !layout.is_file(layout.join(package.directory, target.path)) { continue }
+            if target.kind == "lib" { libraries.insert(package.directory.clone(), Library { number: sources.len(), name: crate_name(target.name) }) }
+            sources.push(CrateSource { package: package.clone(), target: target.clone() })
+        }
+    }
+    [source.described(source.dependencies(packages, libraries)) for source in sources]
+}
+
+/// A package's name as code writes it.
+fn crate_name(name: str) -> str { std.text.replace(name, "-", "_") }
+
+/// The crates that a crate can name, in the order of the names. None is a name
+/// that two of them would have, which is no sound basis for either.
+priv fn CrateSource.dependencies(source: CrateSource, packages: Map<str, Package>, libraries: Map<str, Library>) -> Vec<(str, Option<u64>)> needs { std.sys.Fs } {
+    let package = source.package
+    let found: Map<str, Option<u64>> = Map.new()
+    if source.target.kind != "lib" && libraries.get_view(package.directory) is .Some(own) { found.insert(own.name.clone(), .Some(own.number)) }
+    for dependency in package.dependencies {
+        if dependency.is_optional { continue }
+        let path = real_directory(package, dependency) ?? continue
+        let library = libraries.lookup(path) ?? continue
+        let its_name = if packages.get_view(path) is .Some(other) { other.name.clone() } else { continue }
+        if path == package.directory || its_name != (dependency.package.clone() ?? dependency.key.clone()) { continue }
+        // Without a rename, code uses the name that the library has.
+        let name = if dependency.package.is_some() { crate_name(dependency.key) } else { library.name.clone() }
+        let known = found.lookup(name)
+        if known is .None { found.insert(name, .Some(library.number)) } else if known != .Some(.Some(library.number)) { found.insert(name, .None) }
+    }
+    let all = found.entries()
+    all.sort_by({ a, b => a.0.cmp(b.0) })
+    all
+}
+
+priv fn CrateSource.described(source: CrateSource, dependencies: Vec<(str, Option<u64>)>) -> std.json.Value {
+    let CrateSource { package, target } = source
+    let build = std.json.object()
+    build.push("label", json_text(target.name))
+    build.push("build_file", json_text(layout.join(package.directory, "Cargo.toml")))
+    build.push("target_kind", json_text(target.kind))
+    let environment = std.json.object()
+    environment.push("CARGO_MANIFEST_DIR", json_text(package.directory))
+    environment.push("CARGO_PKG_NAME", json_text(package.name))
+    let known: Vec<std.json.Value> = []
+    for (name, number) in dependencies {
+        let dependency = std.json.object()
+        dependency.push("name", json_text(name))
+        dependency.push("crate", std.json.Value.from_u64(number ?? continue))
+        known.push(dependency.finish())
+    }
+    let crate = std.json.object()
+    crate.push("display_name", json_text(crate_name(target.name)))
+    crate.push("root_module", json_text(layout.join(package.directory, target.path)))
+    crate.push("edition", json_text(target.edition))
+    crate.push("is_workspace_member", std.json.Value.Bool(true))
+    crate.push("is_proc_macro", std.json.Value.Bool(target.is_proc_macro))
+    crate.push("build", build.finish())
+    crate.push("env", environment.finish())
+    crate.push("deps", json_list(move known))
+    crate.finish()
+}
+
+fn json_text(text: str) -> std.json.Value { std.json.Value.Str(text.clone()) }
+
+fn json_list(move values: Vec<std.json.Value>) -> std.json.Value {
+    let Vec { items } = values
+    std.json.Value.List(items)
+}

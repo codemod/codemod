@@ -1,0 +1,91 @@
+namespace step_code
+
+priv const EACH: str = r#"
+import { forEachFile, step } from "codemod/workflow";
+export default async function main() {
+  await step(forEachFile("*.txt", (file) => {
+    console.log("at", file.path);
+    if (file.text === "bad") throw new Error("no good");
+    if (file.text !== "same") file.write(file.text + "!");
+    return file.path;
+  }));
+}"#
+
+test "a callback runs on each file and changes nothing itself" {
+    provide { Everything } {
+        std.r#test.with_temp_dir("steps", { made =>
+            let dir = std.sys.Fs.resolve(made)?
+            let files = [put(dir, "a.txt", "one")?, put(dir, "b.txt", "same")?, put(dir, "c.txt", "bad")?, put(dir, "d.txt", "other")?]
+            let step = step_in(dir, .Files(EachFile { files: files.to_vec(), containing: .Some("e") }), codes_of(dir, EACH)?[0])
+            let seen = play(step, Map.new(), 60)
+            let lines = seen.heard.clone()
+            lines.sort()
+            std.r#test.assert_msg(std.text.join(lines, "\n") == "0 ran write one! -> \"a.txt\" of one\n1 ran -> \"b.txt\"\n2 skipped\n3 ran write other! -> \"d.txt\" of other\nlog at a.txt\nlog at b.txt\nlog at d.txt", seen.text())
+            assert layout.read_text("${dir}/a.txt")? == "one"
+            let bad = play(step_in(dir, .Files(EachFile { files: [files[2].clone()] }), codes_of(dir, EACH)?[0]), Map.new(), 60)
+            std.r#test.assert_msg(bad.text().contains("0 failed: Error: no good"), bad.text())
+        })?
+    }
+}
+
+test "a reducer folds what callbacks return in the order of the files" {
+    provide { Everything } {
+        std.r#test.with_temp_dir("steps", { made =>
+            let dir = std.sys.Fs.resolve(made)?
+            let codes = codes_of(dir, r#"
+import { forEachFile, step } from "codemod/workflow";
+export default async function main() {
+  await step(forEachFile("*.txt", (file) => file.path, (all, path) => [...all, path], []));
+}"#)?
+            let files: Vec<each_file.File> = [put(dir, "${i + 100}.txt", "$i")? for i in 0..60]
+            let reducer: u64 = if codes[0].source.contains("[...all") { 0 } else { 1 }
+            let reduce = Reduce { code: codes[reducer].clone(), initial: std.json.Value.parse("[]")? }
+            let seen = play(step_in(dir, .Files(EachFile { files, reduce: .Some(reduce) }), codes[1 - reducer]), Map.new(), 60)
+            let want = wire.list_value(["${i + 100}.txt" for i in 0..60]).encode()
+            assert seen.done is .Ok(done) && done.reduced is .Some(.Ok(reduced)) && reduced.value.encode() == want
+        })?
+    }
+}
+
+test "a function step asks its host" {
+    provide { Everything } {
+        std.r#test.with_temp_dir("steps", { made =>
+            let dir = std.sys.Fs.resolve(made)?
+            let codes = codes_of(dir, r#"
+import { commitChanges, step } from "codemod/workflow";
+import { semver } from "codemod/deps";
+import { createFile, files } from "codemod/files";
+export default async function main() {
+  await step("one", () => {
+    files.create("old.txt", "written");
+    commitChanges([createFile("new.txt", "made")]);
+    return semver.satisfies("1.2.0", "^1.0.0");
+  });
+}"#)?
+            let answers: Map<str, str> = Map.new()
+            answers.insert("semver", "true")
+            let step = step_in(dir, .Call { args: .None, ask: false }, codes[0])
+            step.earlier = .Some(Map.new())
+            let seen = play(step, answers, 60)
+            std.r#test.assert_msg(seen.text() == "deprecated files.create\nexperimental codemod/deps.semver\nsemver [\"satisfies\",\"npm\",\"1.2.0\",\"^1.0.0\"]", seen.text())
+            let done = std.Result.value(seen.done)?
+            assert done.returned.encode() == r#"{"ok":true,"result":true}"#
+            assert done.changes.len() == 1 && done.changes[0].content == .Some("written")
+            assert done.committed.len() == 1 && done.committed[0] is .Create { path, text } && path == "new.txt" && text == "made"
+        })?
+    }
+}
+
+test "canceling ends a step whose code never does" {
+    provide { Everything } {
+        for code in ["new Promise(() => {})", "{ for (;;) {} }"] {
+            let codes = codes_of("/nowhere", "import { step } from \"codemod/workflow\";\nexport default async function main() { await step(\"one\", () => ${code}); }")?
+            let step = step_in("/nowhere", .Call { args: .None, ask: false }, codes[0])
+            step.target = std.sys.temp_dir()
+            let started = std.sys.Clock.now()
+            let seen = play(step, Map.new(), 1)
+            assert seen.done is .Err(_)
+            assert std.sys.Clock.now() - started < 5_000_000_000
+        }
+    }
+}

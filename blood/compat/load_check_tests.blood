@@ -1,0 +1,58 @@
+namespace compat
+
+test "the import that a module fails on says why" {
+    assert blocking_import("Error: Error loading module 'node:fs': fs is not available") == .Some(.Refused("node:fs", "fs is not available"))
+    // A module of Node.js that 2.0 lacks.
+    assert blocking_import("Error: Error resolving module 'net' from 'src/t.ts'") == .Some(.Unavailable("net"))
+    assert blocking_import("Error: Error resolving module 'fs/promises' from 'src/t.ts'") == .Some(.Unavailable("fs/promises"))
+    assert blocking_import("Error: Error resolving module '@scope/utils/x' from 'src/t.ts'") == .Some(.NotInstalled("@scope/utils/x"))
+    assert blocking_import("Error: Error resolving module './gone.ts' from 'src/t.ts'") == .Some(.Missing("./gone.ts"))
+    assert blocking_import("Error: it throws") is .None
+}
+
+/// Check a package in `/target` whose workflow.ts imports `a.ts` twice, `b.ts`
+/// and a package, where `a.ts` fails to load with `why`; and what was loaded.
+priv fn checked(why: str) -> (UpgradePlan, Vec<Loading>) needs { Scripts } {
+    let source = "import a from \"./scripts/a.ts\";\nimport * as again from \"./scripts/../scripts/a.ts\";\nimport b from \"./scripts/b.ts\";\nimport { step } from \"codemod/workflow\";\nimport data from \"./data.json\";\n"
+    let plan = UpgradePlan {
+        package: "."
+        create: [PlannedFile { path: "workflow.ts", text: source }]
+        rewrite: [PlannedFile { path: "codemod.yaml", text: "workflow: workflow.ts\n" }]
+        remove: ["workflow.yaml"]
+        converted: [Converted { from: "workflow.yaml", to: "workflow.ts" }]
+        notes: ["a note"]
+    }
+    let loaded: Vec<Loading> = []
+    plan.check_loads("/target", { loading =>
+        loaded.push(loading.clone())
+        if loading.module.ends_with("a.ts") { .Some(why.clone()) } else { .None }
+    })
+    (plan, loaded)
+}
+
+test "each script that the new workflow imports is loaded once, as it would be written" {
+    provide { std.sys.Host, workflow_build.Builder.Live, engines.script.Oxc.Live, Scripts.Live } {
+        let (plan, loaded) = checked("Error: Error resolving module 'pad' from '/target/scripts/a.ts'")
+        assert [loading.module.clone() for loading in loaded] == ["/target/scripts/a.ts", "/target/scripts/b.ts"]
+        assert loaded[0].dir == "/target" && loaded[0].package == "/target"
+        assert loaded[0].planned.keys_view().len() == 2 && loaded[0].planned.contains("/target/workflow.ts")
+        // A package that is not installed is a note, and the upgrade goes on.
+        assert plan.notes == ["a note", "scripts/a.ts was not checked: it imports 'pad', which is not installed; install the package's dependencies and upgrade again to check it"]
+        assert plan.problems.is_empty() && plan.create.len() == 1 && plan.remove == ["workflow.yaml"]
+    }
+}
+
+test "a module that does not load leaves the package on YAML" {
+    provide { std.sys.Host, workflow_build.Builder.Live, engines.script.Oxc.Live, Scripts.Live } {
+        for (why, problem) in [
+            ("Error: Error resolving module './gone.ts' from '/target/scripts/a.ts'", "scripts/a.ts does not load: it imports './gone.ts', which is not there")
+            ("Error: Error resolving module 'net' from '/target/scripts/a.ts'", "scripts/a.ts does not load in 2.0: it imports 'net', which 2.0 workflows don't provide")
+            ("Error: Error loading module '/target/scripts/c.ts': Parse error: unexpected token", "scripts/a.ts does not load in 2.0: it imports 'scripts/c.ts': Parse error: unexpected token")
+            ("Error: it throws\n", "scripts/a.ts does not load in 2.0: it throws")
+        ] {
+            let (plan, _) = checked(why)
+            assert plan.problems == [problem.clone()]
+            assert plan.create.is_empty() && plan.rewrite.is_empty() && plan.remove.is_empty() && plan.converted.is_empty()
+        }
+    }
+}

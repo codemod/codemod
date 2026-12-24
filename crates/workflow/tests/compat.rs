@@ -991,8 +991,7 @@ export default function transform(root: any, options: any) {
 }
 
 /// A transform that imports `types` gets the checker, whatever
-/// `semantic_analysis` says: `types(lang).typeOf` answers when a checker is
-/// around (`CODEMOD_TS_API`, set in CI).
+/// `semantic_analysis` says.
 #[test]
 fn a_yaml_transform_that_imports_types_gets_the_checker() {
     let transform = r#"
@@ -1002,12 +1001,6 @@ export default function transform(root: any) {
   return { edit: null, data: types("typescript").typeOf.get(use.getMatch("A")) ?? null };
 }
 "#;
-    let checker = std::env::var("CODEMOD_TS_API").is_ok_and(|v| !v.is_empty() && v != "off");
-    let expected = if checker {
-        json!(["number"])
-    } else {
-        json!([null])
-    };
     for options in [
         "",
         "          semantic_analysis:\n            mode: workspace\n            types: none",
@@ -1021,7 +1014,7 @@ export default function transform(root: any) {
         let report = js_step(&h, transform, &step);
         assert!(output(&report).is_ok(), "{options}: {:?}", report.ending);
         let result = report.steps[0].result.as_ref().unwrap();
-        assert_eq!(result["outputs"], expected, "{options}: {result}");
+        assert_eq!(result["outputs"], json!(["number"]), "{options}: {result}");
     }
 }
 

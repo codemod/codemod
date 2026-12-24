@@ -1,0 +1,83 @@
+/// Loading the project that files belong to.
+namespace semantic_rust
+
+/// A project that is ready for questions.
+struct Loaded {
+    analysis: u64
+    /// Where it was loaded from.
+    root: str
+    /// The files of the workspace's own crates, in order.
+    files: Vec<str>
+    own: Set<str>
+}
+
+/// Load the project at (or above) a directory, or without one the `.rs` files
+/// in it.
+fn load_workspace(root: str) -> Result<Loaded, str> needs { engines.Rust, std.sys.Fs } {
+    let analysis = engines.Rust.open()
+    if load_project(analysis, root) is .Some(files) { return .Ok(loaded(analysis, root, files)) }
+    load_loose(analysis, root, rust_files(root))
+}
+
+/// Load one file on its own.
+fn load_file(path: str) -> Result<Loaded, str> needs { engines.Rust } { load_loose(engines.Rust.open(), layout.directory_of(path) ?? path, [path.clone()]) }
+
+priv fn loaded(analysis: u64, root: str, files: Vec<str>) -> Loaded {
+    let own: Set<str> = Set.with_capacity(files.len())
+    for file in files { own.insert(file.clone()) }
+    Loaded { analysis, root: root.clone(), files: files.clone(), own }
+}
+
+priv fn load_loose(analysis: u64, root: str, files: Vec<str>) -> Result<Loaded, str> needs { engines.Rust } {
+    let found: Result<Vec<str>, str> = if engines.Rust.take(analysis, .Files(files.clone())) is .Err(_) { .Err("no Rust files to analyze under $root") } else { read_project(analysis, root) }
+    match found {
+        .Ok(own) => .Ok(loaded(analysis, root, own))
+        .Err(why) => {
+            engines.Rust.close(analysis)
+            .Err(why)
+        }
+    }
+}
+
+priv fn load_project(analysis: u64, root: str) -> Option<Vec<str>> needs { engines.Rust, std.sys.Fs } {
+    let manifest = engines.Rust.discover(analysis, root).ok() ?? return .None
+    if engines.Rust.take(analysis, .Manifest(manifest.clone())) is .Ok(incomplete) {
+        if incomplete is .Some(path) && described(path, .None) is .Some(crates) {
+            let _ = engines.Rust.take(analysis, .WithCrates { base: crates.base, project: crates.project })
+        }
+        if read_project(analysis, root) is .Ok(files) { return .Some(files) }
+    }
+    // Cargo says nothing at all when the toolchain that the project wants is
+    // not installed, or knows a feature that this Cargo does not.
+    if layout.file_name(manifest) != .Some("Cargo.toml") { return .None }
+    let library = engines.Rust.library(analysis, layout.directory_of(manifest) ?? return .None)
+    let crates = described(manifest, library) ?? return .None
+    if engines.Rust.take(analysis, .Described { base: crates.base, project: crates.project }) is .Err(_) { return .None }
+    read_project(analysis, root).ok()
+}
+
+/// Load what was taken. The answer is the workspace's own files, in order.
+priv fn read_project(analysis: u64, root: str) -> Result<Vec<str>, str> needs { engines.Rust } {
+    match engines.Rust.load(analysis) {
+        .Ok(files) => .Ok(in_order([file.clone() for file in files if layout.extension(file) == .Some("rs") && layout.below(file, root).is_some()]))
+        .Err(why) => .Err(why)
+    }
+}
+
+/// The `.rs` files below a directory, in order. Hidden directories and those
+/// that hold no sources are left out, and links are not followed.
+fn rust_files(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    let waiting: Vec<str> = [root.clone()]
+    while (try waiting.pop()).ok() is .Some(directory) {
+        let .Ok(entries) = (try std.sys.Fs.list(directory)) else { continue }
+        for entry in entries {
+            let path = layout.join(directory, entry.name)
+            if entry.kind == .Dir {
+                if !is_skipped(entry.name) && !entry.name.starts_with(".") { waiting.push(path) }
+            } else if entry.kind == .File && entry.name.ends_with(".rs") { found.push(path) }
+        }
+    }
+    found.sort_by({ a, b => selection.path_order(a, b) })
+    found
+}

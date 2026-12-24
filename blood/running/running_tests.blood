@@ -1,0 +1,112 @@
+namespace running
+
+test "spaces at the end of a diff's last line are kept" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        assert colored_diff("-a\n+a \n") == "-a\n+a "
+        std.sys.Env.Test.set("CLICOLOR_FORCE", "1")
+        assert args.plain(colored_diff("-a\n+a \n")) == "-a\n+a "
+    } }
+}
+
+/// Whether the transforms of a package with this workflow keep 1.x's `fs`.
+priv fn keeps(file: str, text: str) -> bool needs { std.sys.Host } fails { std.sys.IoError } {
+    let kept = false
+    std.r#test.with_temp_dir("running", { dir =>
+        layout.write_text("${dir}/codemod.yaml", "schema_version: \"1.0\"\nname: p\nversion: 1.0.0\ndescription: d\nauthor: a\nworkflow: ${file}\n")?
+        layout.write_text("${dir}/${file}", text)?
+        kept = keeps_v1_fs(.None, dir)
+    })?
+    kept
+}
+
+test "YAML and upgraded workflows keep 1.x's fs, and hand-written ones do not" {
+    provide { std.sys.Host } {
+        let body = "export default async function main() {}\n"
+        assert keeps("workflow.yaml", "version: \"1\"\nnodes: []\n")?
+        assert keeps("workflow.ts", "${compat.GENERATED_HEADER}\n${body}")?
+        assert !keeps("workflow.ts", body)?
+    }
+}
+
+test "kinds of approvals are checked" {
+    assert approved_kinds(["shell", "http"])? == ["shell", "http"]
+    assert approved_kinds([command_line.EVERY_KIND])?.is_empty()
+    let .Err(why) = try approved_kinds(["shel"]) else { assert false; return }
+    assert why.message.starts_with("--approve=shel: unknown kind of approval; use shell, agent,")
+}
+
+test "each way to end has its exit code" {
+    let ends: Vec<(Exit, i32, str)> = [
+        (.Fine, 0, ""), (.Failed, 1, "workflow failed"), (.FailedByWorkflow(7), 7, "the workflow failed (exit code 7)")
+        (.FailedFiles { files: 1, dry_run: true }, 2, "1 file failed; dry run: nothing was written.")
+        (.FailedFiles { files: 2, dry_run: false }, 2, "2 files failed; changes to the other files were written.")
+        (.Waiting { run: "r", question: .Some("approval:1") }, 3, "waiting for input (exit code 3); continue with: codemod workflow resume --id r --approve approval:1")
+    ]
+    for (exit, code, text) in ends { assert exit.code() == code && exit.text() == text }
+}
+
+test "the step that failed is named by the run's error" {
+    assert failed_step("StepError: step 'a b' failed: Error: x") == .Some("a b")
+    assert failed_step("Error: x") == .None
+}
+
+test "a long output is cut between characters, and says where the rest is" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        assert output_summary(.Null, "r", true) == .None
+        assert output_summary(wire.text_value("done"), "r", true) == .Some("Output: \"done\"")
+        let long = ""
+        for _ in 0..300 { long.push("é") }
+        let shown = output_summary(wire.text_value(long), "r", true) ?? ""
+        assert std.text.char_count(std.text.lines(shown)[0]) == "Output: ".len() + 201
+        assert shown.contains("codemod workflow status --id r --format json, or ")
+        assert !(output_summary(wire.text_value(long), "r", false) ?? "").contains("workflow status")
+    } }
+}
+
+layer Tools = { std.sys.Host, std.tasks.PoolTasks, engines.C, workflow_build.Builder.Live }
+
+// A workflow whose ask() a parameter turns off starts without the flag or a
+// key: the first call that runs needs them.
+test "nothing is needed before an ask() call runs" {
+    provide { Tools } { provide { std.sys.Env.Test } {
+        std.r#test.with_temp_dir("running", { dir =>
+            let path = "${dir}/workflow.ts"
+            std.sys.Env.Test.set("HOME", dir)
+            layout.write_text(path, "import { step, forEachFile } from \"codemod/workflow\";\nimport { ask, yesNo } from \"codemod/ai\";\nexport default async function main({ params }) {\n  if (params.ai) await step(forEachFile(\"*.ts\", (file) => ask(file, { ok: yesNo(\"ok?\") })));\n}\n")?
+            assert models_for(path, .None, false)? is .Consenting { .. }
+            // Settings that cannot be read fail a run that may ask.
+            layout.write_text("${dir}/codemod.yaml", "name: x\ndecision_model: 3\n")?
+            assert (try models_for(path, .None, false)) is .Err(_)
+        })?
+    } }
+}
+
+/// What a step gets when the main task answers its question.
+priv fn install(result: Result<str, core.NotInstalled>) -> Result<str, core.NotInstalled> needs { std.sys.Host, std.tasks.Tasks, workflow.Stop } {
+    let told: Option<Result<str, core.NotInstalled>> = .None
+    provide { Desk.Live, Installs(result) } {
+        scope {
+            let step = fork {
+                defer Desk.close()
+                try workflow.Skills.install(core.InstallSkillRequest { install_skill: models.InstallSkill { package: "p" }, no_interactive: true, bundle_path: "", target_path: "", env: Map.new() })
+            }
+            provide { Interrupts.Pause } { attend(true) }
+            told = .Some(std.tasks.Task.join_ok(move step))
+        }
+    }
+    told ?? .Err(core.NotInstalled { message: "nobody answered" })
+}
+
+layer Installs(result: Result<str, core.NotInstalled>): Installer {
+    fn install(request: core.InstallSkillRequest, is_quiet: bool) -> str fails { core.NotInstalled } {
+        assert is_quiet && request.install_skill.package == "p"
+        result.clone()?
+    }
+}
+
+test "the task that has the keyboard installs a step's skill" {
+    provide { std.sys.Host, std.tasks.PoolTasks, workflow.Stop.Live } {
+        assert install(.Ok("Installed")) is .Ok(text) && text == "Installed"
+        assert install(.Err(core.NotInstalled { message: "no such package" })) is .Err(core.NotInstalled { message }) && message == "no such package"
+    }
+}

@@ -1,0 +1,57 @@
+/// What `codemod ai` asks someone at a terminal.
+namespace ai_commands
+
+priv fn no_answer(what: str, why: console.NoAnswer) -> harness.HarnessError {
+    harness.HarnessError.InstallFailed("interactive ${what} prompt failed: ${why.text()}")
+}
+
+/// Which agent; `detected` is the one that seems to be in use.
+priv fn ask_harness(detected: Option<harness.Harness>) -> harness.Harness needs { console.Prompts } fails { harness.HarnessError } {
+    let offered: [harness.Harness; 5] = [.Claude, .Cursor, .Codex, .Opencode, .Goose]
+    let start: u64 = 0
+    let options: Vec<str> = []
+    for i in 0..offered.len {
+        let seen = detected == .Some(offered[i])
+        if seen { start = i }
+        options.push("${offered[i].display_name()}${if seen { " (detected)" } else { "" }}")
+    }
+    let at = console.Prompts.select(console.Choice { message: "Which coding agent do you use?", options, start }) catch { why => fail no_answer("harness", why) }
+    offered[at]
+}
+
+priv fn ask_scope(agent: harness.Harness) -> harness.Scope needs { console.Prompts } fails { harness.HarnessError } {
+    let choices = scope_choices(agent)
+    let at = console.Prompts.select(console.Choice { message: "Set it up for:", options: [choice.1.clone() for choice in choices] }) catch { why => fail no_answer("scope", why) }
+    choices[at].0
+}
+
+/// The scopes and what they are called. Goose has its slash command only in
+/// the user's configuration, so that comes first.
+priv fn scope_choices(agent: harness.Harness) -> Vec<(harness.Scope, str)> {
+    if agent is .Goose {
+        return [
+            (.User, "user (recommended; enables Goose /codemod via ~/.config/goose/config.yaml)")
+            (.Project, "project (current workspace; skills only, /codemod stays unavailable)")
+        ]
+    }
+    [(.Project, "This project (current folder)"), (.User, "All my projects (${user_root(agent)})")]
+}
+
+priv fn user_root(agent: harness.Harness) -> str {
+    match agent {
+        .Claude | .Auto => "~/.claude/skills"
+        .Goose => "~/.goose/skills + ~/.config/goose/config.yaml"
+        .Opencode => "~/.opencode/skills"
+        .Cursor => "~/.cursor/skills"
+        .Codex => "~/.agents/skills"
+        .Antigravity => "~/.gemini/antigravity/skills"
+    }
+}
+
+/// Whether to write over skill files. Leaving the question is a no.
+priv fn may_overwrite() -> bool needs { console.Prompts } fails { harness.HarnessError } {
+    console.Prompts.confirm(console.YesNo { message: "Codemod skill files already exist here. Overwrite them?" }) catch {
+        console.NoAnswer.Canceled | console.NoAnswer.Interrupted => false
+        why => fail no_answer("overwrite", why)
+    }
+}

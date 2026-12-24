@@ -1,0 +1,333 @@
+namespace harness
+
+priv const PINNED: Vec<str> = ["npx", "-y", "codemod@2.2.0", "mcp"]
+priv const UNIX_NPX: str = "/Users/dev/.npm/_npx/0a1b2c3d/node_modules/@codemod.com/cli-darwin-arm64/codemod"
+priv const WINDOWS_NPX: str = r#"C:\Users\dev\AppData\Local\npm-cache\_npx\0a1b2c3d\node_modules\@codemod.com\cli-win32-x64-msvc\codemod.exe"#
+
+/// The command in an agent's configuration that starts our server.
+priv fn server_command(harness: Harness, path: str) -> Vec<str> needs { std.sys.Fs } fails { HarnessError, toml.Error } {
+    match harness {
+        .Codex => {
+            let server = codex_server(toml.parse(file_text(path))?)? ?? fail HarnessError.Deferred("no server")
+            let out: Vec<str> = [server.command.clone()]
+            out.append_move(server.args.clone())
+            out
+        },
+        .Opencode => string_list(json_file(path, ["mcp", "codemod", "command"])) ?? [],
+        _ => {
+            let entry = json_file(path, ["mcpServers", "codemod"])
+            let out: Vec<str> = [member_text(entry, "command") ?? ""]
+            out.append_move(string_list(member(entry, "args") ?? .Null) ?? [])
+            out
+        },
+    }
+}
+
+priv fn install_mcp(harness: Harness, scope: Scope, force: bool, runtime: Runtime) -> str needs { std.sys.Fs } fails { HarnessError } {
+    install_mcp_server(harness, scope, force, runtime)? ?? ""
+}
+
+/// A Claude configuration with our server and an unrelated one.
+priv fn put_claude_config(path: str, server: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = "{\"mcpServers\":{\"codemod\":${server},\"custom\":{\"command\":\"node\",\"args\":[\"server.js\"]}}}"
+    put_file(path, text)?
+    text
+}
+
+test "a project's configuration launches the pinned npm package, for every agent" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let runtime = npx_runtime(box.root, "my project")?
+        for harness in WITH_MCP {
+            let path = install_mcp(harness, .Project, false, runtime)?
+            assert server_command(harness, path)? == PINNED
+        }
+    }
+}
+
+test "a project's files name nothing of this machine" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let runtime = npx_runtime(box.root, "my project")?
+        let committed: Vec<str> = [install_mcp(.Claude, .Project, false, runtime)?]
+        committed.append_move(install_update_check(.Claude, .Project, .Manual, runtime)?.tracked_paths.clone())
+        assert committed[0] == "${runtime.cwd}/.mcp.json"
+        assert committed.len() == 3
+        for path in committed {
+            let text = file_text(path)
+            assert text != "<no file>"
+            assert !text.contains(box.root)
+            assert !text.contains("_npx")
+        }
+    }
+}
+
+test "a configuration committed in another checkout stays as it is" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let original = npx_runtime(box.root, "my project")?
+        let teammate = npx_runtime(box.root, "other checkout")?
+        for harness in WITH_MCP {
+            let path = install_mcp(harness, .Project, false, original)?
+            let committed = file_text(path)
+            let copy = "${teammate.cwd}${path[original.cwd.len()..]}"
+            put_file(copy, committed)?
+            let _ = install_mcp(harness, .Project, false, teammate)?
+            assert file_text(copy) == committed
+        }
+    }
+}
+
+test "a user's configuration launches the installed executable" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let path = install_mcp(.Claude, .User, false, box.runtime)?
+        assert server_command(.Claude, path)? == ["${box.root}/bin/codemod", "mcp"]
+    }
+}
+
+test "a user's configuration never names npx's cache" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let runtime = npx_runtime(box.root, "my project")?
+        assert server_command(.Claude, install_mcp(.Claude, .User, false, runtime)?)? == PINNED
+        let installed = install_skills(.Claude, .User, false, runtime)?
+        let .Some(server) = named(installed, "codemod-mcp") else { fail HarnessError.Deferred("no server") }
+        assert server.version == .Some(TEST_VERSION)
+    }
+}
+
+test "a user's configuration prefers a codemod on PATH outside npx's cache" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let runtime = npx_runtime(box.root, "my project")?
+        put_program("${box.root}/global bin/codemod", "#!/bin/sh\nexit 0\n")?
+        runtime.path = .Some("${runtime.path ?? ""}:${box.root}/global bin")
+        assert server_command(.Claude, install_mcp(.Claude, .User, false, runtime)?)? == ["codemod", "mcp"]
+    }
+}
+
+test "a launcher from npx's cache in a project is repaired, and other servers stay" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        for old in [UNIX_NPX, WINDOWS_NPX] {
+            let path = "${box.runtime.cwd}/.mcp.json"
+            let before = put_claude_config(path, "{\"command\":${std.json.Value.Str(old.clone()).encode()},\"args\":[\"mcp\"]}")?
+            let _ = install_mcp(.Claude, .Project, false, box.runtime)?
+            assert server_command(.Claude, path)? == PINNED
+            assert below(json_of(before), ["mcpServers", "custom"]).is_object()
+            assert same_json(json_file(path, ["mcpServers", "custom"]), below(json_of(before), ["mcpServers", "custom"]))
+        }
+        let codex = "${box.runtime.cwd}/.codex/config.toml"
+        put_file(codex, "[mcp_servers.codemod]\ncommand = \"${UNIX_NPX}\"\nargs = [\"mcp\"]\n")?
+        let _ = install_mcp(.Codex, .Project, false, box.runtime)?
+        assert server_command(.Codex, codex)? == PINNED
+    }
+}
+
+test "a customized launcher stays without force" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        for server in [
+            r#"{"command":"codemod","args":["mcp"]}"#,
+            r#"{"command":"/usr/local/bin/codemod","args":["mcp"]}"#,
+            r#"{"command":"npx","args":["codemod@latest","mcp"]}"#,
+            r#"{"command":"npx","args":["-y","codemod@1.0.0","mcp"]}"#,
+            r#"{"command":"_npx/0a1b2c3d/node_modules/.bin/codemod","args":["mcp"]}"#,
+            r#"{"command":"${CUSTOM_ROOT}/_npx/0a1b2c3d/node_modules/.bin/codemod","args":["mcp"]}"#,
+            "{\"command\":\"${UNIX_NPX}\",\"args\":[\"mcp\"],\"env\":{\"DEBUG\":\"1\"}}",
+        ] {
+            let path = "${box.runtime.cwd}/.mcp.json"
+            let committed = put_claude_config(path, server)?
+            let _ = try install_mcp(.Claude, .Project, false, box.runtime)
+            assert file_text(path) == committed
+        }
+        // The user's own configuration is never repaired without being asked.
+        let user = mcp_config_path(.Claude, .User, box.runtime)?
+        let committed = put_claude_config(user, "{\"command\":\"${UNIX_NPX}\",\"args\":[\"mcp\"]}")?
+        let _ = try install_mcp(.Claude, .User, false, box.runtime)
+        assert file_text(user) == committed
+    }
+}
+
+test "customized servers of Codex and OpenCode stay without force" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let codex = "[mcp_servers.codemod]\ncommand = \"codemod\"\nargs = [\"mcp\"]\nenv = { DEBUG = \"1\" }\n"
+        let opencode = "{\"$$schema\":\"${OPENCODE_SCHEMA}\",\"mcp\":{\"codemod\":{\"type\":\"local\",\"enabled\":true,\"command\":[\"codemod\",\"mcp\"],\"environment\":{\"DEBUG\":\"1\"}}}}"
+        put_file("${box.runtime.cwd}/.codex/config.toml", codex)?
+        put_file("${box.runtime.cwd}/opencode.json", opencode)?
+        let _ = try install_mcp(.Codex, .Project, false, box.runtime)
+        let _ = try install_mcp(.Opencode, .Project, false, box.runtime)
+        assert file_text("${box.runtime.cwd}/.codex/config.toml") == codex
+        assert file_text("${box.runtime.cwd}/opencode.json") == opencode
+    }
+}
+
+test "only npm's cache layout counts as npx's cache" {
+    assert in_npx_cache(UNIX_NPX)
+    assert !in_npx_cache("/usr/local/bin/codemod")
+    assert !in_npx_cache("/opt/my_npx_tools/codemod")
+    if std.os.target() is .Windows { assert in_npx_cache(WINDOWS_NPX) }
+}
+
+test "Claude Code's user servers go into the file it reads, next to the others" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        put_file("${box.home}/.claude.json", r#"{"numStartups": 3, "mcpServers": {"github": {"command": "gh-mcp"}}}"#)?
+        let _ = install_mcp(.Claude, .User, false, box.runtime)?
+        let config = json_file("${box.home}/.claude.json", [])
+        assert (member(config, "numStartups") ?? .Null).as_u64() == .Some(3)
+        assert same_json(below(config, ["mcpServers", "github"]), json_of(r#"{"command":"gh-mcp"}"#))
+        assert below(config, ["mcpServers", "codemod"]).is_object()
+    }
+}
+
+test "other servers stay, and one with our name only goes with force" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let path = "${box.runtime.cwd}/.mcp.json"
+        put_file(path, "{\n  \"mcpServers\": {\n    \"custom\": {\n      \"command\": \"node\",\n      \"args\": [\n        \"custom-server.js\"\n      ]\n    }\n  }\n}")?
+        add_json_server(path, .Project, false, box.runtime)?
+        assert json_file(path, ["mcpServers", "custom"]).is_object()
+        assert json_file(path, ["mcpServers", "codemod"]).is_object()
+
+        put_file(path, r#"{"mcpServers":{"codemod":{"command":"node","args":["local-mcp.js"]}}}"#)?
+        let refused = try add_json_server(path, .Project, false, box.runtime)
+        assert refused is .Err(.InstallFailed(_))
+        assert failure(refused).contains("already exists")
+        assert failure(refused).contains("--force")
+        add_json_server(path, .Project, true, box.runtime)?
+        let command = server_command(.Claude, path)?
+        assert command[0] == "npx"
+        assert command[command.len() - 1] == "mcp"
+    }
+}
+
+test "OpenCode gets a local server and its schema" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let path = "${box.runtime.cwd}/opencode.json"
+        add_opencode_server(path, .Project, false, box.runtime)?
+        assert json_file(path, ["$$schema"]).as_str() == .Some(OPENCODE_SCHEMA)
+        let server = json_file(path, ["mcp", "codemod"])
+        assert member_text(server, "type") == .Some("local")
+        assert (member(server, "enabled") ?? .Null).as_bool() == .Some(true)
+        let command = server_command(.Opencode, path)?
+        assert command[0] == "npx"
+        assert command[command.len() - 1] == "mcp"
+
+        // A file that has the server but no schema gets the schema.
+        put_file(path, pretty_json(with_member(json_of("{}"), "mcp", with_member(json_of("{}"), "codemod", opencode_server(.Project, box.runtime)))))?
+        add_opencode_server(path, .Project, false, box.runtime)?
+        assert json_file(path, ["$$schema"]).as_str() == .Some(OPENCODE_SCHEMA)
+    }
+}
+
+test "OpenCode's old MCP file stays" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let old = "${box.runtime.cwd}/.opencode/mcp.json"
+        put_file(old, "{\"mcpServers\":{}}")?
+        let path = install_mcp(.Opencode, .Project, true, box.runtime)?
+        assert path == "${box.runtime.cwd}/opencode.json"
+        assert paths.is_there(path)
+        assert paths.is_there(old)
+    }
+}
+
+test "an opencode.json with comments is found and keeps them" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let path = "${box.runtime.cwd}/opencode.json"
+        put_file(path, "{\n  // project settings\n  \"theme\": \"dark\", /* keep me */\n  \"mcp\": {\n    \"other\": { \"type\": \"remote\", \"url\": \"https://example.com/mcp\", },\n  },\n}\n")?
+        assert resolve_harness_in(.Auto, box.runtime).harness == .Opencode
+        let _ = install_skills(.Opencode, .Project, false, box.runtime)?
+        let text = file_text(path)
+        assert text.contains("// project settings")
+        assert text.contains("/* keep me */")
+        assert jsonc_file(path, ["theme"])?.as_str() == .Some("dark")
+        assert jsonc_file(path, ["$$schema"])?.as_str() == .Some(OPENCODE_SCHEMA)
+        assert same_json(jsonc_file(path, ["mcp", "other"])?, json_of(r#"{"type":"remote","url":"https://example.com/mcp"}"#))
+        assert same_json(jsonc_file(path, ["mcp", "codemod"])?, opencode_server(.Project, box.runtime))
+        assert !paths.is_there("${box.runtime.cwd}/opencode.jsonc")
+        // Another install changes nothing.
+        let _ = install_skills(.Opencode, .Project, false, box.runtime)?
+        assert file_text(path) == text
+    }
+}
+
+test "an opencode.jsonc is changed in place" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let path = "${box.runtime.cwd}/opencode.jsonc"
+        put_file(path, "{\n  // keep this comment\n  \"model\": \"anthropic/claude\",\n}\n")?
+        assert install_mcp(.Opencode, .Project, false, box.runtime)? == path
+        assert !paths.is_there("${box.runtime.cwd}/opencode.json")
+        assert file_text(path).contains("// keep this comment")
+        assert jsonc_file(path, ["model"])?.as_str() == .Some("anthropic/claude")
+        assert same_json(jsonc_file(path, ["mcp", "codemod"])?, opencode_server(.Project, box.runtime))
+    }
+}
+
+test "the OpenCode file that has our server is the one that changes" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let json = "${box.runtime.cwd}/opencode.json"
+        let jsonc = "${box.runtime.cwd}/opencode.jsonc"
+        put_file(json, "{ \"theme\": \"dark\" }\n")?
+        put_file(jsonc, "{\n  // custom codemod server\n  \"mcp\": { \"codemod\": { \"type\": \"local\", \"command\": [\"custom\"] } },\n}\n")?
+        let refused = failure(try install_mcp(.Opencode, .Project, false, box.runtime))
+        assert refused.contains("opencode.jsonc")
+        assert refused.contains("--force")
+        assert file_text(json) == "{ \"theme\": \"dark\" }\n"
+        assert install_mcp(.Opencode, .Project, true, box.runtime)? == jsonc
+        assert file_text(json) == "{ \"theme\": \"dark\" }\n"
+        assert file_text(jsonc).contains("// custom codemod server")
+        assert same_json(jsonc_file(jsonc, ["mcp", "codemod"])?, opencode_server(.Project, box.runtime))
+    }
+}
+
+test "our server stays the same in both OpenCode files" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let json = "${box.runtime.cwd}/opencode.json"
+        let jsonc = "${box.runtime.cwd}/opencode.jsonc"
+        add_opencode_server(json, .Project, false, box.runtime)?
+        let stale = "{\n  \"mcp\": {\n    // stale\n    \"codemod\": { \"type\": \"local\", \"command\": [\"old\"] },\n  },\n}\n"
+        put_file(jsonc, stale)?
+        assert (try add_opencode_server(json, .Project, false, box.runtime)) is .Err(_)
+        assert file_text(jsonc) == stale
+        add_opencode_server(json, .Project, true, box.runtime)?
+        assert file_text(jsonc).contains("// stale")
+        assert same_json(jsonc_file(jsonc, ["mcp", "codemod"])?, opencode_server(.Project, box.runtime))
+    }
+}
+
+test "every agent with MCP has a configuration file in both scopes" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        for harness in WITH_MCP {
+            assert mcp_config_path(harness, .Project, box.runtime)?.starts_with("${box.runtime.cwd}/")
+            assert mcp_config_path(harness, .User, box.runtime)?.starts_with("${box.home}/")
+        }
+    }
+}

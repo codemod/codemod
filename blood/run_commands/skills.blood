@@ -1,0 +1,43 @@
+namespace run_commands
+
+/// Installs skills from the registry's packages and says so in telemetry.
+pub layer Installer: running.Installer
+    needs {
+        behavior.Workflows, console.Prompts, core.Credentials, run_telemetry.Outbox, web.Web, std.Log
+        std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Random
+    } {
+    fn install(request: core.InstallSkillRequest, is_quiet: bool) -> str fails { core.NotInstalled } {
+        let wanted = skill_install.for_step(request.install_skill, skill_install.Run { no_interactive: request.no_interactive, jsonl: is_quiet })
+        wanted.bundle = .Some(request.bundle_path.clone())
+        wanted.directory = .Some(request.target_path.clone())
+        wanted.environment = .Some(request.env.clone())
+        let installed = try { provide { FromRegistry, NoPanel } { skill_install.install(wanted, workflow.VERSION)? } } catch {
+            skill_install.Deferred { message } => fail core.NotInstalled { message }
+            console.Failure { message, .. } => fail core.NotInstalled { message }
+        }
+        run_telemetry.Outbox.send(installed.event)
+        installed.text
+    }
+}
+
+/// The registry that the step's environment or else the person's configuration
+/// names.
+priv layer FromRegistry: skill_install.Packages
+    needs { core.Credentials, web.Web, std.Log, std.sys.Env, std.sys.Fs, std.sys.Random } {
+    fn resolve(package: str, environment: Option<Map<str, str>>) -> skill_install.Package fails { skill_install.NotResolved } {
+        let address: Option<str> = if environment is .Some(vars) { vars.lookup("CODEMOD_REGISTRY_URL") } else { .None }
+        let registry = open_registry(address) catch { why => fail skill_install.NotResolved.NoRegistry { why: why.message.clone() } }
+        if layout.data_dir(environment) is .Some(data) { registry.cache_dir = layout.join(data, PACKAGES) }
+        let found = registry.resolve(package, .None, false, { _done, _total => () }) catch {
+            core.RegistryError.PackageNotFound(_) | core.RegistryError.VersionNotFound(_) | core.RegistryError.NoVersionAvailable(_)
+                | core.RegistryError.InvalidScopedPackageName(_) => fail skill_install.NotResolved.Unknown
+            why => fail skill_install.NotResolved.Failed { why: why.message() }
+        }
+        skill_install.Package { scope: found.spec.scope.clone(), name: found.spec.name.clone(), version: found.version.clone(), directory: found.dir.clone() }
+    }
+}
+
+/// These commands ask at the terminal.
+priv layer NoPanel: skill_install.Panel {
+    fn select(_question: skill_install.Selection) -> Option<str> fails { skill_install.NotSelected } { .None }
+}

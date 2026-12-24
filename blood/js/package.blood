@@ -1,0 +1,6 @@
+Package {
+    name: "js"
+    deps: [Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true }]
+    // The tests call the engine library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

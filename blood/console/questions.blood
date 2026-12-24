@@ -1,0 +1,204 @@
+namespace console
+
+/// A question answered with a line of text.
+pub struct TextQuestion {
+    pub message: str
+    /// The answer when nothing is typed.
+    pub default: Option<str> = .None
+    pub help: Option<str> = .None
+    pub rule: Option<Rule> = .None
+}
+
+/// What an answer has to start with, unless it is empty, and what to say when
+/// it does not.
+pub struct Rule {
+    pub start: str = ""
+    pub or_else: str = ""
+    /// What to say when only spaces are typed; without it, that is fine.
+    pub blank: Option<str> = .None
+}
+
+pub struct YesNo {
+    pub message: str
+    pub default: bool = false
+    pub help: Option<str> = .None
+}
+
+/// One of a list, which typing filters.
+pub struct Choice {
+    pub message: str
+    pub options: Vec<str>
+    /// The option the cursor starts on.
+    pub start: u64 = 0
+    pub help: str = "↑↓ to move, enter to select, type to filter"
+}
+
+/// What to say to this answer, when it breaks the rule.
+fn Rule.broken_by(rule: Rule, answer: str) -> Option<str> {
+    if rule.blank.is_some() && std.text.trim(answer).is_empty() { return rule.blank.clone() }
+    if answer.is_empty() || answer.starts_with(rule.start) { .None } else { .Some(rule.or_else.clone()) }
+}
+
+/// Why a question has no answer.
+pub enum NoAnswer {
+    Canceled
+    Interrupted
+    /// Whoever asked no longer wants to know (see [[console.Typing]]).
+    Closed
+    NotATerminal
+    Broken { why: str }
+}
+
+pub fn NoAnswer.text(reason: NoAnswer) -> str {
+    match reason {
+        .Canceled => "Operation was canceled by the user"
+        .Interrupted => "Operation was interrupted by the user"
+        .Closed => "The question was closed"
+        .NotATerminal => "The input device is not a TTY"
+        .Broken { why } => why.clone()
+    }
+}
+
+/// The person at the terminal.
+pub service Prompts default Prompts.Live {
+    fn text(question: TextQuestion) -> str fails { NoAnswer };
+    fn confirm(question: YesNo) -> bool fails { NoAnswer };
+    /// The position of the chosen option.
+    fn select(question: Choice) -> u64 fails { NoAnswer };
+    /// A line of text that shows as asterisks.
+    fn secret(message: str) -> str fails { NoAnswer };
+}
+
+/// Waits until something is typed, for as long as the answer is wanted.
+pub service Typing default Typing.Forever {
+    /// False when nobody waits for the answer any more.
+    fn wait() -> bool;
+}
+
+pub layer Typing.Forever: Typing { fn wait() -> bool { true } }
+
+/// Whether something is typed within `ns`. What went wrong shows when it is
+/// read.
+pub fn typed_within(ns: u64) -> bool needs { std.sys.Poll } { poll_input(ns) ?? true }
+
+priv fn poll_input(ns: u64) -> bool needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+    let ready: Vec<std.sys.PollEvent> = []
+    std.sys.Poll.wait(mut poller, mut ready, .Some(ns))? > 0
+}
+
+/// Someone at the terminal. Questions go to standard error, and look and
+/// behave as they always have.
+pub layer Prompts.Live: Prompts needs { std.sys.Stdio, std.sys.Tty, std.sys.Env, Typing } {
+    fn text(question: TextQuestion) -> str fails { NoAnswer } { ask_text(question)? }
+    fn confirm(question: YesNo) -> bool fails { NoAnswer } { ask_confirm(question)? }
+    fn select(question: Choice) -> u64 fails { NoAnswer } { ask_select(question)? }
+    fn secret(message: str) -> str fails { NoAnswer } { ask_secret(message)? }
+}
+
+priv fn ask_text(question: TextQuestion) -> str needs { std.sys.Stdio, std.sys.Tty, std.sys.Env, Typing } fails { NoAnswer } {
+    let prompt = Prompt.new(question.message, question.help)
+    prompt.default = question.default.clone()
+    prompt.rule = question.rule.clone()
+    converse(mut prompt)?
+    prompt.answer()
+}
+
+priv fn ask_secret(message: str) -> str needs { std.sys.Stdio, std.sys.Tty, std.sys.Env, Typing } fails { NoAnswer } {
+    let prompt = Prompt.new(message, .None)
+    prompt.masked = true
+    converse(mut prompt)?
+    prompt.answer()
+}
+
+priv fn ask_confirm(question: YesNo) -> bool needs { std.sys.Stdio, std.sys.Tty, std.sys.Env, Typing } fails { NoAnswer } {
+    let prompt = Prompt.new(question.message, question.help)
+    prompt.yes_no = .Some(question.default)
+    converse(mut prompt)?
+    prompt.answer() == "Yes"
+}
+
+priv fn ask_select(question: Choice) -> u64 needs { std.sys.Stdio, std.sys.Tty, std.sys.Env, Typing } fails { NoAnswer } {
+    if question.options.is_empty() {
+        fail NoAnswer.Broken { why: "The prompt configuration is invalid: Available options can not be empty" }
+    }
+    let prompt = Prompt.new(question.message, .Some(question.help.clone()))
+    prompt.options = question.options.clone()
+    prompt.at = question.start
+    prompt.filter()
+    converse(mut prompt)?
+    prompt.found[prompt.at]
+}
+
+/// An answer a test gives.
+pub enum Answer {
+    Text(str)
+    Yes(bool)
+    /// Choose the option with this text.
+    Pick(str)
+    /// Press enter.
+    Enter
+    Cancel
+    Interrupt
+}
+
+/// Answers given one after the other, for tests. Each question is noted on
+/// standard error: `? message (default) [help]`.
+pub layer Prompts.Script(move answers: Vec<Answer>): Prompts needs { std.sys.Stdio } {
+    let turn: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+
+    fn text(question: TextQuestion) -> str fails { NoAnswer } {
+        note(question.message, question.default, question.help)
+        let default = question.default.clone() ?? ""
+        let given = match next(answers, turn.fetch_add(1, .SeqCst))? {
+            .Text(value) => if value.is_empty() { default } else { value.clone() }
+            .Enter => default
+            _ => fail NoAnswer.Broken { why: "${question.message} wants text" }
+        }
+        if question.rule is .Some(rule) {
+            if rule.broken_by(given) is .Some(why) { fail NoAnswer.Broken { why } }
+        }
+        given
+    }
+
+    fn confirm(question: YesNo) -> bool fails { NoAnswer } {
+        note(question.message, .Some(if question.default { "Y/n" } else { "y/N" }), question.help)
+        match next(answers, turn.fetch_add(1, .SeqCst))? {
+            .Yes(value) => value
+            .Enter => question.default
+            _ => fail NoAnswer.Broken { why: "${question.message} wants yes or no" }
+        }
+    }
+
+    fn select(question: Choice) -> u64 fails { NoAnswer } {
+        note(question.message, .None, .None)
+        for option in question.options { warn("  ${option}") }
+        match next(answers, turn.fetch_add(1, .SeqCst))? {
+            .Pick(value) => question.options.find_index({ option => option == value })
+                ?? fail NoAnswer.Broken { why: "${question.message} has no `${value}`" }
+            .Enter => question.start
+            _ => fail NoAnswer.Broken { why: "${question.message} wants one of its options" }
+        }
+    }
+
+    fn secret(message: str) -> str fails { NoAnswer } {
+        note(message, .None, .None)
+        if next(answers, turn.fetch_add(1, .SeqCst))? is .Text(value) { value } else { "" }
+    }
+}
+
+priv fn next(answers: Vec<Answer>, at: u64) -> Answer fails { NoAnswer } {
+    if at >= answers.len() { fail NoAnswer.Broken { why: "no answer is left" } }
+    match answers[at] {
+        .Cancel => fail NoAnswer.Canceled
+        .Interrupt => fail NoAnswer.Interrupted
+        _ => answers[at].clone()
+    }
+}
+
+priv fn note(message: str, default: Option<str>, help: Option<str>) needs { std.sys.Stdio } {
+    let shown = if default is .Some(value) { " (${value})" } else { "" }
+    warn("? ${message}${shown}${if help is .Some(value) { " [${value}]" } else { "" }}")
+}

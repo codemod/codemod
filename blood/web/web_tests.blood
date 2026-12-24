@@ -1,0 +1,12 @@
+namespace web
+
+test "canned answers stand in for the network" {
+    let page = Response { status: 200, headers: [("etag", "1")], body: std.bytes.of_str("hi") }
+    provide { Web.Canned([("https://a.test/x", page)]) } {
+        let response = Web.send(get("https://a.test/x"))?
+        assert response.ok()
+        assert response.text() == "hi"
+        assert (response.header("etag") ?? "") == "1"
+        assert (try Web.send(get("https://b.test/"))).is_err()
+    }
+}

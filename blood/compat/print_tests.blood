@@ -1,0 +1,25 @@
+namespace compat
+
+test "short lines stay" {
+    for line in [
+        "  await step(\"Rules\", forEachFile(astGrep(configRules)));\n"
+        "import { forEachFile, step } from \"codemod/workflow\";\n"
+    ] {
+        assert format(line) == line
+    }
+}
+
+test "blocks break, and the last argument hugs" {
+    let line = "  await step(\"Rewrite\", forEachFile(files, (file) => { const out = transform(parse(file)); if (typeof out === \"string\") file.write(out); }));\n"
+    assert format(line) == "  await step(\n    \"Rewrite\",\n    forEachFile(files, (file) => {\n      const out = transform(parse(file));\n      if (typeof out === \"string\") file.write(out);\n    }),\n  );\n"
+}
+
+test "long lists go one item per line" {
+    let line = "const files = { include: [\"**/*.cjs\", \"**/*.cts\", \"**/*.js\", \"**/*.jsx\", \"**/*.mjs\", \"**/*.mts\", \"**/*.ts\"], exclude: [\"**/node_modules/**\"], language: \"typescript\" };\n"
+    assert format(line) == "const files = {\n  include: [\n    \"**/*.cjs\",\n    \"**/*.cts\",\n    \"**/*.js\",\n    \"**/*.jsx\",\n    \"**/*.mjs\",\n    \"**/*.mts\",\n    \"**/*.ts\",\n  ],\n  exclude: [\"**/node_modules/**\"],\n  language: \"typescript\",\n};\n"
+}
+
+test "strings, templates and comments are kept" {
+    let text = "  await step(`a $${\"(\"} b`, shell(\"echo (\"));\n// a (comment\nconst x = `line\nline`;\n"
+    assert format(text) == text
+}

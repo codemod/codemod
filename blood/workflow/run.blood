@@ -1,0 +1,180 @@
+/// A run of a workflow: what its steps know of it, and how it ends.
+namespace workflow
+
+/// How a test runs a workflow: where to stop, and which steps to skip with a
+/// given result. Steps are matched by label.
+pub struct TestPlan {
+    /// Stop after this step: steps the workflow starts after it do not run.
+    pub until: Option<str> = .None
+    /// Results of steps that do not run, by label.
+    pub given: std.json.Value = no_results()
+}
+
+priv fn no_results() -> std.json.Value { std.json.object().finish() }
+
+fn TestPlan.to_json(plan: TestPlan) -> std.json.Value {
+    let out = std.json.object()
+    if plan.until is .Some(label) { out.push("until", wire.text_value(label)) }
+    out.push("given", plan.given)
+    out.finish()
+}
+
+/// What a run is allowed, from its flags. A resumed run has those it was
+/// started with.
+pub struct Allowed {
+    /// Runtime capabilities that transforms get without asking.
+    pub capabilities: Vec<str> = []
+    /// `--managed-git`: the git steps do something.
+    pub managed_git: bool = false
+    /// The coding agent of `agent(...)` steps that name none.
+    pub agent: Option<str> = .None
+    /// A preview-only package's dry run: it splits nothing into shards, and
+    /// sends no requests.
+    pub skip_shard_steps: bool = false
+    /// `--compat`, `--no-compat`: 2.1 compatibility mode, whatever the
+    /// package says.
+    pub compat: Option<bool> = .None
+    /// Commands get no input: the program's own is how another host talks to
+    /// it.
+    pub no_input: bool = false
+}
+
+/// A run, or a codemod nested in one, while it executes.
+pub struct Run {
+    /// A nested codemod's is its parent's, `~`, and the position of the step.
+    pub id: str
+    pub target: str
+    pub workflow: str
+    /// Where the workflow file is: relative paths in it start here.
+    pub dir: str
+    /// Where the `codemod.yaml` of its package is: `dir`, or above it. The
+    /// package's languages and skill are read from here.
+    pub package: str
+    pub params: std.json.Value
+    pub dry_run: bool = false
+    /// Milliseconds since 1970: where the clock of the body starts.
+    pub started_at: i64
+    /// The modules of its steps' functions, by their ids.
+    pub callbacks: Map<str, str>
+    /// The packages being run, outermost first.
+    pub chain: Vec<str>
+    /// Only the run itself has one, not what is nested in it.
+    pub plan: Option<TestPlan> = .None
+    /// For a nested codemod: the key of the step running it, which the keys of
+    /// its own steps start with.
+    pub key_prefix: Option<str> = .None
+    /// The workflow is the person's own (see `Ask.trusted`).
+    pub trusted: bool = false
+    /// 2.1 compatibility mode.
+    pub compat: bool = false
+    /// Transforms may import a read-only `fs` of the target: those of a
+    /// workflow.yaml, and of one that `codemod workflow upgrade` wrote.
+    pub legacy_fs: bool = false
+    /// For a nested codemod: its step, or one that step is nested in, ran
+    /// alongside others.
+    pub alongside: bool = false
+    pub allowed: Allowed = Allowed {}
+}
+
+/// A workflow.yaml: the package was written for 1.x, whose APIs its
+/// transforms get.
+fn Run.is_yaml(run: Run) -> bool { !params.is_typescript(run.workflow) }
+
+/// The step at `position`, for events.
+fn Run.at(run: Run, position: u64) -> StepAt {
+    let .Some(prefix) = run.key_prefix else { return StepAt.top(position) }
+    StepAt { position, step: "${prefix}/${position}", parent: .Some(prefix.clone()) }
+}
+
+/// The run a person started.
+fn Run.root(run: Run) -> str { run.id.split("~")[0].clone() }
+
+fn log_run(run: Run, line: str) needs { Events } { Events.emit(.RunLog { line: line.clone(), step: run.key_prefix.clone() }) }
+
+/// Say that the run uses something experimental, once.
+fn experimental(api: str) needs { Events, Halt } { if Halt.first("experimental:${api}") { Events.emit(.Experimental { api: api.clone() }) } }
+
+fn deprecated(api: str) needs { Events, Halt } {
+    let .Some(instead) = sandbox.instead_of(api) else { return }
+    if Halt.first("deprecated:${api}") { Events.emit(.Deprecated { api: api.clone(), instead }) }
+}
+
+/// Whether the run was stopped, or the step that this is part of.
+fn stopped() -> bool needs { Halt } { std.tasks.scope_cancelled() || Halt.reason().is_some() }
+
+/// How a run ended.
+@derive(Eq)
+pub enum Ending {
+    Succeeded(std.json.Value)
+    Failed(str)
+    /// The workflow called `fail()`: it still has an output, and the exit code
+    /// that the CLI ends with.
+    FailedWithOutput { error: str, output: std.json.Value, exit_code: i32 }
+    /// It is over.
+    Canceled
+    /// Stopped on request, to be resumed.
+    Paused
+    /// A manual approval was rejected (its message is here): the run is over,
+    /// and what earlier steps changed stays.
+    Rejected(str)
+    /// Stopped at a manual approval nobody could give.
+    AwaitingApproval(str)
+    /// A test run stopped after its `until` step, named here.
+    Stopped(str)
+}
+
+/// The word for it in reports and `codemod/testing`.
+pub fn Ending.status(e: Ending) -> str {
+    match e {
+        .Succeeded(_) => "succeeded"
+        .Failed(_) | .FailedWithOutput { .. } => "failed"
+        .Canceled => "canceled"
+        .Paused => "paused"
+        .Rejected(_) => "rejected"
+        .AwaitingApproval(_) => "awaiting-approval"
+        .Stopped(_) => "stopped"
+    }
+}
+
+/// What the workflow returned, or gave `fail()`.
+pub fn Ending.output(e: Ending) -> std.json.Value {
+    match e { .Succeeded(output) | .FailedWithOutput { output, .. } => output.clone(), _ => .Null }
+}
+
+/// What the run's record keeps of it.
+fn Ending.outcome(e: Ending) -> state.Outcome {
+    match e {
+        .Succeeded(output) => .Succeeded { output: output.clone() }
+        .Failed(error) => .Failed { error: error.clone() }
+        .FailedWithOutput { error, output, exit_code } => .FailedWithOutput { error: error.clone(), output: output.clone(), exit_code }
+        .Canceled => .Canceled
+        .Paused => .Paused
+        .Rejected(message) => .Rejected { message: message.clone() }
+        .AwaitingApproval(message) => .AwaitingApproval { message: message.clone() }
+        // Only tests stop early, and they are never resumed.
+        .Stopped(_) => .Succeeded { output: .Null }
+    }
+}
+
+/// How the run ended, given how its body did. A rejected approval, a step that
+/// was stopped, and one that waits for an approval decide it even when the
+/// body caught the error and went on. Why the run was stopped decides whether
+/// it is paused, canceled or rejected.
+fn Run.ending(run: Run, body: Ending) -> Ending needs { Halt, Progress } {
+    if Halt.rejected() is .Some(message) { return .Rejected(message) }
+    if body is .Rejected(_) { return body.clone() }
+    let why = Halt.reason()
+    let halted: Ending = if why is .Some(.Cancel | .Reject) { .Canceled } else { .Paused }
+    let interruption = Progress.interruption()
+    if interruption is .Some(.Canceled) || body is .Canceled | .Paused { return halted }
+    let awaiting = Option<str>.None
+    if body is .AwaitingApproval(message) { awaiting = .Some(message.clone()) }
+    if interruption is .Some(.AwaitingApproval(message)) { awaiting = .Some(message.clone()) }
+    // A run stopped at a question ends as stopped. A paused one keeps the
+    // question; resuming it asks again.
+    if awaiting is .Some(message) { return if why.is_some() { halted } else { .AwaitingApproval(message) } }
+    // Stopping a run in the middle of a step surfaces as that step's failure.
+    if body is .Failed(_) && stopped() { return halted }
+    if body is .Succeeded(_) && Progress.at_end() && run.plan is .Some(plan) && plan.until is .Some(label) { return .Stopped(label.clone()) }
+    body.clone()
+}

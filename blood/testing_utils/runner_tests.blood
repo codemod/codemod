@@ -1,0 +1,301 @@
+/// Running tests: which ones, on what, and what comes of them.
+namespace testing_utils
+
+priv fn options() -> TestOptions { TestOptions { reporter: .Terse, timeout_ns: 5_000_000_000, language: .Some("javascript") } }
+
+priv fn has(notes: Vec<str>, text: str) -> bool { notes.any({ note => note.contains(text) }) }
+
+test "created and deleted files are compared too" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Seen.Kept, strictness.Trees.Noting, Output.Kept, Subject.Scripted(false) } {
+        std.r#test.with_temp_dir("tests", { dir =>
+            write_tests(dir, [
+                ("multi/input/main.js", "delete old.js\ncreate new.js created-file\nbefore-main"),
+                ("multi/input/old.js", "old-file"),
+                ("multi/expected/main.js", "delete old.js\ncreate new.js created-file\nafter-main"),
+                ("multi/expected/new.js", "created-file"),
+            ])?
+            let summary = run_in_directory(dir, options())?
+            assert summary.is_success()
+            assert summary.total == 3 && summary.passed == 3
+            assert summary.lines() == ["multi_main.js", "multi_new.js", "multi_old.js"]
+        })?
+    }
+}
+
+test "files that differ in any way fail" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Seen.Kept, strictness.Trees.Noting, Output.Kept, Subject.Scripted(false) } {
+        std.r#test.with_temp_dir("tests", { dir =>
+            write_tests(dir, [
+                ("case/input/main.js", "delete lost.js\ncreate extra.js extra"),
+                ("case/input/kept.js", "same"),
+                ("case/input/lost.js", "same"),
+                ("case/input/sub/text.txt", "text"),
+                ("case/expected/main.js", "delete lost.js\n"),
+                ("case/expected/lost.js", "same"),
+                ("case/expected/made.js", ""),
+                ("case/expected/sub/text.txt", "text"),
+            ])?
+            let summary = run_in_directory(dir, options())?
+            assert !summary.is_success()
+            assert summary.failed == 5 && summary.passed == 1
+            assert summary.lines() == [
+                "case_extra.js: Unexpected output file 'extra.js'",
+                "case_kept.js: Expected file 'kept.js' to be deleted but it still exists",
+                "case_lost.js: Expected file 'lost.js' is missing from actual output",
+                "case_made.js: Expected created file 'made.js' was not produced",
+                "case_main.js: Output mismatch for test 'case_main.js':\n delete lost.js\n+create extra.js extra\n",
+                "case_sub/text.txt",
+            ]
+        })?
+    }
+}
+
+test "updating makes the expected files like the output" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Seen.Kept, strictness.Trees.Noting, Output.Kept, Subject.Scripted(false) } {
+        std.r#test.with_temp_dir("tests", { dir =>
+            write_tests(dir, [
+                ("update/input/main.js", "delete legacy.js\ndelete d/e/f.js\ncreate new.js created-file\nbefore-main"),
+                ("update/input/legacy.js", "legacy-file"),
+                ("update/input/d/e/f.js", "x"),
+                ("update/expected/main.js", "stale-main"),
+                ("update/expected/legacy.js", "legacy-file"),
+                ("update/expected/d/e/f.js", "x"),
+                ("one/input.js", "before"),
+            ])?
+            let updating = options()
+            updating.update_snapshots = true
+            // The files in `input/` run in order, so f.js is still there first.
+            assert run_in_directory(dir, updating)?.is_success()
+            assert std.sys.Fs.read_text("$dir/update/expected/main.js")? == "delete legacy.js\ndelete d/e/f.js\ncreate new.js created-file\nafter-main"
+            assert std.sys.Fs.read_text("$dir/update/expected/new.js")? == "created-file"
+            assert !is_there("$dir/update/expected/legacy.js")
+            assert !is_there("$dir/update/expected/d") && is_there("$dir/update/expected")
+            assert std.sys.Fs.read_text("$dir/one/expected.js")? == "after"
+            assert run_in_directory(dir, options())?.is_success()
+        })?
+    }
+}
+
+test "files that hold no text, and the snapshots of data, are not output" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Seen.Kept, strictness.Trees.Noting, Output.Kept, Subject.Scripted(false) } {
+        std.r#test.with_temp_dir("tests", { dir =>
+            write_tests(dir, [
+                ("non-utf8/input/main.js", "binary binary.bin\ncreate data.json {}\nbefore-main"),
+                ("non-utf8/expected/main.js", "binary binary.bin\ncreate data.json {}\nafter-main"),
+                ("non-utf8/expected/metrics.json", "{}"),
+            ])?
+            let summary = run_in_directory(dir, options())?
+            assert summary.is_success()
+            assert summary.lines() == ["non-utf8_main.js"]
+        })?
+    }
+}
+
+test "a case can be a single file" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Seen.Kept, strictness.Trees.Noting, Output.Kept, Subject.Scripted(false) } {
+        std.r#test.with_temp_dir("tests", { dir =>
+            write_tests(dir, [
+                ("single/input.js", "before"),
+                ("single/expected.js", "after"),
+                ("two/input.js", "same"),
+                ("two/input.ts", "same"),
+                ("neither/notes.js", ""),
+                ("file.js", ""),
+            ])?
+            let summary = run_tests(.Directory(dir.clone()), [".js", ".ts"], options())?
+            assert summary.is_success()
+            assert summary.lines() == ["single"]
+
+            write_tests(dir, [("single/expected.ts", "after"), ("single/expected.js", "else")])?
+            let other = options()
+            other.expected_extension = .Some(".ts")
+            other.filter = .Some("single")
+            assert run_in_directory(dir, other)?.is_success()
+        })?
+    }
+}
+
+test "a case's own assertion stays under a filter, and stops a fail-fast run" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        std.r#test.with_temp_dir("tests", { dir =>
+            for case in ["a_case", "b_case"] {
+                for file in ["one.js", "two.js"] { write_tests(dir, [("$case/input/$file", "x"), ("$case/expected/$file", "x")])? }
+            }
+            provide { Seen.Kept, strictness.Trees.Noting, Output.Kept, Subject.Scripted(true) } {
+                let filtered = options()
+                filtered.filter = .Some("a_case_one")
+                let summary = run_in_directory(dir, filtered)?
+                assert summary.lines() == ["a_case_one.js", "a_case: whole case: case check failed"]
+                assert !summary.is_success()
+            }
+            provide { Seen.Kept, strictness.Trees.Noting, Output.Kept, Subject.Scripted(true) } {
+                let hasty = options()
+                hasty.fail_fast = true
+                assert !run_in_directory(dir, hasty)?.is_success()
+                assert Seen.all()[..4] == ["ran one.js", "ran two.js", "ended a_case in a_case", "out Stopping test execution due to --fail-fast and test failure\n"]
+                assert !has(Seen.all(), "b_case")
+            }
+        })?
+    }
+}
+
+test "a filter keeps the codemod from running on other cases" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Seen.Kept, strictness.Trees.Noting, Output.Kept, Subject.Scripted(false) } {
+        std.r#test.with_temp_dir("tests", { dir =>
+            write_tests(dir, [
+                ("matched/input/keep.js", "keep"),
+                ("matched/expected/keep.js", "keep"),
+                ("skipped/input/skip.js", "skip"),
+                ("skipped/expected/skip.js", "skip"),
+            ])?
+            let filtered = options()
+            filtered.filter = .Some("matched_keep.js")
+            let summary = run_in_directory(dir, filtered)?
+            assert summary.is_success()
+            assert summary.lines() == ["matched_keep.js"]
+            assert !has(Seen.all(), "skip.js")
+        })?
+    }
+}
+
+test "fail-fast stops a case at the first file that fails" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Seen.Kept, strictness.Trees.Noting, Output.Kept, Subject.Scripted(true) } {
+        std.r#test.with_temp_dir("tests", { dir =>
+            write_tests(dir, [
+                ("fail-fast/input/a.js", "error boom"),
+                ("fail-fast/input/b.js", "b"),
+                ("fail-fast/expected/a.js", "a"),
+                ("fail-fast/expected/b.js", "b"),
+            ])?
+            let hasty = options()
+            hasty.fail_fast = true
+            let summary = run_in_directory(dir, hasty)?
+            assert !summary.is_success()
+            assert summary.lines() == ["fail-fast_a.js: Transformation execution failed:\nboom", "fail-fast: whole case: case check failed"]
+            assert Seen.all()[..2] == ["ran a.js", "ended fail-fast in fail-fast early"]
+        })?
+    }
+}
+
+test "the codemod learns where a file is" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Seen.Kept, strictness.Trees.Noting, Output.Kept, Subject.Scripted(false) } {
+        std.r#test.with_temp_dir("tests", { dir =>
+            write_tests(dir, [
+                ("many/input/a.js", "REQUEST"),
+                ("many/input/b.js", "x"),
+                ("many/input/c.ts", "x"),
+                ("many/expected/a.js", "a.js in many, 2, true"),
+                ("many/expected/b.js", "x"),
+                ("many/expected/c.ts", "x"),
+                ("one/input.js", "REQUEST"),
+                ("one/expected.js", "input.js in one, 1, false"),
+            ])?
+            assert run_in_directory(dir, options())?.is_success()
+        })?
+        let given = TransformationTestCase { name: "given", input_code: "REQUEST", expected_output_code: "test_input in , 1, false" }
+        assert run_tests(.Cases([given]), [".js"], options())?.is_success()
+    }
+}
+
+test "a file moves only after the codemod has seen all files" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Seen.Kept, strictness.Trees.Noting, Output.Kept, Subject.Scripted(false) } {
+        std.r#test.with_temp_dir("tests", { dir =>
+            write_tests(dir, [
+                ("move/input/a.js", "rename d/new.js\nbefore"),
+                // Fails when a.js is gone.
+                ("move/input/b.js", "delete a.js"),
+                ("move/expected/d/new.js", "rename d/new.js\nafter"),
+                ("move/expected/b.js", "delete a.js"),
+                ("stay/input/a.js", "rename ./a.js\nbefore"),
+                ("stay/expected/a.js", "rename ./a.js\nafter"),
+            ])?
+            assert run_in_directory(dir, options())?.lines() == ["move_a.js", "move_b.js", "move_d/new.js", "stay_a.js"]
+        })?
+    }
+}
+
+test "a test can expect the codemod to throw" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Seen.Kept, strictness.Trees.Noting, Output.Kept, Subject.Scripted(false) } {
+        std.r#test.with_temp_dir("tests", { dir =>
+            write_tests(dir, [
+                ("a_should_error/input.js", "error boom"),
+                ("b_should_error/input.js", "same"),
+                ("c/input.js", "error boom"),
+                ("d/input.js", "broken no engine"),
+                ("e_should_error/input/x.js", "error boom"),
+                ("e_should_error/input/y.js", "same"),
+                ("e_should_error/expected/x.js", "whatever"),
+                ("e_should_error/expected/y.js", "same"),
+            ])?
+            let expecting = options()
+            expecting.expect_errors = ["d", "c"]
+            assert run_in_directory(dir, expecting)?.lines() == [
+                "a_should_error",
+                "b_should_error: Test 'b_should_error' was expected to fail but succeeded",
+                "c",
+                "d: no engine",
+                "e_should_error_x.js",
+                "e_should_error_y.js: Test 'e_should_error_y.js' was expected to fail but succeeded",
+            ]
+            assert Seen.all()[..4] == ["ran input.js", "out Test 'a_should_error' failed as expected\n", "ran input.js", "ran input.js"]
+        })?
+    }
+}
+
+test "a codemod that takes too long is stopped" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Seen.Kept, strictness.Trees.Noting, Output.Kept, Subject.Scripted(false) } {
+        let hasty = options()
+        hasty.timeout_ns = 50_000_000
+        let cases: Vec<TransformationTestCase> = [
+            TransformationTestCase { name: "slow", input_code: "wait", expected_output_code: "" },
+            TransformationTestCase { name: "quick", input_code: "before", expected_output_code: "after" },
+        ]
+        assert run_tests(.Cases(cases), [".js"], hasty)?.lines() == ["slow: Test 'slow' timed out after 50ms", "quick"]
+    }
+    for (ns, text) in [(30_000_000_000u64, "30s"), (1_500_000_000, "1.5s"), (1_050_000_000, "1.05s"), (300_000_000, "300ms"), (1_500_000, "1.5ms"), (2_000, "2µs"), (0, "0ns")] { assert span_text(ns) == text }
+}
+
+priv fn refusal(source: TestSource, options: TestOptions) -> str needs { std.sys.Host, std.tasks.Tasks } {
+    provide { Seen.Kept, strictness.Trees.Noting, Output.Kept, Subject.Scripted(false) } {
+        match (try run_tests(source, [".js"], options)) {
+            .Ok(_) => "ran"
+            .Err(why) => why.message.clone()
+        }
+    }
+}
+
+test "without tests to run, or a place for them, there is an error" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        std.r#test.with_temp_dir("tests", { dir =>
+            assert refusal(.Directory(dir.clone()), options()) == "No test cases found"
+            assert refusal(.Directory("$dir/none"), options()) == "Failed to load test cases: IO error: No such file or directory (os error 2)"
+            let filtered = options()
+            filtered.filter = .Some("x")
+            assert refusal(.Cases([]), filtered) == "No test cases match the filter 'x'"
+            // The input holds a link to nothing.
+            write_tests(dir, [("case/input/a.js", ""), ("case/expected/a.js", "")])?
+            std.sys.Fs.symlink("nowhere", "$dir/case/input/b.js")?
+            assert refusal(.Directory(dir.clone()), options()) == "Failed to copy fixture input into temp workspace"
+        })?
+    }
+}
+
+test "files are written through links, and not over read-only ones" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("tests", { dir =>
+            write_tests(dir, [("real.js", "old")])?
+            std.sys.Fs.symlink("real.js", "$dir/link.js")?
+            write_text("$dir/link.js", "new")?
+            assert std.sys.Fs.read_text("$dir/real.js")? == "new"
+            std.sys.Fs.close(std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$dir/locked.js"), .CreateNew, 0o444)?)?
+            assert (try write_text("$dir/locked.js", "newer")) is .Err(std.sys.IoError { kind: .Denied, .. })
+        })?
+    }
+}
+
+test "directories come before names that go on with a dash" {
+    let paths: Vec<str> = ["a-b/x.js", "a/b.js", "a.js", "a/b/c.js", "a b.js"]
+    sort_paths(mut paths)
+    assert paths == ["a/b/c.js", "a/b.js", "a b.js", "a-b/x.js", "a.js"]
+    assert same_path("/x/./a.js", "/x//a.js") && !same_path("/x/../a.js", "/a.js") && !same_path("a", "/a")
+}

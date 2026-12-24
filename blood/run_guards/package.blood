@@ -1,0 +1,9 @@
+Package {
+    name: "run_guards"
+    deps: [
+        Dep { name: "console", source: .Path { path: "../console" } }
+        Dep { name: "core", source: .Path { path: "../core" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+    ]
+}

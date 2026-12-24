@@ -1,0 +1,7 @@
+/// What runs use from outside of them.
+namespace workflow
+
+pub bundle System = {
+    std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.Random.Live, std.sys.SystemProcess, Packages.Local, core.NestedRuns.Untold,
+    engines.Http, engines.Modules, engines.Syntax.Live, step_code.Library, Skills.Unavailable, std.Log.Null, deps.Registry, assess.DecisionModel,
+}

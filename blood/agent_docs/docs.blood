@@ -1,0 +1,94 @@
+/// Guides from the published documentation, so that agents read about what
+/// has changed since this release.
+namespace agent_docs
+
+priv const SITE: str = "https://docs.codemod.com"
+priv const SECOND: u64 = 1_000_000_000
+/// How long one page may take.
+priv const PAGE_TIMEOUT: u64 = 10 * SECOND
+
+/// How long someone who asked for a guide is kept waiting for the published
+/// pages: an agent gets those in this program soon, a person waits until the
+/// pages have come or timed out.
+pub const SHORT_WAIT: u64 = SECOND
+pub const FULL_WAIT: u64 = PAGE_TIMEOUT + SECOND
+
+pub shareable service Docs {
+    /// The guide's text: from the published pages if they come within
+    /// `wait_ns`, or came before, else from the ones in this program. Pages
+    /// that are late are there for the next one who asks. With 0, they are
+    /// not asked for.
+    fn read(guide: Guide, wait_ns: u64) -> str;
+    /// Fetch what `read` asks for, until `close`.
+    fn serve();
+    fn close();
+}
+
+/// Whether the published pages are not to be asked for.
+pub fn is_offline() -> bool needs { std.sys.Env } { std.sys.Env.var_bytes("CODEMOD_MCP_PUBLIC_DOCS_OFFLINE").is_some() }
+
+pub layer Docs.Live(offline: bool): Docs needs { web.Web, std.sys.Clock, std.tasks.Tasks } {
+    /// The guides that were asked for, by URI; one without a text is still
+    /// being fetched.
+    let known: Shared<Mutex<Map<str, Option<str>>>> = Shared.new_mutex(Map.new())
+    /// The places in `guides` of those to fetch.
+    let wanted: std.sync.Channel<u64> = std.sync.Channel.unbounded()
+    defer end(move wanted)
+
+    fn read(guide: Guide, wait_ns: u64) -> str {
+        if guide.live && wait_ns > 0 {
+            let first = known.with_mutex({ mut known =>
+                let first = !known.contains(guide.uri)
+                if first { known.insert(guide.uri.clone(), .None) }
+                first
+            })
+            if first && guides().find_index({ other => other.uri == guide.uri }) is .Some(place) { let _ = wanted.send(place) }
+        }
+        let deadline = std.sys.Clock.now() + wait_ns
+        loop {
+            let found = known.with_mutex({ mut known => known.lookup(guide.uri) })
+            if found is .Some(.Some(text)) { return text.clone() }
+            if !(found is .Some(_)) || std.sys.Clock.now() >= deadline { return guide.bundled() }
+            std.sys.Clock.sleep(std.time.millis(5))
+        }
+    }
+
+    fn serve() {
+        scope {
+            let fetches: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+            while (try wanted.recv()).ok() is .Some(place) { fetches.push(fork { keep(known, place, offline) }) }
+            for fetch in move fetches { std.tasks.Task.cancel(move fetch) }
+        }
+    }
+
+    fn close() { wanted.close() }
+}
+
+priv fn keep(known: Shared<Mutex<Map<str, Option<str>>>>, place: u64, offline: bool) needs { web.Web, std.tasks.Tasks } {
+    let guide = guides()[place].clone()
+    let text = if offline { guide.bundled() } else { guide.published() }
+    known.with_mutex({ mut known => known.insert(guide.uri.clone(), .Some(text)) })
+}
+
+/// The guide from the published pages that can be had, or from the ones in
+/// this program when none can.
+fn Guide.published(g: Guide) -> str needs { web.Web, std.tasks.Tasks } {
+    let sections: Vec<str> = []
+    for section in std.tasks.par_map(g.pages, { path => published_page(path) }) { if section is .Some(text) { sections.push(text.clone()) } }
+    g.text("These instructions are sourced from the public Codemod docs deployment (`docs.codemod.com`).", sections) ?? g.bundled()
+}
+
+/// Where a page is published, as Markdown.
+fn address(path: str) -> str { "${SITE}/${path.strip_suffix(".mdx") ?? path}.md" }
+
+priv fn published_page(path: str) -> Option<str> needs { web.Web } {
+    let url = address(path)
+    let request = web.get(url)
+    request.headers = [("user-agent", "codemod-mcp/${auth.VERSION}")]
+    request.timeout_ns = PAGE_TIMEOUT
+    let .Some(response) = (try web.Web.send(request)).ok() else { return .None }
+    if !response.ok() { return .None }
+    .Some("<!-- Source: ${url} -->\n\n${body_of(response.text())}")
+}
+
+priv fn end(move wanted: std.sync.Channel<u64>) { std.sync.Channel.release(move wanted) }

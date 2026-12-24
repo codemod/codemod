@@ -1,0 +1,152 @@
+namespace params
+
+priv fn param(name: str, type_text: str) -> DeclaredParam {
+    DeclaredParam { name: name.clone(), type_text: type_text.clone(), optional: false, description: .None, default: .None, secret: false }
+}
+
+test "the interface that the context names is read" {
+    provide { engines.TypeScript.Live } {
+        let source = r#"
+import type { WorkflowContext } from "codemod/workflow";
+interface Options {
+  /** Only migrate this package, e.g. "api". */
+  package?: string;
+  /**
+   * Hand leftovers to an agent.
+   * @default false
+   */
+  agent?: boolean | string;
+  // A required one.
+  level: number;
+}
+interface Params { ignored: string }
+export default async function main({ params }: WorkflowContext<Options>) {}
+"#
+        let found = declared_params(source)
+        assert found.len() == 3
+        assert found[0] == DeclaredParam { optional: true, description: .Some("Only migrate this package, e.g. \"api\"."), ..param("package", "string") }
+        assert found[1] == DeclaredParam { optional: true, description: .Some("Hand leftovers to an agent."), default: .Some(.Bool(false)), ..param("agent", "boolean | string") }
+        assert found[2] == DeclaredParam { description: .Some("A required one."), ..param("level", "number") }
+    }
+}
+
+test "an exported type alias named Params is read" {
+    provide { engines.TypeScript.Live } {
+        let found = declared_params("export type Params = { name: string };\nexport default async function main() {}")
+        assert found == [param("name", "string")]
+    }
+}
+
+test "a default that is not JSON is text" {
+    provide { engines.TypeScript.Live } {
+        let found = declared_params("interface Params {\n  /** Where. @see x\n   * @default src/app */\n  dir?: string;\n}\nexport default async function main() {}")
+        assert found[0].description == .Some("Where. @see x")
+        assert found[0].default == .Some(wire.text_value("src/app"))
+    }
+}
+
+test "nothing declared is no parameters" {
+    provide { engines.TypeScript.Live } {
+        assert declared_params("export default async function main() {}").is_empty()
+        assert declared_params("this is not code {").is_empty()
+    }
+}
+
+test "imports are listed once in source order" {
+    provide { engines.TypeScript.Live } {
+        let source = r#"
+import { step } from "codemod/workflow";
+import type { WorkflowContext } from "codemod/workflow";
+import replace from "./scripts/replace.ts";
+export { x } from "codemod/git";
+"#
+        assert imported_modules(source) == ["codemod/workflow", "./scripts/replace.ts", "codemod/git"]
+    }
+}
+
+test "string types are text only" {
+    for text in ["string", "\"a\" | \"b\"", "| 'x' | string", "`v$${number}`"] { assert is_string_type(text) }
+    for text in ["", "number", "boolean | string", "string[]", "any"] { assert !is_string_type(text) }
+    provide { engines.TypeScript.Live } {
+        let source = "interface Params {\n  version: string;\n  count?: number;\n  mode?: \"a\" | \"b\";\n  flag: boolean | string;\n}\nexport default async function main() {}"
+        assert string_params(source) == ["version", "mode"]
+    }
+}
+
+test "a @secret tag marks a parameter secret" {
+    provide { engines.TypeScript.Live } {
+        let found = declared_params("interface Params {\n  /**\n   * The registry token.\n   * @secret\n   */\n  token: string;\n  /** Not one. */\n  name?: string;\n}\nexport default async function main() {}")
+        assert found[0].secret && found[0].description == .Some("The registry token.")
+        assert !found[1].secret
+        assert secret_names(found) == ["token"]
+    }
+}
+
+test "secret parameters written where the context is are found" {
+    provide { engines.TypeScript.Live } {
+        // The first is the shape the docs use.
+        let sources: Vec<str> = [
+            "export default async function main({ params }: { params: { /** @secret */ token: string; team?: string } }) {}",
+            "import type { WorkflowContext } from \"codemod/workflow\";\nexport default async function main({ params }: WorkflowContext<{\n  /** @secret */\n  token: string;\n}>) {}",
+            "type Options = { /** @secret */ token: string };\nexport default async ({ params }: { params: Options }) => {};",
+            "interface Options { /** @secret */ token: string }\nconst main = async ({ params }: WorkflowContext<Options>) => {};\nexport default main;",
+        ]
+        for source in sources { assert secret_names(declared_params(source)) == ["token"] }
+    }
+}
+
+priv fn put(dir: str, name: str, text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${dir}/${name}"
+    std.sys.write_text(path, text)?
+    path
+}
+
+test "a yaml string parameter with secret: true is secret" {
+    provide { std.sys.Host, engines.TypeScript.Live } {
+        std.r#test.with_temp_dir("params", { dir =>
+            let path = put(dir, "workflow.yaml", "version: \"1\"\nparams:\n  schema:\n    token:\n      type: string\n      secret: true\n    name:\n      type: string\nnodes: []\n")?
+            assert secret_params(path) == ["token"]
+        })?
+    }
+}
+
+test "a type imported from a relative file is read there" {
+    provide { std.sys.Host, engines.TypeScript.Live } {
+        std.r#test.with_temp_dir("params", { dir =>
+            std.sys.Fs.make_dir_all("${dir}/lib")?
+            let _ = put(dir, "lib/params.ts", "export interface Params {\n  /** @secret */\n  token: string;\n  name?: string;\n}\n")?
+            let _ = put(dir, "lib/index.ts", "export type { Params as Options } from \"./params\";\n")?
+            let sources: Vec<str> = [
+                "import type { Params } from \"./lib/params.ts\";\nexport default async function main({ params }: WorkflowContext<Params>) {}",
+                "import { type Params as P } from \"./lib/params.js\";\nexport default async function main({ params }: { params: P }) {}",
+                "import type { Options } from \"./lib\";\nexport default async function main({ params }: WorkflowContext<Options>) {}",
+            ]
+            for source in sources {
+                let path = put(dir, "workflow.ts", source)?
+                assert secret_params(path) == ["token"]
+                assert checked_secret_params(path)? == ["token"]
+            }
+        })?
+    }
+}
+
+test "a @secret tag that cannot be told fails rather than storing the value" {
+    provide { std.sys.Host, engines.TypeScript.Live } {
+        std.r#test.with_temp_dir("params", { dir =>
+            let files: Vec<(str, str)> = [
+                ("workflow.js", "/**\n * @typedef {object} Params\n * @property {string} token\n * @secret\n */\nexport default async function main({ params }) {}"),
+                ("workflow.ts", "import type { Base } from \"@acme/params\";\ninterface Params extends Base {}\ninterface Other {\n  /** @secret */\n  token: string;\n}\nexport default async function main({ params }: WorkflowContext<Params>) {}"),
+            ]
+            for (name, source) in files {
+                let path = put(dir, name, source)?
+                let why = (try checked_secret_params(path)).err()
+                assert why is .Some(e) && e.message.contains("@secret") && e.message.contains(name)
+            }
+            // Tags codemod can tell, and none at all, are fine.
+            let path = put(dir, "workflow.ts", "interface Params {\n  /** @secret */\n  token: string;\n}\nexport default async function main({ params }: WorkflowContext<Params>) {}")?
+            assert checked_secret_params(path)? == ["token"]
+            let _ = put(dir, "workflow.ts", "export default async function main() {}")?
+            assert checked_secret_params(path)?.is_empty()
+        })?
+    }
+}

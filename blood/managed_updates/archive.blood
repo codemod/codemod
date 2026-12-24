@@ -1,0 +1,100 @@
+/// Skills that come as an archive.
+namespace managed_updates
+
+/// A file to write.
+priv struct Write {
+    path: str
+    bytes: Vec<u8>
+}
+
+priv fn is_archive(url: str) -> bool {
+    let name = std.text.ascii_lower_str(layout.trimmed(url))
+    name.ends_with(".tar.gz") || name.ends_with(".tgz") || name.ends_with(".tar") || name.ends_with(".zip")
+}
+
+/// The files of a skill's archive, in the skill's directory. What all of them
+/// share as their first directory is left out.
+priv fn unpack_skill(folder: str, archive: Vec<u8>, url: str) -> Vec<Write> fails { Problem } {
+    let name = std.text.ascii_lower_str(layout.trimmed(url))
+    let files = if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+        archived_files(unzipped(archive)?)?
+    } else if name.ends_with(".tar") {
+        archived_files(archive)?
+    } else {
+        fail Problem { why: "unsupported_skill_archive_format(source_url=${url})" }
+    }
+    let top = files[0].path.split("/")[0].clone()
+    let shared = files.all({ file => file.path.starts_with("${top}/") })
+    let names: Set<str> = Set.new()
+    let writes: Vec<Write> = []
+    for file in files {
+        let inside = if shared { file.path[top.len() + 1..].clone() } else { file.path.clone() }
+        names.insert(inside.clone())
+        writes.push(Write { path: inside, bytes: file.bytes.clone() })
+    }
+    if !names.contains("SKILL.md") { fail Problem { why: "skill_archive_missing_SKILL.md" } }
+    let seen: Set<str> = Set.new()
+    for i in 0..writes.len() {
+        if !seen.insert(writes[i].path.clone()) { fail Problem { why: "skill_archive_contains_duplicate_file(${writes[i].path})" } }
+        writes[i].path = paths.join(folder, writes[i].path)
+    }
+    writes
+}
+
+priv fn unzipped(archive: Vec<u8>) -> Vec<u8> fails { Problem } {
+    std.compress.gzip.decompress(archive, std.u64.MAX) catch {
+        fault => {
+            let why = match fault {
+                .BadMagic => "invalid gzip header"
+                .Truncated => "unexpected end of file"
+                .ChecksumMismatch => "corrupt gzip stream does not have a matching checksum"
+                _ => "corrupt deflate stream"
+            }
+            fail Problem { why: "failed_to_read_archive_entry(${why})" }
+        }
+    }
+}
+
+/// The files in a tar; directories and links are passed over.
+priv fn archived_files(archive: Vec<u8>) -> Vec<Write> fails { Problem } {
+    let reader = tar.Reader.with_options(tar.Options.raw())
+    reader.push(archive)
+    reader.finish()
+    let files: Vec<Write> = []
+    let file = Write { path: "", bytes: [] }
+    let wanted = false
+    let within = false
+    loop {
+        let step = reader.next() catch {
+            // The blocks of zeros at the end may be missing, and what follows
+            // them is not looked at.
+            tar.Error.Truncated { at } if !within && at == archive.len() => break
+            tar.Error.WrongState { .. } if !within => break
+            why => fail Problem { why: "${if within { "failed_to_read_archive_file" } else { "failed_to_read_archive_entry" }}(${why})" }
+        }
+        match step {
+            .Entry { header } => {
+                within = true
+                wanted = header.kind is .Regular
+                file = Write { path: if wanted { safe_path(header.path)? } else { "" }, bytes: [] }
+            }
+            .Data { at, len } => if wanted { file.bytes.push_bytes(reader.buffer()[at..at + len]) }
+            .EntryEnd => {
+                if wanted { files.push(file.clone()) }
+                within = false
+            }
+            .End | .NeedMore => break
+        }
+    }
+    if files.is_empty() { fail Problem { why: "archive_contains_no_files" } }
+    files
+}
+
+/// A path below the directory it goes to.
+priv fn safe_path(path: str) -> str fails { Problem } {
+    let parts = path.split("/")
+    if path.starts_with("/") || parts.any({ part => part == ".." }) { fail Problem { why: "archive_contains_unsafe_path(${path})" } }
+    let names = [part.clone() for part in parts if !(part.is_empty() || part == ".")]
+    if names.is_empty() { fail Problem { why: "archive_contains_empty_path" } }
+    std.text.join(names, "/")
+}

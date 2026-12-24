@@ -1,0 +1,48 @@
+namespace jssg
+
+priv fn config_failure(name: str, text: str) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let out = ""
+    in_folder([(name.clone(), text.clone())], { f => out = match (try config_for(f.root, .None)) { .Ok(_) => "", .Err(why) => why.text().replace(f.path(name), "FILE") } })?
+    out
+}
+
+test "a configuration nearer to the case counts more" {
+    provide { std.sys.Host } {
+        in_folder([("test.config.json", r#"{ "language": "tsx", "timeout": 5, "params": { "a": 1 } }"#), ("x/codemod-test.config.yaml", "timeout: 7\nexpect_errors: [one]\nignore_whitespace: true\n"), ("x/y/test.config.yaml", "params: { b: [true] }\nsemantic_workspace: true\nexpected_extension: js\n")], { f =>
+            let config = config_for(f.path("x/y"), .None)?
+            assert config.language == .Some("tsx") && config.timeout == .Some(7) && config.ignore_whitespace == .Some(true)
+            assert config.expect_errors == .Some(["one"]) && config.semantic_workspace == .Some(true) && config.expected_extension == .Some("js")
+            assert config.params.map({ move params => params.len() }) == .Some(1u64)
+            // What is in the directory where it stops does not count.
+            let inner = config_for(f.path("x/y"), .Some(f.path("x")))?
+            assert inner.timeout is .None && inner.language is .None && inner.semantic_workspace == .Some(true)
+        })?
+    }
+}
+
+test "the first of its names is a directory's configuration" {
+    provide { std.sys.Host } {
+        in_folder([("test.config.yaml", "language: b"), ("codemod-test.config.json", r#"{ "language": "c" }"#)], { f =>
+            assert config_for(f.root, .None)?.language == .Some("b")
+            f.put("test.config.json", r#"{ "language": "a", "more": null, "timeout": null }"#)?
+            assert config_for(f.root, .None)?.language == .Some("a")
+        })?
+    }
+}
+
+test "a configuration that cannot be read says why" {
+    provide { std.sys.Host } {
+        assert config_failure("test.config.json", "{")? == "Failed to parse JSON config file: FILE: EOF while parsing an object at line 1 column 1"
+        assert config_failure("test.config.json", r#"{"timeout":-1}"#)? == "Failed to parse JSON config file: FILE: invalid value: integer `-1`, expected u64 at line 1 column 13"
+        assert config_failure("test.config.json", r#"{"params":[1]}"#)? == "Failed to parse JSON config file: FILE: invalid type: sequence, expected a map at line 1 column 10"
+        assert config_failure("test.config.yaml", "timeout: x")? == "Failed to parse YAML config file: FILE: timeout: invalid type: string \"x\", expected u64 at line 1 column 10"
+    }
+}
+
+test "arguments count more than the configuration" {
+    let config = TestConfig { language: .Some("tsx"), timeout: .Some(5), ignore_whitespace: .Some(true), expect_errors: .Some(["x"]), semantic_workspace: .Some(true) }
+    assert Test { script: "" }.over(config).timeout == .Some(5)
+    let settled = Test { script: "", language: .Some("ts"), timeout: 9, expect_errors: .Some("a, b") }.over(config)
+    assert settled.language == .Some("ts") && settled.timeout == .Some(9) && settled.expect_errors == .Some(["a", "b"])
+    assert settled.ignore_whitespace == .Some(true) && settled.semantic_workspace == .Some(true)
+}

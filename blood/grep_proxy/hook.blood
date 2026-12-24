@@ -1,0 +1,277 @@
+/// Decides, for a coding agent's tool call, what the mirror must hold before
+/// the call runs, so that the agent's own tools (shell commands, file reads,
+/// searches) work on the mirror as they are.
+///
+/// The names and fields of each agent harness's tools are read here, so the
+/// harnesses differ only in how they hand over the call and take back the
+/// answer.
+namespace grep_proxy
+
+pub enum Verdict {
+    /// Fill the mirror for each of these, in order, then let the call run
+    /// unchanged.
+    Fill(Vec<Fill>)
+    /// The call would change the mirror, which only the proxy writes.
+    Deny(str)
+    /// The call does not touch the mirror.
+    Pass
+}
+
+pub struct Fill {
+    pub cwd: str
+    /// The program, or `builtin:<tool>` for an agent's own tool, whose call
+    /// this serves.
+    pub tool: str
+    pub invocation: Invocation
+    /// Operands that the shell will expand as wildcards. Their directories are
+    /// listed by the fills before this one, so `expand_globs` can then find
+    /// the paths they stand for.
+    pub globs: Vec<str> = []
+}
+
+priv fn fill_for(cwd: str, tool: str, move invocation: Invocation) -> Fill { Fill { cwd: cwd.clone(), tool: tool.clone(), invocation: move invocation } }
+
+/// Shell commands that read the paths they are given.
+priv const SHELL_TOOLS: [str; 31] = [
+    "grep", "egrep", "fgrep", "rgrep", "rg", "ripgrep", "ast-grep", "sg", "ls", "find", "tree",
+    "cat", "head", "tail", "less", "more", "bat", "nl", "wc", "file", "sed", "awk", "sort", "uniq",
+    "diff", "cmp", "jq", "od", "xxd", "hexdump", "strings",
+]
+
+priv const READ_ONLY: str = "This path is in the read-only Codemod Grep mirror: its files are fetched from the index on demand and may be replaced at any time. Copy what you need to change into your own working directory and change it there."
+
+pub fn decide(mirror: Mirror, home: str, tool: str, input: std.json.Value, cwd: str) -> Verdict needs { std.sys.Env, std.sys.Fs } {
+    let builtin = "builtin:${tool}"
+    let fills: Vec<Fill> = []
+    match std.text.ascii_lower_str(tool) {
+        "bash" | "shell" | "local_shell" | "shell_command" | "exec_command" | "run_shell_command" => {
+            fills = try { shell_fills(mirror, input, cwd, home)? } catch { WritesMirror { .. } => return .Deny(READ_ONLY) }
+        }
+        "read" | "read_file" | "view" => {
+            if field_text(input, PATH_FIELDS) is .Some(path) { fills.push(fill_for(cwd, builtin, parse("cat", [path.clone()]))) }
+        }
+        "read_many_files" => fills.push(fill_for(cwd, builtin, parse("cat", json_strings(json_field(input, "paths")))))
+        "ls" | "list" | "list_directory" => fills.push(fill_for(cwd, builtin, parse("ls", [path_or_current(input)])))
+        "grep" | "search_file_content" | "grep_search" => {
+            if grep_call(input) is .Some(invocation) { fills.push(fill_for(cwd, builtin, invocation.clone())) }
+        }
+        "glob" => fills.push(fill_for(cwd, builtin, glob_call(input)))
+        "edit" | "write" | "multiedit" | "notebookedit" | "write_file" | "replace" | "patch" | "apply_patch" | "delete" => {
+            // Codex passes a patch, which names its files inside, in
+            // `command`; OpenCode in `patchText`.
+            let paths: Vec<str> = []
+            if field_text(input, PATH_FIELDS) is .Some(path) { paths.push(path.clone()) }
+            if field_text(input, ["command", "patchText", "input", "patch"]) is .Some(patch) { paths.append_move(patch_paths(patch)) }
+            return if writes_mirror(mirror, cwd, paths) { .Deny(READ_ONLY) } else { .Pass }
+        }
+        _ => {}
+    }
+    fills.retain { fill => mirror.covers(fill.cwd, fill.invocation) }
+    if fills.is_empty() { .Pass } else { .Fill(fills) }
+}
+
+/// Replaces each wildcard operand with the paths it now matches on disk, as
+/// the shell will.
+pub fn expand_globs(mut fill: Fill) needs { std.sys.Fs } {
+    if fill.globs.is_empty() { return }
+    let operands: Vec<str> = []
+    for operand in fill.invocation.operands {
+        let matches: Vec<str> = if fill.globs.contains(operand) { glob_paths(join_path(fill.cwd, operand)) } else { [] }
+        if matches.is_empty() { operands.push(operand.clone()) } else { operands.append_move(move matches) }
+    }
+    fill.invocation.operands = operands
+}
+
+priv const PATH_FIELDS: [str; 6] = ["file_path", "filePath", "absolute_path", "notebook_path", "target_file", "path"]
+
+/// The first of `fields` that holds text, unless that text is empty.
+priv fn field_text(input: std.json.Value, fields: [str]) -> Option<str> {
+    for field in fields {
+        if json_str(input, field) is .Some(text) { return if text.is_empty() { .None } else { .Some(text.clone()) } }
+    }
+    .None
+}
+
+priv fn path_or_current(input: std.json.Value) -> str { field_text(input, ["path", "dir_path", "directory"]) ?? "." }
+
+/// A shell command would change the mirror.
+@derive(Copy)
+priv struct WritesMirror {}
+
+priv fn shell_fills(mirror: Mirror, input: std.json.Value, given_cwd: str, home: str) -> Vec<Fill> needs { std.sys.Env, std.sys.Fs } fails { WritesMirror } {
+    let cwd = if field_text(input, ["workdir", "cwd", "dir_path", "directory"]) is .Some(directory) { join_path(given_cwd, directory) } else { given_cwd.clone() }
+    let fills: Vec<Fill> = []
+    for command in given_commands(if input.get_view("command").is_some() { json_field(input, "command") } else { json_field(input, "cmd") }, cwd, home) {
+        let writes = command.writes.clone()
+        writes.append_move(shell_writes(command.words))
+        if writes_mirror(mirror, command.cwd, writes) { fail WritesMirror {} }
+        let program = if command.words.is_empty() { "cat" } else { base_name(command.words[0]).clone() }
+        for read in command.reads { fills.push(fill_for(command.cwd, program, parse("cat", [read.clone()]))) }
+        if command.words.is_empty() { continue }
+        let args = command.words.slice(1, command.words.len())
+        if copies(program) {
+            fills.push(fill_for(command.cwd, program, copy_sources(args)))
+            continue
+        }
+        if !listed(SHELL_TOOLS, program) { continue }
+        for glob in command.globs {
+            if glob_listing(glob) is .Some(listing) { fills.push(fill_for(command.cwd, program, listing.clone())) }
+        }
+        let fill = fill_for(command.cwd, program, widen(parse(program, args), command.vague))
+        fill.globs = command.globs.clone()
+        fills.push(fill)
+    }
+    fills
+}
+
+/// The commands a shell tool was given: a script, or an argument vector, which
+/// is `["bash", "-lc", "<script>"]` or a program and its arguments.
+priv fn given_commands(command: std.json.Value, cwd: str, home: str) -> Vec<SimpleCommand> {
+    if command.as_str() is .Some(script) { return commands(script, cwd, home) }
+    let argv = json_strings(command)
+    if argv.is_empty() { return [] }
+    if argv.len() == 3 && listed(["sh", "bash", "zsh", "dash"], base_name(argv[0])) && listed(["-c", "-lc", "-ic"], argv[1]) {
+        return commands(argv[2], cwd, home)
+    }
+    [SimpleCommand { cwd: cwd.clone(), words: argv }]
+}
+
+/// Makes `invocation` read at least what it can, given words the parser could
+/// not fully expand, such as a loop variable: an operand is somewhere below
+/// the directory its known part names, and a language or pattern that is not
+/// known could be any.
+priv fn widen(invocation: Invocation, vague: Vec<Vague>) -> Invocation {
+    let operands = invocation.operands.clone()
+    let unknown: u64 = 0
+    for word in vague {
+        let placed = false
+        for i in 0..operands.len() {
+            if operands[i] == word.text {
+                operands[i] = known_directory(word.known)
+                placed = true
+            }
+        }
+        if !placed { unknown += 1 }
+    }
+    let need = invocation.need.clone()
+    let searches = need is .Search(_)
+    if invocation.need is .Search(query) && query is .Rule { rule, languages } && languages is .Some(names) {
+        if names.any({ name => name.contains("$$") }) {
+            need = .Search(Query.Rule { rule: rule.clone(), languages: .None })
+            if unknown > 0 { unknown -= 1 }
+        }
+    }
+    Invocation { need: if unknown > 0 && searches { .Everything } else { need }, operands }
+}
+
+/// The directory that the known start of a path names.
+priv fn known_directory(known: str) -> str {
+    let end = try { known.rfind("/")? } catch { NotFound { .. } => return "." }
+    if end == 0 { "/" } else { known[..end].clone() }
+}
+
+priv fn has_wildcard(text: str) -> bool { text.contains("*") || text.contains("?") || text.contains("[") }
+
+/// The listing that holds what a wildcard operand can match: the directory
+/// before its first wildcard, recursively when a wildcard is above the last
+/// path segment.
+priv fn glob_listing(glob: str) -> Option<Invocation> {
+    let segments = glob.split("/")
+    let .Some(first) = segments.find_index({ segment => has_wildcard(segment) }) else { return .None }
+    let prefix = std.text.join(segments.slice(0, first), "/")
+    let directory = if !prefix.is_empty() { prefix } else if glob.starts_with("/") { "/" } else { "." }
+    .Some(Invocation { need: .Tree { recursive: first + 1 != segments.len() }, operands: [directory] })
+}
+
+priv fn copies(program: str) -> bool { program == "cp" || program == "rsync" || program == "scp" }
+
+/// What a copy reads: every operand but the last, with all of their files when
+/// it copies directories.
+priv fn copy_sources(args: Vec<str>) -> Invocation {
+    let sources = plain_operands(args)
+    let _ = sources.try_pop()
+    let recursive = args.any { arg =>
+        arg == "--recursive" || arg == "--archive" || (arg.starts_with("-") && !arg.starts_with("--") && (arg.contains("r") || arg.contains("R") || arg.contains("a")))
+    }
+    Invocation { need: if recursive { .Everything } else { .Operands }, operands: sources }
+}
+
+priv fn plain_operands(args: Vec<str>) -> Vec<str> { args.filter { arg => !arg.starts_with("-") } }
+
+/// Whether one of `flags` is given, with a value after `=` or without one.
+priv fn has_flag(args: Vec<str>, flags: [str]) -> bool {
+    for arg in args {
+        for flag in flags { if arg == flag || arg.starts_with("${flag}=") { return true } }
+    }
+    false
+}
+
+/// The paths a shell command changes, for the commands that change files.
+priv fn shell_writes(words: Vec<str>) -> Vec<str> {
+    if words.is_empty() { return [] }
+    let args = words.slice(1, words.len())
+    match base_name(words[0]) {
+        "rm" | "rmdir" | "unlink" | "touch" | "mkdir" | "chmod" | "chown" | "chgrp" | "truncate" | "shred" | "ln" | "tee" | "mv" | "install" | "patch" => plain_operands(args)
+        "cp" | "rsync" | "scp" => {
+            let operands = plain_operands(args)
+            operands.slice(if operands.is_empty() { 0 } else { operands.len() - 1 }, operands.len())
+        }
+        "sed" | "perl" => if args.any({ arg => arg.starts_with("-i") }) || has_flag(args, ["--in-place"]) { plain_operands(args) } else { [] }
+        "find" => {
+            if !has_flag(args, ["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"]) { return [] }
+            let end = args.find_index({ arg => arg.starts_with("-") || arg == "(" || arg == "!" }) ?? args.len()
+            args.slice(0, end)
+        }
+        "ast-grep" | "sg" => if has_flag(args, ["-U", "--update-all", "-i", "--interactive"]) { plain_operands(args) } else { [] }
+        "dd" => {
+            let out: Vec<str> = []
+            for arg in args { if arg.starts_with("of=") { out.push(arg[3..].clone()) } }
+            out
+        }
+        _ => []
+    }
+}
+
+priv fn is_set(input: std.json.Value, field: str) -> bool { json_field(input, field).as_bool() ?? false }
+
+/// An agent's search tool, read as the ripgrep command that searches the same
+/// files.
+priv fn grep_call(input: std.json.Value) -> Option<Invocation> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(pattern) = field_text(input, ["pattern", "query", "regex"]) else { return .None }
+    let args: Vec<str> = ["-e", pattern]
+    if is_set(input, "-i") { args.push("-i") }
+    if is_set(input, "multiline") { args.push("-U") }
+    args.push("--")
+    args.push(path_or_current(input))
+    .Some(parse("rg", args))
+}
+
+/// A glob tool lists names below the directories that the pattern names before
+/// its first wildcard, so `github.com/acme/web/**/*.ts` lists one repository,
+/// not the whole mirror.
+priv fn glob_call(input: std.json.Value) -> Invocation needs { std.sys.Env, std.sys.Fs } {
+    let directory = path_or_current(input)
+    let segments = (field_text(input, ["pattern"]) ?? "").split("/")
+    for index in 0..segments.len() {
+        let segment = segments[index]
+        if index + 1 == segments.len() || has_wildcard(segment) || segment.contains("{") { break }
+        directory = if segment.is_empty() && index == 0 { "/" } else { join_path(directory, segment) }
+    }
+    parse("find", [directory])
+}
+
+/// The files that a Codex or OpenCode patch adds, changes, deletes or moves
+/// to.
+priv fn patch_paths(patch: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text_lines(patch) {
+        for marker in ["*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "] {
+            if line.starts_with(marker) { out.push(layout.trimmed(line[marker.len()..]).clone()) }
+        }
+    }
+    out
+}
+
+priv fn writes_mirror(mirror: Mirror, cwd: str, paths: Vec<str>) -> bool needs { std.sys.Env, std.sys.Fs } {
+    !paths.is_empty() && mirror.covers(cwd, parse("cat", paths))
+}

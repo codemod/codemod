@@ -1,0 +1,177 @@
+/// The shard steps of a workflow.yaml.
+namespace workflow
+
+test "shards feed a matrix from state" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for dir in ["alpha", "beta"] {
+                h.write("src/${dir}/a.ts", "y = 'OLD'\n")?
+                h.write("src/${dir}/b.ts", "y = 'clean'\n")?
+            }
+            h.bundle_file("scripts/codemod.ts", TRANSFORM)?
+            let report = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: evaluate
+    name: Evaluate shards
+    steps:
+      - name: Build shards
+        shard:
+          method:
+            type: directory
+            max_files_per_shard: 10
+          target: src
+          output_state: shards
+          js-ast-grep:
+            js_file: scripts/codemod.ts
+  - id: apply
+    name: Apply
+    depends_on: [evaluate]
+    strategy:
+      type: matrix
+      from_state: shards
+    steps:
+      - name: Apply shard
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+"#, json(r#"{ "replacement": "NEW" }"#))?
+            assert h.read("src/alpha/a.ts")? == "y = 'NEW'\n"
+            assert h.read("src/beta/a.ts")? == "y = 'NEW'\n"
+            assert deps.json.items(report.result(0, "")).len() == 2
+            // One step per shard, each limited to its shard's files.
+            assert report.steps.len() == 3
+            for step in report.steps { assert step.status is .Succeeded }
+        })?
+    }
+}
+
+/// A `min_shard_size` whose value is null leaves the minimum unset, as
+/// before, rather than asking for shards of at least 0 files.
+test "a null shard minimum is left unset" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/alpha/a.ts", "y = 'OLD'\n")?
+            h.bundle_file("scripts/codemod.ts", TRANSFORM)?
+            let report = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: evaluate
+    name: Evaluate shards
+    steps:
+      - name: Build shards
+        shard:
+          method:
+            type: directory
+            max_files_per_shard: ${{ params.max }}
+            min_shard_size: ${{ params.min }}
+          target: src
+          output_state: shards
+          file_pattern: "**/*.ts"
+"#, json(r#"{ "max": 10, "min": null }"#))?
+            assert deps.json.items(report.result(0, "")).len() == 1
+        })?
+    }
+}
+
+/// The shard's transform runs as the YAML engine's prescan ran it: as a dry
+/// run, so a transform that changes files only then is what picks them.
+test "a shard transform sees a dry run" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a/a.ts", "y = 1\n")?
+            h.write("src/b/b.ts", "y = 2\n")?
+            h.bundle_file("scripts/codemod.ts", r#"
+export default function transform(root: any, options: any) {
+  const text = root.root().text();
+  if (!options.dryRun || !text.includes("1")) return null;
+  return text.replace("1", "one");
+}
+"#)?
+            let report = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: evaluate
+    name: Evaluate shards
+    steps:
+      - name: Build shards
+        shard:
+          method:
+            type: directory
+            max_files_per_shard: 10
+          target: src
+          output_state: shards
+          js-ast-grep:
+            js_file: scripts/codemod.ts
+"#, .Null)?
+            let shards = wire.compact(report.result(0, ""))
+            assert shards.contains("a/a.ts")
+            assert !shards.contains("b/b.ts")
+            assert h.read("src/a/a.ts")? == "y = 1\n"
+        })?
+    }
+}
+
+/// The YAML names its shard function by path; the translation imports it.
+test "a yaml shard function runs from its import" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for name in ["a", "b"] {
+                h.write("src/${name}.ts", "y = 'OLD'\n")?
+            }
+            h.bundle_file("scripts/shard.js", r#"
+export default function shard(input) {
+  return [{ name: "all", _meta_shard: 0, _meta_files: input.files }];
+}
+"#)?
+            let report = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: evaluate
+    name: Evaluate shards
+    steps:
+      - name: Build shards
+        shard:
+          method:
+            function: ./scripts/shard.js
+          target: src
+          file_pattern: "**/*.ts"
+          output_state: shards
+"#, .Null)?
+            assert deps.json.items(report.result(0, "0._meta_files")).len() == 2
+        })?
+    }
+}
+
+/// A shard's transform may change other files too; as a dry run, it
+/// changes nothing, and picks the files it would change itself.
+test "a shard transform may change other files" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a/a.ts", "// touch: shared/index.ts\nconst a = 'OLD';\n")?
+            h.write("src/b/b.ts", "// touch: shared/index.ts\nconst b = 1;\n")?
+            h.write("shared/index.ts", "export {};\n")?
+            h.bundle_file("scripts/codemod.ts", CROSS_FILE)?
+            let report = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: evaluate
+    name: Evaluate shards
+    steps:
+      - name: Build shards
+        shard:
+          method:
+            type: directory
+            max_files_per_shard: 10
+          target: src
+          output_state: shards
+          js-ast-grep:
+            js_file: scripts/codemod.ts
+"#, .Null)?
+            let shards = wire.compact(report.result(0, ""))
+            assert shards.contains("a/a.ts")
+            assert !shards.contains("b/b.ts")
+            assert h.read("shared/index.ts")? == "export {};\n"
+            assert h.read("src/a/a.ts")? == "// touch: shared/index.ts\nconst a = 'OLD';\n"
+        })?
+    }
+}

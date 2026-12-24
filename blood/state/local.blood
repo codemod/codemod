@@ -1,0 +1,586 @@
+/// Runs as JSON files: `<root>/<run_id>/run.json` and `steps.jsonl`, a
+/// `cancel` marker, a `lock` file its executor keeps locked, one file per
+/// undelivered event under `events/`, and the event journal,
+/// `journal.jsonl`.
+namespace state
+
+/// What a store on disk needs from the machine.
+struct LocalStore { root: str }
+
+priv const LOG_BLOCK: u64 = 4096
+/// Directories and files are the user's alone: records hold what workflows
+/// were given and what they returned.
+priv const PRIVATE_DIR: u32 = 0o700
+priv const PRIVATE_FILE: u32 = 0o600
+
+priv fn os(path: str) -> std.path.OsPath { std.path.OsPath.from_str(path) }
+
+/// What is at `path`, following links; `None` when it cannot be told.
+priv fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat_follow_os(os(path))).ok() is .Some(stat) { .Some(stat.kind) } else { .None }
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } { kind_of(path).is_some() }
+
+priv fn not_found(kind: std.sys.IoKind) -> bool { kind is .NotFound }
+
+/// Whether `value` can be a run's directory name.
+priv fn validate(value: str) fails { StoreError } {
+    let bad = value.is_empty() || value.starts_with(".") || value.ends_with(".")
+    for c in value.chars() {
+        if c == '/' || c == '\\' || c == ':' || c < 32 || (c >= 127 && c < 160) { bad = true }
+    }
+    if bad { fail StoreError.NotFound(value.clone()) }
+}
+
+fn LocalStore.run_dir(s: LocalStore, run_id: str) -> str needs { std.sys.Fs } fails { StoreError } {
+    validate(run_id)?
+    let path = std.path.join(s.root, run_id)
+    if (try std.sys.Fs.stat(path)).ok() is .Some(stat) && stat.kind is .Symlink { fail StoreError.NotFound(run_id.clone()) }
+    path
+}
+
+/// The run's directory, for what only a run that exists can have.
+priv fn LocalStore.existing_run(s: LocalStore, run_id: str) -> str needs { std.sys.Fs } fails { StoreError } {
+    let dir = s.run_dir(run_id)?
+    if !exists("${dir}/run.json") { fail StoreError.NotFound(run_id.clone()) }
+    dir
+}
+
+/// The bytes at `path`, `None` when there is no file.
+priv fn read_file(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { StoreError } {
+    match (try std.sys.Fs.read(path)) {
+        .Ok(bytes) => .Some(bytes)
+        .Err(e) => {
+            if not_found(e.kind) { return .None }
+            fail io_error(path, e)
+        }
+    }
+}
+
+/// The text at `path`, `None` when there is no file.
+priv fn read_text(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { StoreError } {
+    let .Some(bytes) = read_file(path)? else { return .None }
+    if (try std.bytes.validate_utf8(bytes)).is_err() {
+        fail StoreError.Io { path: path.clone(), reason: "stream did not contain valid UTF-8" }
+    }
+    .Some(bytes)
+}
+
+priv fn json_error(path: str, message: str) -> StoreError { .Json { path: path.clone(), message: message.clone() } }
+
+priv fn read_run_file(path: str) -> Option<RunRecord> needs { std.sys.Fs } fails { StoreError } {
+    let .Some(bytes) = read_text(path)? else { return .None }
+    .Some(wire.parse(move bytes, { mut r => read_run(mut r)? }) catch { wire.BadJson { message } => fail json_error(path, message) })
+}
+
+priv fn read_value_file(path: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { StoreError } {
+    let .Some(bytes) = read_text(path)? else { return .None }
+    .Some(wire.parse(move bytes, { mut r => r.value()? }) catch { wire.BadJson { message } => fail json_error(path, message) })
+}
+
+/// Write through a temporary file so a crash never leaves half a file.
+priv fn write_json(path: str, value: std.json.Value) needs { std.sys.Fs } fails { StoreError } {
+    create_dir_durable((try std.path.parent(path)).ok() ?? "") catch { e => fail io_error(path, e) }
+    write_atomic(path, wire.pretty(value))?
+}
+
+priv fn write_atomic(path: str, text: str) needs { std.sys.Fs } fails { StoreError } {
+    write_atomic_io(path, text) catch { e => fail io_error(path, e) }
+}
+
+priv fn write_atomic_io(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create(path, PRIVATE_FILE)?
+    if (try file.write_all(std.bytes.of_str(text))).err() is .Some(e) {
+        file.abort()
+        fail e
+    }
+    file.commit_durable(.Stable)?
+}
+
+/// Make the entry for `path` in its directory last.
+priv fn sync_parent(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // Windows cannot open a directory to sync it.
+    if std.os.target() is .Windows { return }
+    std.sys.Fs.sync_dir_os(os((try std.path.parent(path)).ok() ?? ""))?
+}
+
+priv fn create_dir_durable(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if path.is_empty() || kind_of(path) is .Some(.Dir) { return }
+    if (try std.path.parent(path)).ok() is .Some(parent) { create_dir_durable(parent)? }
+    match (try std.sys.Fs.create_dir_mode(path, PRIVATE_DIR)) {
+        .Ok(_) => sync_parent(path)?
+        // Another process may have made it in between.
+        .Err(e) => if !(e.kind is .Exists && kind_of(path) is .Some(.Dir)) { fail e }
+    }
+}
+
+/// A name no other process uses, for a file on its way to its own.
+priv fn unique() -> str needs { std.sys.Random } fails { std.sys.IoError } {
+    let id = std.Uuid.v4() catch { std.os.Errno { code } => fail std.sys.io_of(code, "") }
+    id.text().replace("-", "")
+}
+
+// ---------------------------------------------------------------- records ---
+
+fn LocalStore.put_run(s: LocalStore, run: RunRecord) needs { std.sys.Fs } fails { StoreError } {
+    write_json("${s.run_dir(run.id)?}/run.json", run.to_json())?
+}
+
+fn LocalStore.get_run(s: LocalStore, run_id: str) -> Option<RunRecord> needs { std.sys.Fs } fails { StoreError } {
+    read_run_file("${s.run_dir(run_id)?}/run.json")?
+}
+
+fn LocalStore.list_runs(s: LocalStore, limit: u64) -> Vec<RunRecord> needs { std.sys.Fs } fails { StoreError } {
+    let entries = match (try std.sys.Fs.list(s.root)) {
+        .Ok(entries) => entries
+        .Err(e) => {
+            if not_found(e.kind) { return [] }
+            fail io_error(s.root, e)
+        }
+    }
+    // Stray files and records this version cannot read are not runs to list
+    // (`list_unreadable` has the latter); one of them must not hide the rest.
+    let records: Vec<RunRecord> = []
+    for entry in entries {
+        let path = "${std.path.join(s.root, entry.name)}/run.json"
+        if (try read_run_file(path)).ok() is .Some(.Some(run)) { records.push(run) }
+    }
+    newest_first(mut records, limit)
+    records
+}
+
+fn LocalStore.list_unreadable(s: LocalStore) -> Vec<UnreadableRun> needs { std.sys.Fs } {
+    let found: Vec<UnreadableRun> = []
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(s.root) ?? []
+    for entry in entries {
+        let path = "${std.path.join(s.root, entry.name)}/run.json"
+        if !(kind_of(path) is .Some(.File)) { continue }
+        let .Some(error) = (try read_run_file(path)).err() else { continue }
+        // What can still be made out of it.
+        let raw = (try read_value_file(path)).ok() ?? .None
+        let started_at: Option<std.time.Timestamp> = .None
+        if field_text(raw, "startedAt") is .Some(text) { started_at = (try wire.parse_time(text)).ok() }
+        found.push(UnreadableRun {
+            id: field_text(raw, "id") ?? entry.name.clone()
+            codemod_version: field_text(raw, "codemodVersion")
+            started_at: started_at
+            error: error.message()
+        })
+    }
+    // Those that do not say when they started come last.
+    found.sort_by { a, b =>
+        match (a.started_at, b.started_at) {
+            (.Some(x), .Some(y)) => y.ns.cmp(x.ns)
+            (.Some(_), .None) => .Less
+            (.None, .Some(_)) => .Greater
+            (.None, .None) => .Equal
+        }
+    }
+    found
+}
+
+priv fn field_text(raw: Option<std.json.Value>, name: str) -> Option<str> {
+    if raw is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() {
+            if keys.get(i) == name && values.get(i) is .Str { value } { return .Some(value.clone()) }
+        }
+    }
+    .None
+}
+
+fn LocalStore.put_step(s: LocalStore, run_id: str, step: StepRecord) needs { std.sys.Fs } fails { StoreError } {
+    let dir = s.run_dir(run_id)?
+    let path = "${dir}/steps.jsonl"
+    // Only the executor holding the run writes steps. Status readers may run
+    // concurrently; a newline is the commit boundary.
+    append_step(dir, path, "${wire.compact(step.to_json())}\n") catch { e => fail io_error(path, e) }
+}
+
+priv fn append_step(dir: str, path: str, line: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    create_dir_durable(dir)?
+    // Write access, not append-only access, so truncating a crash tail also
+    // works on Windows.
+    let fd = std.sys.Fs.open_mode_os(os(path), .ReadWriteCreate, PRIVATE_FILE)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let end = trim_log_tail(fd)?
+    let _ = std.sys.Fs.write_at(fd, end, std.bytes.of_str(line))?
+    std.sys.Fs.sync(fd, .Stable)?
+    if end == 0 { sync_parent(path)? }
+}
+
+/// A writer killed mid-append may leave an uncommitted final line, with no
+/// newline. Drop that tail before starting another append. The common case
+/// reads only the last byte, not the history. Gives the log's length.
+fn trim_log_tail(fd: std.os.Fd) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let len = std.sys.Fs.size(fd)?
+    if len == 0 { return 0 }
+    if std.sys.Fs.read_exact_at(fd, len - 1, 1)?[0] == '\n' { return len }
+    let end = len
+    while end > 0 {
+        let start = if end > LOG_BLOCK { end - LOG_BLOCK } else { 0 }
+        let block = std.sys.Fs.read_exact_at(fd, start, end - start)?
+        if std.bytes.rfind_byte(block, '\n') is .Some(last) {
+            std.sys.Fs.truncate(fd, start + last + 1)?
+            return start + last + 1
+        }
+        end = start
+    }
+    std.sys.Fs.truncate(fd, 0)?
+    0
+}
+
+fn LocalStore.load_steps(s: LocalStore, run_id: str) -> Vec<StepRecord> needs { std.sys.Fs } fails { StoreError } {
+    let dir = s.run_dir(run_id)?
+    let steps: Vec<StepRecord> = []
+    // What versions before the append-only log wrote.
+    let legacy = "${dir}/steps.json"
+    if read_text(legacy)? is .Some(bytes) {
+        wire.parse(bytes, { mut r => r.items({ mut r => upsert(mut steps, read_step(mut r)?) })? }) catch {
+            wire.BadJson { message } => fail json_error(legacy, message)
+        }
+    }
+    let path = "${dir}/steps.jsonl"
+    let .Some(log) = read_file(path)? else { return steps }
+    let from: u64 = 0
+    while std.bytes.find_byte_opt(log[from..log.len()], '\n') is .Some(length) {
+        let line = log[from..from + length + 1].to_vec()
+        from += length + 1
+        let step = wire.parse(move line, { mut r => read_step(mut r)? }) catch {
+            wire.BadJson { message } => fail json_error(path, message)
+        }
+        upsert(mut steps, step)
+    }
+    steps
+}
+
+// ----------------------------------------------------------------- leases ---
+
+/// Open a lock file. It is never removed: a lock on a file another process
+/// can replace holds nothing.
+priv fn open_lock(path: str) -> std.os.Fd needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.open_mode_os(os(path), .ReadWriteCreate, PRIVATE_FILE)?
+}
+
+fn LocalStore.acquire(s: LocalStore, run_id: str) -> Option<RunLease> needs { std.sys.Fs } fails { StoreError } {
+    let path = "${s.existing_run(run_id)?}/lock"
+    let fd = open_lock(path) catch { e => fail io_error(path, e) }
+    match (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) {
+        .Ok(_) => .Some(RunLease { hold: .File { fd: move fd } })
+        .Err(e) => {
+            std.sys.Fs.close_quiet(move fd)
+            if !(e.kind is .WouldBlock) { fail io_error(path, e) }
+            .None
+        }
+    }
+}
+
+fn LocalStore.is_held(s: LocalStore, run_id: str) -> bool needs { std.sys.Fs } fails { StoreError } {
+    match move (try s.acquire(run_id)) {
+        .Ok(taken) => match move taken {
+            // Ours for a moment.
+            .Some(lease) => { release_file(move lease); false }
+            .None => true
+        }
+        .Err(e) => if e is .NotFound { .. } { false } else { fail e }
+    }
+}
+
+fn LocalStore.lock_run_state(s: LocalStore, run_id: str) -> RunLease needs { std.sys.Fs } fails { StoreError } {
+    let dir = s.run_dir(run_id)?
+    let path = "${dir}/state.lock"
+    create_dir_durable(dir) catch { e => fail io_error(path, e) }
+    let fd = open_lock(path) catch { e => fail io_error(path, e) }
+    if (try std.sys.Fs.lock(fd, .Exclusive)).err() is .Some(e) {
+        std.sys.Fs.close_quiet(move fd)
+        fail io_error(path, e)
+    }
+    RunLease { hold: .File { fd: move fd } }
+}
+
+/// A stable name for a target's lock file.
+priv fn target_lock_name(target: str) -> str {
+    let name = ""
+    let hash = std.hash.fnv1a(std.bytes.of_str(target))
+    for i in 0..16 { std.text.push_scalar(mut name, "0123456789abcdef".byte((hash >> (60 - i * 4)) & 15).to_u32()) }
+    "${name}.lock"
+}
+
+/// `<root>/.targets/<hash>.lock`: one per target, outside the runs.
+fn LocalStore.target_lock_path(s: LocalStore, target: str) -> str {
+    std.path.join(std.path.join(s.root, ".targets"), target_lock_name(target))
+}
+
+/// `<root>/.targets/<hash>.json`: the run holding the target, readable while
+/// its lock file is locked (Windows does not allow reading that).
+fn target_holder_path(lock_path: str) -> str { with_extension(lock_path, "json") }
+
+/// `<root>/.targets/<hash>.pid`: the holder where file locks are not
+/// supported, kept apart from the lock file that trying a lock creates.
+fn target_pid_path(lock_path: str) -> str { with_extension(lock_path, "pid") }
+
+priv fn with_extension(path: str, extension: str) -> str { (try std.path.with_extension(path, extension)).ok() ?? path.clone() }
+
+fn unknown_holder(target: str) -> TargetHolder { TargetHolder { run_id: "unknown", target: target.clone() } }
+
+fn LocalStore.lock_target(s: LocalStore, target: str, run_id: str) -> Result<RunLease, TargetHolder> needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { StoreError } {
+    let path = s.target_lock_path(target)
+    let holder = TargetHolder { run_id: run_id.clone(), pid: .Some(std.sys.Process.pid()), target: target.clone() }
+    create_dir_durable((try std.path.parent(path)).ok() ?? "") catch { e => fail io_error(path, e) }
+    let fd = open_lock(path) catch { e => fail io_error(path, e) }
+    let holder_path = target_holder_path(path)
+    match (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) {
+        .Ok(_) => {
+            // Windows locks are mandatory: no one else can read the locked
+            // file, so the holder is also named beside it.
+            if (try name_holder(fd, path, holder_path, holder)).err() is .Some(e) {
+                std.sys.Fs.close_quiet(move fd)
+                fail e
+            }
+            .Ok(RunLease { hold: .Target { holder_path: holder_path, fd: move fd } })
+        }
+        .Err(e) => {
+            if !(e.kind is .WouldBlock) {
+                // No file locks here (some network file systems): by process id.
+                std.sys.Fs.close_quiet(move fd)
+                return lock_target_by_pid(target_pid_path(path), holder)?
+            }
+            let held: Option<TargetHolder> = .None
+            if ((try read_text(holder_path)).ok() ?? .None) is .Some(bytes) { held = (try wire.parse(bytes, { mut r => read_holder(mut r)? })).ok() }
+            // Where locks are advisory (and from a version that wrote only
+            // the lock file).
+            if held.is_none() { held = holder_in(fd) }
+            std.sys.Fs.close_quiet(move fd)
+            .Err(held ?? unknown_holder(target))
+        }
+    }
+}
+
+priv fn name_holder(fd: std.os.Fd, path: str, holder_path: str, holder: TargetHolder) needs { std.sys.Fs } fails { StoreError } {
+    // What a run before left here (also one that was killed) is not a holder
+    // any more.
+    std.sys.Fs.truncate(fd, 0) catch { e => fail io_error(path, e) }
+    let _ = std.sys.Fs.write_at(fd, 0, std.bytes.of_str(wire.compact(holder.to_json()))) catch { e => fail io_error(path, e) }
+    write_json(holder_path, holder.to_json())?
+}
+
+priv fn holder_in(fd: std.os.Fd) -> Option<TargetHolder> needs { std.sys.Fs } {
+    let holder: Option<TargetHolder> = try {
+        let len = std.sys.Fs.size(fd)?
+        wire.parse(std.sys.Fs.read_exact_at(fd, 0, len)?, { mut r => read_holder(mut r)? })?
+    }
+    holder
+}
+
+/// Take a target where file locks are not supported: by creating its holder
+/// file, which only one run can do, and which names the process.
+fn lock_target_by_pid(path: str, holder: TargetHolder) -> Result<RunLease, TargetHolder> needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { StoreError } {
+    let text = wire.compact(holder.to_json())
+    let current: Option<TargetHolder> = .None
+    // Each pass either takes the target, finds it held, or clears a holder
+    // whose process is gone; only a race with other runs repeats.
+    for _ in 0..8 {
+        if create_complete(path, text) catch { e => fail io_error(path, e) } {
+            return .Ok(RunLease { hold: .Pid { path: path.clone(), text: text } })
+        }
+        let .Some(seen) = read_file(path)? else { continue }
+        current = (try wire.parse(seen.clone(), { mut r => read_holder(mut r)? })).ok()
+        if current is .Some(held) && held.pid is .Some(pid) && process_alive(pid) { return .Err(held.clone()) }
+        move_stale_aside(path, seen) catch { e => fail io_error(path, e) }
+    }
+    .Err(current ?? unknown_holder(holder.target))
+}
+
+/// Whether process `pid` is still running. Where that cannot be told, it is
+/// taken to be.
+fn process_alive(pid: u32) -> bool needs { std.sys.Process } {
+    // Not a process: the system reads 0 as the caller's own group.
+    if pid == 0 { return true }
+    if pid > 2147483647 { return false }
+    match (try std.sys.Process.kill(pid.to_u64(), 0)) {
+        .Ok(_) => true
+        // Signal 0 checks the process exists; "not permitted" means it does,
+        // as someone else's.
+        .Err(e) => std.sys.io_of(e.code, "").kind is .Denied
+    }
+}
+
+/// Create `path` with `text`, or return false when it exists. It appears
+/// whole (linked from a staged file), so no reader sees it half-written.
+priv fn create_complete(path: str, text: str) -> bool needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let staged = with_extension(path, "${unique()?}.staged")
+    link_staged(staged, path, std.bytes.of_str(text))?
+}
+
+/// Write `staged` and link it to `path`; false when something is there
+/// already. `staged` is gone afterwards.
+priv fn link_staged(staged: str, path: str, bytes: [u8]) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(os(staged), .CreateNew, PRIVATE_FILE)?
+    let written = try {
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.sync(fd, .Stable)?
+    }
+    std.sys.Fs.close_quiet(move fd)
+    let linked = if written.is_ok() { try std.sys.Fs.link_os(os(staged), os(path)) } else { written }
+    std.sys.Fs.remove(staged) ?? ()
+    match linked {
+        .Ok(_) => true
+        .Err(e) => if e.kind is .Exists { false } else { fail e }
+    }
+}
+
+/// Clear a holder file judged stale (`seen`). Only one run can move a given
+/// file away; when the one moved is not the stale one (another run took the
+/// target in between), it is put back.
+fn move_stale_aside(path: str, seen: [u8]) needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let aside = with_extension(path, "${unique()?}.stale")
+    if (try std.sys.Fs.rename(path, aside)).err() is .Some(e) {
+        if not_found(e.kind) { return }
+        fail e
+    }
+    let moved = (try std.sys.Fs.read(aside)).ok()
+    if !(moved is .Some(bytes) && std.bytes.eq(bytes, seen)) { std.sys.Fs.link_os(os(aside), os(path)) ?? () }
+    std.sys.Fs.remove(aside) ?? ()
+}
+
+/// Give back a lease on something on disk. The operating system releases a
+/// file's lock when it closes, also when the process dies.
+fn release_file(move lease: RunLease) needs { std.sys.Fs } {
+    let RunLease { hold } = move lease
+    match move hold {
+        .File { fd } => std.sys.Fs.close_quiet(move fd)
+        .Target { holder_path, fd } => {
+            // The holder file goes first, while the lock is still held, so
+            // the next run never has its own removed.
+            std.sys.Fs.remove(holder_path) ?? ()
+            std.sys.Fs.close_quiet(move fd)
+        }
+        .Pid { path, text } => {
+            // Its own file only, not a later holder's.
+            if (try std.sys.Fs.read(path)).ok() is .Some(found) && std.bytes.eq(found, std.bytes.of_str(text)) {
+                std.sys.Fs.remove(path) ?? ()
+            }
+        }
+        .MemoryRun { .. } | .MemoryState { .. } | .MemoryTarget { .. } => {}
+    }
+}
+
+// ---------------------------------------------------- cancel and events ---
+
+fn LocalStore.request_cancel(s: LocalStore, run_id: str) needs { std.sys.Fs } fails { StoreError } {
+    write_atomic("${s.existing_run(run_id)?}/cancel", "")?
+}
+
+fn LocalStore.cancel_requested(s: LocalStore, run_id: str) -> bool needs { std.sys.Fs } fails { StoreError } {
+    exists("${s.run_dir(run_id)?}/cancel")
+}
+
+fn LocalStore.clear_cancel(s: LocalStore, run_id: str) needs { std.sys.Fs } fails { StoreError } {
+    let path = "${s.run_dir(run_id)?}/cancel"
+    match (try std.sys.Fs.remove(path)) {
+        .Ok(_) => sync_parent(path) catch { e => fail io_error(path, e) }
+        .Err(e) => if !not_found(e.kind) { fail io_error(path, e) }
+    }
+}
+
+/// `count` tells apart events this process sends at the same moment.
+fn LocalStore.send_event(s: LocalStore, run_id: str, name: str, data: std.json.Value, count: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { StoreError } {
+    let dir = s.existing_run(run_id)?
+    if !valid_event_name(name) { fail StoreError.NotFound(name.clone()) }
+    // Named so that sorting the directory gives the order sent, also between
+    // processes sending at the same moment.
+    let file = "${name}@"
+    std.text.push_u64_pad_start(mut file, std.sys.Clock.wall().ns.to_u64(), 20, std.text.Char('0'))
+    file.push("-${std.sys.Process.pid()}-")
+    std.text.push_u64_pad_start(mut file, count, 6, std.text.Char('0'))
+    file.push(".json")
+    write_json("${dir}/events/${file}", data)?
+}
+
+fn LocalStore.take_event(s: LocalStore, run_id: str, name: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { StoreError } {
+    let dir = "${s.run_dir(run_id)?}/events"
+    let entries = match (try std.sys.Fs.list(dir)) {
+        .Ok(entries) => entries
+        .Err(e) => {
+            if not_found(e.kind) { return .None }
+            fail io_error(dir, e)
+        }
+    }
+    let files: Vec<str> = []
+    for entry in entries {
+        if entry.name.starts_with("${name}@") && entry.name.ends_with(".json") { files.push(entry.name.clone()) }
+    }
+    files.sort()
+    for file in files {
+        let path = "${dir}/${file}"
+        // Whoever removes the file has the event; another taker moves on.
+        let .Some(data) = read_value_file(path)? else { continue }
+        match (try std.sys.Fs.remove(path)) {
+            .Ok(_) => return .Some(data)
+            .Err(e) => if !not_found(e.kind) { fail io_error(path, e) }
+        }
+    }
+    .None
+}
+
+fn LocalStore.append_journal(s: LocalStore, run_id: str, line: str) needs { std.sys.Fs } fails { StoreError } {
+    let path = "${s.existing_run(run_id)?}/journal.jsonl"
+    append_line(path, "${line}\n") catch { e => fail io_error(path, e) }
+}
+
+priv fn append_line(path: str, line: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(os(path), .Append, PRIVATE_FILE)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(line))?
+}
+
+fn LocalStore.read_journal(s: LocalStore, run_id: str, cursor: u64) -> JournalPart needs { std.sys.Fs } fails { StoreError } {
+    let path = "${s.run_dir(run_id)?}/journal.jsonl"
+    let bytes: Vec<u8> = match (try read_from(path, cursor)) {
+        .Ok(bytes) => bytes
+        .Err(e) => {
+            if not_found(e.kind) { return JournalPart { lines: [], cursor: cursor } }
+            fail io_error(path, e)
+        }
+    }
+    // A line still being written is read next time.
+    let complete = if std.bytes.rfind_byte(bytes, '\n') is .Some(at) { at + 1 } else { 0 }
+    let lines: Vec<str> = []
+    for line in std.text.from_utf8_lossy(bytes[0..complete]).lines() {
+        if !line.is_empty() { lines.push(line.clone()) }
+    }
+    JournalPart { lines: lines, cursor: cursor + complete }
+}
+
+/// The bytes of a file from `from` on.
+priv fn read_from(path: str, from: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let len = std.sys.Fs.size(fd)?
+    if from >= len { return [] }
+    std.sys.Fs.read_exact_at(fd, from, len - from)?
+}
+
+/// `<root>/.local-key`, private to the user, created on first use. Runs are
+/// directories with a `run.json`, so it is never listed as one.
+fn LocalStore.local_key(s: LocalStore) -> Vec<u8> needs { std.sys.Fs, std.sys.Random } fails { StoreError } {
+    let path = std.path.join(s.root, ".local-key")
+    if read_key(path)? is .Some(key) { return key }
+    create_dir_durable(s.root) catch { e => fail io_error(s.root, e) }
+    // Written whole under another name, then linked into place, which fails
+    // if another process got there first: its key is the one.
+    let key = random_key()?
+    let staged = "${path}.${unique() catch { e => fail io_error(path, e) }}"
+    if link_staged(staged, path, key) catch { e => fail io_error(path, e) } {
+        sync_parent(path) ?? ()
+        return key
+    }
+    let .Some(theirs) = read_key(path)? else { fail io_error(path, std.sys.IoError { kind: .Exists, path: path.clone() }) }
+    theirs
+}
+
+priv fn read_key(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { StoreError } {
+    let .Some(key) = read_file(path)? else { return .None }
+    if key.len() < 32 { fail StoreError.Io { path: path.clone(), reason: "the key is too short" } }
+    .Some(key)
+}

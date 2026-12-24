@@ -1,0 +1,376 @@
+/// Manifest edits over a [[deps.project.Project]]: set, add, remove and
+/// rename declarations where they are declared, following `catalog:` refs
+/// into their catalogs and leaving `workspace:` refs and ranges that do not
+/// come from the registry (paths, links, git, URLs) alone. The root's
+/// overrides (npm and bun `overrides`, Yarn `resolutions`, `pnpm.overrides`,
+/// and pnpm-workspace.yaml's `overrides`) follow the edit. Works on file
+/// texts only.
+namespace deps.manifests
+
+/// One requested change to one declaration.
+@derive(Eq)
+pub enum Change {
+    /// Set the range of a declaration that exists. `scope` holds the package
+    /// dirs the edit is limited to (`in`), none for every package: a shared
+    /// catalog entry is set only when every member package that uses it is
+    /// in scope.
+    Set { dir: str, kind: deps.Kind, name: str, range: str, scope: Option<Vec<str>> }
+    /// Declare a dependency (or set its range when already declared there).
+    Add { dir: str, kind: deps.Kind, name: str, range: str }
+    Remove { dir: str, kind: deps.Kind, name: str }
+    Rename { dir: str, kind: deps.Kind, from: str, to: str, range: Option<str> }
+    /// Bring the root's overrides of `name` along with an edit of it.
+    Overrides { request: Overrides }
+}
+
+@derive(Eq)
+pub struct Overrides {
+    pub name: str
+    pub action: OverrideAction
+    /// For a rename: the new name.
+    pub to: Option<str> = .None
+    /// For a set, the range; none when the edit gave no single range (the
+    /// overrides are only reported). For a rename, the new range.
+    pub range: Option<str> = .None
+    /// The edit was limited to some packages: the root's overrides are
+    /// reported, not edited.
+    pub scoped: bool = false
+}
+
+@derive(Eq, Copy)
+pub enum OverrideAction { Set, Remove, Rename }
+
+/// What an edit changed.
+@derive(Eq)
+pub struct Edit {
+    pub file: str
+    /// The package's dir; none for a catalog entry.
+    pub package: Option<str> = .None
+    pub name: str
+    /// The section's kind, or "catalog", or "override".
+    pub kind: str
+    pub from: Option<str> = .None
+    pub to: Option<str> = .None
+    pub renamed_from: Option<str> = .None
+}
+
+/// A declaration a change left alone, and why.
+@derive(Eq)
+pub struct Skipped {
+    pub file: str
+    pub package: str
+    pub name: str
+    pub kind: str
+    pub range: str
+    /// "workspace": a `workspace:` ref points at one of the repository's own
+    /// packages, so its range is not set and it is not renamed.
+    /// "protocol": the range is not from the registry (`file:`, `link:`,
+    /// git, a URL), so it is not set. "catalog": the edit is limited to some
+    /// packages and the catalog entry is shared with others. "override": an
+    /// override of the package that is not edited (a nested or selector key,
+    /// a reference, or the edit is limited to some packages).
+    pub reason: str
+}
+
+/// What [[deps.manifests.apply]] gives.
+pub struct Applied {
+    /// The new texts of the files that changed, in path order.
+    pub files: Map<str, str> = Map.new()
+    pub edits: Vec<Edit> = []
+    pub skipped: Vec<Skipped> = []
+    /// Catalog entries already set or removed, as (file, catalog, entry): a
+    /// catalog shared by many packages is edited once.
+    priv done: Set<(str, str, str)> = Set.new()
+}
+
+const PNPM_WORKSPACE: str = "pnpm-workspace.yaml"
+
+/// Files the changes may touch: the manifests of their packages and the
+/// files that define catalogs.
+pub fn files(project: deps.project.Project, changes: Vec<Change>) -> Vec<str> {
+    let files: Vec<str> = []
+    for change in changes {
+        match change {
+            .Set { dir, .. } => files.push(deps.project.manifest_path(dir)),
+            .Add { dir, .. } => files.push(deps.project.manifest_path(dir)),
+            .Remove { dir, .. } => files.push(deps.project.manifest_path(dir)),
+            .Rename { dir, .. } => files.push(deps.project.manifest_path(dir)),
+            .Overrides { .. } => {
+                files.push("package.json")
+                files.push(PNPM_WORKSPACE.clone())
+            },
+        }
+    }
+    for catalog in project.catalogs { files.push(catalog.file.clone()) }
+    files.sort()
+    files.dedup()
+    files
+}
+
+/// Whether a range points somewhere other than the registry: a path, a
+/// link, git, a URL or another registry (`jsr:`). Such a range is not set.
+pub fn non_registry(range: str) -> bool {
+    let spec = range.trim()
+    for prefix in [
+        "file:", "link:", "portal:", "patch:", "exec:", "git:", "git+", "github:", "gitlab:", "bitbucket:", "gist:", "http://",
+        "https://", "jsr:", "./", "../", "~/", "/",
+    ] {
+        if spec.starts_with(prefix) { return true }
+    }
+    if spec.starts_with("@") || spec.split_whitespace().len() > 1 { return false }
+    // GitHub's `owner/repo` shorthand, with an optional `#ref`.
+    let parts = spec.split("#")[0].split("/")
+    parts.len() == 2 && !parts[0].is_empty() && !parts[1].is_empty()
+}
+
+/// The files' texts after the changes, and what changed. `texts` holds the
+/// current text of every file [[deps.manifests.files]] names that exists.
+pub fn apply(project: deps.project.Project, changes: Vec<Change>, texts: Map<str, str>) -> Applied fails { deps.Failed } {
+    let out = Applied { files: texts.clone() }
+    for change in changes {
+        match change {
+            .Set { dir, kind, name, range, scope } => set(mut out, project, dir, kind, name, range, scope)?,
+            .Add { dir, kind, name, range } => add(mut out, project, dir, kind, name, range)?,
+            .Remove { dir, kind, name } => remove(mut out, dir, kind, name)?,
+            .Rename { dir, kind, from, to, range } => rename(mut out, project, changes, dir, kind, from, to, range)?,
+            .Overrides { request } => apply_overrides(mut out, request)?,
+        }
+    }
+    let changed: Map<str, str> = Map.new()
+    let paths = out.files.keys()
+    paths.sort()
+    for path in paths {
+        let text = out.files.lookup(path) ?? ""
+        if texts.lookup(path) != .Some(text.clone()) { changed.insert(path.clone(), move text) }
+    }
+    out.files = move changed
+    out
+}
+
+priv fn declared(project: deps.project.Project, dir: str, kind: deps.Kind, name: str) -> Option<str> {
+    for package in project.packages {
+        if package.dir != dir { continue }
+        for declared in package.declarations { if declared.kind == kind && declared.name == name { return .Some(declared.range.clone()) } }
+        return .None
+    }
+    .None
+}
+
+/// Whether a declared range is a ref into this catalog.
+priv fn refers_to(project: deps.project.Project, range: str, catalog: deps.project.Catalog) -> bool {
+    let .Some(found) = project.catalog(range) else { return false }
+    found.name == catalog.name && found.file == catalog.file
+}
+
+priv fn section(kind: deps.Kind) -> str fails { deps.Failed } {
+    for (section, k) in deps.npm_section_names() { if k == kind { return section.clone() } }
+    fail deps.Failed { message: "no package.json section for that kind" }
+}
+
+priv fn Applied.text(out: Applied, file: str) -> str fails { deps.Failed } {
+    let .Some(text) = out.files.lookup(file) else { fail deps.Failed { message: "cannot read ${file}" } }
+    text
+}
+
+priv fn Applied.skip(mut out: Applied, dir: str, kind: deps.Kind, name: str, range: str, reason: str) {
+    out.skipped.push(Skipped {
+        file: deps.project.manifest_path(dir),
+        package: dir.clone(),
+        name: name.clone(),
+        kind: kind.as_str(),
+        range: range.clone(),
+        reason: reason.clone(),
+    })
+}
+
+/// An edit's result, or its error with the file it is about.
+priv fn located(file: str, result: Result<deps.edit.Edited, deps.Failed>) -> deps.edit.Edited fails { deps.Failed } {
+    match result {
+        .Ok(edited) => edited.clone(),
+        .Err(deps.Failed { message }) => fail deps.Failed { message: "${file}: ${message}" },
+    }
+}
+
+priv fn set(
+    mut out: Applied, project: deps.project.Project, dir: str, kind: deps.Kind, name: str, range: str, scope: Option<Vec<str>>,
+) fails { deps.Failed } {
+    let .Some(current) = declared(project, dir, kind, name) else { return }
+    if current.starts_with("workspace:") { return out.skip(dir, kind, name, current, "workspace") }
+    if current.starts_with("catalog:") {
+        let .Some(catalog) = project.catalog(current) else {
+            fail deps.Failed { message: "${name} in ${dir} uses ${current}, which no catalog defines" }
+        }
+        // Limited to some packages, a shared entry is left: setting it would
+        // change the packages outside the scope too.
+        if scope is .Some(dirs) {
+            let shared = project.packages.any({ package =>
+                package.member && !dirs.contains(package.dir) && package.declarations.any({ declared =>
+                    declared.name == name && refers_to(project, declared.range, catalog)
+                })
+            })
+            if shared { return out.skip(dir, kind, name, current, "catalog") }
+        }
+        return set_catalog_entry(mut out, catalog, name, range)?
+    }
+    if non_registry(current) { return out.skip(dir, kind, name, current, "protocol") }
+    // An alias keeps its target: npm:other@^1 becomes npm:other@<range>.
+    let wanted: str = range.clone()
+    if current.starts_with("npm:") && !range.starts_with("npm:") {
+        if deps.lock.split_descriptor(current[4..].clone()) is .Some(alias) { wanted = "npm:${alias.0}@${range}" }
+    }
+    if wanted == current { return }
+    declare(mut out, dir, kind, name, wanted, .Set)?
+}
+
+priv fn add(mut out: Applied, project: deps.project.Project, dir: str, kind: deps.Kind, name: str, range: str) fails { deps.Failed } {
+    if declared(project, dir, kind, name) is .Some(current) {
+        if current.starts_with("workspace:") { return out.skip(dir, kind, name, current, "workspace") }
+        if non_registry(current) && !non_registry(range) { return out.skip(dir, kind, name, current, "protocol") }
+    }
+    declare(mut out, dir, kind, name, range, .Add)?
+}
+
+@derive(Eq, Copy)
+priv enum Writing { Set, Add }
+
+/// Write a declaration in a package.json. Adding creates its section after
+/// the last one that is there, and is no edit when the range is there already.
+priv fn declare(mut out: Applied, dir: str, kind: deps.Kind, name: str, range: str, writing: Writing) fails { deps.Failed } {
+    let file = deps.project.manifest_path(dir)
+    let text = out.text(file)?
+    let path: Vec<str> = [section(kind)?]
+    let after: Vec<str> = []
+    if writing == .Add { for (section, _) in deps.npm_section_names() { after.push(section.clone()) } }
+    let edited = located(file, (try deps.edit.json_set(text, path, name, range, after)))?
+    if writing == .Add && edited.old == .Some(range.clone()) { return }
+    out.files.insert(file.clone(), edited.text.clone())
+    out.edits.push(Edit {
+        file: move file,
+        package: .Some(dir.clone()),
+        name: name.clone(),
+        kind: kind.as_str(),
+        from: edited.old.clone(),
+        to: .Some(range.clone()),
+    })
+}
+
+priv fn remove(mut out: Applied, dir: str, kind: deps.Kind, name: str) fails { deps.Failed } {
+    let file = deps.project.manifest_path(dir)
+    let text = out.text(file)?
+    let path: Vec<str> = [section(kind)?]
+    let edited = located(file, (try deps.edit.json_remove(text, path, name)))?
+    if edited.old.is_none() { return }
+    out.files.insert(file.clone(), edited.text.clone())
+    out.edits.push(Edit {
+        file: move file, package: .Some(dir.clone()), name: name.clone(), kind: kind.as_str(), from: edited.old.clone(),
+    })
+}
+
+priv fn rename(
+    mut out: Applied, project: deps.project.Project, changes: Vec<Change>, dir: str, kind: deps.Kind, from: str, to: str,
+    range: Option<str>,
+) fails { deps.Failed } {
+    let .Some(current) = declared(project, dir, kind, from) else { return }
+    if current.starts_with("workspace:") { return out.skip(dir, kind, from, current, "workspace") }
+    // A catalog ref keeps pointing at the catalog: the new name gets an entry there.
+    if range.is_none() {
+        if project.catalog(current) is .Some(catalog) { rename_catalog_entry(mut out, project, changes, catalog, from, to)? }
+    }
+    let file = deps.project.manifest_path(dir)
+    let text = out.text(file)?
+    let path: Vec<str> = [section(kind)?]
+    // Already declared under the new name: that declaration stays, with
+    // `range` when given, and the old one goes.
+    let existing: Option<str> = .None
+    if to != from {
+        let entries = try { deps.edit.json_entries(text, path)? } catch {
+            deps.Failed { message } => fail deps.Failed { message: "${file}: ${message}" },
+        }
+        existing = deps.project.entry(entries, to)
+    }
+    let edited = located(file, (try deps.edit.json_rename(text, path, from, to, range)))?
+    let .Some(old) = edited.old.clone() else { return }
+    out.files.insert(file.clone(), edited.text.clone())
+    out.edits.push(Edit {
+        file: move file,
+        package: .Some(dir.clone()),
+        name: to.clone(),
+        kind: kind.as_str(),
+        from: .Some(old.clone()),
+        to: .Some(range.clone() ?? existing ?? old),
+        renamed_from: .Some(from.clone()),
+    })
+}
+
+priv fn catalog_text(text: str, catalog: deps.project.Catalog, name: str, range: Option<str>) -> deps.edit.Edited fails { deps.Failed } {
+    let is_json = catalog.file.ends_with(".json")
+    let edited: Result<deps.edit.Edited, deps.Failed> = if range is .Some(wanted) {
+        if is_json { try deps.edit.json_set(text, catalog.path, name, wanted, []) }
+        else { try deps.edit.yaml_catalog_set(text, catalog.name, name, wanted) }
+    } else if is_json {
+        try deps.edit.json_remove(text, catalog.path, name)
+    } else {
+        .Ok(deps.edit.yaml_catalog_remove(text, catalog.name, name))
+    }
+    located(catalog.file, edited)?
+}
+
+priv fn catalog_edit(catalog: deps.project.Catalog, name: str, from: Option<str>, to: Option<str>) -> Edit {
+    Edit { file: catalog.file.clone(), name: name.clone(), kind: "catalog", from: from.clone(), to: to.clone() }
+}
+
+priv fn set_catalog_entry(mut out: Applied, catalog: deps.project.Catalog, name: str, range: str) fails { deps.Failed } {
+    if !out.done.insert((catalog.file.clone(), catalog.name.clone(), name.clone())) { return }
+    let text = out.text(catalog.file)?
+    let edited = catalog_text(text, catalog, name, .Some(range.clone()))?
+    if edited.old == .Some(range.clone()) { return }
+    out.files.insert(catalog.file.clone(), edited.text.clone())
+    out.edits.push(catalog_edit(catalog, name, edited.old, .Some(range.clone())))
+    // Entries that alias this one's anchor follow it.
+    if !catalog.file.ends_with(".json") { add_followers(mut out.edits, text, edited.text, catalog, name) }
+}
+
+/// The entries of other catalogs, or of this one other than `name`, whose
+/// range an edit of a YAML file changed: they alias an anchor it set.
+priv fn add_followers(mut edits: Vec<Edit>, before: str, after: str, catalog: deps.project.Catalog, name: str) {
+    let old = deps.edit.yaml_catalogs(before)
+    for now in deps.edit.yaml_catalogs(after) {
+        let known: Vec<(str, str)> = []
+        if old.find_index({ was => was.name == now.name }) is .Some(index) { known = old[index].entries.clone() }
+        for (entry, range) in now.entries {
+            if now.name == catalog.name && entry == name { continue }
+            let from = deps.project.entry(known, entry)
+            if from != .Some(range.clone()) { edits.push(catalog_edit(catalog, entry, from, .Some(range.clone()))) }
+        }
+    }
+}
+
+priv fn rename_catalog_entry(
+    mut out: Applied, project: deps.project.Project, changes: Vec<Change>, catalog: deps.project.Catalog, from: str, to: str,
+) fails { deps.Failed } {
+    let .Some(value) = deps.project.entry(catalog.entries, from) else { return }
+    if out.done.insert((catalog.file.clone(), catalog.name.clone(), to.clone())) {
+        let edited = catalog_text(out.text(catalog.file)?, catalog, to, .Some(value.clone()))?
+        if edited.old.is_none() {
+            out.files.insert(catalog.file.clone(), edited.text.clone())
+            out.edits.push(catalog_edit(catalog, to, .None, .Some(move value)))
+        }
+    }
+    // The old entry goes when no declaration left uses it.
+    let still_used = project.packages.any({ package => package.declarations.any({ declared =>
+        declared.name == from && refers_to(project, declared.range, catalog) && !is_renamed(changes, package.dir, declared.kind, from)
+    }) })
+    if still_used || !out.done.insert((catalog.file.clone(), catalog.name.clone(), "-${from}")) { return }
+    let edited = catalog_text(out.text(catalog.file)?, catalog, from, .None)?
+    if edited.old.is_some() {
+        out.files.insert(catalog.file.clone(), edited.text.clone())
+        out.edits.push(catalog_edit(catalog, from, edited.old, .None))
+    }
+}
+
+priv fn is_renamed(changes: Vec<Change>, dir: str, kind: deps.Kind, name: str) -> bool {
+    for change in changes {
+        if change is .Rename { dir: d, kind: k, from, .. } { if d == dir && k == kind && from == name { return true } }
+    }
+    false
+}

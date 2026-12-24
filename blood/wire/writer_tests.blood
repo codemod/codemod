@@ -1,0 +1,6 @@
+namespace wire
+
+test "numbers that were read are written as serde_json writes them" {
+    let read = std.json.Value.parse("[1e+21,-1.5e+88,100000000000000000000,0.000001,1E2,-0,1.0,18446744073709551615,-9223372036854775808,12]")?
+    assert compact(read) == "[1e21,-1.5e88,1e20,1e-6,100.0,-0.0,1.0,18446744073709551615,-9223372036854775808,12]"
+}

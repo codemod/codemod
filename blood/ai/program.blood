@@ -1,0 +1,80 @@
+/// A program that stays open while a run goes on, read line by line.
+namespace ai
+
+const MS: u64 = 1_000_000
+const SECOND: u64 = 1_000_000_000
+/// How often a wait looks whether the run was canceled.
+priv const POLL: u64 = 100 * MS
+
+struct Program {
+    child: std.sys.IoChild
+    priv pending: std.bytes.Bytes
+    priv open: bool = true
+}
+
+/// What waiting for a line came to.
+enum Line {
+    /// With its line end, if it had one.
+    Text(str)
+    /// The program closed its output.
+    End
+    /// The deadline passed.
+    Late
+    Canceled
+}
+
+fn Program.start(command: std.sys.Command, options: std.sys.SpawnOptions) -> Program needs { std.sys.Process } fails { ToolFailure } {
+    let child = try { std.sys.spawn_io(command, options)? } catch {
+        std.sys.IoError { kind, path } => fail failure(io_text(std.sys.IoError { kind, path }))
+    }
+    Program { child: move child, pending: std.bytes.Bytes.new() }
+}
+
+fn Program.write(mut p: Program, text: str) fails { ToolFailure } {
+    try { p.child.write_all(std.bytes.of_str(text).view_of())? } catch {
+        std.sys.IoError { kind, path } => fail failure(io_text(std.sys.IoError { kind, path }))
+    }
+}
+
+/// The next line of output, waiting for it until `deadline`.
+fn Program.next_line(mut p: Program, deadline: u64, canceled: () -> bool) -> Line needs { std.sys.Clock } {
+    loop {
+        let size = p.pending.len()
+        let end = std.bytes.find_byte(p.pending.view_of(), 0, size, 10)
+        if end < size || (!p.open && size > 0) {
+            let next = std.num.min(end + 1, size)
+            let line = std.text.from_utf8_lossy(p.pending.view_range(0, next))
+            p.pending.consume(next)
+            return Line.Text(line)
+        }
+        if !p.open { return Line.End }
+        if canceled() { return Line.Canceled }
+        let now = std.sys.Clock.now()
+        if now >= deadline { return Line.Late }
+        try {
+            if p.child.read_stdout_within(mut p.pending, std.num.min(POLL, deadline - now))? == 0 { p.open = false }
+        } catch {
+            std.sys.IoError { kind, .. } => if !(kind is .TimedOut | .WouldBlock) { p.open = false }
+        }
+    }
+}
+
+/// Forget the output that was read but not asked for.
+fn Program.skip_output(mut p: Program) { p.pending.clear() }
+
+/// How the program ended, when it has.
+fn Program.ended(mut p: Program) -> Option<std.sys.Exit> { try { p.child.try_wait()? } catch { std.sys.IoError { .. } => .None } }
+
+/// End the program and what it started.
+fn Program.kill(move p: Program) needs { std.sys.Process } {
+    let Program { child, .. } = move p
+    child.abort()
+}
+
+/// Close the program's input and give it time to end by itself.
+fn Program.finish(move p: Program) needs { std.sys.Process } {
+    let Program { child, .. } = move p
+    child.close_stdin()
+    let _ = (try child.wait_within(3 * SECOND)).ok()
+    child.abort()
+}

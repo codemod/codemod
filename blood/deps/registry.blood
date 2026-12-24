@@ -1,0 +1,234 @@
+/// Release metadata from package registries. Queries only see the
+/// [[deps.Registry]] service; the host decides whether and how the network
+/// is reached. A workflow step records its result, so a resumed run replays
+/// it without asking again.
+namespace deps
+
+@derive(Eq)
+pub struct Release {
+    pub version: str
+    pub yanked: bool = false
+    pub dependencies: Vec<Declared> = []
+}
+
+pub shareable service Registry {
+    /// Every release of each named package, by name. A package the registry
+    /// does not know has none; an unreachable registry is an error. A
+    /// lookup whose task is canceled stops before its next request, and fails.
+    fn releases(ecosystem: Ecosystem, names: Vec<str>) -> Map<str, Vec<Release>> fails { Failed };
+}
+
+pub const CONCURRENT_REQUESTS: u64 = 16
+
+/// npm (abbreviated packuments), crates.io (sparse index) and PyPI (JSON
+/// API) over HTTPS, kept for the life of the layer. Asks for the same package
+/// at the same time share one request, and at most
+/// [[deps.CONCURRENT_REQUESTS]] run at once across every ask, however many
+/// steps and workers ask together.
+pub layer Registry.Http: Registry needs { web.Web, std.tasks.Tasks } {
+    let shelf: std.sync.Mutex<Shelf> = std.sync.Mutex.new(Shelf {})
+
+    fn releases(ecosystem: Ecosystem, names: Vec<str>) -> Map<str, Vec<Release>> fails { Failed } {
+        let unique = names.clone()
+        unique.sort()
+        unique.dedup()
+        let answers = std.tasks.all_n(unique.len(), unique.len(), { i => try ask(shelf, ecosystem, unique[i]) })?
+        let out: Map<str, Vec<Release>> = Map.new()
+        for i in 0..unique.len() { out.insert(unique[i].clone(), answers[i].clone()) }
+        out
+    }
+}
+
+/// The packages whose releases are known, and those being asked about.
+priv struct Shelf {
+    known: Map<(Ecosystem, str), Vec<Release>> = Map.new()
+    asked: Set<(Ecosystem, str)> = Set.new()
+}
+
+priv enum Turn { Known(Vec<Release>), Ask, Wait }
+
+/// The releases of one package, from the registry unless they are known.
+priv fn ask(shelf: std.sync.Mutex<Shelf>, ecosystem: Ecosystem, name: str) -> Vec<Release>
+    needs { web.Web, std.tasks.Tasks } fails { Failed } {
+    let key = (ecosystem, name.clone())
+    loop {
+        let turn = shelf.with({ mut shelf =>
+            if shelf.known.lookup(key) is .Some(releases) {
+                Turn.Known(releases.clone())
+            } else if shelf.asked.contains(key) || shelf.asked.len() >= CONCURRENT_REQUESTS {
+                Turn.Wait
+            } else {
+                shelf.asked.insert(key.clone())
+                Turn.Ask
+            }
+        })
+        match turn {
+            .Known(releases) => return releases.clone()
+            .Ask => break
+            .Wait => std.tasks.sleep(std.time.millis(2)) catch { std.tasks.Cancelled => fail Failed { message: CANCELED } }
+        }
+    }
+    let found = try fetch(ecosystem, name)
+    shelf.with({ mut shelf =>
+        shelf.asked.remove(key)
+        if found is .Ok(releases) { shelf.known.insert(key.clone(), releases.clone()) }
+    })
+    found?
+}
+
+priv const CANCELED: str = "the registry lookup was canceled"
+
+priv fn fetch(ecosystem: Ecosystem, name: str) -> Vec<Release> needs { web.Web } fails { Failed } {
+    if std.tasks.scope_cancelled() { fail Failed { message: CANCELED } }
+    let (url, accept) = match ecosystem {
+        .Npm => ("https://registry.npmjs.org/${name.replace("/", "%2f")}", "application/vnd.npm.install-v1+json"),
+        .Cargo => ("https://index.crates.io/${sparse_index_path(name)}", "text/plain"),
+        .Pypi => ("https://pypi.org/pypi/${name}/json", "application/json"),
+    }
+    let request = web.get(url)
+    request.headers = [("user-agent", "codemod-workflow"), ("accept", accept)]
+    request.timeout_ns = 30_000_000_000
+    let response = try { web.Web.send(request)? } catch {
+        web.Unreachable { reason, .. } => fail Failed { message: "${url}: ${reason}" },
+    }
+    if std.tasks.scope_cancelled() { fail Failed { message: CANCELED } }
+    if response.status == 404 { return [] }
+    if response.status >= 400 {
+        let side = if response.status < 500 { "client" } else { "server" }
+        fail Failed { message: "${url}: HTTP status ${side} error (${response.status}) for url (${url})" }
+    }
+    // An answer that cannot be read fails the lookup rather than being kept
+    // as a package with no releases.
+    let text = response.text()
+    let read: Result<Vec<Release>, Failed> = match ecosystem {
+        .Npm => try npm_releases(text),
+        .Cargo => try crate_releases(text),
+        .Pypi => try pypi_releases(text),
+    }
+    match read {
+        .Ok(releases) => releases.clone(),
+        .Err(e) => fail Failed { message: "${url}: ${e.message}" },
+    }
+}
+
+/// A package's releases as a workflow sees them: oldest first, with
+/// dependencies grouped by kind.
+pub fn describe(ecosystem: Ecosystem, name: str, releases: Vec<Release>) -> std.json.Value {
+    let sorted = releases.clone()
+    sorted.sort_by({ a, b => deps.versions.compare(ecosystem, a.version, b.version) })
+    let versions: Vec<std.json.Value> = []
+    for release in sorted {
+        let entry = std.json.object()
+        entry.push("version", json.text(release.version))
+        entry.push("yanked", .Bool { value: release.yanked })
+        entry.push("prerelease", .Bool { value: deps.versions.is_prerelease(ecosystem, release.version) })
+        let groups: Vec<(str, Kind, bool)> = [
+            ("dependencies", .Prod, true), ("peerDependencies", .Peer, true), ("optionalDependencies", .Optional, true),
+            ("buildDependencies", .Build, false), ("devDependencies", .Dev, false),
+        ]
+        for (field, kind, always) in groups {
+            // A crate can list one name several times, for different
+            // targets: the last range is the one shown.
+            let ranges: Map<str, str> = Map.new()
+            for wanted in release.dependencies {
+                if wanted.kind == kind { ranges.insert(wanted.name.clone(), wanted.range.clone()) }
+            }
+            if ranges.is_empty() && !always { continue }
+            let group = std.json.object()
+            for wanted in ranges.keys() { group.push(wanted, json.text(ranges.lookup(wanted) ?? "")) }
+            entry.push(field, group.finish())
+        }
+        versions.push(entry.finish())
+    }
+    let out = std.json.object()
+    out.push("ecosystem", json.text(ecosystem.as_str()))
+    out.push("name", json.text(name))
+    out.push("versions", json.list(versions))
+    out.finish()
+}
+
+/// A crate's path in the sparse index. Crate names are ASCII; one that is
+/// not (from a hand-written manifest) is split by characters, not bytes, so
+/// it gets a path the index answers with "not found".
+priv fn sparse_index_path(crate_name: str) -> str {
+    let name = std.text.lower(crate_name)
+    // Where each character starts, and the end.
+    let at: Vec<u64> = []
+    let next: u64 = 0
+    while next < name.len() {
+        at.push(next)
+        next += name.decode_char(next).len
+    }
+    at.push(next)
+    match at.len() - 1 {
+        0 => "//",
+        1 => "1/${name}",
+        2 => "2/${name}",
+        3 => "3/${name[..at[1]]}/${name}",
+        4 => "${name[..at[2]]}/${name[at[2]..]}/${name}",
+        _ => "${name[..at[2]]}/${name[at[2]..at[4]]}/${name}",
+    }
+}
+
+/// Releases from an npm packument (full or abbreviated). One that is not a
+/// JSON object is an error.
+pub fn npm_releases(packument: str) -> Vec<Release> fails { Failed } {
+    let doc = reading(packument, "not a package document")?
+    if !doc.is_object() { fail Failed { message: "not a package document" } }
+    let out: Vec<Release> = []
+    let .Some(versions) = doc.get_view("versions") else { return out }
+    for (version, meta) in json.members(versions) {
+        let dependencies = npm_sections(meta)
+        dependencies.retain({ declared => declared.kind != .Dev })
+        out.push(Release { version: version.clone(), dependencies: move dependencies })
+    }
+    out
+}
+
+/// Releases from a crates.io sparse index file (one JSON object per line).
+/// A line that cannot be read is an error.
+pub fn crate_releases(index: str) -> Vec<Release> fails { Failed } {
+    let out: Vec<Release> = []
+    for line in index.lines() {
+        if line.trim().is_empty() { continue }
+        let release = reading(line, "unreadable index line")?
+        let dependencies: Vec<Declared> = []
+        for dependency in json.items_at(release, "deps") {
+            let kind: Kind = match json.str_at(dependency, "kind") ?? "" {
+                "dev" => .Dev,
+                "build" => .Build,
+                _ => if json.is_true(dependency, "optional") { .Optional } else { .Prod },
+            }
+            dependencies.push(Declared {
+                name: json.str_at(dependency, "package") ?? json.str_at(dependency, "name") ?? "",
+                range: json.str_at(dependency, "req") ?? "*",
+                kind,
+            })
+        }
+        let version = json.str_at(release, "vers") ?? ""
+        out.push(Release { version: move version, yanked: json.is_true(release, "yanked"), dependencies: move dependencies })
+    }
+    out
+}
+
+/// Releases from PyPI's JSON API. A release is yanked when every file of it
+/// is; one with no files cannot be installed and is left out. PyPI lists
+/// dependencies only per file, so releases carry none.
+pub fn pypi_releases(document: str) -> Vec<Release> fails { Failed } {
+    let doc = reading(document, "not a project document")?
+    let .Some(releases) = doc.get_view("releases") else { fail Failed { message: "not a project document" } }
+    if !releases.is_object() { fail Failed { message: "not a project document" } }
+    let out: Vec<Release> = []
+    for (version, listed) in json.members(releases) {
+        let files = json.items(listed)
+        if files.is_empty() { continue }
+        out.push(Release { version: version.clone(), yanked: !files.any({ file => !json.is_true(file, "yanked") }) })
+    }
+    out
+}
+
+priv fn reading(text: str, problem: str) -> std.json.Value fails { Failed } {
+    try { json.document(text)? } catch {
+        Failed { message } => fail Failed { message: "${problem}: ${message}" },
+    }
+}

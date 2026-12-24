@@ -1,0 +1,206 @@
+/// Runs a search tool on each page of files as the mirror fills, the way the
+/// tool would print them while it walks a directory: output starts with the
+/// first page, and the fill stops once nobody reads the output any more.
+namespace grep_proxy
+
+// grep and ripgrep exit with 1 for "no match" and 2 for trouble.
+priv const EXIT_NO_MATCH: u8 = 1
+priv const EXIT_TROUBLE: u8 = 2
+
+pub linear struct Streamer {
+    program: str
+    /// The tool's arguments without its operands.
+    args: Vec<str>
+    stream: Stream
+    /// Each operand as the tool was given it, with the absolute path it names.
+    operands: Vec<(str, str)>
+    /// The directory the tool searches when it was given no operand.
+    cwd: str
+    running: Option<std.sys.IoChild> = .None
+    matched: bool = false
+    trouble: bool = false
+    /// Nobody reads the output any more.
+    closed: bool = false
+}
+
+pub fn Streamer.new(program: str, args: Vec<str>, stream: Stream, cwd: str) -> Streamer {
+    let operands: Vec<(str, str)> = []
+    let options: Vec<str> = []
+    for at in 0..args.len() {
+        if stream.positions.contains(at) { operands.push((args[at].clone(), normalize(join_path(cwd, args[at])))) } else { options.push(args[at].clone()) }
+    }
+    Streamer { program: program.clone(), args: options, stream: stream.clone(), operands, cwd: cwd.clone() }
+}
+
+/// Runs the tool on what a fill hands over. Returns false when the tool needs
+/// no more: pass it to `prepare_streaming`.
+pub fn Streamer.receive(mut s: Streamer, handed: Handed) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } fails { Error } {
+    match handed {
+        .Found { paths } => s.run(s.names(paths))?
+        .Operand { path } => s.run([name_as_given(s, path)])?
+    }
+}
+
+/// Runs the tool on `paths`, written as it is to name them, once the run
+/// before has ended. Returns false, without running it, when the tool needs no
+/// more.
+pub fn Streamer.run(mut s: Streamer, paths: Vec<str>) -> bool needs { std.sys.Process, std.os.Libc } fails { Error } {
+    if !s.wait()? { return false }
+    if paths.is_empty() { return true }
+    let command = std.sys.command(s.program)
+    command.args = s.stream.prefix.clone()
+    command.args.append_cloned(s.args)
+    if !s.args.contains("--") { command.args.push("--") }
+    command.args.append_cloned(paths)
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    let child = try { std.sys.spawn_io(command, options)? } catch {
+        std.sys.IoError { kind, .. } => fail io_context("cannot run ${s.program}", kind)
+    }
+    leave(std.mem.replace(mut s.running, .Some(move child)))
+    true
+}
+
+/// Waits for the last run and returns the exit code of the whole search.
+pub fn Streamer.finish(move s: Streamer) -> u8 needs { std.sys.Process, std.os.Libc } fails { Error } {
+    defer Streamer.abandon(move s)
+    let _ = s.wait()?
+    if s.trouble { EXIT_TROUBLE } else if s.matched { 0 } else { EXIT_NO_MATCH }
+}
+
+/// Ends the search early, after a failed fill. A tool that still runs is left
+/// to print what it found.
+pub fn Streamer.abandon(move s: Streamer) needs { std.sys.Process } {
+    let Streamer { program: _, args: _, stream: _, operands: _, cwd: _, running, matched: _, trouble: _, closed: _ } = move s
+    leave(move running)
+}
+
+/// Lets a tool that still runs go on without this process waiting for it.
+priv fn leave(move running: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    if move running is .Some(child) {
+        match move child.detach() {
+            .Ok(_) => {}
+            .Err(refused) => {
+                let std.sys.IoDetachError { child, error: _ } = move refused
+                child.abort()
+            }
+        }
+    }
+}
+
+/// Waits for the running tool, if any. Returns whether it is worth running
+/// again.
+priv fn Streamer.wait(mut s: Streamer) -> bool needs { std.sys.Process, std.os.Libc } fails { Error } {
+    if move std.mem.replace(mut s.running, .None) is .Some(child) {
+        let status = try { child.wait()? } catch { std.sys.IoError { kind, .. } => fail io_error(kind) }
+        match status {
+            .Code { code: 0 } => s.matched = true
+            .Code { code } => if code != EXIT_NO_MATCH { s.trouble = true }
+            // grep dies of SIGPIPE when its reader goes away; ripgrep exits
+            // with 0.
+            .Signal { .. } | .Unknown => s.closed = true
+        }
+    }
+    s.closed = s.closed || stdout_closed()
+    !s.closed && !(s.stream.quiet && s.matched)
+}
+
+/// Where a path is for the tool: below which of its operands (none when it
+/// was given no operand and searches the current directory), and the rest.
+priv struct Place {
+    operand: Option<u64>
+    rest: str
+}
+
+priv fn Streamer.locate(s: Streamer, path: str) -> Option<Place> {
+    if s.operands.is_empty() {
+        let .Some(rest) = below(path, s.cwd) else { return .None }
+        return .Some(Place { operand: .None, rest: rest.clone() })
+    }
+    for i in 0..s.operands.len() {
+        if below(path, s.operands[i].1) is .Some(rest) { return .Some(Place { operand: .Some(i), rest: rest.clone() }) }
+    }
+    .None
+}
+
+/// The path as the tool would write it.
+priv fn Streamer.name(s: Streamer, place: Place) -> str {
+    let .Some(index) = place.operand else { return if place.rest.is_empty() { "." } else { place.rest.clone() } }
+    let given = s.operands[index].0.clone()
+    if place.rest.is_empty() { given } else { join_path(given, place.rest) }
+}
+
+/// `path` as the tool names it, or itself when it is below none of the tool's
+/// operands.
+priv fn name_as_given(s: Streamer, path: str) -> str { if s.locate(path) is .Some(place) { s.name(place) } else { path.clone() } }
+
+/// The names of the files at `paths` that the tool would search had it walked
+/// its operands, one operand after the other.
+priv fn Streamer.names(s: Streamer, paths: Vec<str>) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let names: Vec<str> = []
+    let groups: Vec<(Option<u64>, Vec<str>)> = []
+    for path in paths {
+        let .Some(place) = s.locate(path) else {
+            names.push(path.clone())
+            continue
+        }
+        let at = groups.find_index({ group => group.0 == place.operand }) ?? groups.len()
+        if at == groups.len() { groups.push((place.operand, [])) }
+        groups[at].1.push(place.rest.clone())
+    }
+    groups.sort_by_key { group => group.0 ?? 0 }
+    for (operand, relatives) in groups {
+        for rest in s.searched(relatives) { names.push(s.name(Place { operand, rest: rest.clone() })) }
+    }
+    names
+}
+
+/// The paths below one operand that the tool would search had it walked that
+/// directory.
+priv fn Streamer.searched(s: Streamer, relatives: Vec<str>) -> Vec<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match s.stream.filter {
+        .All => relatives.clone()
+        .Visible => relatives.filter { relative => !relative.split("/").any({ part => part.starts_with(".") }) }
+        // Without the list, every file is searched: more output, never less.
+        .Ripgrep(options) => if ripgrep_files(s.program, options, relatives) is .Some(listed) { relatives.filter { relative => listed.contains(relative) } } else { relatives.clone() }
+    }
+}
+
+/// Which of `relatives` `rg --files` with `options` lists, from empty files
+/// laid out the same way in a scratch directory: ripgrep searches every file
+/// it is given, whatever its globs, types and hidden-file rules say.
+priv fn ripgrep_files(program: str, options: Vec<str>, relatives: Vec<str>) -> Option<Set<str>> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let scratch = try { std.r#test.TempDir.with_prefix("codemod-proxy")? } catch { std.sys.IoError { .. } => return .None }
+    defer std.r#test.TempDir.close_quiet(move scratch)
+    let command = std.sys.command(program)
+    command.args = ["--files", "--no-config"]
+    command.args.append_cloned(options)
+    command.cwd = scratch.path()
+    command.stderr = .Null
+    let output = try {
+        for relative in relatives {
+            let path = join_path(command.cwd, relative)
+            make_parent(path)?
+            write_new(path, "", 0o666)?
+        }
+        std.sys.Process.run_status(command)?
+    } catch { std.sys.IoError { .. } => return .None }
+    // 1 is ripgrep's "listed nothing".
+    if !(output.status is .Code { code: 0 | 1 }) { return .None }
+    let listed: Set<str> = Set.new<str>()
+    for line in text_lines(output.stdout) {
+        let path = line.clone()
+        while path.starts_with("./") { path = path[2..].clone() }
+        let _ = listed.insert(path)
+    }
+    .Some(listed)
+}
+
+/// Whether the reader of this process's output went away, as at the end of
+/// `| head`. ripgrep exits successfully when that happens, so its exit code
+/// cannot tell.
+priv fn stdout_closed() -> bool needs { std.os.Libc } {
+    let output = std.os.poll_batch(1, std.os.POLLOUT)
+    let ready = std.os.Libc.poll(mut output, std.ffi.CNfds.from_u64(1), 0) ?? 0
+    // Linux reports a pipe without a reader as POLLERR, macOS as POLLHUP.
+    ready > 0 && output.items[0].revents & (std.os.POLLERR | std.os.POLLHUP) != 0
+}

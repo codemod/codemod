@@ -1,0 +1,75 @@
+namespace edits
+
+priv layer Started: StepStart {
+    fn text(path: str) -> Option<str> {
+        match path {
+            "/t/a.ts" => .Some("f(a);\n")
+            "/t/src/b.ts" => .Some("one two\n")
+            _ => .None
+        }
+    }
+}
+
+priv layer NoErrors: Parser { fn faults(language: str, text: str) -> Option<Vec<Fault>> { if text.contains("((") { .Some([.Unexpected { start: 0, end: 1 }]) } else { .Some([]) } } }
+
+priv fn committed(changes: str, options: str) -> Vec<target.Committed> fails { Thrown, std.json.Bad } {
+    let given_options: Option<std.json.Value> = if options.is_empty() { .None } else { .Some(std.json.Value.parse(options)?) }
+    let recent = Recent.new()
+    provide { Started, NoErrors, std.sys.Fs.Empty } { commit("/t", std.json.Value.parse(changes)?, given_options, mut recent)? }
+}
+
+priv fn refused(changes: str, options: str) -> str {
+    try { let _ = committed(changes, options)?; "kept" } catch {
+        Thrown { message, .. } => message
+        std.json.Bad { .. } => "bad test"
+    }
+}
+
+test "edits by file, then deletes, moves and new files" {
+    let changes = """
+        [
+            {"op": "create", "path": "new/c.ts", "text": "c"},
+            {"startPos": 4, "endPos": 7, "insertedText": "2", "__codemodFile": "/t/src/b.ts"},
+            {"op": "move", "from": "a.ts", "to": "d.ts"},
+            {"startPos": 0, "endPos": 3, "insertedText": "1", "__codemodFile": "src/b.ts"}
+        ]
+        """
+    let kept = committed(changes, "")?
+    assert kept == [
+        .Edits { path: "src/b.ts", edits: [target.TextEdit { start: 0, end: 3, text: "1" }, target.TextEdit { start: 4, end: 7, text: "2" }], check: true },
+        .Move { path: "a.ts", to: "d.ts" },
+        .Create { path: "new/c.ts", text: "c" },
+    ]
+}
+
+test "a commit is refused whole, and says why" {
+    let edit = "{\"startPos\": 0, \"endPos\": 3, \"insertedText\": \"((\", \"__codemodFile\": \"src/b.ts\"}"
+    let cases = [
+        ("{}", "", "expects an array of edits and file changes (createFile, moveFile, deleteFile from codemod/files)"),
+        ("[]", "1", "options must be an object: { overlaps, check }"),
+        ("[]", "{\"overlaps\": \"last\"}", "overlaps is \"error\" or \"first-wins\", not \"last\""),
+        ("[7]", "", "item 0 is not an edit or a file change (createFile, moveFile, deleteFile from codemod/files)"),
+        ("[{\"op\": \"copy\"}]", "", "item 0 has op \"copy\": file changes are \"create\", \"move\" and \"delete\""),
+        ("[{\"op\": \"create\", \"path\": \"x\"}]", "", "item 0 (create) has no text"),
+        ("[{\"op\": \"create\", \"path\": \"../x\"}]", "", "'../x' is outside the target"),
+        ("[{\"op\": 1}]", "", "Error converting from js 'int' into type 'string'"),
+        ("[{\"startPos\": 0}]", "", "item 0 is not an edit (node.replace(), codemod/ast-edit) or a file change (createFile, moveFile, deleteFile from codemod/files)"),
+        ("[{\"startPos\": 0, \"endPos\": 1, \"insertedText\": \"\"}]", "", "the edit at 0..1 (item 0) has no file: it was made on parsed text. Make it on parse(file) or on a node a lookup gave"),
+        ("[{\"op\": \"delete\", \"path\": \"x\"}]", "", "deleteFile('x'): there is no such file"),
+        ("[{\"op\": \"create\", \"path\": \"a.ts\", \"text\": \"\"}]", "", "createFile('a.ts'): the file exists; edit it, or delete it in the same commit"),
+        ("[{\"op\": \"move\", \"from\": \"a.ts\", \"to\": \"src/b.ts\"}]", "", "moveFile('a.ts', 'src/b.ts'): 'src/b.ts' exists"),
+        ("[{\"op\": \"move\", \"from\": \"a.ts\", \"to\": \"c\"}, {\"op\": \"create\", \"path\": \"c\", \"text\": \"\"}]", "", "'c' is created and also created, moved or deleted in the same commit"),
+        ("[${edit}, {\"op\": \"delete\", \"path\": \"src/b.ts\"}]", "", "'src/b.ts' is edited and deleted in the same commit"),
+        ("[${edit}]", "", "src/b.ts: edit produced a syntax error at 1:1 (unexpected \"(\")"),
+        ("[${edit}, {\"startPos\": 2, \"endPos\": 4, \"insertedText\": \"\", \"__codemodFile\": \"src/b.ts\"}]", "", "src/b.ts: edits overlap at 0..3 (\"((\") and 2..4 (\"\")"),
+    ]
+    for (changes, options, why) in cases { assert refused(changes, options).starts_with("commitChanges(): ${why}") }
+    assert refused("[${edit}]", "{\"check\": false}") == "kept"
+}
+
+priv fn edit_made_on(tree: u64) -> str { "[{\"startPos\": 0, \"endPos\": 1, \"insertedText\": \"x\", \"__codemodFile\": \"a.ts\", \"__codemodTree\": ${tree}}]" }
+
+test "edits made on other text than the file are refused" {
+    assert refused(edit_made_on(text_id("f(a);\n")), "") == "kept"
+    assert refused(edit_made_on(1), "").contains("the edit at a.ts:0..1 was made on other text than the file as the step started")
+}

@@ -1,0 +1,162 @@
+/// More than the tree of a script, as `crates/engines/src/script/detail.rs`
+/// writes it.
+namespace engines.script
+
+@derive(Copy)
+pub enum Detail {
+    /// Everything that oxc knows.
+    Whole
+    /// The symbols and where they are used, and of the nodes only what
+    /// statements that import or export have outside of the bodies of
+    /// functions and classes.
+    Module
+}
+
+pub struct Detailed {
+    /// In this one, references have `is_type` too.
+    pub tree: Tree
+    /// All that the parser says is wrong. The tree is as far as it got.
+    pub unparsed: Vec<str>
+    /// All that is wrong with the names of what was parsed.
+    pub misused: Vec<str>
+    /// Where the symbols of the tree are used, for each the references in the
+    /// order that oxc found out what they mean.
+    priv uses: Vec<Uses>
+    priv used: Vec<Span>
+    /// The rest is empty for a module: the same as nodes.
+    priv using: Vec<u64>
+    /// The positions that a pattern leaves out (`[, a]`), of those that do.
+    pub holes: Map<u64, Vec<u64>>
+    pub comments: Vec<Span>
+}
+
+@derive(Copy)
+priv struct Uses { declared: u64, again: u64, first: u64, last: u64 }
+
+/// What a symbol can be. It can be several of them at a time.
+@derive(Copy)
+pub enum Nature {
+    Function
+    Class
+    Interface
+    TypeAlias
+    RegularEnum
+    ConstEnum
+    EnumMember
+    Const
+    /// `var` or a parameter.
+    Var
+    /// `let` or `const`.
+    Let
+    Import
+    TypeImport
+    TypeParameter
+    Caught
+}
+
+pub fn Symbol.is(symbol: Symbol, nature: Nature) -> bool {
+    let bit: u32 = match nature {
+        .Function => 0, .Class => 1, .Interface => 2, .TypeAlias => 3, .RegularEnum => 4, .ConstEnum => 5, .EnumMember => 6
+        .Const => 7, .Var => 8, .Let => 9, .Import => 10, .TypeImport => 11, .TypeParameter => 12, .Caught => 13
+    }
+    symbol.flags >> bit & 1 != 0
+}
+
+fn Detailed.decode(message: engines.Message, detail: Detail) -> Detailed {
+    if engines.maybe_text(message.head, "error") is .Some(why) { return nothing_of(why) }
+    let words = Words.new(message.body)
+    let symbols: Vec<Symbol> = []
+    let uses: Vec<Uses> = []
+    let used: Vec<Span> = []
+    let using: Vec<u64> = []
+    for _ in 0..words.next() {
+        symbols.push(words.symbol())
+        if detail is .Whole { uses.push(words.uses(mut using)) } else { uses.push(words.places(mut used)) }
+    }
+    let nodes = words.nodes()
+    for node in using { used.push(nodes[node].span) }
+    let holes: Map<u64, Vec<u64>> = Map.new()
+    let comments: Vec<Span> = []
+    if detail is .Whole {
+        for _ in 0..words.next() {
+            let pattern = words.next()
+            holes.push_entry(pattern, words.next())
+        }
+        for _ in 0..words.next() { comments.push(words.span()) }
+    }
+    Detailed {
+        tree: Tree { nodes, symbols, texts: std.mem.take(mut words.texts) }
+        unparsed: engines.texts(message.head, "unparsed"), misused: engines.texts(message.head, "misused")
+        uses, used, using, holes, comments
+    }
+}
+
+/// What there is of a text that made the library fail.
+priv fn nothing_of(why: str) -> Detailed {
+    Detailed { tree: Tree { nodes: [], symbols: [], texts: [] }, unparsed: [why.clone()], misused: [], uses: [], used: [], using: [], holes: [], comments: [] }
+}
+
+/// The declarations of a symbol and its references.
+priv fn Words.uses(mut w: Words, mut using: Vec<u64>) -> Uses {
+    let declared = w.next()
+    let start = using.len()
+    for _ in 0..w.next() { using.push(w.next()) }
+    let first = using.len()
+    for _ in 0..w.next() { using.push(w.next()) }
+    Uses { declared, again: start, first, last: using.len() }
+}
+
+priv fn Words.places(mut w: Words, mut used: Vec<Span>) -> Uses {
+    let first = used.len()
+    for _ in 0..w.next() { used.push(w.span()) }
+    Uses { declared: 0, again: first, first, last: used.len() }
+}
+
+/// Where a symbol is used.
+pub fn Detailed.uses(d: Detailed, symbol: u64) -> [Span] { d.used.view_of()[d.uses[symbol].first..d.uses[symbol].last] }
+
+/// The identifiers that refer to a symbol.
+pub fn Detailed.references(d: Detailed, symbol: u64) -> [u64] { d.using.view_of()[d.uses[symbol].first..d.uses[symbol].last] }
+
+/// The node that declares a symbol first.
+pub fn Detailed.declaration(d: Detailed, symbol: u64) -> u64 { d.uses[symbol].declared }
+
+/// The nodes that declare it again.
+pub fn Detailed.redeclarations(d: Detailed, symbol: u64) -> [u64] { d.using.view_of()[d.uses[symbol].again..d.uses[symbol].first] }
+
+/// The elements of an array's pattern with their positions, without what it
+/// leaves out and the rest.
+pub fn Detailed.elements(d: Detailed, pattern: u64) -> Vec<(u64, u64)> {
+    let holes = d.holes.lookup(pattern) ?? []
+    let found: Vec<(u64, u64)> = []
+    let position: u64 = 0
+    for element in d.tree.children(pattern) {
+        if d.tree.kind(element) is .BindingRestElement | .AssignmentTargetRest { break }
+        while holes.contains(position) { position += 1 }
+        found.push((position, element))
+        position += 1
+    }
+    found
+}
+
+/// A reference that reads.
+pub fn Node.is_read(node: Node) -> bool { node.flags >> 9 & 1 != 0 }
+
+pub fn Node.is_generator(node: Node) -> bool { node.flags >> 10 & 1 != 0 }
+
+/// An arrow function without braces.
+pub fn Node.is_expression(node: Node) -> bool { node.flags >> 11 & 1 != 0 }
+
+/// `{ name() {} }`.
+pub fn Node.is_method(node: Node) -> bool { node.flags >> 12 & 1 != 0 }
+
+/// `get name() {}`.
+pub fn Node.is_getter(node: Node) -> bool { node.flags >> 13 & 1 != 0 }
+
+/// `set name(value) {}`.
+pub fn Node.is_setter(node: Node) -> bool { node.flags >> 14 & 1 != 0 }
+
+pub fn Node.is_constructor(node: Node) -> bool { node.flags >> 15 & 1 != 0 }
+
+/// A parameter that declares a property: `private name`.
+pub fn Node.has_modifier(node: Node) -> bool { node.flags >> 16 & 1 != 0 }

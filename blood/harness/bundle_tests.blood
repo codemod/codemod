@@ -1,0 +1,125 @@
+namespace harness
+
+test "the skills and their files are installed" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let installed = install_skills(.Claude, .Project, false, box.runtime)?
+        let root = "${box.runtime.cwd}/.claude/skills"
+        assert installed.map { skill => skill.path.clone() } == ["${root}/codemod/SKILL.md", "${root}/sdk-migration/SKILL.md", "${box.runtime.cwd}/.mcp.json"]
+        assert installed.map { skill => skill.name.clone() } == ["codemod", "sdk-migration", "codemod-mcp"]
+        for file in ["codemod/SKILL.md", "sdk-migration/SKILL.md", "sdk-migration/commands/sdk-migration.md", "sdk-migration/agents/openai.yaml"] { assert paths.is_there("${root}/${file}") }
+        let command = server_command(.Claude, installed[2].path)?
+        assert command[0] == "npx"
+        assert command[command.len() - 1] == "mcp"
+        // Again, with and without force.
+        let _ = install_skills(.Claude, .Project, false, box.runtime)?
+        let _ = install_skills(.Claude, .Project, true, box.runtime)?
+    }
+}
+
+test "every agent gets the skills, and its MCP server if it has any" {
+    provide { std.sys.Host } {
+        let files: Vec<(Harness, str)> = [(.Claude, ".mcp.json"), (.Goose, ".goose/mcp.json"), (.Opencode, "opencode.json"), (.Cursor, ".cursor/mcp.json"), (.Codex, ".codex/config.toml"), (.Antigravity, "")]
+        for (harness, file) in files {
+            let box = sandbox()?
+            defer { drop_folder(box.root) }
+            let installed = install_skills(harness, .Project, false, box.runtime)?
+            let root = skills_root(harness, .Project, box.runtime)?
+            assert installed[0].name == "codemod"
+            assert installed[0].path == "${root}/codemod/SKILL.md"
+            assert installed[1].name == "sdk-migration"
+            assert installed[1].path == "${root}/sdk-migration/SKILL.md"
+            assert paths.is_there("${root}/sdk-migration/commands/sdk-migration.md")
+            assert paths.is_there("${root}/sdk-migration/agents/openai.yaml")
+            if harness == .Antigravity {
+                assert installed.len() == 2
+                assert root == "${box.runtime.cwd}/.agents/skills"
+            } else {
+                let .Some(server) = named(installed, "codemod-mcp") else { fail HarnessError.Deferred("no server") }
+                assert server.path == "${box.runtime.cwd}/${file}"
+                assert paths.is_there(server.path)
+                assert server.version == .Some(TEST_VERSION)
+                assert server_command(harness, server.path)? == PINNED
+            }
+        }
+    }
+}
+
+test "agents with slash commands get two" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let folders: Vec<(Harness, str)> = [(.Claude, ".claude/commands"), (.Opencode, ".opencode/commands"), (.Cursor, ".cursor/commands"), (.Antigravity, ".agents/workflows")]
+        for (harness, folder) in folders {
+            let written = install_commands(harness, .Project, false, box.runtime)?
+            assert written == ["${box.runtime.cwd}/${folder}/codemod.md", "${box.runtime.cwd}/${folder}/sdk-migration.md"]
+            assert file_text(written[0]).contains("/codemod")
+            assert file_text(written[0]).contains("Use the installed `codemod` skill")
+            assert file_text(written[1]).contains("/sdk-migration")
+            assert file_text(written[1]).contains("Use the installed `sdk-migration` skill")
+        }
+        assert install_commands(.Goose, .Project, false, box.runtime)?.is_empty()
+        assert install_commands(.Codex, .Project, false, box.runtime)?.is_empty()
+    }
+}
+
+test "Goose's user command is a recipe that its config names" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let written = install_commands(.Goose, .User, false, box.runtime)?
+        assert written == ["${box.home}/.config/goose/recipes/codemod.yaml", "${box.home}/.config/goose/config.yaml"]
+        assert file_text(written[0]).contains("title: codemod")
+        assert file_text(written[0]).contains("Use the installed `codemod` skill")
+        assert file_text(written[1]) == "slash_commands:\n- command: codemod\n  recipe_path: ${written[0]}\n"
+    }
+}
+
+test "files with other text need force" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let _ = install_skills(.Claude, .Project, false, box.runtime)?
+        assert !install_requires_force(.Claude, .Project, box.runtime)?
+        let root = "${box.runtime.cwd}/.claude/skills"
+        for (file, text) in [("codemod/SKILL.md", CODEMOD_SKILL), ("sdk-migration/commands/sdk-migration.md", MIGRATION_COMMAND), ("sdk-migration/agents/openai.yaml", MIGRATION_AGENT)] {
+            put_file("${root}/${file}", "# changed\n")?
+            assert install_requires_force(.Claude, .Project, box.runtime)?
+            put_file("${root}/${file}", text)?
+            assert !install_requires_force(.Claude, .Project, box.runtime)?
+        }
+    }
+}
+
+test "the embedded skills are sound" {
+    // Rust checks this on every install; the text only changes with the source.
+    for (text, marker, version) in [(CODEMOD_SKILL, CORE_MARKER, "1.2.8"), (MIGRATION_SKILL, PACKAGE_MARKER, "0.1.8")] {
+        let .Some(front) = frontmatter(text) else { fail HarnessError.Deferred("no frontmatter") }
+        assert missing_key(front) == .None
+        let _ = read_yaml(front)?
+        assert marker_line(text, COMPATIBILITY) == .Some(marker.clone())
+        assert skill_version(text) == .Some(version.clone())
+        assert allowed_tools(front) == ["Bash(codemod *)", "Bash(npx codemod *)"]
+    }
+    for text in [CODEMOD_COMMAND, MIGRATION_COMMAND, MIGRATION_AGENT] { assert !layout.trimmed(text).is_empty() }
+}
+
+test "the embedded skills are the ones in the repository" {
+    provide { std.sys.Host } {
+        // From `blood/` in the repository; a copy of this package elsewhere has
+        // nothing to compare with.
+        if !paths.is_there("../AGENTS.md") { return }
+        for (path, text) in [
+            ("../crates/cli/src/templates/ai-native-cli/codemod-cli/SKILL.md", CODEMOD_SKILL),
+            ("../crates/cli/src/templates/ai-native-cli/codemod-cli/commands/codemod.md", CODEMOD_COMMAND),
+            ("../skills/codemod/SKILL.md", CODEMOD_SKILL),
+            ("../skills/codemod/commands/codemod.md", CODEMOD_COMMAND),
+            ("../skills/sdk-migration/SKILL.md", MIGRATION_SKILL),
+            ("../skills/sdk-migration/commands/sdk-migration.md", MIGRATION_COMMAND),
+            ("../skills/sdk-migration/agents/openai.yaml", MIGRATION_AGENT),
+        ] {
+            assert file_text(path) == text
+        }
+    }
+}

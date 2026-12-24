@@ -1,0 +1,62 @@
+/// `forEachFile(selector, callback)`: the callback on every selected file, in
+/// as many isolates as there are processors, each with up to `concurrency`
+/// files in flight. What the callbacks did is committed once all are done.
+///
+/// This is what happens around the JavaScript: which files an isolate gets,
+/// what of its callbacks' changes is kept, and in which order outputs reach
+/// the reducer.
+namespace each_file
+
+/// What a callback's module says of its file, and what is kept of it.
+pub struct Outcome {
+    /// What the callback asked for its file.
+    pub effects: Vec<target.Effect> = []
+    /// What it returned, if anything.
+    pub output: Option<std.json.Value> = .None
+    /// The file had syntax errors.
+    pub recovered: bool = false
+    /// What `commitChanges()` kept while the callback ran, or while its batch
+    /// did.
+    pub committed: Vec<target.Committed> = []
+    /// The batch whose callbacks share one `committed`: they merge, and fail,
+    /// together.
+    pub batch: Option<u64> = .None
+}
+
+priv struct Told { ok: bool, error: Option<str> = .None, outcome: Outcome }
+
+/// The outcomes in the JSON that `__runBatch` resolves to. `reported` is a
+/// failure that `failStep` reported, which is the file's when there is only
+/// one.
+priv fn read_outcomes(json: str, reported: Option<str>) -> Vec<Result<Outcome, str>> fails { wire.BadJson } {
+    let told = wire.parse(std.bytes.of_str(json)) { mut r =>
+        let all: Vec<Told> = []
+        r.items { mut r => all.push(read_told(mut r)?) }?
+        all
+    }?
+    [outcome_of(one, if told.len() == 1 { reported } else { .None }) for one in told]
+}
+
+priv fn outcome_of(told: Told, reported: Option<str>) -> Result<Outcome, str> {
+    if !told.ok { return .Err((told.error ?? "the callback failed").clone()) }
+    if reported is .Some(why) { .Err(why.clone()) } else { .Ok(told.outcome.clone()) }
+}
+
+priv fn read_told(mut r: wire.Reader) -> Told fails { wire.BadJson } {
+    let told = Told { ok: false, outcome: Outcome {} }
+    let output = std.json.Value.Null
+    let has_output = false
+    let keys = [wire.required("ok"), wire.optional("error"), wire.optional("effects"), wire.optional("output"), wire.optional("hasOutput"), wire.optional("recoveredSyntax")]
+    r.fields("Outcome", keys, { mut r, key =>
+        match key {
+            0 => told.ok = r.boolean()?
+            1 => told.error = r.opt_text()?
+            2 => r.items { mut r => told.outcome.effects.push(target.Effect.read(mut r)?) }?
+            3 => output = r.value()?
+            4 => has_output = r.boolean()?
+            _ => told.outcome.recovered = r.boolean()?
+        }
+    })?
+    if has_output { told.outcome.output = .Some(output) }
+    told
+}

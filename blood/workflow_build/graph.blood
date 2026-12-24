@@ -1,0 +1,134 @@
+/// The packages and files that a workflow's body imports: whatever they
+/// import in turn has to be fit for the body as well. One that gets to `fs`,
+/// `child_process`, the clock and so on can still be used in steps.
+namespace workflow_build
+
+fn Build.check_imports(built: Build) needs { engines.script.Oxc, engines.Resolver, std.sys.Fs } fails { BuildError } {
+    if built.body_imports.is_empty() { return }
+    let file = absolute(built.source.file) catch { e => fail built.source.error(0, "cannot resolve imports: ${e.why}") }
+    let resolver = engines.Resolver.open(.None)
+    defer engines.Resolver.close(resolver)
+    let walk = Walk { resolver, directory: layout.directory_of(file) ?? ".", seen: Set.new() }
+    for import in built.body_imports {
+        let found = resolve(resolver, file, import.text) catch { e => fail built.source.error(import.at, "cannot resolve '${import.text}': ${e.why}") }
+        let chain = walk.effectful(found) catch { e => fail built.source.error(import.at, e.why) }
+        if chain.is_empty() { continue }
+        fail built.source.error(import.at, "the workflow body uses '${import.text}', which imports '${chain[chain.len() - 1]}' (${std.text.join(chain, " → ")}); the body runs again on every resume, so use '${import.text}' inside a step or forEachFile callback")
+    }
+}
+
+/// A path from the root, without looking at it on the disk.
+fn absolute(path: str) -> str needs { std.sys.Fs } fails { NotImportable } {
+    if path.is_empty() { fail NotImportable { why: "cannot make an empty path absolute" } }
+    let from_root = if layout.is_absolute(path) { path.clone() } else {
+        layout.join(std.sys.Fs.resolve(".") catch { e => fail NotImportable { why: wire.io_text(e.kind) } }, path)
+    }
+    "/${std.text.join(layout.parts_of(from_root), "/")}"
+}
+
+fn resolve(resolver: u64, importer: str, module: str) -> str needs { engines.Resolver } fails { NotImportable } {
+    engines.Resolver.find(resolver, layout.directory_of(importer) ?? "/", module) catch { e =>
+        fail NotImportable { why: "Module resolution failed:\nCannot resolve ${module}: ${e.why} from ${importer}" }
+    }
+}
+
+priv struct Walk { resolver: u64, directory: str, seen: Set<str> }
+
+/// The files that lead from this one to a module that the body may not use,
+/// and that module; nothing when there is none.
+priv fn Walk.effectful(mut walk: Walk, path: str) -> Vec<str> needs { engines.script.Oxc, engines.Resolver, std.sys.Fs } fails { NotImportable } {
+    if !walk.seen.insert(path.clone()) || is_data(path) { return [] }
+    let shown = walk.shown(path)
+    let text = layout.read_text(path) catch { e => fail NotImportable { why: "cannot read ${shown}: ${e.why}" } }
+    let tree = script_of(path, text)
+    if callback_given(tree) is .Some(call) {
+        fail NotImportable { why: "${shown} calls ${call} with a callback, but callbacks are only extracted from the workflow file: call it there, and keep the files it imports to plain helpers" }
+    }
+    if moved_import(tree) is .Some(hint) { fail NotImportable { why: "${shown}: ${hint}" } }
+    for module in modules_of(tree) {
+        if target_fs.is_fs(module) { fail NotImportable { why: "${shown} imports '${module}': ${target_fs.NO_FS}" } }
+        match known_class(module) ?? continue {
+            .StepsOnly => return [shown, module.clone()]
+            .Pure | .Workflow => ()
+            .Package => {
+                let found = resolve(walk.resolver, path, module) catch { e => fail NotImportable { why: "${shown}: cannot resolve '${module}': ${e.why}" } }
+                let chain = walk.effectful(found)?
+                if !chain.is_empty() {
+                    let longer: Vec<str> = [shown]
+                    longer.append_move(chain)
+                    return longer
+                }
+            }
+        }
+    }
+    []
+}
+
+priv fn is_data(path: str) -> bool {
+    let extension = layout.extension(path) ?? ""
+    extension == "json" || extension == "yaml" || extension == "yml"
+}
+
+/// A file of a package as `package/file`, any other relative to the workflow.
+priv fn Walk.shown(walk: Walk, path: str) -> str needs { std.sys.Fs } {
+    let unified = path.replace("\\", "/")
+    if (try unified.rfind("/node_modules/")) is .Ok(at) { return unified[at + 14..].clone() }
+    let base = (try layout.canonical(walk.directory)).ok() ?? walk.directory.clone()
+    layout.below((try layout.canonical(path)).ok() ?? path.clone(), base) ?? path.clone()
+}
+
+/// The hint for what a file imports, or exports, from where it is no more.
+priv fn moved_import(tree: engines.script.Tree) -> Option<str> {
+    for statement in tree.body() {
+        if !(tree.kind(statement) is .ImportDeclaration | .ExportNamedDeclaration) { continue }
+        let module = tree.name(tree.module(statement) ?? continue)
+        if is_assess_module(module) { return .Some(ASSESS_MOVED) }
+        if tree.nodes[statement].is_type { continue }
+        for specifier in tree.specifiers(statement) {
+            if !(tree.kind(specifier) is .ImportSpecifier | .ExportSpecifier) || tree.nodes[specifier].is_type { continue }
+            if import_hint(module, tree.name(specifier + 1), .Helper) is .Some(hint) { return .Some(hint) }
+        }
+    }
+    .None
+}
+
+/// A call of a file that the build would have to extract a callback from:
+/// `forEachFile(...)`, or `step(...)` with a function. It only does that in
+/// the workflow itself.
+priv fn callback_given(tree: engines.script.Tree) -> Option<str> {
+    let functions: Map<str, str> = Map.new()
+    let modules: Set<str> = Set.new()
+    for statement in tree.body() {
+        if !(tree.kind(statement) is .ImportDeclaration) || tree.nodes[statement].is_type { continue }
+        if !is_module(tree.name(tree.module(statement) ?? continue), "workflow") { continue }
+        for specifier in tree.specifiers(statement) {
+            let local = tree.name(tree.local(specifier))
+            match tree.kind(specifier) {
+                .ImportNamespaceSpecifier => { let _ = modules.insert(local) }
+                .ImportSpecifier => {
+                    let name = tree.name(specifier + 1)
+                    // Of two with one name, `forEachFile` counts.
+                    if name == "forEachFile" || (name == "step" && !functions.contains(local)) { functions.insert(local, name) }
+                }
+                _ => ()
+            }
+        }
+    }
+    if functions.is_empty() && modules.is_empty() { return .None }
+    for call in 0..tree.nodes.len() {
+        if !(tree.kind(call) is .CallExpression) { continue }
+        let callee = call + 1
+        let called = if tree.reference(callee) is .Some(name) {
+            functions.get_cloned(name) ?? continue
+        } else if tree.kind(callee) is .StaticMemberExpression {
+            if !modules.contains(tree.reference(callee + 1) ?? continue) { continue }
+            tree.member_name(callee)
+        } else { continue }
+        if called != "forEachFile" && called != "step" { continue }
+        let given = tree.arguments(call)
+        // `forEachFile(astGrep(...))` has no callback to extract.
+        let is_made = !given.is_empty() && tree.kind(callback_of(given)) is .CallExpression
+        if (called == "forEachFile" && !is_made) || given.any({ argument => tree.is_function(tree.inner(argument)) }) { return .Some("${called}()") }
+    }
+    .None
+}

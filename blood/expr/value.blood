@@ -1,0 +1,209 @@
+/// The expression language of `if:` conditions and `${{ }}` templates in
+/// workflow.yaml. It is the language of the `evalexpr` library, version 11,
+/// including its messages: published workflows depend on its corners.
+namespace expr
+
+pub enum Value {
+    Text(str)
+    Float(f64)
+    Int(i64)
+    Bool(bool)
+    Tuple(Vec<Value>)
+    Empty
+}
+
+/// Why an expression could not be evaluated.
+pub struct Error {
+    pub message: str
+}
+
+/// Equality as the language has it: values of different types are never
+/// equal, not even `1` and `1.0`.
+pub fn same(a: Value, b: Value) -> bool {
+    match a {
+        .Text(x) => if b is .Text(y) { x == y } else { false },
+        .Float(x) => if b is .Float(y) { x == y } else { false },
+        .Int(x) => if b is .Int(y) { x == y } else { false },
+        .Bool(x) => if b is .Bool(y) { x == y } else { false },
+        .Tuple(xs) => {
+            let .Tuple(ys) = b else { return false }
+            if xs.len() != ys.len() { return false }
+            for i in 0..xs.len() { if !same(xs[i], ys[i]) { return false } }
+            true
+        },
+        .Empty => b is .Empty,
+    }
+}
+
+/// A value as it is written into a template: a string without quotes, and
+/// nothing for an empty one.
+pub fn Value.text(v: Value) -> str {
+    match v {
+        .Text(s) => s.clone(),
+        .Float(f) => plain_float(f),
+        .Int(i) => "${i}",
+        .Bool(b) => "${b}",
+        .Tuple(items) => debug_list(items),
+        .Empty => "",
+    }
+}
+
+/// A value as messages about arithmetic show it.
+pub fn Value.display(v: Value) -> str {
+    match v {
+        .Text(s) => "\"${s}\"",
+        .Tuple(items) => {
+            let shown: Vec<str> = [item.display() for item in items]
+            "(${std.text.join(shown, ", ")})"
+        },
+        .Empty => "()",
+        _ => v.text(),
+    }
+}
+
+/// A value as messages about types show it.
+pub fn Value.debug(v: Value) -> str {
+    match v {
+        .Text(s) => "String(${quoted(s)})",
+        .Float(f) => "Float(${short_float(f, 0.0001)})",
+        .Int(i) => "Int(${i})",
+        .Bool(b) => "Boolean(${b})",
+        .Tuple(items) => "Tuple(${debug_list(items)})",
+        .Empty => "Empty",
+    }
+}
+
+fn debug_list(items: Vec<Value>) -> str {
+    let shown: Vec<str> = [item.debug() for item in items]
+    "[${std.text.join(shown, ", ")}]"
+}
+
+/// The name of a value's type, as messages show it.
+pub fn Value.kind(v: Value) -> str {
+    match v {
+        .Text(_) => "String",
+        .Float(_) => "Float",
+        .Int(_) => "Int",
+        .Bool(_) => "Boolean",
+        .Tuple(_) => "Tuple",
+        .Empty => "Empty",
+    }
+}
+
+/// Text in quotes, with what cannot be seen escaped.
+pub fn quoted(text: str) -> str {
+    let out = "\""
+    for c in text.chars() {
+        if c == '"' {
+            out.push("\\\"")
+        } else if c == '\\' {
+            out.push("\\\\")
+        } else if c == '\n' {
+            out.push("\\n")
+        } else if c == '\r' {
+            out.push("\\r")
+        } else if c == '\t' {
+            out.push("\\t")
+        } else if c == 0 {
+            out.push("\\0")
+        } else if c < 32 || (c >= 127 && c < 160) {
+            let digits = "0123456789abcdef"
+            let (high, low) = ((c >> 4).to_u64(), (c & 15).to_u64())
+            out.push("\\u{")
+            if high > 0 { out.push(digits[high..high + 1]) }
+            out.push(digits[low..low + 1])
+            out.push("}")
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+/// A number with all its digits and no exponent; `4.0` is `4`.
+pub fn plain_float(x: f64) -> str {
+    if x.is_nan() { return "NaN" }
+    if x.is_infinite() { return if x > 0.0 { "inf" } else { "-inf" } }
+    let shortest = "${x}"
+    let negative = shortest.starts_with("-")
+    let digits = if negative { shortest[1..].clone() } else { shortest }
+    let exponent: i64 = 0
+    let e = digits.find("e") ?? digits.len()
+    if e < digits.len() {
+        exponent = std.num.parse_i64(digits[e + 1..]) ?? 0
+        digits = digits[..e].clone()
+    }
+    let dot = digits.find(".") ?? digits.len()
+    let whole = digits[..dot].clone()
+    let part = if dot < digits.len() { digits[dot + 1..].clone() } else { "" }
+    while exponent > 0 {
+        whole.push(if part.is_empty() { "0" } else { part[..1] })
+        part = if part.is_empty() { "" } else { part[1..].clone() }
+        exponent -= 1
+    }
+    while exponent < 0 {
+        let cut = whole.len() - if whole.is_empty() { 0 } else { 1 }
+        part = if whole.is_empty() { "0${part}" } else { "${whole[cut..]}${part}" }
+        whole = whole[..cut].clone()
+        exponent += 1
+    }
+    while part.ends_with("0") { part = part[..part.len() - 1].clone() }
+    while whole.len() > 1 && whole.starts_with("0") { whole = whole[1..].clone() }
+    if whole.is_empty() { whole = "0" }
+    let sign = if negative { "-" } else { "" }
+    if part.is_empty() { "${sign}${whole}" } else { "${sign}${whole}.${part}" }
+}
+
+/// A number that always has a point or an exponent, and an exponent only from
+/// 1e16 and below `smallest`.
+pub fn short_float(x: f64, smallest: f64) -> str {
+    if x.is_nan() || x.is_infinite() { return plain_float(x) }
+    let size = x.abs()
+    if size != 0.0 && (size < smallest || size >= 1.0e16) { return "${x}" }
+    let plain = plain_float(x)
+    if plain.contains(".") { plain } else { "${plain}.0" }
+}
+
+/// Text as a number the way expressions read one: also `inf` and `nan`, in
+/// any case.
+pub fn parse_float(text: str) -> Option<f64> {
+    let signed = text.starts_with("-") || text.starts_with("+")
+    let digits = if signed { text[1..].clone() } else { text.clone() }
+    let word = std.text.ascii_lower_str(digits)
+    let size: f64 = 0.0
+    if word == "inf" || word == "infinity" {
+        size = 1.0 / 0.0
+    } else if word == "nan" {
+        size = 0.0 / 0.0
+    } else {
+        let (seen, exponent) = (false, false)
+        for i in 0..digits.len() {
+            let c = digits.byte(i)
+            if c >= '0' && c <= '9' {
+                seen = true
+            } else if c == '.' {
+                if exponent || digits[..i].contains(".") { return .None }
+            } else if c == 'e' || c == 'E' {
+                if exponent || !seen { return .None }
+                exponent = true
+                seen = false
+            } else if c == '+' || c == '-' {
+                if i == 0 { return .None }
+                let before = digits.byte(i - 1)
+                if before != 'e' && before != 'E' { return .None }
+            } else {
+                return .None
+            }
+        }
+        if !seen { return .None }
+        // The library function wants a digit on both sides of the point.
+        let full = digits.clone()
+        if full.starts_with(".") { full = "0${full}" }
+        full = full.replace(".e", ".0e").replace(".E", ".0E")
+        if full.ends_with(".") { full.push("0") }
+        let .Some(parsed) = (try std.num.parse_f64(full)).ok() else { return .None }
+        size = parsed
+    }
+    .Some(if text.starts_with("-") { -size } else { size })
+}

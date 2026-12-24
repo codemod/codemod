@@ -1,0 +1,204 @@
+/// `codemod proxy`: runs a search tool after it has put the files the tool is
+/// about to read in the mirror, or does so for a coding agent's tool calls.
+namespace commands
+
+pub struct Proxy {
+    /// Answer a coding agent's hook instead of running a tool.
+    pub hook: Option<Harness> = .None
+    /// The tool and its arguments.
+    pub command: Vec<str> = []
+}
+
+/// The coding agent whose hook this is.
+@derive(Copy, Eq)
+pub enum Harness {
+    /// Codex too: they share one format.
+    Claude
+    Cursor
+    Gemini
+    Opencode
+}
+
+priv const MIRROR_ENV: str = "CODEMOD_REPOS_DIR"
+/// Below the home directory, repositories are at
+/// `cgcode/<host>/<owner>/<repository>`.
+priv const USUAL_MIRROR: str = "cgcode"
+/// grep and ripgrep exit with 1 for "no match", so trouble must not.
+priv const EXIT_TROUBLE: u8 = 2
+priv const EXIT_NOT_FOUND: u8 = 127
+/// A search that shows results as they come asks for pages this long: the
+/// index can take many seconds to find them all.
+priv const STREAM_PAGE_MS: u64 = 2_000
+
+/// Becomes another program.
+pub service Exec {
+    /// Does not return if it works.
+    fn become(program: str, args: Vec<str>) fails { std.sys.IoError };
+}
+
+/// `opted_out` is the run's own opt-out of telemetry; the installation's is
+/// read here.
+pub fn Proxy.run(args: Proxy, opted_out: bool) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Process, std.os.Libc, web.Web, Exec }
+    fails { auth.Error } {
+    let caller = grep_proxy.Caller { id: proxy_id(opted_out) }
+    if args.hook is .Some(harness) { return answer_hook(harness, caller)? }
+    if args.command.is_empty() { fail auth.plain("no tool to run") }
+    let program = args.command[0].clone()
+    let tool_args = args.command[1..].to_vec()
+    let request = grep_proxy.Fill { cwd: current_dir()?, tool: base_name(program), invocation: grep_proxy.parse(program, tool_args) }
+    // Claude Code marks the shells it runs.
+    if std.sys.Env.var("CLAUDECODE") == .Some("1") { caller.agent = .Some("claude-code") }
+    if request.invocation.need is .Search(_) && grep_proxy.stream(program, tool_args) is .Some(stream) {
+        let mirror = open_mirror()?
+        if mirror.covers(request.cwd, request.invocation) {
+            let streamer = grep_proxy.Streamer.new(program, tool_args, stream, request.cwd)
+            return search(mirror, request, move streamer, caller)
+        }
+    }
+    let notes = fill([request], caller) catch {
+        auth.Error { message, causes } => {
+            note(auth.Error { message, causes }.text())
+            return EXIT_TROUBLE
+        }
+    }
+    for said in notes { note(said) }
+    Exec.become(program, tool_args) catch { std.sys.IoError { kind, .. } => note("cannot run ${program}: ${wire.io_text(kind)}") }
+    EXIT_NOT_FOUND
+}
+
+/// Standard output is the tool's.
+priv fn note(text: str) needs { std.sys.Stdio } { complain("codemod proxy: ${text}") }
+
+priv fn current_dir() -> str needs { std.sys.Fs } fails { auth.Error } { std.sys.Fs.resolve(".") catch { std.sys.IoError { kind, .. } => fail auth.plain(wire.io_text(kind)) } }
+
+priv fn base_name(program: str) -> str {
+    let parts = program.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+// The mirror
+
+priv fn home() -> str needs { std.sys.Env } fails { auth.Error } {
+    let .Some(dir) = layout.home_folder() else { fail auth.plain("cannot find the home directory") }
+    dir
+}
+
+/// The mirror, and beside the user's other caches what it holds.
+priv fn open_mirror() -> grep_proxy.Mirror needs { std.sys.Env, std.sys.Fs } fails { auth.Error } {
+    let root = if std.sys.Env.var_non_empty(MIRROR_ENV) is .Some(given) {
+        without_dots(if given.starts_with("/") { given } else { layout.join(current_dir()?, given) })
+    } else { layout.join(home()?, USUAL_MIRROR) }
+    let .Some(cache) = layout.cache_folder() else { fail auth.plain("cannot find the cache directory") }
+    let parts = [part.clone() for part in root.split("/") if !part.is_empty() && part != "." && part != ".."]
+    grep_proxy.Mirror { root, state: std.text.join(["${cache}/codemod/proxy", std.text.join(parts, "/")], "/") }
+}
+
+/// The absolute path without `.` and `..`, as those it is compared with are.
+priv fn without_dots(path: str) -> str {
+    let kept: Vec<str> = []
+    for part in path.split("/") {
+        if part == ".." { let _ = kept.try_pop() } else if !part.is_empty() && part != "." { kept.push(part.clone()) }
+    }
+    "/${std.text.join(kept, "/")}"
+}
+
+/// A random identifier that only the proxy sends, so that the server can count
+/// who uses it without learning who they are. None without telemetry.
+priv fn proxy_id(opted_out: bool) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Random } {
+    let .Some(config) = layout.config_folder() else { return .None }
+    if opted_out || auth.is_there("${config}/codemod/telemetry_disabled") { return .None }
+    let path = "${config}/codemod/proxy_id"
+    if (try auth.read_text(path)) is .Err(_) {
+        auth.make_dir("${config}/codemod") ?? return .None
+        write_new_id(path) ?? ()
+    }
+    // Another run may have been first: its identifier counts.
+    let id = layout.trimmed(auth.read_text(path) ?? "")
+    if id.is_empty() { .None } else { .Some(id) }
+}
+
+priv fn write_new_id(path: str) needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, auth.Error } {
+    let id = auth.random_uuid()?
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o666)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, id)?
+}
+
+/// Fill the mirror for each request that reads from it, in order. What the
+/// user should know comes back.
+priv fn fill(requests: Vec<grep_proxy.Fill>, caller: grep_proxy.Caller) -> Vec<str>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, web.Web } fails { auth.Error } {
+    let mirror = open_mirror()?
+    if !requests.any({ request => mirror.covers(request.cwd, request.invocation) }) { return [] }
+    auth.make_dir(mirror.root) catch {
+        auth.Failed { why, .. } => fail auth.because("cannot create ${mirror.root}; set ${MIRROR_ENV} to a directory you can write to", why)
+    }
+    let notes: Vec<str> = []
+    for given in requests {
+        let request = given.clone()
+        // An earlier request listed the directory of a wildcard, so its
+        // matches are there now.
+        grep_proxy.expand_globs(mut request)
+        if mirror.covers(request.cwd, request.invocation) { notes.append_move(fill_one(mirror, request, caller)?) }
+    }
+    notes
+}
+
+priv fn fill_one(mirror: grep_proxy.Mirror, request: grep_proxy.Fill, caller: grep_proxy.Caller) -> Vec<str>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, web.Web } fails { auth.Error } {
+    let limits = grep_proxy.Limits {}
+    try {
+        // One on this machine, for development.
+        if grep_proxy.GrepkonLocal.from_env() is .Some(local) {
+            provide { grep_proxy.Backend.Local(local) } { return grep_proxy.prepare(mirror, request.invocation, request.cwd, limits)?.notes }
+        }
+        provide { grep_proxy.Backend.Public(public_index(request.tool, caller)) } { grep_proxy.prepare(mirror, request.invocation, request.cwd, limits)?.notes }
+    } catch { grep_proxy.Error { message } => fail auth.plain(message) }
+}
+
+/// The public index. Without telemetry it is not told who asks.
+priv fn public_index(tool: str, caller: grep_proxy.Caller) -> grep_proxy.GrepkonPublic needs { std.sys.Env } {
+    if caller.id.is_none() { return grep_proxy.GrepkonPublic.from_env(grep_proxy.Caller {}) }
+    grep_proxy.GrepkonPublic.from_env(grep_proxy.Caller { id: caller.id.clone(), tool: .Some(tool.clone()), agent: caller.agent.clone() })
+}
+
+/// Run a search tool on each page of matching files as it comes, as the tool
+/// itself prints while it walks a directory. The exit code.
+priv fn search(mirror: grep_proxy.Mirror, request: grep_proxy.Fill, move streamer: grep_proxy.Streamer, caller: grep_proxy.Caller) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.os.Libc, web.Web } {
+    let filled = try search_pages(mirror, request, mut streamer, caller)
+    let code = streamer.finish() catch {
+        grep_proxy.Error { message } => {
+            note(message)
+            return EXIT_TROUBLE
+        }
+    }
+    match filled {
+        .Ok(notes) => {
+            for said in notes { note(said) }
+            code
+        }
+        .Err(e) => {
+            note(e.message)
+            EXIT_TROUBLE
+        }
+    }
+}
+
+priv fn search_pages(mirror: grep_proxy.Mirror, request: grep_proxy.Fill, mut streamer: grep_proxy.Streamer, caller: grep_proxy.Caller) -> Vec<str>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, web.Web } fails { grep_proxy.Error } {
+    let elsewhere: Vec<str> = [operand.clone() for operand in request.invocation.operands if !mirror.contains(request.cwd, operand)]
+    if !streamer.run(elsewhere)? { return [] }
+    let limits = grep_proxy.Limits {}
+    if grep_proxy.GrepkonLocal.from_env() is .Some(local) {
+        provide { grep_proxy.Backend.Local(local) } {
+            return grep_proxy.prepare_streaming(mirror, request.invocation, request.cwd, limits, { move handed => streamer.receive(handed)? })?.notes
+        }
+    }
+    let index = public_index(request.tool, caller)
+    index.page_budget_ms = .Some(STREAM_PAGE_MS)
+    provide { grep_proxy.Backend.Public(index) } {
+        grep_proxy.prepare_streaming(mirror, request.invocation, request.cwd, limits, { move handed => streamer.receive(handed)? })?.notes
+    }
+}

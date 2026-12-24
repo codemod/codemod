@@ -1,0 +1,91 @@
+namespace args
+
+/// Text with the colors of a terminal; `plain` takes them out.
+fn heading(text: str) -> str { "\u{1b}[1m\u{1b}[4m${text}\u{1b}[0m" }
+fn literal(text: str) -> str { "\u{1b}[1m${text}\u{1b}[0m" }
+fn valid(text: str) -> str { "\u{1b}[32m${text}\u{1b}[0m" }
+fn invalid(text: str) -> str { "\u{1b}[33m${text}\u{1b}[0m" }
+fn alarming(text: str) -> str { "\u{1b}[1m\u{1b}[31m${text}\u{1b}[0m" }
+
+/// `text` without the escape sequences that set colors.
+pub fn plain(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        let start = text[at..].find("\u{1b}[") catch { _ => break }
+        out.push(text[at..at + start])
+        let end = text[at + start..].find("m") catch { _ => return out }
+        at += start + end + 1
+    }
+    out.push(text[at..])
+    out
+}
+
+/// `--target <PATH>`, as help and messages name an argument. `required`: show
+/// it so, whether it is or not.
+fn Arg.shown(arg: Arg, required: bool) -> str { "${arg.name()}${arg.suffix(required)}" }
+
+fn Arg.text(arg: Arg) -> str { plain(arg.shown(arg.required)) }
+
+priv fn Arg.name(arg: Arg) -> str {
+    if !arg.long.is_empty() { return literal("--${arg.long}") }
+    if !arg.short.is_empty() { literal("-${arg.short}") } else { "" }
+}
+
+/// What follows the name: the value.
+fn Arg.suffix(arg: Arg, required: bool) -> str {
+    if !arg.has_value() { return "" }
+    if arg.named() {
+        let value = "<${arg.value}>"
+        if arg.alone.is_none() { return " ${value}" }
+        return if arg.needs_equals { "[=${value}]" } else { " [${value}]" }
+    }
+    let value = if required { "<${arg.value}>" } else { "[${arg.value}]" }
+    if arg.takes is .Many { "${value}..." } else { value }
+}
+
+/// How alike two texts are, from 0 to 1: the Jaro similarity.
+priv fn likeness(a: str, b: str) -> f64 {
+    let left: Vec<std.text.Char> = [c for c in a.chars()]
+    let right: Vec<std.text.Char> = [c for c in b.chars()]
+    if left.is_empty() && right.is_empty() { return 1.0 }
+    if left.is_empty() || right.is_empty() { return 0.0 }
+    let reach = std.num.max(left.len(), right.len()) / 2
+    let reach = if reach > 0 { reach - 1 } else { 0 }
+    let taken: Vec<bool> = [false for _c in right]
+    let matched: Vec<std.text.Char> = []
+    for i in 0..left.len() {
+        let from = if i > reach { i - reach } else { 0 }
+        for j in from..std.num.min(i + reach + 1, right.len()) {
+            if left[i] == right[j] && !taken[j] {
+                taken[j] = true
+                matched.push(left[i])
+                break
+            }
+        }
+    }
+    if matched.is_empty() { return 0.0 }
+    let swapped: u64 = 0
+    let next: u64 = 0
+    for j in 0..right.len() {
+        if !taken[j] { continue }
+        if matched[next] != right[j] { swapped += 1 }
+        next += 1
+    }
+    let same = matched.len().to_f64()
+    let kept = (matched.len() - swapped / 2).to_f64()
+    (same / left.len().to_f64() + same / right.len().to_f64() + kept / same) / 3.0
+}
+
+/// The names that `text` may have been meant to be, the likeliest last.
+fn alike(text: str, names: [str]) -> Vec<str> {
+    let found: Vec<(f64, str)> = []
+    for name in names {
+        let how = likeness(text, name)
+        if how <= 0.7 { continue }
+        let at = found.len()
+        while at > 0 && found[at - 1].0 > how { at -= 1 }
+        found.insert(at, (how, name.clone())) ?? ()
+    }
+    [name.clone() for (_, name) in found]
+}

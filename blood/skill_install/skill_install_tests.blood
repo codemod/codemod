@@ -1,0 +1,273 @@
+namespace skill_install
+
+layer Engine: behavior.Workflows needs { std.sys.Fs } {
+    fn parse(path: str) -> models.Workflow fails { models.Error } {
+        let text = try { layout.read_text(path)? } catch { layout.Unreadable { why } => fail models.Error.Io(why) }
+        try { models.parse_yaml(text)? } catch { why => fail models.Error.Other(why.text()) }
+    }
+    fn check(workflow: models.Workflow, directory: str) fails { models.Error } {}
+    fn locate(source: str) -> str fails { manifest.Problem } { source.clone() }
+    fn inspect(file: str, source: str) -> behavior.Inspection fails { manifest.Problem } { behavior.Inspection {} }
+    fn load(path: str) -> u64 fails { manifest.Problem } { 0 }
+    fn translate(path: str) -> behavior.Translation fails { manifest.Problem } { behavior.Translation { source: "" } }
+    fn build(file: str, source: str) fails { manifest.Problem } {}
+}
+
+/// A registry with one package, `debarrel` of `@codemod`, in `directory`.
+layer Shelf(directory: str): Packages {
+    fn resolve(package: str, environment: Option<Map<str, str>>) -> Package fails { NotResolved } {
+        match package {
+            "debarrel" | "@codemod/debarrel" => Package { scope: .Some("codemod"), name: "debarrel", version: "0.5.0", directory: directory.clone() }
+            "broken" => fail NotResolved.Failed { why: "File I/O error" }
+            "offline" => fail NotResolved.NoRegistry { why: "no config" }
+            _ => fail NotResolved.Unknown
+        }
+    }
+}
+
+/// Chooses `value`, when the question has this title.
+layer Chooser(title: str, value: str): Panel {
+    fn select(question: Selection) -> Option<str> fails { NotSelected } {
+        if question.title != title { fail NotSelected.Failed { message: "asked ${question.title}" } }
+        if value.is_empty() { .None } else { .Some(value.clone()) }
+    }
+}
+
+layer Closed: Panel {
+    fn select(question: Selection) -> Option<str> fails { NotSelected } { fail NotSelected.Later { message: "selection prompt canceled" } }
+}
+
+priv const SKILL: str = "---\nname: debarrel\ndescription: Debarrel\nallowed-tools: Read, Edit\n---\ncodemod-compatibility: skill-package-v1\ncodemod-skill-version: 0.1.0\n"
+
+priv const INSTALLS: str = """
+version: "1"
+nodes:
+  - id: install
+    name: Install
+    type: automatic
+    steps:
+      - id: install-skill
+        name: Install skill
+        install-skill:
+          package: "@codemod/example"
+"""
+
+priv const RUNS: str = """
+version: "1"
+nodes:
+  - id: run
+    name: Run
+    type: automatic
+    steps:
+      - id: run
+        name: Run
+        run: echo hello
+"""
+
+/// `INSTALLS` after `RUNS`.
+priv fn both() -> str { "${RUNS}\n${INSTALLS.replace("version: \"1\"\nnodes:\n", "")}" }
+
+priv fn put(directory: str, path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let full = layout.join(directory, path)
+    std.sys.Fs.make_dir_all(layout.directory_of(full) ?? "")?
+    std.sys.write_text(full, text)?
+}
+
+priv fn manifest_text(name: str, more: str) -> str {
+    "schema_version: \"1.0\"\nname: \"${name}\"\nversion: \"0.4.0\"\ndescription: \"Debarrel JS/TS codebases.\"\nauthor: \"Codemod\"\n${more}"
+}
+
+priv fn write_debarrel(directory: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put(directory, "codemod.yaml", manifest_text("debarrel", "workflow: \"workflow.yaml\"\n"))?
+    put(directory, "agents/skill/debarrel/SKILL.md", SKILL)?
+}
+
+priv fn text_of<T>(move result: Result<T, harness.HarnessError>) -> str { match result { .Ok(_) => "ok", .Err(why) => why.message() } }
+
+test "a package's id has its scope" {
+    assert package_id(.Some("codemod"), "jest-to-vitest") == "@codemod/jest-to-vitest"
+    assert package_id(.Some("@codemod"), "jest-to-vitest") == "@codemod/jest-to-vitest"
+    assert package_id(.None, "jest-to-vitest") == "jest-to-vitest"
+    assert own_id(manifest.parse(manifest_text("example", "registry:\n  scope: codemod\n"))?) == "@codemod/example"
+}
+
+test "the package that has the step is the one to install, if it has the name" {
+    provide { std.sys.Host, Engine } {
+        std.r#test.with_temp_dir("skill", { dir =>
+            let path: Option<str> = .Some("./agents/skill/debarrel/SKILL.md")
+            write_debarrel(dir)?
+            let found = from_bundle("debarrel", dir)
+            assert found is .Some(_)
+            if found is .Some(own) {
+                assert own.id == "debarrel" && own.version == "0.4.0" && own.directory == dir
+                assert own.skill(path)?.source == .Some("${dir}/agents/skill/debarrel")
+            }
+            put(dir, "codemod.yaml", manifest_text("different-package", "workflow: \"workflow.yaml\"\n"))?
+            assert from_bundle("debarrel", dir).is_none()
+        })?
+    }
+}
+
+priv fn said(name: str) -> str needs { behavior.Workflows, Packages, std.sys.Fs } { text_of(try find_package(Request { package: name.clone() })) }
+
+test "what the registry answers" {
+    provide { std.sys.Host, Engine, Shelf("/nowhere") } {
+        assert said("jest-to-vitest") == "Unknown skill package id: jest-to-vitest"
+        assert said("broken") == "Skill package install failed: failed to resolve package `broken`: File I/O error"
+        assert said("offline") == "Skill package install failed: failed to initialize registry client: no config"
+        assert said("debarrel").contains("Package `@codemod/debarrel` at /nowhere does not provide workflow or skill behavior")
+    }
+}
+
+test "what a package is for" {
+    provide { std.sys.Host, Engine } {
+        std.r#test.with_temp_dir("skill", { dir =>
+            put(dir, "workflow.yaml", RUNS)?
+            assert behavior.detect_shape(dir, .None) == .WorkflowOnly
+            put(dir, "agents/skill/example/SKILL.md", "# Skill\n")?
+            put(dir, "workflow.yaml", INSTALLS)?
+            assert behavior.detect_shape(dir, .None) == .SkillOnly
+            put(dir, "workflow.yaml", both())?
+            assert behavior.detect_shape(dir, .None) == .WorkflowAndSkill
+            std.sys.Fs.remove("${dir}/workflow.yaml")?
+            put(dir, "custom-workflow.yaml", both())?
+            assert behavior.detect_shape(dir, .Some(manifest.parse(manifest_text("example", "workflow: custom-workflow.yaml\n"))?)) == .WorkflowAndSkill
+            std.sys.Fs.remove("${dir}/custom-workflow.yaml")?
+            put(dir, "workflow.yaml", INSTALLS)?
+            assert behavior.detect_shape(dir, .Some(manifest.parse(manifest_text("example", ""))?)) == .SkillOnly
+        })?
+    }
+}
+
+test "why a package has no skill, and what is said of one that has nothing else" {
+    let run = no_skill("@codemod/jest-to-vitest", "/tmp/pkg", .WorkflowOnly)
+    assert run.contains("codemod run @codemod/jest-to-vitest") && run.contains("workflow-only")
+    let nothing = no_skill("@codemod/unknown", "/tmp/pkg", .Missing)
+    for part in ["does not provide workflow or skill behavior", "agents/skill/unknown/SKILL.md", "workflow.yaml"] { assert nothing.contains(part) }
+    let note = note_for(.SkillOnly, "@codemod/skill-only") ?? ""
+    assert note.contains("skill-only package behavior") && note.contains("@codemod/skill-only")
+    assert note_for(.WorkflowAndSkill, "x").is_none()
+}
+
+test "the path in the step comes first" {
+    provide { std.sys.Host, Engine } {
+        std.r#test.with_temp_dir("skill", { dir =>
+            put(dir, "custom-skill/SKILL.md", "# Custom skill\n")?
+            let m = manifest.parse(manifest_text("example", "workflow: workflow.yaml\n"))?
+            let c = Candidate {
+                id: "@codemod/example", called: "@codemod/example", name: "example", version: "1.0.0", description: "", directory: dir.clone()
+                manifest: .Some(m)
+            }
+            let file = c.skill_file(.Some("./custom-skill"))?
+            assert file.explicit && file.path == "${dir}/custom-skill/SKILL.md"
+            assert text_of(try c.skill_file(.Some("../up")))
+                == "Skill package install failed: invalid install-skill path `../up` for package `@codemod/example`"
+        })?
+    }
+}
+
+test "how a run is started says whether to print and to ask" {
+    let step = models.InstallSkill { package: "x", scope: .Some(.User), harness: .Some(.Codex) }
+    assert for_step(step, Run {}).print && !for_step(step, Run { quiet: true }).print && !for_step(step, Run { jsonl: true }).print
+    assert for_step(step, Run { quiet: true }).no_interactive
+    assert !for_step(step, Run { quiet: true, in_panel: true }).no_interactive
+    assert for_step(step, Run { no_interactive: true, in_panel: true }).no_interactive
+    assert !for_step(step, Run {}).no_interactive && !for_step(step, Run {}).force
+    assert for_step(step, Run {}).harness == .Codex && for_step(step, Run {}).scope == .Some(.User)
+    let plain = for_step(models.InstallSkill { package: "x" }, Run {})
+    assert plain.harness == .Auto && plain.scope.is_none()
+}
+
+test "a panel chooses the agent and the scope" {
+    provide { std.sys.Host, console.Prompts.Script([]) } {
+        provide { Chooser("Choose harness", "codex") } { assert ask_harness(.None, true)? == .Codex }
+        provide { Chooser("Choose install scope", "user") } { assert ask_scope(.Claude, true)? == .User }
+        provide { Chooser("Choose install scope", "") } {
+            assert text_of(try ask_scope(.Claude, true)) == "Skill install failed: interactive scope selection was canceled"
+        }
+        provide { Closed } {
+            let closed = try ask_harness(.None, true)
+            assert closed is .Err(harness.HarnessError.Deferred { .. })
+            assert text_of(move closed) == "Deferred interaction: selection prompt canceled"
+        }
+    }
+}
+
+test "the scopes to choose from name the agent's directory" {
+    let options = scope_options(.Goose)
+    assert options.len() == 2 && options[0].value == "project" && options[0].label == "project" && options[1].value == "user"
+    let places: Vec<(harness.Harness, str)> = [
+        (.Claude, "~/.claude/skills"), (.Goose, "~/.config/goose/skills"), (.Codex, "~/.agents/skills"), (.Opencode, "~/.opencode/skills")
+        (.Cursor, "~/.cursor/skills"), (.Antigravity, "~/.gemini/antigravity/skills")
+    ]
+    for (agent, place) in places { assert scope_options(agent)[1].label == "user (${place})" }
+}
+
+/// What installing `debarrel` prints and says, with the project's directory
+/// as `@`, and whether it was forced.
+priv fn installed(request: Request, project: str, attended: bool) -> str
+    needs { behavior.Workflows, console.Prompts, Panel, Packages, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Stdio.CaptureControl }
+    fails { std.sys.IoError } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    std.sys.Stdio.Capture.set_tty(attended)
+    let end = try {
+        let outcome = install(request, "2.2.0")?
+        let facts = outcome.event.properties
+        "${facts.get("requestedHarness") ?? ""} ${facts.get("resolvedHarness") ?? ""} ${facts.get("force") ?? ""} ${facts.get("installedNames") ?? ""}"
+    } catch {
+        Deferred { message } => "later: ${message}"
+        console.Failure { message, .. } => message.clone()
+    }
+    let out = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stdout_bytes().view_of())
+    let err = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of())
+    "${out}${err}${end}".replace(std.sys.Fs.resolve(project)?, "@").replace(project, "@")
+}
+
+test "installing a skill copies it and says so" {
+    provide { std.sys.Host, Engine, Closed } {
+        std.r#test.with_temp_dir("skill", { dir =>
+            let (package, project) = ("${dir}/package", "${dir}/project")
+            write_debarrel(package)?
+            put(package, "workflow.yaml", INSTALLS)?
+            put(project, ".cursor/x", "")?
+            let request = Request { package: "debarrel", directory: .Some(project.clone()) }
+            provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", dir.clone())])?), std.sys.Stdio.Capture, Shelf(package) } {
+                provide { console.Prompts.Script([]) } {
+                    assert installed(request, project, false)? == """
+                    Installed package skill `@codemod/debarrel` for `cursor` (project)
+                    Installed components:
+                      - @codemod/debarrel@0.5.0 -> ~/project/.cursor/skills/codemod__debarrel/SKILL.md
+                    Notes:
+                      - Updated discovery hints in: ~/project/AGENTS.md
+                    Warnings:
+                      - Detected skill-only package behavior for `@codemod/debarrel`. Installing this package as a harness skill.
+                    🎉 Restart or reload your cursor session so newly installed Codemod integrations are picked up. Also make sure Codemod MCP is enabled in cursor.
+                    auto cursor false @codemod/debarrel
+                    """
+                    let quiet = request.clone()
+                    quiet.print = false
+                    assert installed(quiet, project, false)? == "auto cursor false @codemod/debarrel"
+                    put(project, ".cursor/skills/codemod__debarrel/SKILL.md", "mine")?
+                    assert installed(request, project, false)?.contains("already exists at @/.cursor/skills/codemod__debarrel with different content")
+                }
+                provide { console.Prompts.Script([.Enter, .Pick("project"), .Yes(false)]) } {
+                    let kept = installed(request, project, true)?
+                    assert kept.starts_with("Kept your existing skill files.\n? Choose harness:\n  claude\n")
+                    assert kept.contains("? Choose install scope:\n  project\n  user (~/.cursor/skills)\n? Codemod skill files already exist here. Overwrite them? (y/N)\n")
+                    assert kept.ends_with("cursor cursor false ")
+                }
+                provide { console.Prompts.Script([.Pick("cursor"), .Enter, .Yes(true)]) } {
+                    assert installed(request, project, true)?.ends_with("cursor cursor true @codemod/debarrel")
+                    assert layout.read_text("${project}/.cursor/skills/codemod__debarrel/SKILL.md")? == SKILL
+                }
+                provide { console.Prompts.Script([.Interrupt]) } {
+                    assert installed(request, project, true)?.ends_with("Skill install failed: interactive harness prompt failed: Operation was interrupted by the user")
+                    let elsewhere = request.clone()
+                    elsewhere.in_panel = true
+                    assert installed(elsewhere, project, true)? == "later: selection prompt canceled"
+                }
+            }
+        })?
+    }
+}

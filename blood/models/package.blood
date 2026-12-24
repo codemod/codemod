@@ -1,0 +1,4 @@
+Package {
+    name: "models"
+    deps: [Dep { name: "expr", source: .Path { path: "../expr" } }, Dep { name: "yaml", source: .Blood }]
+}

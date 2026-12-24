@@ -1,0 +1,168 @@
+/// Lockfile parsers. Each maps one toolchain's lockfile, plus the manifests
+/// it needs for ranges and kinds, into a [[deps.Graph]]: every `name@version`
+/// is a node and every declared dependency an edge, so depth and "first
+/// parent" can be derived instead of stored.
+///
+/// A parser's `read` gives the text of a file by its path relative to the
+/// lockfile's directory.
+namespace deps.lock
+
+/// Lockfiles this package reads, by file name.
+pub fn lockfile_names() -> Vec<str> {
+    [
+        "yarn.lock", "pnpm-lock.yaml", "package-lock.json", "npm-shrinkwrap.json", "bun.lock", "Cargo.lock", "uv.lock",
+        "poetry.lock", "Pipfile.lock",
+    ]
+}
+
+/// The version of a workspace package that declares none, as Yarn records it.
+pub const UNVERSIONED: str = "0.0.0-use.local"
+
+/// The lockfiles at `root`, merged into one graph. `only` instead keeps
+/// every lockfile under `root` whose relative path matches one of its globs
+/// (`**/yarn.lock` for nested ones); `.gitignore` is respected, and
+/// `node_modules` and `target` are skipped. A workspace keeps its lockfile
+/// at its root, so nested ones are usually fixtures or examples.
+///
+/// A lockfile `only` names that cannot be read is an error, and so are globs
+/// that match no lockfile. Without `only`, one that cannot be read is left
+/// out and listed in the graph's `skipped`, and a root without lockfiles is
+/// an empty graph.
+pub fn load(root: str, only: Vec<str>, ignore: Option<str>) -> deps.Graph needs { std.sys.Fs } fails { deps.Failed } {
+    let depth: u64 = if only.is_empty() { 1 } else { 0 }
+    let found = deps.files.find(root, lockfile_names(), ["node_modules", "target", ".git"], true, depth, ignore)
+    if !only.is_empty() { found.retain({ path => only.any({ glob => glob_match(glob, path) }) }) }
+    if found.is_empty() && !only.is_empty() {
+        fail deps.Failed { message: "no lockfile matches ${std.text.join(only, ", ")} under ${root}" }
+    }
+
+    let graph = deps.Graph.empty()
+    for lockfile in found {
+        let dir = deps.files.directory(lockfile)
+        let file = if dir.is_empty() { lockfile.clone() } else { lockfile[dir.len() + 1..].clone() }
+        match (try load_one(deps.files.within(root, dir), file, ignore)) {
+            .Ok(parsed) => graph.merge(parsed, dir),
+            .Err(deps.Failed { message }) => {
+                if !only.is_empty() { fail deps.Failed { message: "${lockfile}: ${message}" } }
+                graph.skipped.push(deps.Skipped { lockfile: lockfile.clone(), error: message.clone() })
+            },
+        }
+    }
+    graph
+}
+
+priv fn load_one(base: str, file: str, ignore: Option<str>) -> deps.Graph needs { std.sys.Fs } fails { deps.Failed } {
+    let .Some(text) = deps.files.read(deps.files.within(base, file)) else { fail deps.Failed { message: "cannot read the file" } }
+    let graph = match file {
+        "yarn.lock" => if is_yarn_classic(text) {
+            let workspaces = yarn_workspaces(base, ignore)
+            yarn_classic(text, { path => deps.files.read(deps.files.within(base, path)) }, workspaces)?
+        } else {
+            yarn(text, { path => deps.files.read(deps.files.within(base, path)) })?
+        },
+        "pnpm-lock.yaml" => pnpm(text, { path => deps.files.read(deps.files.within(base, path)) })?,
+        "bun.lock" => bun(text)?,
+        "uv.lock" => uv(text)?,
+        "poetry.lock" => poetry(text, { path => deps.files.read(deps.files.within(base, path)) })?,
+        "Pipfile.lock" => pipfile(text, { path => deps.files.read(deps.files.within(base, path)) })?,
+        "Cargo.lock" => cargo(text, CargoManifests.find(base, ignore))?,
+        _ => package_lock(text, { path => deps.files.read(deps.files.within(base, path)) })?,
+    }
+    // package-lock.json's parser also reads npm-shrinkwrap.json.
+    graph.lockfiles = [file.clone()]
+    graph
+}
+
+/// The directories of a Yarn 1 project's workspaces other than the root,
+/// relative to `base`: those with a package.json that the root
+/// package.json's `workspaces` globs (or `workspaces.packages`) match and no
+/// `!` glob excludes.
+priv fn yarn_workspaces(base: str, ignore: Option<str>) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let manifest = deps.json.lenient(deps.files.read(deps.files.within(base, "package.json")) ?? "")
+    let include: Vec<str> = []
+    let exclude: Vec<str> = []
+    for glob in workspace_globs(manifest) {
+        if glob.starts_with("!") { exclude.push(bare_glob(glob[1..])) } else { include.push(bare_glob(glob)) }
+    }
+    if include.is_empty() { return out }
+    for path in deps.files.find(base, ["package.json"], ["node_modules", ".git"], true, 0, ignore) {
+        let dir = deps.files.directory(path)
+        if dir.is_empty() || !include.any({ glob => path_glob_match(glob, dir) }) { continue }
+        if !exclude.any({ glob => path_glob_match(glob, dir) }) { out.push(move dir) }
+    }
+    out.sort()
+    out
+}
+
+/// A package.json's `workspaces` globs, or those of its `workspaces.packages`.
+pub fn workspace_globs(manifest: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(workspaces) = manifest.get_view("workspaces") else { return out }
+    let list: view std.json.Value = if workspaces.get_view("packages") is .Some(packages) { packages } else { workspaces }
+    for item in deps.json.items(list) { if item.as_str() is .Some(glob) { out.push(glob.clone()) } }
+    out
+}
+
+/// A directory glob without the `./` before it and the `/` after it.
+pub fn bare_glob(glob: str) -> str {
+    let from: u64 = 0
+    while glob.matches_at(from, "./") { from += 2 }
+    let to = glob.len()
+    while to > from && glob.byte(to - 1) == '/' { to -= 1 }
+    glob[from..to].clone()
+}
+
+/// `name@1.2.3` (or `@scope/name@1.2.3`) into name and version; the version
+/// stops at pnpm's peer suffix `(...)`.
+priv fn split_name_version(key: str) -> Option<(str, str)> {
+    let (name, rest) = split_descriptor(if key.starts_with("/") { key[1..].clone() } else { key.clone() })?
+    let version = until(rest, "(")
+    if version.is_empty() { .None } else { .Some((move name, move version)) }
+}
+
+/// `@scope/name@^1` into name and range, at the first `@` that does not
+/// start the name.
+pub fn split_descriptor(descriptor: str) -> Option<(str, str)> {
+    if descriptor.is_empty() { return .None }
+    let at = (try descriptor.find_from("@", 1)).ok()?
+    .Some((descriptor[0..at].clone(), descriptor[at + 1..].clone()))
+}
+
+priv fn without_npm(range: str) -> str { if range.starts_with("npm:") { range[4..].clone() } else { range.clone() } }
+
+/// The text before the first `mark`, or all of it.
+priv fn until(text: str, mark: str) -> str { text[0..text.find(mark) ?? text.len()].clone() }
+
+/// A glob over `/`-separated paths: `*` stays within one directory name, and
+/// `**` matches any number of them, none included.
+pub fn path_glob_match(glob: str, path: str) -> bool { parts_match(glob.split("/"), 0, path.split("/"), 0) }
+
+priv fn parts_match(glob: Vec<str>, from: u64, path: Vec<str>, at: u64) -> bool {
+    if from == glob.len() { return at == path.len() }
+    if glob[from] == "**" {
+        for next in at..path.len() + 1 { if parts_match(glob, from + 1, path, next) { return true } }
+        return false
+    }
+    at < path.len() && star_match(glob[from], path[at]) && parts_match(glob, from + 1, path, at + 1)
+}
+
+/// `*` matches any run of characters, and a leading `**/` also matches no
+/// directory at all, so `**/yarn.lock` matches the root `yarn.lock`.
+pub fn glob_match(glob: str, name: str) -> bool {
+    if glob.starts_with("**/") && glob_match(glob[3..], name) { return true }
+    star_match(glob, name)
+}
+
+priv fn star_match(glob: str, name: str) -> bool {
+    let parts = glob.split("*")
+    let last = parts.len() - 1
+    if last == 0 { return glob == name }
+    if !name.starts_with(parts[0]) { return false }
+    let at = parts[0].len()
+    for i in 1..last {
+        let .Ok(found) = try name.find_from(parts[i], at) else { return false }
+        at = found + parts[i].len()
+    }
+    name.len() - at >= parts[last].len() && name.ends_with(parts[last])
+}

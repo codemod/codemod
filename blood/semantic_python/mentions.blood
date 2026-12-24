@@ -1,0 +1,67 @@
+/// The places in a file that name another module.
+namespace semantic_python
+
+/// A place, with the modules it may mean, the likeliest first.
+struct Mention {
+    range: language_core.ByteRange
+    kind: language_core.ImportKind
+    /// As written.
+    specifier: str
+    modules: Vec<str>
+}
+
+fn mentions_of(outline: python_facts.Outline) -> Vec<Mention> {
+    let found: Vec<Mention> = []
+    for import in outline.imports {
+        let names: Vec<str> = [import.module.clone()]
+        // `from a import b`: b may be a module too.
+        for name in import.names { if name != "*" { names.push(join_module(import.module, name)) } }
+        for name in names { found.push(Mention { range: import.range, kind: .Import, specifier: name.clone(), modules: [name.clone()] }) }
+    }
+    for call in outline.calls { if mention_of(call) is .Some(mention) { found.push(mention) } }
+    found
+}
+
+priv fn mention_of(call: python_facts.StringCall) -> Option<Mention> {
+    let written = call.argument
+    if !is_module_name(written) { return .None }
+    match call.callee {
+        "importlib.import_module" | "import_module" | "__import__" => {
+            let module = written.clone()
+            if written.starts_with(".") {
+                // `__import__` says with a number how far to go up.
+                if call.callee == "__import__" { return .None }
+                module = absolute(written, call.package?)?
+            }
+            .Some(Mention { range: call.range, kind: .Dynamic, specifier: written.clone(), modules: [module] })
+        }
+        _ => {
+            if !is_replacing(call.callee) || written.starts_with(".") { return .None }
+            // `"a.b.attribute"`: as much of it as is a module.
+            let parts = written.split(".")
+            let modules = [std.text.join(parts.slice(0, parts.len() - less), ".") for less in 0..parts.len()]
+            .Some(Mention { range: call.range, kind: .Mock, specifier: written.clone(), modules })
+        }
+    }
+}
+
+/// Whether a function replaces what a string names: `mock.patch` and
+/// pytest's `monkeypatch`.
+priv fn is_replacing(callee: str) -> bool {
+    if callee == "monkeypatch.setattr" || callee == "monkeypatch.delattr" { return true }
+    for patch in ["patch", "mock.patch", "unittest.mock.patch", "mocker.patch"] {
+        if callee == patch || callee == "$patch.dict" || callee == "$patch.multiple" { return true }
+    }
+    false
+}
+
+/// `import_module(".b", package="a")` is `a.b`; each dot after the first goes
+/// up one package.
+priv fn absolute(name: str, package: str) -> Option<str> {
+    let dots = leading_dots(name)
+    let parts = dotted_parts(package)
+    if dots > parts.len() { return .None }
+    parts.truncate(parts.len() + 1 - dots)
+    if dots < name.len() { parts.push(name[dots..].clone()) }
+    .Some(std.text.join(parts, "."))
+}

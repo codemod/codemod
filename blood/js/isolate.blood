@@ -1,0 +1,51 @@
+/// An isolate as a loop: ask it for the `next` thing it stopped for, and
+/// `answer` that before the next.
+namespace js
+
+pub struct Isolate {
+    pub id: u64
+    priv said: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv answer: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+pub enum Stopped {
+    /// It is over, with what went wrong if anything did.
+    Over(Option<str>)
+    Call { name: str, args: Vec<Value> }
+    /// Nothing can run before a timer ends, or before it is answered with a
+    /// value, which its `wake` gets.
+    Idle
+}
+
+pub fn Isolate.open(opening: engines.Opening) -> Option<Isolate> needs { engines.Isolates } {
+    let .Some(id) = engines.Isolates.open(opening) else { return .None }
+    .Some(Isolate { id })
+}
+
+pub fn Isolate.next(mut i: Isolate) -> Stopped needs { engines.Isolates } {
+    let stop = engines.Isolates.resume(i.id, i.answer.view_of(), mut i.said)
+    i.answer.clear()
+    let said = Said { bytes: std.mem.replace(mut i.said, std.bytes.Bytes.new()) }
+    let stopped = match stop {
+        .Over => Stopped.Over(said.value().as_text()),
+        .Idle => Stopped.Idle,
+        .Call => {
+            let name = said.text()
+            Stopped.Call { name, args: if said.value() is .List(args) { args } else { [] } }
+        },
+    }
+    i.said = said.bytes
+    stopped
+}
+
+pub fn Isolate.answer(mut i: Isolate, value: Value) {
+    i.answer.clear()
+    value.write(mut i.answer)
+}
+
+pub fn Isolate.throw(mut i: Isolate, error: Throw) {
+    i.answer.clear()
+    error.write(mut i.answer)
+}
+
+pub fn Isolate.close(i: Isolate) needs { engines.Isolates } { engines.Isolates.close(i.id) }

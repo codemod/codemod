@@ -1,0 +1,67 @@
+/// The codemods and directories that the tests run with.
+namespace testing_utils
+
+/// A codemod that does what its input says, line by line: `error TEXT`,
+/// `broken TEXT`, `rename NAME`, `create NAME TEXT`, `delete NAME`,
+/// `binary NAME`, `same` and `wait`. Then `before` becomes `after`, and `REQUEST` what it
+/// was asked. With `check`, each case has an assertion of its own that fails.
+layer Subject.Scripted(check: bool): Subject needs { std.sys.Fs, std.sys.Clock, Seen } {
+    fn run(file: ExecutionRequest) -> TransformationResult fails { NotRun } {
+        Seen.add("ran ${name_of(file.logical_input_path.clone() ?? file.input_path)}")
+        let directory = directory_of(file.input_path)
+        let rename_to: Option<str> = .None
+        let unchanged = false
+        for line in std.text.lines(file.input_code) {
+            let words = line.split(" ")
+            let rest = std.text.join([word.clone() for word in words[1..]], " ")
+            match words[0] {
+                "error" => return .Threw(rest)
+                "broken" => fail NotRun { message: rest }
+                "rename" => rename_to = .Some(below(directory, rest))
+                "create" => write_text(below(directory, words[1]), words[2]) ?? fail NotRun { message: "create" }
+                "delete" => std.sys.Fs.remove(below(directory, rest)) ?? fail NotRun { message: "delete" }
+                "binary" => std.sys.Fs.write(below(directory, rest), [0xFF, 0xFE, 0xFD]) ?? fail NotRun { message: "binary" }
+                "same" => unchanged = true
+                "wait" => while !std.tasks.scope_cancelled() { std.sys.Clock.sleep(std.time.Duration { ns: 1_000_000 }) }
+                _ => ()
+            }
+        }
+        if unchanged { return .Unchanged }
+        let asked = "${name_of(file.input_path)} in ${name_of(file.test_case_root)}, ${file.entrypoint_count}, ${file.workspace_root.is_some()}"
+        .Changed { content: file.input_code.replace("before", "after").replace("REQUEST", asked), rename_to }
+    }
+    fn case_ended(case: CaseEnd) -> Option<Assertion> {
+        if !check { return .None }
+        Seen.add("ended ${case.name} in ${name_of(case.root)}${if case.stopped_early { " early" } else { "" }}")
+        .Some(Assertion { name: "${case.name}: whole case", error: .Some("case check failed") })
+    }
+}
+
+/// Notes of what happened.
+shareable service Seen {
+    fn add(what: str);
+    fn all() -> Vec<str>;
+}
+
+layer Seen.Kept: Seen {
+    let notes: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
+    fn add(what: str) { notes.with { mut kept => kept.push(what.clone()) } }
+    fn all() -> Vec<str> { notes.with { mut kept => kept.clone() } }
+}
+
+/// Keeps what is printed; errors have a `!` in front.
+layer Output.Kept: Output needs { Seen } {
+    fn out(text: str) { Seen.add("out $text") }
+    fn err(text: str) { Seen.add("err $text") }
+}
+
+/// Files by their path in the directory of tests, with their text.
+fn write_tests(root: str, files: [(str, str)]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (path, text) in files { write_text(below(root, path), text)? }
+}
+
+/// Runs the JavaScript tests in a directory.
+fn run_in_directory(root: str, options: TestOptions) -> TestSummary needs { Subject, Output, strictness.Trees, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.tasks.Tasks } fails { CannotRun } { run_tests(.Directory(root.clone()), [".js"], options)? }
+
+/// What came of each test: its name, and why it failed.
+fn TestSummary.lines(s: TestSummary) -> Vec<str> { [if one.error is .Some(why) { "${one.name}: $why" } else { one.name.clone() } for one in s.details] }

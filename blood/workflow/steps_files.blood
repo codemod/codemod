@@ -1,0 +1,292 @@
+/// `forEachFile(selector, callback)`: runs the callback on every selected file
+/// and commits what the callbacks did in one go; with a reducer, their outputs
+/// are folded into one value instead of listed.
+namespace workflow
+
+fn no_selection(why: selection.Invalid) -> StepError { .Failed(why.message.clone()) }
+
+/// Files of the step, by what became of them.
+priv struct Outcomes {
+    /// Those the callback ran on, with what it returned.
+    entries: Vec<(str, Option<std.json.Value>)> = []
+    failures: Vec<(str, str)> = []
+    not_text: Vec<str> = []
+    /// How many are the step's.
+    total: u64 = 0
+    /// How many had syntax errors.
+    recovered: u64 = 0
+    /// What each callback, or batch of them, committed; and its files, as
+    /// places in `entries`.
+    units: Vec<target.Unit> = []
+    unit_files: Vec<Vec<u64>> = []
+    /// The unit of each batch.
+    batches: Map<u64, u64> = Map.new()
+    /// Each callback's change to its own file, with its unit.
+    own: Vec<(u64, target.PlannedChange)> = []
+    /// Where `file.rename` moves files, with the file.
+    renamed_to: Map<str, str> = Map.new()
+}
+
+fn run_each_file(run: Run, step: Step, options: Options) -> Outcome
+    needs { Coding, Tally, target.Syntax } fails { StepError } {
+    let selector = selector_of(options)?
+    let globs = selector.globs(run.package) catch { why => fail no_selection(why) }
+    let files: Vec<selection.Selected> = if globs is .Some(globs) { target.Target.select("", globs) catch { why => fail no_selection(why) } } else { [] }
+    let code = callback(run, options.required("callback")?, options.value.get("captures") ?? .Null)?
+    warn_of_old_options(run, step, selector)?
+    let work = step_code.EachFile {
+        files: [each_file.File { path: file.path.clone(), file: file.file.clone() } for file in files]
+        containing: selector.containing.clone()
+        language: selector.language.clone()
+        concurrency: std.num.max(selector.concurrency ?? 1, 1)
+        workspace: asks_for_workspace(selector.semantic_analysis)
+        ask: true
+        reduce: reducer(run, options)?
+    }
+    let has_reducer = work.reduce.is_some()
+    let session = session_of(run, .Files(work), code)
+    session.earlier = earlier(run)
+    let (done, asked, outcomes) = each_done(run, step, session, files.len()) catch { why => fail on_every_file(why, files.len()) }
+
+    if asked is .Some(usage) { step.log(usage.describe()) }
+
+    let all = Outcomes {}
+    for i in 0..files.len() { all.add(files[i].path, outcomes[i])? }
+    if stopped() { fail StepError.Canceled }
+    // A reducer that failed fails the step before anything is written.
+    let reduced: Option<step_code.Reduced> = match done.reduced {
+        .None => .None
+        .Some(.Ok(reduced)) => .Some(reduced.clone())
+        .Some(.Err(why)) => fail StepError.Failed(why.clone())
+    }
+    let planned: Vec<target.PlannedChange> = []
+    if reduced is .Some(reduced) {
+        planned.append_move(plan_of("the reducer", reduced.changes, [])?)
+        all.units.push(target.Unit { label: "the reducer", changes: reduced.committed.clone() })
+    }
+    planned.append_move(all.merged()?)
+    if all.recovered > 0 { step.log("${all.recovered} files had syntax errors; transformed with error recovery") }
+    if !all.not_text.is_empty() { step.log(left_out(all.not_text)) }
+    step.log_failures(all.failures)
+    if !all.failures.is_empty() && all.failures.len() == all.total {
+        let (path, error) = all.failures[0].clone()
+        fail on_every_file(.Failed("the callback failed on every file; first error: ${path}: ${error}"), all.total)
+    }
+    planned.append_move(plan_of("the step", done.changes, [])?)
+    let changed = commit(run, step, planned)?
+    Tally.count(core.FileCounts { unmodified: all.unmodified(changed) })
+
+    let out: Vec<(str, std.json.Value)> = [if has_reducer && reduced is .Some(reduced) { ("reduced", reduced.value.clone()) } else { ("outputs", list_value(all.outputs())) }]
+    out.push(("changes", changed.to_json()))
+    out.push(("failures", failures_json(all.failures)))
+    if asked is .Some(usage) { out.push(("assessed", usage.to_json())) }
+    // What 1.x transforms set and counted, which the translated workflow
+    // takes from here.
+    if done.v1 is .Some(old) { out.push(("v1", old.clone())) }
+    Outcome { result: record(out), files: .Some(state.FileCount { failed: all.failures.len(), total: all.total }) }
+}
+
+fn selector_of(options: Options) -> selection.Selector fails { StepError } {
+    let given = options.value.get("selector") ?? .Null
+    if given is .Null { return selection.Selector {} }
+    selection.Selector.from_json(given) catch { why => fail StepError.Failed("bad ${options.kind} task: ${why.message}") }
+}
+
+/// The reducer of a step, and what its fold starts from.
+fn reducer(run: Run, options: Options) -> Option<step_code.Reduce> fails { StepError } {
+    let .Some(given) = options.value.get_view("reduce") else { return .None }
+    if given is .Null { return .None }
+    let code = callback(run, member(given, "callback") ?? "", given.get("captures") ?? .Null)?
+    .Some(step_code.Reduce { code, initial: given.get("initial") ?? .Null })
+}
+
+/// Run the callback, and give what became of each file, none for one that it
+/// did not get to.
+fn each_done(run: Run, step: Step, work: step_code.Step, total: u64) -> (step_code.Done, Option<assess.StepUsage>, Vec<Option<each_file.Done>>)
+    needs { Coding } fails { StepError } {
+    let kept: Shared<Mutex<DoneFiles>> = Shared.new_mutex(DoneFiles { outcomes: [.None for _i in 0..total] })
+    defer Shared.release_mutex(move kept)
+    let ran = provide { Keeping(step, kept) } { run_asking(run, step, work) }
+    (ran.done?, ran.asked, kept.with_mutex({ mut all => std.mem.replace(mut all.outcomes, []) }))
+}
+
+priv struct DoneFiles { outcomes: Vec<Option<each_file.Done>>, processed: u64 = 0 }
+
+/// Keeps what became of each file, and counts them.
+priv layer Keeping(step: Step, kept: Shared<Mutex<DoneFiles>>): each_file.Report needs { Events } {
+    fn file(index: u64, done: each_file.Done) {
+        let (processed, total) = kept.with_mutex({ mut all =>
+            all.outcomes[index] = .Some(done.clone())
+            all.processed += 1
+            (all.processed, all.outcomes.len())
+        })
+        step.count(processed, total)
+    }
+}
+
+/// Progress, about a hundred times in all.
+fn Step.count(step: Step, processed: u64, total: u64) needs { Events } {
+    if processed == total || processed % std.num.max(total / 100, 1) == 0 { step.progress(processed, total) }
+}
+
+/// The failure of a step that got nowhere with any of its files.
+priv fn on_every_file(why: StepError, total: u64) -> StepError {
+    let .Failed(message) = why else { return why.clone() }
+    let files = state.FileCount { failed: total, total }
+    StepError.FailedFiles { message: if total > 0 { "${failed_files(files)}: ${message}" } else { message.clone() }, files }
+}
+
+priv fn left_out(paths: Vec<str>) -> str {
+    let named_at_most = 5u64
+    let named = paths[..std.num.min(paths.len(), named_at_most)].to_vec()
+    let more = if paths.len() > named_at_most { " and ${paths.len() - named_at_most} more" } else { "" }
+    let (files, are) = if paths.len() == 1 { ("file", "is") } else { ("files", "are") }
+    "left out ${paths.len()} ${files} that ${are} not UTF-8 text: ${std.text.join(named, ", ")}${more}"
+}
+
+fn failures_json(failures: Vec<(str, str)>) -> std.json.Value {
+    list_value([record([("path", wire.text_value(failure.0)), ("error", wire.text_value(failure.1))]) for failure in failures])
+}
+
+priv fn Outcomes.add(mut o: Outcomes, path: str, outcome: Option<each_file.Done>) fails { StepError } {
+    let .Some(done) = outcome else {
+        o.fail_file(path, "the file was not processed")
+        return
+    }
+    match done {
+        .Skipped => {}
+        .NotText => o.not_text.push(path.clone())
+        .Failed(error) => o.fail_file(path, error)
+        .Ran { outcome: ran, original } => {
+            o.total += 1
+            if ran.recovered { o.recovered += 1 }
+            let plan: Option<target.PlannedChange> = .None
+            if original is .Some(original) {
+                match (try target.fold(path, original, ran.effects.view_of())) {
+                    .Ok(folded) => plan = folded
+                    .Err(why) => {
+                        o.failures.push((path.clone(), why.message.clone()))
+                        return
+                    }
+                }
+            }
+            if plan is .Some(plan) && plan.change is .Move { to, .. } {
+                if o.renamed_to.lookup(to) is .Some(other) {
+                    fail StepError.Failed("conflicting changes: '${other}' and '${path}' are both renamed to '${to}'")
+                }
+                o.renamed_to.insert(to.clone(), path.clone())
+            }
+            let unit = o.unit_of(path, ran.batch)
+            o.units[unit].changes.append_cloned(ran.committed)
+            if plan is .Some(plan) { o.own.push((unit, plan.clone())) }
+            o.unit_files[unit].push(o.entries.len())
+            o.entries.push((path.clone(), ran.output.clone()))
+        }
+    }
+}
+
+priv fn Outcomes.fail_file(mut o: Outcomes, path: str, error: str) {
+    o.total += 1
+    o.failures.push((path.clone(), error.clone()))
+}
+
+/// The unit a callback's commits belong to: its own, or its batch's.
+priv fn Outcomes.unit_of(mut o: Outcomes, path: str, batch: Option<u64>) -> u64 {
+    if batch is .Some(batch) && o.batches.lookup(batch) is .Some(unit) { return unit }
+    let unit = o.units.len()
+    let label = if batch is .Some(batch) {
+        o.batches.insert(batch, unit)
+        "the batch of callbacks with ${path}"
+    } else { "the callback for ${path}" }
+    o.units.push(target.Unit { label, changes: [] })
+    o.unit_files.push([])
+    unit
+}
+
+/// What the callbacks and the reducer (the last unit, without files) did,
+/// merged. Callbacks whose changes collide fail.
+priv fn Outcomes.merged(mut o: Outcomes) -> Vec<target.PlannedChange> needs { target.Target, target.Syntax } fails { StepError } {
+    // Only changes to files that a commit touches too go through the merge:
+    // the rest would come out as they went in, after a second copy was made
+    // of every rewritten file.
+    let touched: Set<str> = Set.new()
+    for unit in o.units {
+        for change in unit.changes {
+            match change {
+                .Move { path, to } => {
+                    touched.insert(path.clone())
+                    touched.insert(to.clone())
+                }
+                .Edits { path, .. } | .Create { path, .. } | .Delete { path } => { touched.insert(path.clone()) }
+            }
+        }
+    }
+    let alone: Vec<(u64, target.PlannedChange)> = []
+    for (unit, plan) in std.mem.replace(mut o.own, []) {
+        if touched.contains(plan.path) || plan.change is .Move { to, .. } && touched.contains(to) {
+            o.units[unit].changes.append_move(plan.committed())
+        } else { alone.push((unit, plan.clone())) }
+    }
+    let merged = target.merge(o.units.view_of(), { path => target.step_start(path) })
+    let failed: Set<u64> = Set.new()
+    let left: Set<u64> = Set.new()
+    for failure in merged.failed {
+        if failure.unit >= o.unit_files.len() { fail StepError.Failed("the reducer's commit failed: ${failure.message}") }
+        failed.insert(failure.unit)
+        for entry in o.unit_files[failure.unit] {
+            left.insert(entry)
+            o.failures.push((o.entries[entry].0.clone(), failure.message.clone()))
+        }
+    }
+    let planned = merged.planned.clone()
+    for (unit, plan) in alone { if !failed.contains(unit) { planned.push(plan.clone()) } }
+    let entries: Vec<(str, Option<std.json.Value>)> = []
+    for i in 0..o.entries.len() { if !left.contains(i) { entries.push(o.entries[i].clone()) } }
+    o.entries = entries
+    planned
+}
+
+priv fn Outcomes.outputs(o: Outcomes) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for (_path, output) in o.entries { if output is .Some(value) { out.push(value.clone()) } }
+    out
+}
+
+/// How many files the callback ran on that the commit left alone. A file can
+/// also change through the step's other changes.
+priv fn Outcomes.unmodified(o: Outcomes, changed: target.Done) -> u64 {
+    let paths: Set<str> = Set.new()
+    for path in changed.written { paths.insert(path.clone()) }
+    for path in changed.deleted { paths.insert(path.clone()) }
+    for (from, _to) in changed.renamed { paths.insert(from.clone()) }
+    let count: u64 = 0
+    for (path, _output) in o.entries { if !paths.contains(path) { count += 1 } }
+    count
+}
+
+/// Whether `semanticAnalysis` asks for the whole workspace, which is what 2.1
+/// compatibility mode's `references()` keeps to.
+priv fn asks_for_workspace(option: Option<std.json.Value>) -> bool {
+    let .Some(option) = option else { return false }
+    (option.as_str() ?? (member(option, "mode") ?? "")) == "workspace"
+}
+
+fn given(value: std.json.Value, name: str) -> bool { value.get_view(name) is .Some(found) && !(found is .Null) }
+
+/// Options that mean nothing any more.
+fn warn_of_old_options(run: Run, step: Step, selector: selection.Selector) needs { Events } fails { StepError } {
+    for name in selector.capabilities {
+        if (try capabilities.module(name)).is_err() { fail StepError.Failed("unknown capability '${name}': use \"fs\", \"fetch\" or \"child_process\"") }
+    }
+    if !selector.capabilities.is_empty() {
+        step.log("capabilities (${std.text.join(selector.capabilities, ", ")}) are no longer given to callbacks: use codemod/files for the target, step(http(...)) for the network and step(shell(...)) for commands")
+    }
+    let .Some(option) = selector.semantic_analysis else { return }
+    // 2.1 compatibility mode keeps 2.1's scope.
+    if run.compat { return }
+    let moved: Vec<str> = ["lookups always see the workspace"]
+    if given(option, "root") { moved.push("`root` is now `symbols(lang, { root })`") }
+    if given(option, "entryPoints") { moved.push("`entryPoints` is now `entryPoints(lang, { rules })`") }
+    if member(option, "types") == .Some("ts7") { moved.push("`types: \"ts7\"` is now importing `types` from codemod/semantic") }
+    step.log("warning: forEachFile's `semanticAnalysis` is ignored: ${std.text.join(moved, "; ")}")
+}

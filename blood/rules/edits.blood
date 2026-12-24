@@ -1,0 +1,43 @@
+/// Which fixes of a scan are applied.
+namespace rules
+
+/// What became of one match of a scan.
+@derive(Copy, Eq)
+pub enum Outcome {
+    /// Its rule's fix was applied.
+    Fixed
+    /// Its rule has no fix.
+    Detected
+    /// Its rule's fix was not applied: it starts inside (or at) an edit
+    /// already applied, so of two nested matches only the outer is fixed.
+    Overlapping
+}
+
+/// The new text, and what became of each match.
+struct Applied { text: str, outcomes: Vec<Outcome> }
+
+/// Apply the matches' fixes, as `ast-grep --update-all` does: in order of
+/// position, and one that starts inside one already applied is dropped.
+/// Matches come outer nodes first, and the sort keeps that order for fixes
+/// that start at the same byte, so of two nested matches the outer one wins.
+fn applied(text: str, matches: Vec<engines.RuleMatch>) -> Applied {
+    let order = [i for i in 0..matches.len() if matches[i].fix.is_some()]
+    order.sort_by { a, b => position(matches[a]).cmp(position(matches[b])).then(a.cmp(b)) }
+    let outcomes: Vec<Outcome> = [if one.fix.is_some() { .Overlapping } else { .Detected } for one in matches]
+    let out: Vec<u8> = []
+    let bytes = std.bytes.of_str(text)
+    let done = 0u64
+    for i in order {
+        let .Some(fix) = matches[i].fix else { continue }
+        let end = fix.at + fix.deleted
+        if fix.at < done || end > bytes.len() { continue }
+        out.append_copy(bytes[done..fix.at].to_vec())
+        out.append_move(std.bytes.of_str(fix.text))
+        done = end
+        outcomes[i] = .Fixed
+    }
+    out.append_copy(bytes[done..].to_vec())
+    Applied { text: std.text.from_utf8_lossy(out.view_of()), outcomes }
+}
+
+priv fn position(one: engines.RuleMatch) -> u64 { if one.fix is .Some(fix) { fix.at } else { 0 } }

@@ -1,0 +1,71 @@
+namespace commands
+
+priv fn in_store(body: (auth.Store) -> () fails E) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, auth.Error, E } {
+    let dir = std.r#test.TempDir.with_prefix("codemod-telemetry")?
+    defer dir.close_quiet()
+    body(auth.store_at(dir.path())?)?
+}
+
+test "nothing is said to a program that reads the output" {
+    for line in ["--no-interactive", "--control stdio", "--control=stdio", "--format jsonl", "--format=jsonl", "--format json", "--format=yaml", "run --jsonl"] {
+        assert is_unattended(line.split(" "))
+    }
+    assert !is_unattended(["--format", "text", "--", "--no-interactive"])
+    assert !is_unattended(["json", "--dry-run"])
+}
+
+test "who has opted out is not told what is collected" {
+    provide { std.sys.Host } {
+        in_store({ store =>
+            store.set_telemetry(false)?
+            assert !claim_notice(store)?
+            // Turned back on, the notice is shown once.
+            store.set_telemetry(true)?
+            assert claim_notice(store)?
+            assert !claim_notice(store)?
+        })?
+    }
+}
+
+test "the notice and the choice are kept apart" {
+    provide { std.sys.Host } {
+        in_store({ store =>
+            assert !store.telemetry_disabled()?
+            assert store.claim_notice()?
+            store.set_telemetry(false)?
+            store.set_telemetry(false)?
+            let next = auth.store_at(store.dir)?
+            assert !next.claim_notice()? && next.telemetry_disabled()?
+            next.set_telemetry(true)?
+            next.set_telemetry(true)?
+            assert !next.telemetry_disabled()? && !next.claim_notice()?
+        })?
+    }
+}
+
+test "the notice is shown once, to a person" {
+    provide { std.sys.Host, std.Log.Null } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        at_home({ =>
+            show_notice(["--dry-run"], false)
+            std.sys.Stdio.Capture.set_tty(true)
+            show_notice(["--dry-run"], true)
+            show_notice(["--no-interactive"], false)
+            assert std.sys.Stdio.Capture.stderr_text()? == ""
+            show_notice(["--dry-run"], false)
+            show_notice(["--dry-run"], false)
+            assert std.sys.Stdio.Capture.stderr_text()? == "${NOTICE}\n"
+        })?
+    } }
+}
+
+test "telemetry is on, off, or off for now" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        at_home({ =>
+            assert printed({ => try Telemetry.Status.run(false) })? == "Telemetry is on.\n= 0"
+            assert printed({ => try Telemetry.Status.run(true) })? == "Telemetry is off for this invocation (environment or --disable-analytics).\n= 0"
+            assert printed({ => try Telemetry.Off.run(true) })? == "Telemetry is off.\n= 0"
+            assert printed({ => try Telemetry.Status.run(false) })? == "Telemetry is off.\n= 0"
+            assert printed({ => try Telemetry.On.run(false) })? == "Telemetry is on.\n= 0"
+        })?
+    } }
+}

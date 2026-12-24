@@ -1,0 +1,17 @@
+/// What the queries of package `flow` need to know about a Rust file, from its
+/// syntax tree and what rust-analyzer resolved in it: a read of `x` is joined
+/// to the `let`, parameter or pattern that binds that `x`, and a call to the
+/// functions that it can call.
+namespace rust_facts
+
+pub struct FileFacts { pub source: flow.Source, pub resolved: Resolved }
+
+/// `is_own` says whether a file is one of the workspace's.
+pub fn read(path: str, move file: engines.ra.File, is_own: (str) -> bool) -> FileFacts {
+    let callees = Callees.new(file, is_own)
+    let here: Option<u32> = .None
+    for at in 0..file.files.len() { if file.files[at] == path { here = .Some(at.to_u32()) } }
+    let b = Builder { here, own: callees.own.clone(), file }
+    b.items(0)
+    b.finish(callees)
+}

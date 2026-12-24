@@ -3,6 +3,7 @@
   "ignorePatterns": [
     ".claude/**",
     "docs/**",
+    "blood/**/.blood/**",
     ".all-contributorsrc",
     "*.md",
     "crates/cli/src/templates/**",

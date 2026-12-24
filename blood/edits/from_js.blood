@@ -1,0 +1,134 @@
+/// The arguments of `commitEdits` and `commitChanges`, as JSON of what
+/// JavaScript gave: a member that is `undefined` is left out.
+namespace edits
+
+/// What a function throws: an `Error`, or a `TypeError`.
+pub struct Thrown { pub message: str, pub type_error: bool = false }
+
+/// An edit as JavaScript has it.
+pub struct MadeEdit {
+    pub edit: Edit
+    /// The `text_id` of the text it was made on, when a node made it.
+    pub tree: Option<u64> = .None
+    /// The file it was made on, when a node of a file made it.
+    pub file: Option<str> = .None
+}
+
+/// The number that tells texts apart, which the nodes of a tree parsed from
+/// `text` have. It fits a JavaScript number.
+pub fn text_id(text: str) -> u64 {
+    let bytes = std.bytes.of_str(text)
+    bytes.push(255)
+    std.crypto.siphash13(0, 0, bytes.view_of()) & ((1 << 53) - 1)
+}
+
+priv fn cannot_be(from: str, to: str, why: str) -> Thrown {
+    Thrown { message: "Error converting from js '${from}' into type '${to}'${if why.is_empty() { "" } else { ": ${why}" }}", type_error: true }
+}
+
+/// What QuickJS calls the type of a value.
+priv fn type_of(value: std.json.Value) -> str {
+    match value.kind() {
+        .Null => "null"
+        .Bool => "bool"
+        .Number => if value.as_i64() is .Some(n) && n >= -2_147_483_648 && n <= 2_147_483_647 { "int" } else { "float" }
+        .Str => "string"
+        .Array => "array"
+        .Object => "object"
+    }
+}
+
+/// The member `key`, unless it is `null` or not there.
+priv fn given(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    if value.get_view(key) is .Some(found) && !found.is_null() { .Some(found.to_owned()) } else { .None }
+}
+
+priv fn text_in(value: std.json.Value, key: str) -> Option<str> fails { Thrown } {
+    let found = given(value, key) ?? return .None
+    .Some(found.as_str() ?? fail cannot_be(type_of(found), "string", ""))
+}
+
+priv fn number_in(value: std.json.Value, key: str) -> Option<f64> fails { Thrown } {
+    let found = given(value, key) ?? return .None
+    .Some(found.as_f64() ?? fail cannot_be(type_of(found), "f64", ""))
+}
+
+/// What a member that has to be there is instead.
+priv fn absent(value: std.json.Value, key: str) -> str { if value.get_view(key).is_some() { "null" } else { "undefined" } }
+
+priv fn position_in(value: std.json.Value, key: str) -> u64 fails { Thrown } {
+    let at = number_in(value, key)? ?? fail cannot_be(absent(value, key), "f64", "")
+    if at < 0.0 { fail cannot_be("f64", "u32", "Underflow") }
+    if at > 4_294_967_295.0 { fail cannot_be("f64", "u32", "Overflow") }
+    at.to_u64()
+}
+
+/// The list `edits` of `commitEdits`.
+pub fn read_edits(value: std.json.Value) -> Vec<MadeEdit> fails { Thrown } {
+    if !value.is_array() { fail cannot_be(type_of(value), "array", "") }
+    let edits: Vec<MadeEdit> = []
+    for i in 0..value.len() { if value.at_view(i) is .Some(one) { edits.push(read_edit(one)?) } }
+    edits
+}
+
+/// `{ startPos, endPos, insertedText }`, with `astEdit` for one from
+/// `codemod/ast-edit`, and the hidden `__codemodTree` and `__codemodFile` for
+/// one a node made.
+priv fn read_edit(value: std.json.Value) -> MadeEdit fails { Thrown } {
+    if !value.is_object() && !value.is_array() { fail cannot_be(type_of(value), "Object", "") }
+    let edit = Edit { start: position_in(value, "startPos")?, end: position_in(value, "endPos")?, text: text_in(value, "insertedText")? ?? fail cannot_be(absent(value, "insertedText"), "string", "") }
+    let tree = number_in(value, "__codemodTree")?
+    let file = text_in(value, "__codemodFile")?
+    if given(value, "astEdit") is .Some(meta) {
+        edit.holes = read_holes(meta)?
+        edit.origin = .Some(text_of_meta(meta, "origin")? ?? "codemod/ast-edit")
+        if meta.get_view("root") is .Some(root) && !root.is_null() && !root.is_number() { fail bad_meta("root is a number") }
+        if tree.is_none() { tree = number_in(meta, "root")? }
+        let made_on = text_of_meta(meta, "file")?
+        if file.is_none() { file = made_on }
+    }
+    MadeEdit { edit, tree: if tree is .Some(id) { .Some(id.to_u64()) } else { .None }, file: if file is .Some(name) && !name.is_empty() { file.clone() } else { .None } }
+}
+
+priv fn bad_meta(why: str) -> Thrown { cannot_be("value", "astEdit", why) }
+
+priv fn text_of_meta(meta: std.json.Value, key: str) -> Option<str> fails { Thrown } {
+    let found = given(meta, key) ?? return .None
+    .Some(found.as_str() ?? fail bad_meta("${key} is a string"))
+}
+
+priv fn read_holes(meta: std.json.Value) -> Vec<Hole> fails { Thrown } {
+    if !meta.is_object() { fail bad_meta("it is an object") }
+    let holes: Vec<Hole> = []
+    let .Some(list) = meta.get_view("holes") else { return holes }
+    if !list.is_array() { fail bad_meta("holes is a list") }
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(one) {
+            let indent = ""
+            if one.get_view("indent") is .Some(given) { indent = given.as_str() ?? fail bad_meta("indent is a string") }
+            holes.push(Hole {
+                from: Range { start: whole(one, "startPos")?, end: whole(one, "endPos")? }
+                at: whole(one, "at")?
+                len: whole(one, "length")?
+                dedent: if one.get_view("dedent").is_some() { whole(one, "dedent")? } else { 0 }
+                indent
+            })
+        }
+    }
+    holes
+}
+
+priv fn whole(value: std.json.Value, key: str) -> u64 fails { Thrown } {
+    if value.get_view(key) is .Some(found) && found.as_u64() is .Some(n) && n <= 4_294_967_295 { return n }
+    fail bad_meta("${key} is a whole number")
+}
+
+/// The option `overlaps`; `None` when it is not given.
+priv fn read_overlaps(options: std.json.Value, who: str, type_error: bool) -> Option<Overlaps> fails { Thrown } {
+    let asked = text_in(options, "overlaps")? ?? return .None
+    match asked {
+        "error" => .Some(.Refused)
+        "first-wins" => .Some(.FirstWins)
+        other => fail Thrown { message: "${who}overlaps is \"error\" or \"first-wins\", not ${wire.quoted(other)}", type_error }
+    }
+}

@@ -1,0 +1,62 @@
+/// What the CLI and the packages below it ask of each other.
+namespace core
+
+/// A question with a list of answers.
+pub struct SelectionPrompt {
+    pub title: str
+    pub options: Vec<SelectionOption>
+    pub default_index: u64 = 0
+}
+
+pub struct SelectionOption {
+    pub value: str
+    pub label: str
+}
+
+/// A question that cannot be answered now; the caller may ask again later.
+pub struct Deferred { pub message: str }
+
+/// Whether changing the files at `path` is fine although git could not bring
+/// them back.
+pub struct DirtyGitApproval {
+    pub path: str
+    pub kind: DirtyGit
+}
+
+@derive(Copy, Eq)
+pub enum DirtyGit { UncommittedChanges, NotTracked }
+
+/// Installs agent skills for the `install-skill` steps of a workflow.yaml.
+pub service SkillInstaller {
+    /// What the installation printed.
+    fn install(request: InstallSkillRequest) -> str fails { NotInstalled };
+}
+
+pub struct InstallSkillRequest {
+    pub install_skill: models.InstallSkill
+    pub no_interactive: bool
+    /// Where the workflow's package is.
+    pub bundle_path: str
+    pub target_path: str
+    pub env: Map<str, str>
+}
+
+pub struct NotInstalled { pub message: str }
+
+/// How a command that runs workflows prints.
+@derive(Copy, Eq)
+pub enum OutputFormat { Text, Jsonl }
+
+pub fn OutputFormat.name(f: OutputFormat) -> str { if f == .Text { "text" } else { "jsonl" } }
+
+/// The format with this name, in any case, or what is wrong with the name.
+pub fn output_format(name: str) -> OutputFormat fails { UnknownFormat } {
+    let lower = std.text.lower(name)
+    match lower {
+        "text" => .Text
+        "jsonl" => .Jsonl
+        _ => fail UnknownFormat { message: "unknown output format: ${lower}" }
+    }
+}
+
+pub struct UnknownFormat { pub message: str }

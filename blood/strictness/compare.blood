@@ -1,0 +1,100 @@
+namespace strictness
+
+/// How much two texts may differ and still count as the same.
+@derive(Copy, Eq)
+pub enum Strictness {
+    /// Not at all.
+    Strict
+    /// The same tokens: white space between them is ignored.
+    Cst
+    /// The same tree of named nodes: punctuation is ignored too.
+    Ast
+    /// The same tree when the order is ignored where it means nothing, as
+    /// for the members of an object.
+    Loose
+}
+
+pub struct UnknownStrictness { pub message: str }
+
+pub fn strictness_named(name: str) -> Strictness fails { UnknownStrictness } {
+    match std.text.lower(name) {
+        "strict" => .Strict
+        "cst" => .Cst
+        "ast" => .Ast
+        "loose" => .Loose
+        _ => fail UnknownStrictness { message: "Invalid strictness level: '$name'. Valid options are: strict, cst, ast, loose" }
+    }
+}
+
+pub fn Strictness.name(s: Strictness) -> str {
+    match s {
+        .Strict => "strict"
+        .Cst => "cst"
+        .Ast => "ast"
+        .Loose => "loose"
+    }
+}
+
+/// Why trees could not be compared. Names the language as it was given.
+pub enum CompareError {
+    UnsupportedLanguage(str)
+    NoParser(str)
+    ExpectedNotParsed
+    ActualNotParsed
+}
+
+pub fn CompareError.message(e: CompareError) -> str {
+    match e {
+        .UnsupportedLanguage(language) => "no normalizer found for language '$language'"
+        .NoParser(language) => "failed to create parser for language '$language'"
+        .ExpectedNotParsed => "failed to parse expected code"
+        .ActualNotParsed => "failed to parse actual code"
+    }
+}
+
+pub struct Verdict {
+    pub same: bool
+    /// What the user should know: that a level could not be used.
+    pub warnings: Vec<str> = []
+}
+
+/// Whether the texts count as the same. A level that cannot be used for the
+/// language falls back to the next stricter one, and in the end to comparing
+/// the texts themselves.
+pub fn compare(level: Strictness, expected: str, actual: str, language: str) -> Verdict needs { Trees } {
+    let warnings: Vec<str> = []
+    let now = level
+    loop {
+        let (name, next, next_name) = match now {
+            .Strict => return Verdict { same: expected == actual, warnings },
+            .Cst => ("CST", Strictness.Strict, "exact string"),
+            .Ast => ("AST", Strictness.Cst, "CST"),
+            .Loose => ("Loose", Strictness.Ast, "AST"),
+        }
+        match (try same_at(now, expected, actual, language)) {
+            .Ok(same) => return Verdict { same, warnings }
+            .Err(why) => warnings.push("Warning: $name comparison failed (${why.message()}), falling back to $next_name comparison")
+        }
+        now = next
+    }
+}
+
+/// Whether the texts count as the same at exactly this level.
+pub fn same_at(level: Strictness, expected: str, actual: str, language: str) -> bool needs { Trees } fails { CompareError } {
+    if level == .Strict { return expected == actual }
+    let (a, b) = both(level, expected, actual, language)?
+    same(a, b)
+}
+
+priv fn both(level: Strictness, expected: str, actual: str, language: str) -> (Node, Node) needs { Trees } fails { CompareError } {
+    let .Some(known) = language_named(language) else { fail .UnsupportedLanguage(language.clone()) }
+    let first = try { Trees.parse(known.name(), expected)? } catch {
+        NoTree.NoParser => fail .NoParser(language.clone())
+        NoTree.NotParsed => fail .ExpectedNotParsed
+    }
+    let second = try { Trees.parse(known.name(), actual)? } catch {
+        NoTree.NoParser => fail .NoParser(language.clone())
+        NoTree.NotParsed => fail .ActualNotParsed
+    }
+    (nodes_of(first, expected, level, known), nodes_of(second, actual, level, known))
+}

@@ -1,0 +1,21 @@
+Package {
+    name: "step_code"
+    deps: [
+        Dep { name: "each_file", source: .Path { path: "../each_file" } },
+        Dep { name: "edits", source: .Path { path: "../edits" } },
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true },
+        Dep { name: "expr", source: .Path { path: "../expr" } },
+        Dep { name: "js", source: .Path { path: "../js" }, allow_ffi: true },
+        Dep { name: "language_core", source: .Path { path: "../language_core" } },
+        Dep { name: "layout", source: .Path { path: "../layout" } },
+        Dep { name: "sandbox", source: .Path { path: "../sandbox" }, caps: [.Env, .Fs], allow_ffi: true },
+        Dep { name: "semantics", source: .Path { path: "../semantics" }, allow_ffi: true },
+        Dep { name: "staging", source: .Path { path: "../staging" } },
+        Dep { name: "target", source: .Path { path: "../target" } },
+        Dep { name: "target_fs", source: .Path { path: "../target_fs" } },
+        Dep { name: "wire", source: .Path { path: "../wire" } },
+        Dep { name: "workflow_build", source: .Path { path: "../workflow_build" }, allow_ffi: true },
+    ]
+    // The tests call the engine library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

@@ -1,0 +1,93 @@
+/// HTTP requests, as the rest of the port makes them. The live layer is
+/// `engines.Http`: it goes through rustls, since Blood's own TLS is unaudited
+/// and these requests carry people's tokens.
+namespace web
+
+pub struct Request {
+    pub method: str = "GET"
+    pub url: str
+    pub headers: Vec<(str, str)> = []
+    pub body: Vec<u8> = []
+    /// Give up after this long; 0 waits as long as it takes.
+    pub timeout_ns: u64 = 0
+    /// The same, for making the connection.
+    pub connect_timeout_ns: u64 = 0
+    /// The same, for each wait for more of the response.
+    pub read_timeout_ns: u64 = 0
+    /// The most bytes the response may have; 0 is no limit.
+    pub max_body: u64 = 0
+    pub redirects: Redirects = .Follow
+    /// Decode a compressed body (`Content-Encoding`) and ask servers for one.
+    /// Without, the body is what was sent, such as an archive that a CDN
+    /// labels as gzip.
+    pub decode: bool = true
+}
+
+@derive(Copy, Eq)
+pub enum Redirects {
+    Follow
+    /// A redirect is the response.
+    Stop
+    /// A redirect to another origin is the response, so that headers stay
+    /// with the host they are for.
+    SameOrigin
+}
+
+pub struct Response {
+    pub status: u16
+    /// Names are in lower case.
+    pub headers: Vec<(str, str)> = []
+    pub body: Vec<u8> = []
+    /// Where it came from, after redirects; empty when that is not known.
+    pub url: str = ""
+}
+
+/// No response came: the address, the connection or the time ran out.
+pub struct Unreachable {
+    pub url: str
+    pub reason: str
+    /// What is behind the reason, from the outside in.
+    pub causes: Vec<str> = []
+    pub timed_out: bool = false
+    /// The response was larger than the request allowed.
+    pub too_large: bool = false
+}
+
+pub shareable service Web {
+    /// Send a request and read the whole response, whatever its status.
+    fn send(request: Request) -> Response fails { Unreachable };
+}
+
+pub fn get(url: str) -> Request { Request { url: url.clone() } }
+
+/// Whether the status is in the 200s.
+pub fn Response.ok(r: Response) -> bool { r.status >= 200 && r.status < 300 }
+
+/// The body as text, decoded lossily.
+pub fn Response.text(r: Response) -> str { std.text.from_utf8_lossy(r.body.view_of()) }
+
+/// The first header with this lower-case name.
+pub fn Response.header(r: Response, name: str) -> Option<str> {
+    for (key, value) in r.headers { if key == name { return .Some(value.clone()) } }
+    .None
+}
+
+/// Answers from a list, for tests: the first entry whose URL is the
+/// request's. Any other address is unreachable.
+pub layer Web.Canned(move answers: Vec<(str, Response)>): Web {
+    fn send(request: Request) -> Response fails { Unreachable } {
+        for (url, response) in answers { if url == request.url { return response.clone() } }
+        fail Unreachable { url: request.url.clone(), reason: "no answer is set up for it" }
+    }
+}
+
+/// Answers one after the other, for tests, whatever the address; after the
+/// last one, nothing is reachable.
+pub layer Web.Script(move answers: Vec<Response>): Web {
+    let turn: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn send(request: Request) -> Response fails { Unreachable } {
+        let at = turn.fetch_add(1, .SeqCst)
+        if at < answers.len() { return answers[at].clone() }
+        fail Unreachable { url: request.url.clone(), reason: "no answer is left" }
+    }
+}

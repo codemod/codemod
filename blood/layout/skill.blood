@@ -1,0 +1,48 @@
+/// Where a package keeps the skill it gives to coding agents.
+namespace layout
+
+pub const SKILL_FOLDER: str = "agents/skill"
+pub const SKILL_FILE: str = "SKILL.md"
+
+/// `@scope/name` without its scope.
+priv fn skill_name(package: str) -> str {
+    let parts = package.split("/")
+    let last = parts[parts.len() - 1].clone()
+    while last.starts_with("@") { last = last[1..].clone() }
+    last
+}
+
+/// The folder a package's skill belongs in.
+pub fn authored_skill_dir(directory: str, package: str) -> str { join(join(directory, SKILL_FOLDER), skill_name(package)) }
+
+pub fn authored_skill_file(directory: str, package: str) -> str { join(authored_skill_dir(directory, package), SKILL_FILE) }
+
+/// The same relative to the package, for its files and for people.
+pub fn authored_skill_hint(package: str) -> str { "./${SKILL_FOLDER}/${skill_name(package)}/${SKILL_FILE}" }
+
+/// The skill file a workflow names: a Markdown file, or the folder with
+/// `SKILL.md` in it.
+pub fn configured_skill_file(directory: str, configured: str) -> Option<str> {
+    let path = trimmed(configured)
+    let .Some(relative) = relative_path(path) else { return .None }
+    let full = join(directory, relative)
+    let is_folder = path.ends_with("/") || path.ends_with("\\") || !std.text.ascii_lower_str(relative).ends_with(".md")
+    .Some(if is_folder { join(full, SKILL_FILE) } else { full })
+}
+
+/// The folder of the skill a package has: the one with its name, or the only
+/// one.
+pub fn find_authored_skill(directory: str, package: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    if package is .Some(name) {
+        let expected = authored_skill_dir(directory, name)
+        if is_file(join(expected, SKILL_FILE)) { return .Some(expected) }
+    }
+    let root = join(directory, SKILL_FOLDER)
+    let .Some(entries) = (try std.sys.Fs.list(root)).ok() else { return .None }
+    let found: Vec<str> = []
+    for entry in entries {
+        let folder = join(root, entry.name)
+        if is_file(join(folder, SKILL_FILE)) { found.push(folder) }
+    }
+    if found.len() == 1 { .Some(found[0].clone()) } else { .None }
+}

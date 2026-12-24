@@ -1,0 +1,235 @@
+/// The call graph: what code calls, and what calls it.
+namespace flow
+
+/// Most steps or call graph entries that one answer has.
+const RESULT_LIMIT: u64 = 50000
+
+/// Call graph entries by file, in the order they are found.
+struct Entries { files: Map<File, Vec<language_core.CallGraphEntry>> = Map.new(), count: u64 = 0 }
+
+/// False when the answer is full.
+fn Entries.push(mut entries: Entries, file: File, move entry: language_core.CallGraphEntry) -> bool {
+    if entries.count >= RESULT_LIMIT { return false }
+    entries.count += 1
+    entries.files.push_entry(file, move entry)
+    true
+}
+
+/// The answer, with the contents that the ranges of each file point into.
+fn Entries.result(entries: Entries, p: Program, contents: Map<File, str>, truncated: bool, unparsed: Vec<language_core.UnparsedFile>) -> language_core.CallGraphResult {
+    let files: Vec<language_core.CallGraphFile> = []
+    for at in 0..entries.files.len() {
+        let file = entries.files.keys_view()[at]
+        let .Some(content) = contents.lookup(file) else { continue }
+        files.push(language_core.CallGraphFile { file_path: p.path(file).to_owned(), content, entries: entries.files.values_view()[at].clone() })
+    }
+    language_core.CallGraphResult { files, truncated, unparsed: unparsed.clone() }
+}
+
+pub fn call_graph(mut p: Program, at: Place, options: language_core.CallGraphOptions) -> language_core.CallGraphResult needs { Files, Host } {
+    let before = p.enter_from(at, options.from)
+    let result = if options.direction is .Callees { callees_at(mut p, at, options) } else { callers_at(mut p, at, options) }
+    p.walk.receiver = before
+    result
+}
+
+priv fn callers_at(mut p: Program, at: Place, options: language_core.CallGraphOptions) -> language_core.CallGraphResult needs { Files, Host } {
+    let start = target_functions(mut p, at)
+    if start.is_empty() { language_core.CallGraphResult {} } else { callers(mut p, start, options) }
+}
+
+/// Which calls the first step takes.
+@derive(Copy)
+priv enum FirstStep {
+    /// All that its function makes.
+    All
+    Call(u32)
+    /// Those inside of a range.
+    Within(language_core.ByteRange)
+}
+
+priv fn callees_at(mut p: Program, at: Place, options: language_core.CallGraphOptions) -> language_core.CallGraphResult needs { Files, Host } {
+    let Place { file, range } = at
+    let is_open = p.open(file)
+    // The whole module: the calls made while it is evaluated.
+    if is_open && is_whole_text(p.source(file), range) { return callees(mut p, [Scope { file, function: .None }], .All, options) }
+    if is_open && call_at(p.at(file), range) is .Some(index) {
+        return callees(mut p, [Scope { file, function: p.at(file).calls[index].function }], .Call(index), options)
+    }
+    let start = functions_at(mut p, at, false)
+    if !start.is_empty() { return callees(mut p, start, .All, options) }
+    if !is_open { return language_core.CallGraphResult {} }
+    let facts = p.at(file)
+    let enclosing = facts.function_at(range)
+    // `export const f = () => {}` as a whole statement: f.
+    if !facts.calls.any({ call => call.function == enclosing && call.range.is_within(range) }) {
+        let declared = outermost_functions(p, at)
+        if !declared.is_empty() { return callees(mut p, [scope_of(function) for function in declared], .All, options) }
+    }
+    // Any other code: the calls written in it.
+    callees(mut p, [Scope { file, function: enclosing }], .Within(range), options)
+}
+
+/// Whether a range covers all code of a file.
+priv fn is_whole_text(text: str, range: language_core.ByteRange) -> bool {
+    let first: u64 = 0
+    while first < text.len() && is_white(std.text.scalar_at(text, first)) { first += std.text.scalar_len(text.byte(first)) }
+    let last = text.len()
+    while last > first {
+        let start = last - 1
+        while start > first && text.byte(start) & 0xC0 == 0x80 { start -= 1 }
+        if !is_white(std.text.scalar_at(text, start)) { break }
+        last = start
+    }
+    last > first && range.start.to_u64() <= first && range.end.to_u64() >= last
+}
+
+/// The characters that have Unicode's `White_Space` property.
+priv fn is_white(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 0x20 || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000
+}
+
+/// The call at a range: the call or `new` itself, or for JSX the element,
+/// its opening tag or its name.
+priv fn call_at(facts: Facts, range: language_core.ByteRange) -> Option<u32> {
+    if facts.exact(range) is .Some(node) && facts.call_by_node.lookup(node) is .Some(index) { return .Some(index) }
+    for index in 0..facts.calls.len() {
+        let call = facts.calls[index]
+        // The opening tag starts with the element, the tag name right after
+        // its `<`.
+        let is_tag = range.start == call.range.start || range.start == call.range.start + 1
+        if call.is_jsx && is_tag && range.is_within(call.range) { return .Some(index.to_u32()) }
+    }
+    .None
+}
+
+/// A function to look into, on a known receiver.
+@derive(Copy, Eq, Hash)
+priv struct Visit { scope: Scope, receiver: Option<Receiver> }
+
+/// One entry per call for direct callees, and per function for deeper ones.
+@derive(Copy, Eq, Hash)
+priv struct Reported { function: FunctionId, from: Option<(File, u32)> }
+
+/// A walk from functions to what they call.
+priv struct Callees {
+    entries: Entries = Entries {}
+    visited: Set<Visit> = Set.new()
+    reported: Set<Reported> = Set.new()
+    queue: std.VecDeque<(Visit, u32)> = std.VecDeque.new()
+}
+
+priv fn callees(mut p: Program, start: Vec<Scope>, first: FirstStep, options: language_core.CallGraphOptions) -> language_core.CallGraphResult needs { Files, Host } {
+    let outer = p.walk.receiver
+    let walk = Callees {}
+    for scope in start {
+        let visit = Visit { scope, receiver: .None }
+        if first is .All { walk.visited.insert(visit) }
+        walk.queue.push_back((visit, 0))
+    }
+    let looked_at: Set<File> = Set.new()
+    let unparsed: Vec<language_core.UnparsedFile> = []
+    let truncated = false
+    while !truncated {
+        let .Some((visit, depth)) = walk.queue.pop_front() else { break }
+        let Scope { file, function } = visit.scope
+        if options.max_depth is .Some(max) && depth >= max || !p.open(file) { continue }
+        p.walk.receiver = if visit.receiver.is_some() { visit.receiver } else { outer }
+        if looked_at.insert(file) { unparsed_imports(mut p, file, mut unparsed) }
+        for index in 0..p.at(file).calls.len().to_u32() {
+            let call = p.at(file).calls[index]
+            let is_wanted = depth > 0 || match first { .All => true, .Call(only) => index == only, .Within(range) => call.range.is_within(range) }
+            if call.function != function || !is_wanted { continue }
+            if !walk.follow(mut p, CallId { file, index }, depth, options) {
+                truncated = true
+                break
+            }
+        }
+        p.walk.receiver = outer
+    }
+    let contents: Map<File, str> = Map.new()
+    for file in walk.entries.files.keys_view() { if p.open(file) { contents.insert(file, p.source(file).to_owned()) } }
+    walk.entries.result(p, contents, truncated, unparsed)
+}
+
+/// Imports that do not parse hide the callees in them.
+priv fn unparsed_imports(mut p: Program, file: File, mut unparsed: Vec<language_core.UnparsedFile>) needs { Host } {
+    let modules = [imported.module for imported in p.at(file).imports.values_view()]
+    modules.sort_by({ a, b => p.text(a).cmp(p.text(b)) })
+    modules.dedup()
+    for module in modules {
+        let .Some(failure) = Host.import_parse_error(mut p, file, module) else { continue }
+        if !unparsed.any({ known => known.file_path == failure.file_path }) { unparsed.push(failure) }
+    }
+}
+
+/// Report what a call calls and queue it. False when the answer is full.
+priv fn Callees.follow(mut walk: Callees, mut p: Program, id: CallId, depth: u32, options: language_core.CallGraphOptions) -> bool needs { Files, Host } {
+    let found = invocations(mut p, id, true)
+    let targets = [CallTarget { function: target.function, via: target.via } for target in found]
+    if targets.is_empty() && !walk.report_unresolved(mut p, id, depth) { return false }
+    targets.append_move(callback_targets(mut p, id, targets))
+    for target in targets {
+        let CallTarget { function, via } = target
+        if !p.open(function.file) { continue }
+        if options.transitive && !options.stop_at.contains(via) {
+            let visit = Visit { scope: scope_of(function), receiver: .None }
+            if found.find_index({ other => other.function == function && other.via == via }) is .Some(at) { visit.receiver = receiver_of(mut p, id, found[at]) }
+            if walk.visited.insert(visit) {
+                if walk.visited.len() > RESULT_LIMIT { return false }
+                walk.queue.push_back((visit, depth + 1))
+            }
+        }
+        let from: Option<(File, u32)> = if depth == 0 { .Some((id.file, p.call(id).range.start)) } else { .None }
+        if !walk.reported.insert(Reported { function, from }) { continue }
+        let Function { range, name, .. } = p.function(function)
+        if !walk.entries.push(function.file, call_entry(p, id, range, name, via, depth)) { return false }
+    }
+    true
+}
+
+/// A call of no workspace function: the declarations it lands on (a method
+/// in a `.d.ts`), where the walk stops, else the call itself.
+priv fn Callees.report_unresolved(mut walk: Callees, mut p: Program, id: CallId, depth: u32) -> bool needs { Files, Host } {
+    let via = unresolved_kind(p.call(id))
+    let declared = declared_targets(mut p, id)
+    for DeclaredTarget { place, name } in declared {
+        if !walk.entries.push(place.file, call_entry(p, id, place.range, .Some(name), via, depth)) { return false }
+    }
+    if !declared.is_empty() { return true }
+    let call = p.call(id)
+    let entry = call_entry(p, id, call.range, .Some(call.callee_text), via, depth)
+    entry.resolved = false
+    if p.walk.receiver_in(id.file, p.call(id).function) is .None { entry.declaration = Host.typed_declaration(mut p, id) }
+    walk.entries.push(id.file, entry)
+}
+
+priv fn call_entry(p: Program, id: CallId, range: language_core.ByteRange, name: Option<Name>, via: language_core.CallEdgeKind, depth: u32) -> language_core.CallGraphEntry {
+    let call_site = language_core.CallSite { file_path: p.path(id.file).to_owned(), range: p.call(id).range }
+    language_core.CallGraphEntry { range, name: p.name_text(name), resolved: true, via, depth: depth + 1, call_site: .Some(call_site) }
+}
+
+priv fn unresolved_kind(call: Call) -> language_core.CallEdgeKind {
+    if call.callee is .Member { .. } { return if call.is_jsx { .Jsx } else { .Method } }
+    if call.is_new { .Constructor } else if call.is_jsx { .Jsx } else { .Direct }
+}
+
+@derive(Copy)
+priv struct DeclaredTarget { place: Place, name: Name }
+
+/// The declarations a member call lands on when it calls no workspace
+/// function: method signatures, with no code that runs.
+priv fn declared_targets(mut p: Program, id: CallId) -> Vec<DeclaredTarget> needs { Files, Host } {
+    let facts = p.at(id.file)
+    let call = facts.calls[id.index]
+    if call.is_jsx || call.is_new || !(call.callee is .Member { .. }) || facts.registry_member_calls.contains(call.range) { return [] }
+    let found: Vec<DeclaredTarget> = []
+    for callee in callee_origins(mut p, id) {
+        let .Signature { member, .. } = callee else { continue }
+        let declared = p.type_at(member.of).members[member.index]
+        found.push(DeclaredTarget { place: Place { file: member.of.file, range: declared.range }, name: declared.name })
+    }
+    found.sort_by({ a, b => p.compare_places(a.place, b.place) })
+    found.dedup_by({ a, b => a.place == b.place })
+    found
+}

@@ -1,0 +1,45 @@
+/// Comparing an output with what was expected.
+namespace testing_utils
+
+priv const WARNING: str = "Warning: Language could not be detected for loose comparison mode. Tree-based comparison (loose/ast/cst) requires a language to select the parser. Falling back to strict (exact string) comparison. Use --language to specify the language explicitly.\n"
+
+/// Notes for which languages it is asked, and has a parser for none.
+layer strictness.Trees.Noting: strictness.Trees needs { Seen } {
+    fn parse(language: str, _text: str) -> strictness.Tree fails { strictness.NoTree } {
+        Seen.add(language)
+        fail .NoParser
+    }
+}
+
+test "white space around lines can be ignored" {
+    provide { Seen.Kept, Output.Kept, strictness.Trees.Noting } {
+        let options = TestOptions { ignore_whitespace: true }
+        assert matches("  a\n\n\u{a0}b c \r\n", "a\nb c", .None, options)
+        assert !matches("a\nb  c", "a\nb c", .None, options)
+        assert !matches("a\n", "a", .None, TestOptions {})
+        assert Seen.all().is_empty()
+    }
+}
+
+test "the language comes from the options, then from the file" {
+    provide { Seen.Kept, Output.Kept, strictness.Trees.Noting } {
+        let options = TestOptions { strictness: .Loose, ignore_whitespace: true }
+        assert matches("a", "a", .Some("x/a.xyz"), options)
+        assert Seen.all() == ["err Warning: --ignore-whitespace only applies to strict mode. It has no effect with loose mode, which already handles whitespace differences.\n", "err $WARNING"]
+        assert matches("a", "a", .Some("x/a.py"), TestOptions { strictness: .Cst })
+        options.language = .Some("go")
+        assert matches("a", "a", .Some("x/a.py"), options)
+        let asked = Seen.all().filter({ note => note is "python" | "go" })
+        assert asked.contains("python") && asked.contains("go")
+    }
+}
+
+test "a mismatch shows the lines around each change" {
+    let old = "1\n2\n3\n4\n5\n6\n7\n8\n9\n"
+    let new = "1\n2\n3\nfour\n5\n6\n7\n8\nnine\n"
+    assert changes(old, new, 1) == " 3\n-4\n+four\n 5\n 8\n-9\n+nine\n"
+    assert changes(old, new, 0) == "-4\n+four\n-9\n+nine\n"
+    assert changes(old, new, 3) == " 1\n 2\n 3\n-4\n+four\n 5\n 6\n 7\n 8\n-9\n+nine\n"
+    assert changes("a\r\nb", "a\nb\r", 3) == "-a\r\n-b\n+a\n+b\r"
+    assert mismatch("t", "a", "b", TestOptions {}) == "Output mismatch for test 't':\n-a\n+b\n"
+}

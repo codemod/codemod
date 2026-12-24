@@ -1,0 +1,110 @@
+/// What one file declares, imports and exports.
+namespace javascript_facts
+
+/// A symbol is named by its place in the list of its file.
+pub struct Symbol {
+    pub name: str
+    pub kind: language_core.SymbolKind
+    pub range: language_core.ByteRange
+    /// Where it is used, without the declaration itself.
+    pub references: Vec<language_core.ByteRange>
+}
+
+pub struct Imported {
+    pub local_name: str
+    /// Its name in the module, if written.
+    pub imported_name: Option<str>
+    pub module: str
+    pub range: language_core.ByteRange
+    pub is_default: bool
+    pub is_namespace: bool
+}
+
+pub struct Exported {
+    /// `*` for `export * from`.
+    pub name: str
+    pub symbol: Option<u32>
+    pub range: language_core.ByteRange
+    pub is_default: bool
+    /// The module of `export … from`.
+    pub from: Option<str>
+    /// What it is called where it comes from: `a` of `export { a as b }`.
+    pub local_name: Option<str>
+    /// `a as b`.
+    pub specifier_range: Option<language_core.ByteRange>
+    /// `a` of `a as b`.
+    pub local_range: Option<language_core.ByteRange>
+}
+
+pub struct Symbols { pub all: Vec<Symbol>, pub imports: Vec<Imported>, pub exports: Vec<Exported> }
+
+pub fn encloses(outer: language_core.ByteRange, inner: language_core.ByteRange) -> bool { inner.is_within(outer) }
+
+/// The smallest symbol around a range.
+pub fn Symbols.at(symbols: Symbols, range: language_core.ByteRange) -> Option<u32> {
+    let best: Option<u32> = .None
+    let size = std.u32.MAX
+    for id in 0..symbols.all.len() {
+        let found = symbols.all[id].range
+        if encloses(found, range) && (best is .None || found.len() < size) {
+            best = .Some(id.to_u32())
+            size = found.len()
+        }
+    }
+    best
+}
+
+/// The symbol that is used at a range.
+pub fn Symbols.used_at(symbols: Symbols, range: language_core.ByteRange) -> Option<u32> {
+    for id in 0..symbols.all.len() {
+        for reference in symbols.all[id].references { if encloses(reference, range) { return .Some(id.to_u32()) } }
+    }
+    .None
+}
+
+pub fn Symbols.import_at(symbols: Symbols, range: language_core.ByteRange) -> Option<u64> {
+    symbols.imports.find_index({ import => import.range.overlaps(range) })
+}
+
+/// The binding that an import makes.
+pub fn Symbols.binding_of(symbols: Symbols, import: Imported) -> Option<u32> {
+    for id in 0..symbols.all.len() {
+        if encloses(import.range, symbols.all[id].range) && symbols.all[id].name == import.local_name { return .Some(id.to_u32()) }
+    }
+    .None
+}
+
+/// The import that makes a binding.
+pub fn Symbols.import_of(symbols: Symbols, id: u32) -> Option<u64> {
+    let range = symbols.all[id].range
+    symbols.imports.find_index({ import => encloses(import.range, range) && import.local_name == symbols.all[id].name })
+}
+
+pub fn Symbols.export_named(symbols: Symbols, name: str) -> Option<u64> { symbols.exports.find_index({ export => export.name == name }) }
+
+pub fn Symbols.is_exported(symbols: Symbols, id: u32) -> bool { symbols.exports.any({ export => export.symbol == .Some(id) }) }
+
+/// The name in `export { a as b } from "./x"` around a range.
+pub fn Symbols.forwarded_at(symbols: Symbols, range: language_core.ByteRange) -> Option<u64> {
+    symbols.exports.find_index({ export => export.from.is_some() && export.specifier_range is .Some(specifier) && encloses(specifier, range) })
+}
+
+/// The name that the declaration at a range has outside of its file, if it is
+/// exported there (`default` for the default export).
+pub fn Symbols.export_name_at(symbols: Symbols, range: language_core.ByteRange) -> Option<str> {
+    let .Some(id) = symbols.all.find_index({ symbol => symbol.range == range }) else { return .None }
+    for export in symbols.exports {
+        if export.from.is_none() && export.symbol == .Some(id.to_u32()) { return .Some(export.public_name()) }
+    }
+    .None
+}
+
+pub fn Exported.public_name(export: Exported) -> str { if export.is_default { "default" } else { export.name.clone() } }
+
+/// The name an import asks its module for.
+pub fn Imported.asked_name(import: Imported) -> str {
+    if import.is_default { "default" } else { import.imported_name.clone() ?? import.local_name.clone() }
+}
+
+/// The place of an export in its file, for when it leads no further.
+pub fn Exported.site(export: Exported) -> language_core.ByteRange { export.specifier_range ?? export.range }

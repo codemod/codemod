@@ -1,0 +1,304 @@
+/// What callers pass to a function, by position and as its receiver. The
+/// table starts from the calls and binds that syntax resolves; then two
+/// relays add to it. Finding callers never needs the table itself.
+namespace flow
+
+/// A function with more callers than this can get anything.
+const DEFAULT_MAX_CALLERS: u32 = 16
+
+struct Incoming {
+    sites: Map<FunctionId, Vec<IncomingSite>> = Map.new()
+    /// The contents each file had. What is found in others is left out.
+    revisions: Map<File, u64> = Map.new()
+    /// Properties that functions store on the object literals they are
+    /// given: by object and property, the values.
+    object_stores: Map<NodeId, Map<Name, Vec<NodeId>>> = Map.new()
+}
+
+/// What one call passes.
+@derive(Eq)
+priv struct IncomingSite { args: Vec<NodeId>, receiver: Option<NodeId> }
+
+/// What parameter `position` of a function gets, or its receiver.
+fn Incoming.arguments(incoming: Incoming, mut p: Program, function: FunctionId, position: Option<u32>) -> Vec<NodeId> needs { Files } {
+    let .Some(sites) = incoming.sites.get_view(function) else { return [] }
+    if sites.len() > DEFAULT_MAX_CALLERS.to_u64() || !incoming.is_current(mut p, function.file) { return [] }
+    let found: Vec<NodeId> = []
+    for at in 0..sites.len() {
+        let site = sites[at]
+        let argument = if position is .Some(position) { site.args.get_cloned(position.to_u64()) } else { site.receiver }
+        if argument is .Some(argument) && incoming.is_current(mut p, argument.file) { found.push(argument) }
+    }
+    distinct(found)
+}
+
+/// The values stored as a property of an object literal by the functions it
+/// is given to.
+fn Incoming.stores(incoming: Incoming, mut p: Program, object: NodeId, key: Name) -> Vec<NodeId> needs { Files } {
+    let .Some(keys) = incoming.object_stores.get_view(object) else { return [] }
+    if !incoming.is_current(mut p, object.file) { return [] }
+    let found: Vec<NodeId> = []
+    for value in keys.lookup(key) ?? [] { if incoming.is_current(mut p, value.file) { found.push(value) } }
+    found
+}
+
+/// Whether a file still has the contents that the table was made from.
+fn Incoming.is_current(incoming: Incoming, mut p: Program, file: File) -> bool needs { Files } {
+    let .Some(revision) = incoming.revisions.lookup(file) else { return false }
+    p.open(file) && p.revision(file) == revision
+}
+
+/// The table: of one file in file scope, of the workspace otherwise. It is
+/// empty when the program keeps no table of calls, and while callers are
+/// being looked for.
+fn Program.incoming_table(mut p: Program, file: File) -> Shared<Incoming> needs { Files, Host } {
+    if p.walk.ignores_inputs { return Shared.new(Incoming {}) }
+    if p.rules.single_file && p.inputs_of != .Some(file) {
+        p.inputs_of = .Some(file)
+        drop_made(std.mem.replace(mut p.incoming, .None))
+        drop_made(std.mem.replace(mut p.projected, .None))
+    }
+    if p.incoming is .Some(known) { return known.share() }
+    let table = if p.rules.single_file {
+        Shared.new(Incoming.build(mut p, [file]))
+    } else if p.rules.keeps_calls {
+        let slot = p.common.tables.incoming.share()
+        let walk = std.mem.replace(mut p.walk, Walk {})
+        let made = table_of(move slot, { => Incoming.workspace(mut p) })
+        p.catch_up()
+        p.walk = walk
+        made
+    } else {
+        Shared.new(Incoming {})
+    }
+    // What a file's calls resolve to depends on the calls that are being
+    // resolved right now.
+    if !p.rules.single_file || p.walk.returns.is_empty() { drop_made(std.mem.replace(mut p.incoming, .Some(table.share()))) }
+    table
+}
+
+/// What the callers of its function pass as a parameter.
+fn parameter_inputs(mut p: Program, parameter: NodeId) -> Vec<NodeId> needs { Files, Host } {
+    let node = p.node(parameter)
+    let (.Some(index), .Some(position)) = (node.function, node.index) else { return [] }
+    let function = FunctionId { file: parameter.file, index }
+    callers_pass(mut p, function, .Some(position))
+}
+
+/// What a function is called on.
+fn receiver_inputs(mut p: Program, function: FunctionId) -> Vec<NodeId> needs { Files, Host } {
+    callers_pass(mut p, function, .None)
+}
+
+priv fn callers_pass(mut p: Program, function: FunctionId, position: Option<u32>) -> Vec<NodeId> needs { Files, Host } {
+    let table = p.incoming_table(function.file)
+    let found = Shared.with(table, { incoming => incoming.arguments(mut p, function, position) })
+    Shared.release(move table)
+    found
+}
+
+/// The object literal that an argument certainly is.
+fn object_owner(mut p: Program, argument: NodeId) -> Option<NodeId> needs { Files } {
+    if !p.open(argument.file) { return .None }
+    local_object(p.at(argument.file), argument.node).map({ move node => NodeId { file: argument.file, node } })
+}
+
+/// The values that functions store as a property of an object literal.
+fn object_stores(mut p: Program, object: NodeId, key: Name) -> Vec<NodeId> needs { Files, Host } {
+    let table = p.incoming_table(object.file)
+    let found = Shared.with(table, { incoming => incoming.stores(mut p, object, key) })
+    Shared.release(move table)
+    found
+}
+
+fn distinct(nodes: Vec<NodeId>) -> Vec<NodeId> {
+    let seen: Set<NodeId> = Set.new()
+    [node for node in nodes if seen.insert(node)]
+}
+
+/// The values that a parameter's pattern takes from the arguments.
+fn project_arguments(mut p: Program, parameter: NodeId, arguments: Vec<NodeId>) -> Vec<NodeId> needs { Files, Host } {
+    match p.at(parameter.file).parameter_properties.lookup(parameter.node) {
+        .Some(.Some(keys)) => {
+            let table = p.incoming_table(parameter.file)
+            let found = Shared.with(table, { incoming => project_sites(mut p, incoming, arguments, keys) })
+            Shared.release(move table)
+            found
+        }
+        .Some(.None) => []
+        .None => distinct(arguments)
+    }
+}
+
+/// Where callers write what the projection reads.
+priv fn projected_sites(mut p: Program, incoming: Incoming, file: File, projection: Projection) -> Vec<NodeId> needs { Files, Host } {
+    let node = p.at(file).nodes[projection.parameter]
+    let (.Some(index), .Some(position)) = (node.function, node.index) else { return [] }
+    let arguments = incoming.arguments(mut p, FunctionId { file, index }, .Some(position))
+    project_sites(mut p, incoming, arguments, projection.keys)
+}
+
+/// Where the property at the path `keys` of each argument is written.
+fn project_sites(mut p: Program, incoming: Incoming, arguments: Vec<NodeId>, keys: Vec<Name>) -> Vec<NodeId> needs { Files, Host } {
+    let sites = distinct(arguments)
+    for key in keys {
+        let projected: Vec<NodeId> = []
+        for argument in sites {
+            if object_owner(mut p, argument) is .Some(object) { projected.append_move(incoming.stores(mut p, object, key)) }
+            if !p.open(argument.file) { continue }
+            for base in origins_of(mut p, argument) { if property_site(mut p, base, key) is .Some(site) { projected.push(site) } }
+        }
+        sites = distinct(projected)
+    }
+    sites
+}
+
+priv fn property_site(mut p: Program, base: Origin, key: Name) -> Option<NodeId> needs { Files, Host } {
+    match base {
+        .Node(id) => {
+            let facts = p.at(id.file)
+            if facts.object_copies.has(id.node) { return copied_member(p, id, key).map({ move node => NodeId { file: id.file, node } }) }
+            if facts.open_objects.contains(id.node) { return .None }
+            let .Some(node) = facts.object_entry(id.node, key) else { return .None }
+            if is_accessor(facts, node) { .None } else { .Some(NodeId { file: id.file, node }) }
+        }
+        .Namespace { from, module } => {
+            let .Some(Place { file, range }) = p.resolve_import(from, module, key) else { return .None }
+            if !p.open(file) { return .None }
+            p.at(file).locate(range).map({ move node => NodeId { file, node } })
+        }
+        .BoundEntries(id) => {
+            let .Some(entries) = p.at(id.file).bound_entries.lookup(id.node) else { return .None }
+            let is_there = match entries.source {
+                .Namespace(module) => p.resolve_import(id.file, module, key).is_some()
+                .Object(object) => p.at(id.file).object_entry(object, key).is_some()
+            }
+            if is_there { .Some(NodeId { file: id.file, node: entries.bind }) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+/// A property path of a parameter.
+priv struct Projection { parameter: u32, keys: Vec<Name> }
+
+/// The parameters a node reads a property of: `options.name`, or a
+/// destructured `name`. Follows only aliases in the function.
+priv fn parameter_projections(facts: Facts, node: u32) -> Vec<Projection> {
+    if facts.parameter_properties.lookup(node) is .Some(pattern) {
+        return if pattern is .Some(keys) { [Projection { parameter: node, keys: keys.clone() }] } else { [] }
+    }
+    if !(facts.nodes[node].kind is .Member) { return [] }
+    let .Some(key) = facts.nodes[node].name else { return [] }
+    let stack = [edge.node for edge in facts.in_edges.of(node) if edge.kind is .Property]
+    let seen: Set<u32> = Set.new()
+    let found: Vec<Projection> = []
+    while stack.try_pop() is .Some(current) {
+        if !seen.insert(current) { continue }
+        let fact = facts.nodes[current]
+        let is_parameter = fact.binding && fact.kind is .Parameter
+        if !is_parameter || facts.rebound_bindings.contains(current) || facts.variadic.contains(current) {
+            for edge in facts.in_edges.of(current) { if is_copy(edge.kind) { stack.push(edge.node) } }
+            continue
+        }
+        let keys: Vec<Name> = match facts.parameter_properties.lookup(current) {
+            .Some(.Some(keys)) => keys
+            .Some(.None) => continue
+            .None => []
+        }
+        keys.push(key)
+        found.push(Projection { parameter: current, keys })
+    }
+    found
+}
+
+/// Where the values of a read `options.name` are written by the callers.
+fn member_inputs(mut p: Program, id: NodeId) -> Vec<NodeId> needs { Files, Host } {
+    let facts = p.at(id.file)
+    if !p.rules.parameter_inputs || !(facts.nodes[id.node].kind is .Member) || facts.is_store_target(id.node) { return [] }
+    let projections = parameter_projections(facts, id.node)
+    if projections.is_empty() { return [] }
+    let table = p.incoming_table(id.file)
+    let found = Shared.with(table, { incoming =>
+        let found: Vec<NodeId> = []
+        for projection in projections { found.append_move(projected_sites(mut p, incoming, id.file, projection)) }
+        distinct(found)
+    })
+    Shared.release(move table)
+    found
+}
+
+/// Reads of a property of a parameter, by the node whose value they read.
+struct ProjectedReads { reads: Map<NodeId, Vec<NodeId>> = Map.new() }
+
+priv fn ProjectedReads.build(mut p: Program, incoming: Incoming) -> ProjectedReads needs { Files, Host } {
+    let files: Set<File> = Set.new()
+    for function in incoming.sites.keys_view() { files.insert(function.file) }
+    let ordered = files.items()
+    ordered.sort_by({ a, b => p.compare_files(a, b) })
+    let index = ProjectedReads {}
+    for file in ordered {
+        if !p.open(file) { continue }
+        for node in 0..p.at(file).nodes.len().to_u32() {
+            let facts = p.at(file)
+            if !(facts.nodes[node].kind is .Member) && !facts.parameter_properties.contains(node) || facts.is_store_target(node) { continue }
+            for projection in parameter_projections(facts, node) {
+                for source in projected_sites(mut p, incoming, file, projection) {
+                    if incoming.is_current(mut p, source.file) { index.reads.push_entry(source, NodeId { file, node }) }
+                }
+            }
+        }
+    }
+    index
+}
+
+/// Where functions read a value as a property of one of their parameters.
+fn projected_reads(mut p: Program, id: NodeId) -> Vec<NodeId> needs { Files, Host } {
+    if !p.rules.parameter_inputs || !can_be_property(p.at(id.file), id.node) { return [] }
+    let table = p.incoming_table(id.file)
+    let found = Shared.with(table, { incoming =>
+        let projected = p.projected_table(incoming)
+        let reads = Shared.with(projected, { projected => projected.reads_of(mut p, incoming, id) })
+        Shared.release(move projected)
+        reads
+    })
+    Shared.release(move table)
+    found
+}
+
+priv fn ProjectedReads.reads_of(projected: ProjectedReads, mut p: Program, incoming: Incoming, id: NodeId) -> Vec<NodeId> needs { Files } {
+    if !incoming.is_current(mut p, id.file) { return [] }
+    let found: Vec<NodeId> = []
+    for read in projected.reads.lookup(id) ?? [] { if incoming.is_current(mut p, read.file) { found.push(read) } }
+    distinct(found)
+}
+
+/// Whether a value may be one that an object holds.
+priv fn can_be_property(facts: Facts, node: u32) -> bool {
+    if facts.nodes[node].binding || facts.nodes[node].kind is .Function { return true }
+    for store in facts.binding_stores.items() { if store.at == node { return true } }
+    for edge in facts.out_edges.of(node) {
+        if edge.kind is .Store || facts.object_members.has(edge.node) { return true }
+        for next in facts.out_edges.of(edge.node) { if facts.object_members.has(next.node) { return true } }
+    }
+    false
+}
+
+priv fn Program.projected_table(mut p: Program, incoming: Incoming) -> Shared<ProjectedReads> needs { Files, Host } {
+    if p.projected is .Some(known) { return known.share() }
+    let table = if p.rules.single_file {
+        let ignored = p.walk.ignore_inputs()
+        let made = Shared.new(ProjectedReads.build(mut p, incoming))
+        p.walk.ignores_inputs = ignored
+        made
+    } else {
+        let slot = p.common.tables.projected.share()
+        let walk = std.mem.replace(mut p.walk, Walk { ignores_inputs: true })
+        let made = table_of(move slot, { => ProjectedReads.build(mut p, incoming) })
+        p.catch_up()
+        p.walk = walk
+        made
+    }
+    if !p.rules.single_file || p.walk.returns.is_empty() { drop_made(std.mem.replace(mut p.projected, .Some(table.share()))) }
+    table
+}

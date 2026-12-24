@@ -1,0 +1,125 @@
+/// Chat completions, as Azure's OpenAI deployments speak them.
+namespace ai
+
+priv fn azure_body(request: CompletionRequest) -> std.json.Value fails { CompletionError } {
+    let messages: Vec<std.json.Value> = []
+    if request.preamble is .Some(preamble) {
+        messages.push(json_object([("role", json_text("system")), ("content", json_list([typed_text("text", "text", preamble)]))]))
+    }
+    for message in all_messages(request) { for item in chat_messages(message)? { messages.push(item.clone()) } }
+    let body: Vec<(str, std.json.Value)> = [("model", json_text(request.model)), ("messages", json_list(move messages))]
+    if !request.tools.is_empty() {
+        body.push(("tools", json_list([json_object([
+            ("type", json_text("function"))
+            ("function", json_object([("name", json_text(tool.name)), ("description", json_text(tool.description)), ("parameters", tool.parameters.clone())]))
+        ]) for tool in request.tools])))
+    }
+    json_object(move body)
+}
+
+/// Each tool result is a message of its own, and a message with tool results
+/// is nothing else.
+priv fn chat_messages(message: Message) -> Vec<std.json.Value> fails { CompletionError } {
+    let texts: Vec<str> = []
+    match message {
+        .User { content } => {
+            let results: Vec<std.json.Value> = []
+            for part in content {
+                match part {
+                    .Text(text) => texts.push(text.clone())
+                    .Document(text) => texts.push(text.clone())
+                    .ToolResult(result) => {
+                        let outputs: Vec<str> = []
+                        for output in result.content {
+                            let .Text(text) = output else { fail conversion("OpenAI does not support images in tool results. Tool results must be text.") }
+                            outputs.push(text.clone())
+                        }
+                        results.push(json_object([("role", json_text("tool")), ("tool_call_id", json_text(result.id)), ("content", json_text(std.text.join(outputs, "\n")))]))
+                    }
+                }
+            }
+            if !results.is_empty() { return results }
+            let said = if texts.len() == 1 { json_text(texts[0]) } else { json_list([typed_text("text", "text", text) for text in texts]) }
+            [json_object([("role", json_text("user")), ("content", said)])]
+        }
+        .Assistant { content, .. } => {
+            let calls: Vec<std.json.Value> = []
+            for part in content {
+                match part {
+                    .Text(text) => texts.push(text.clone())
+                    .ToolCall(call) => calls.push(json_object([
+                        ("id", json_text(call.id))
+                        ("type", json_text("function"))
+                        ("function", json_object([("name", json_text(call.name)), ("arguments", json_text(to_json(call.arguments)))]))
+                    ]))
+                    // This API has no place for earlier reasoning.
+                    .Reasoning(_) => ()
+                }
+            }
+            if texts.is_empty() && calls.is_empty() { return [] }
+            let fields: Vec<(str, std.json.Value)> = [("role", json_text("assistant"))]
+            if !texts.is_empty() { fields.push(("content", json_list([typed_text("text", "text", text) for text in texts]))) }
+            if !calls.is_empty() { fields.push(("tool_calls", json_list(move calls))) }
+            [json_object(move fields)]
+        }
+    }
+}
+
+priv fn azure_completion(reply: Reply) -> Completion fails { JsonError, CompletionError } {
+    try { chat_completion(reply)? } catch {
+        // Whatever is not a completion has to be an error with a message.
+        JsonError { .. } => {
+            let .Some(message) = text_at(reply.json, "message") else {
+                fail JsonError { message: "data did not match any variant of untagged enum ApiResponse" }
+            }
+            fail CompletionError.Provider(message)
+        }
+        _ => ?
+    }
+}
+
+priv fn chat_completion(reply: Reply) -> Completion fails { JsonError, CompletionError } {
+    let json = reply.json
+    for key in ["id", "object"] { let _ = reply.need_text(json, key)? }
+    let _ = reply.need_count(json, "created")?
+    let model = reply.need_text(json, "model")?
+    let total_tokens: u64 = 0
+    if reply.optional(json, "usage") is .Some(counts) {
+        let _ = reply.need_count(counts, "prompt_tokens")?
+        total_tokens = reply.need_count(counts, "total_tokens")?
+    }
+    let answers: Vec<Vec<AssistantContent>> = []
+    for choice in reply.need_list(json, "choices")? {
+        let _ = reply.need_count(choice, "index")?
+        let _ = reply.need_text(choice, "finish_reason")?
+        answers.push(chat_said(reply, reply.field(choice, "message")?)?)
+    }
+    if answers.is_empty() { fail CompletionError.Response("Response contained no choices") }
+    let content = answers[0].clone()
+    if content.is_empty() { fail CompletionError.Response(EMPTY_ANSWER) }
+    Completion { content, model, total_tokens }
+}
+
+priv fn chat_said(reply: Reply, message: std.json.Value) -> Vec<AssistantContent> fails { JsonError } {
+    let _ = reply.need_word(message, "role", ["assistant"])?
+    let content: Vec<AssistantContent> = []
+    if reply.optional(message, "content") is .Some(said) {
+        let texts: Vec<str> = []
+        if said.as_str() is .Some(text) { texts.push(text) } else {
+            for part in reply.need_list(message, "content")? {
+                let kind = reply.need_word(part, "type", ["text", "refusal"])?
+                texts.push(reply.need_text(part, kind)?)
+            }
+        }
+        for text in texts { if !text.is_empty() { content.push(AssistantContent.Text(text.clone())) } }
+    }
+    if reply.optional(message, "tool_calls").is_some() {
+        for call in reply.need_list(message, "tool_calls")? {
+            let id = reply.need_text(call, "id")?
+            let function = reply.field(call, "function")?
+            let name = reply.need_text(function, "name")?
+            content.push(AssistantContent.ToolCall(ToolCallPart { id, name, arguments: parse_json(reply.need_text(function, "arguments")?)? }))
+        }
+    }
+    content
+}

@@ -1,0 +1,26 @@
+Package {
+    name: "jssg"
+    deps: [
+        Dep { name: "auth" }
+        Dep { name: "console" }
+        Dep { name: "core" }
+        Dep { name: "engines", allow_ffi: true }
+        Dep { name: "expr" }
+        Dep { name: "layout" }
+        Dep { name: "line_diff" }
+        Dep { name: "manifest" }
+        Dep { name: "models" }
+        Dep { name: "sandbox", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "selection" }
+        Dep { name: "strictness" }
+        Dep { name: "telemetry" }
+        Dep { name: "testing_utils" }
+        Dep { name: "transforms", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "web" }
+        Dep { name: "wire" }
+        Dep { name: "workflow", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "workflow_build", source: .Path { path: "../workflow_build" }, allow_ffi: true }
+    ]
+    // The tests call the engine library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

@@ -1,0 +1,128 @@
+/// What a step does to the files of the target: from what the engine library
+/// says of it to the commit, which reports it.
+namespace workflow
+
+/// What a run did to files, for reports.
+shareable service Tally {
+    fn count(files: core.FileCounts);
+    fn add(diffs: Vec<core.FileDiff>);
+    fn taken() -> Changed;
+    /// Keep what the step at `position` planned, for the host that folds its
+    /// result: that commits or drops it then.
+    fn stage(position: u64, planned: Vec<target.PlannedChange>);
+    /// What the step staged, which is then forgotten.
+    fn staged(position: u64) -> Option<Vec<target.PlannedChange>>;
+}
+
+pub struct Changed {
+    pub files: core.FileCounts = core.FileCounts {}
+    /// In the order the steps committed them.
+    pub diffs: Vec<core.FileDiff> = []
+}
+
+layer Tally.New: Tally {
+    let kept: Shared<Mutex<Changed>> = Shared.new_mutex(Changed {})
+    let waiting: Shared<Mutex<Map<u64, Vec<target.PlannedChange>>>> = Shared.new_mutex(Map.new())
+
+    fn stage(position: u64, planned: Vec<target.PlannedChange>) { waiting.with_mutex({ mut all => all.insert(position, planned.clone()) }) }
+    fn staged(position: u64) -> Option<Vec<target.PlannedChange>> { waiting.with_mutex({ mut all => all.remove(position) }) }
+    fn count(files: core.FileCounts) {
+        kept.with_mutex({ mut all =>
+            all.files.modified += files.modified
+            all.files.unmodified += files.unmodified
+            all.files.with_errors += files.with_errors
+        })
+    }
+    fn add(diffs: Vec<core.FileDiff>) { kept.with_mutex({ mut all => all.diffs.append_move(diffs.clone()) }) }
+    fn taken() -> Changed { kept.with_mutex({ mut all => std.mem.replace(mut all, Changed {}) }) }
+}
+
+/// Lets a run write that is not `checked`, and asks about the others.
+layer Gate(checked: bool): target.WriteGate needs { target.WriteGate } {
+    fn pass() fails { target.Refused } { if checked { target.WriteGate.pass()? } }
+    fn passed() -> bool { !checked || target.WriteGate.passed() }
+}
+
+/// Asks the person about uncommitted changes, for the run `run`.
+layer AskFirst(run: str): target.Uncommitted needs { Interaction, state.RunStore } {
+    fn allow(dir: str, not_a_repository: bool) -> bool {
+        let approval: Approval = .UncommittedChanges { path: dir.clone(), not_a_repository }
+        Interaction.ask(Ask { id: approval.question_id(.None) }, approval) is .Approved
+    }
+    fn passed() {
+        let _ = try note_passed(run)
+    }
+}
+
+priv fn note_passed(run: str) needs { state.RunStore } fails { state.StoreError } {
+    let lock = state.RunStore.lock_run_state(run)?
+    defer state.RunStore.release(move lock)
+    if state.RunStore.get_run(run)? is .Some(record) && record.settings.check_uncommitted {
+        let kept = record.clone()
+        kept.settings.check_uncommitted = false
+        state.RunStore.put_run(kept)?
+    }
+}
+
+/// The syntax check of commits, by the parsers of the engine library.
+layer Parsers: target.Syntax needs { edits.Parser } {
+    fn problem(path: str, before: str, after: str) -> Option<str> { edits.new_syntax_error(edits.Recent.new(), .None, path, before, after) }
+}
+
+fn refused(why: target.Refused) -> StepError { .Failed(why.message.clone()) }
+
+/// Commit what a step planned and report each file whose text changed. A dry
+/// run reports what it would have changed when it ends.
+fn commit(run: Run, step: Step, planned: Vec<target.PlannedChange>) -> target.Done
+    needs { target.Target, Tally, Events, std.tasks.Tasks } fails { StepError } {
+    let done = target.Target.commit(planned.view_of()) catch { why => fail refused(why) }
+    let label = core.StepLabel { id: .Some("${step.position}"), name: .Some(step.label.clone()) }
+    let diffs = std.tasks.par_map(done.texts.view_of(), { file =>
+        let diff = core.unified_diff(file.path, file.before, file.after, core.DiffConfig {})
+        diff.step = label.clone()
+        diff
+    })
+    if !run.dry_run { for diff in diffs { Events.emit(.StepDiff { at: step.at.clone(), change: told_diff(diff, STEP_DIFF_LIMIT) }) } }
+    Tally.add(diffs)
+    Tally.count(core.FileCounts { modified: done.files() })
+    done
+}
+
+/// A diff as events have it; `limit` is the longest text that they carry.
+fn told_diff(diff: core.FileDiff, limit: u64) -> FileDiff {
+    let out = FileDiff { path: diff.path.clone(), diff: "", additions: diff.additions, deletions: diff.deletions }
+    if diff.text.len() <= limit { out.diff = diff.text.clone() } else { out.omitted = .Some(Omitted { bytes: diff.text.len(), limit }) }
+    out
+}
+
+/// What a dry run changed in the end.
+fn report_dry_run() needs { target.Target, Events } {
+    for file in target.Target.changes() {
+        let diff = core.unified_diff(file.path, file.before ?? "", file.after ?? "", core.DiffConfig {})
+        Events.emit(.RunDiff { change: told_diff(diff, wire.MAX_U64) })
+    }
+}
+
+/// The plan for what a step's code did besides returning: files changed
+/// through 1.x transforms, and what `commitChanges()` kept. `who` is named
+/// when its commit is refused.
+fn plan_of(who: str, changes: Vec<target.UnwrittenFile>, committed: Vec<target.Committed>) -> Vec<target.PlannedChange>
+    needs { target.Target, target.Syntax, std.sys.Fs } fails { StepError } {
+    let planned = target.plan_unwritten(target.Target.dir(), changes.view_of()) catch { why => fail refused(why) }
+    if !committed.is_empty() {
+        let kept = target.merge_alone(who, committed.clone(), { path => target.step_start(path) }) catch { why => fail refused(why) }
+        planned.append_move(kept)
+    }
+    planned
+}
+
+priv fn member(value: std.json.Value, name: str) -> Option<str> { if value.get_view(name) is .Some(found) { found.as_str() } else { .None } }
+
+/// The files that earlier steps of a dry run changed, for the step's code to
+/// see; none in a run that writes.
+fn earlier(run: Run) -> Option<Map<str, Option<str>>> needs { target.Target } {
+    if !run.dry_run { return .None }
+    let files: Map<str, Option<str>> = Map.new()
+    for (path, text) in target.Target.snapshot() { files.insert(path.clone(), text.clone()) }
+    .Some(files)
+}

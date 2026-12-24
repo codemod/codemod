@@ -1,0 +1,88 @@
+/// What files held before the step changed them, where the disk does not say.
+namespace staging
+
+/// Why a file cannot be had, in the words the step has always used.
+pub struct Unavailable {
+    pub why: str
+    /// There is no such file; false when it is there and something else is
+    /// wrong.
+    pub missing: bool = false
+}
+
+pub enum Base {
+    /// Everything is on disk.
+    Disk
+    /// Files as earlier steps of a dry run left them: see `earlier`.
+    Earlier { target: str, root: str, files: Map<str, Option<str>> }
+    /// One file has this text, under each of these absolute paths.
+    One { paths: Vec<str>, text: str }
+}
+
+/// The base of a dry run whose earlier steps changed `files`, by path from
+/// `target`; `None` for those they removed.
+pub fn earlier(target: str, files: Map<str, Option<str>>) -> Base needs { std.sys.Fs } {
+    let root = (try layout.canonical(target)).ok() ?? target.clone()
+    .Earlier { target: target.clone(), root, files: files.clone() }
+}
+
+/// The text the base has for `path`; `None` when the disk has to say.
+fn text_in(base: Base, path: str) -> Option<Result<str, Unavailable>> needs { std.sys.Fs } {
+    match base {
+        .Disk => .None
+        .One { paths: known, text } => {
+            for one in known { if clean(one) == clean(path) { return .Some(.Ok(text.clone())) } }
+            .None
+        }
+        .Earlier { target, root, files } => {
+            let .Some(relative) = relative_to(target, root, path) else { return .None }
+            let .Some(text) = files.get_view(relative) else { return .None }
+            if text is .Some(kept) { return .Some(.Ok(kept.clone())) }
+            .Some(.Err(Unavailable { why: "'${relative}' was removed by an earlier step of this dry run", missing: true }))
+        }
+    }
+}
+
+/// `path` from the target. A file that is on no disk is kept under the path
+/// given, so its directory is resolved.
+priv fn relative_to(target: str, root: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let inside = paths.below(path, root)
+    if inside.is_none() { inside = paths.below(path, target) }
+    if inside.is_none() {
+        let .Some(name) = layout.file_name(path) else { return .None }
+        let directory = (try layout.canonical(paths.directory_of(path) ?? "")).ok() ?? return .None
+        let .Some(above) = paths.below(directory, root) else { return .None }
+        inside = .Some(paths.join(above, name))
+    }
+    if inside is .Some(found) && !found.is_empty() { .Some(found.replace("\\", "/")) } else { .None }
+}
+
+/// The files of the base that are not on disk.
+fn added_in(base: Base) -> Vec<str> needs { std.sys.Fs } {
+    let .Earlier { root, files, .. } = base else { return [] }
+    let added: Vec<str> = []
+    for (path, text) in files.entries() {
+        let full = paths.join(root, path)
+        if text.is_some() && !paths.is_there(full) { added.push(full) }
+    }
+    added
+}
+
+/// `path` without `.` parts and doubled slashes, the way Rust compares paths.
+pub fn clean(path: str) -> str {
+    let parts = paths.components(path)
+    if !parts.is_empty() && parts[0] == "/" { return "/${std.text.join(parts.slice(1, parts.len()), "/")}" }
+    std.text.join(parts, "/")
+}
+
+/// Files in the order of Rust's paths: by their parts.
+pub fn in_path_order(a: str, b: str) -> Ordering {
+    for i in 0..std.num.min(a.len(), b.len()) {
+        let x = a.byte(i)
+        let y = b.byte(i)
+        if x == y { continue }
+        if x == '/' { return .Less }
+        if y == '/' { return .Greater }
+        return if x < y { .Less } else { .Greater }
+    }
+    a.len().cmp(b.len())
+}

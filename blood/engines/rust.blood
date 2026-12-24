@@ -1,0 +1,372 @@
+/// Rust projects as rust-analyzer knows them. Package `semantic_rust` decides
+/// what to load, what to ask and what the answers mean.
+namespace engines
+
+/// Where a project comes from.
+pub enum RustProject {
+    /// A `Cargo.toml` or `rust-project.json`, of which Cargo tells the rest.
+    Manifest(str)
+    /// The project that was taken last, with the crates of a
+    /// `rust-project.json` in `base`.
+    WithCrates { base: str, project: std.json.Value }
+    /// Only what a `rust-project.json` in `base` would say.
+    Described { base: str, project: std.json.Value }
+    /// `.rs` files that belong to no project.
+    Files(Vec<str>)
+}
+
+/// How much to resolve in a file.
+@derive(Copy)
+pub enum RustDetail { All, Calls }
+
+/// A node of a syntax tree.
+pub struct RustNode {
+    /// rust-analyzer's name for its kind: `USE`.
+    pub kind_name: str
+    pub range: language_core.ByteRange
+}
+
+pub fn RustNode.kind(node: RustNode) -> ra.Kind { ra.Kind.named(node.kind_name) }
+
+/// A part of a file, and the nodes around it from the inside out.
+pub struct RustPart { pub tree: ra.Tree, pub around: Vec<RustNode> }
+
+/// The same nodes after the part itself.
+pub fn RustPart.nodes(part: RustPart) -> Vec<RustNode> {
+    let nodes: Vec<RustNode> = [RustNode { kind_name: part.tree.kind_name(0), range: part.tree.range(0) }]
+    for node in part.around { nodes.push(node.clone()) }
+    nodes
+}
+
+/// Where something is declared.
+pub struct RustTarget {
+    /// None for a place outside of the files that were loaded.
+    pub file: Option<str>
+    pub name: str
+    /// rust-analyzer's name for it: `TypeAlias`.
+    pub kind: Option<str>
+    pub range: language_core.ByteRange
+    /// The part with the name.
+    pub focus: Option<language_core.ByteRange>
+}
+
+pub struct RustUses {
+    pub declared: Option<RustTarget>
+    pub places: Vec<(Option<str>, Vec<language_core.ByteRange>)>
+}
+
+/// What to ask for the type of.
+@derive(Copy)
+pub enum RustTyped {
+    Expression
+    Pattern
+    /// What a name in a pattern is bound to.
+    Binding
+    /// A `self` parameter.
+    Receiver
+    /// The signature of a `fn`.
+    Function
+    /// A type that is written.
+    Written
+}
+
+/// The module that a file is.
+pub struct RustModule {
+    /// The number of its crate, and its own among that one's modules.
+    pub crate: u64
+    pub number: u64
+    /// None for the root of a crate.
+    pub name: Option<str>
+    /// Its `mod` item.
+    pub item: Option<(str, language_core.ByteRange)>
+}
+
+pub struct RustCrate {
+    pub name: Option<str>
+    pub modules: Vec<RustCrateModule>
+    /// The crates it can name, with their numbers.
+    pub dependencies: Vec<(str, u64)>
+}
+
+pub struct RustCrateModule {
+    /// None for the crate's root.
+    pub name: Option<str>
+    pub parent: Option<u64>
+    /// Where its items are written.
+    pub file: Option<str>
+}
+
+/// The steps that load a project can run Cargo, so they take their time. They
+/// are not cut short: others may wait for the same project. Questions come
+/// after `load`; paths in them are as the project has them.
+pub shareable service Rust {
+    /// A number for a project that is not there yet.
+    fn open() -> u64;
+    /// The manifest of the project that a directory belongs to, or why there
+    /// is none.
+    fn discover(project: u64, root: str) -> Result<str, str>;
+    /// Where the installed standard library for a directory is, and its
+    /// sources.
+    fn library(project: u64, root: str) -> Option<(str, str)>;
+    /// Take a project. For a manifest the answer is the one of a workspace
+    /// whose crates do not know each other, if Cargo could not tell. An
+    /// error says why there is no project.
+    fn take(project: u64, from: RustProject) -> Result<Option<str>, str>;
+    /// Read the project's files. The answer is those that are not of a
+    /// library, in no order.
+    fn load(project: u64) -> Result<Vec<str>, str>;
+    /// A project loaded again, several times. None where that failed.
+    fn again(project: u64, times: u64) -> Vec<Option<u64>>;
+    /// Files with what rust-analyzer resolves in them, in order. None for one
+    /// that the project does not have.
+    fn read(project: u64, files: Vec<str>, detail: RustDetail, each: (str, move Option<ra.File>) -> ());
+    /// The syntax of those files that have a text in them.
+    fn syntax(project: u64, files: Vec<str>, having: str, each: (str, move ra.Tree) -> ());
+    /// The innermost node or token that holds each range, or with `kinds` the
+    /// innermost node of one of these.
+    fn parts(project: u64, file: str, ranges: Vec<language_core.ByteRange>, kinds: Vec<str>) -> Vec<Option<RustPart>>;
+    /// What the name at an offset can be declared as.
+    fn definition(project: u64, file: str, offset: u32) -> Vec<RustTarget>;
+    /// Where the name at an offset is used.
+    fn references(project: u64, file: str, offset: u32) -> Vec<RustUses>;
+    /// The type of the first of these nodes that has one.
+    fn type_of(project: u64, file: str, nodes: Vec<(RustTyped, RustNode)>) -> Option<str>;
+    /// None for a file that is only included in a module.
+    fn module(project: u64, file: str) -> Option<RustModule>;
+    fn crate(project: u64, number: u64) -> Option<RustCrate>;
+    fn text(project: u64, file: str) -> Option<str>;
+    /// Whether this is the text of a file; none for a file it does not have.
+    fn same(project: u64, file: str, text: str) -> Option<bool>;
+    /// Use these texts from now on, for the files that it has.
+    fn change(project: u64, texts: Map<str, str>);
+    fn close(project: u64);
+}
+
+pub layer Rust.Live: Rust needs { C, std.sys.Clock } {
+    fn open() -> u64 { C.rust_project_open() }
+
+    fn discover(project: u64, root: str) -> Result<str, str> {
+        match stepped(project, "discover", [("root", string(root))]) {
+            .Ok(value) => .Ok(value.as_str() ?? "")
+            .Err(why) => .Err(why)
+        }
+    }
+
+    fn library(project: u64, root: str) -> Option<(str, str)> {
+        let value = stepped(project, "library", [("root", string(root))]).ok() ?? return .None
+        .Some((text_at(value, 0) ?? return .None, text_at(value, 1) ?? ""))
+    }
+
+    fn take(project: u64, from: RustProject) -> Result<Option<str>, str> {
+        let answer = match from {
+            .Manifest(path) => stepped(project, "cargo", [("manifest", string(path))])
+            .WithCrates { base, project: crates } => stepped(project, "crates", [("base", string(base)), ("project", crates.clone())])
+            .Described { base, project: crates } => stepped(project, "described", [("base", string(base)), ("project", crates.clone())])
+            .Files(files) => stepped(project, "files", [("files", list([string(file) for file in files]))])
+        }
+        match answer {
+            .Ok(value) => if value.as_bool() == .Some(false) { .Err("there is no project") } else { .Ok(value.as_str()) }
+            .Err(why) => .Err(why)
+        }
+    }
+
+    fn load(project: u64) -> Result<Vec<str>, str> {
+        match stepped(project, "load", []) {
+            .Ok(value) => .Ok([text_at(value, at) ?? "" for at in 0..value.len()])
+            .Err(why) => .Err(why)
+        }
+    }
+
+    fn again(project: u64, times: u64) -> Vec<Option<u64>> {
+        let copies = [C.rust_project_open() for _ in 0..times]
+        for copy in copies { let _ = stepped(copy, "same", [("project", std.json.Value.from_u64(project))]) }
+        let load = message(rust_question("load", []), [])
+        let loaded: Vec<Option<u64>> = []
+        together(times, { at => C.rust_project_step(copies[at], load) }, { at, said =>
+            let is_loaded = said.head.get_view("value").is_some()
+            if !is_loaded { C.rust_project_close(copies[at]) }
+            loaded.push(if is_loaded { .Some(copies[at]) } else { .None })
+        })
+        loaded
+    }
+
+    fn read(project: u64, files: Vec<str>, detail: RustDetail, each: (str, move Option<ra.File>) -> ()) {
+        let what = match detail {
+            .All => "meanings"
+            .Calls => "calls"
+        }
+        ask_files(project, files, { file => rust_question(what, [("file", string(file))]) }, { file, said =>
+            each(file, if said.head.as_bool() == .Some(true) { .Some(ra.File.decode(said.body.view_of())) } else { .None })
+        })
+    }
+
+    fn syntax(project: u64, files: Vec<str>, having: str, each: (str, move ra.Tree) -> ()) {
+        ask_files(project, files, { file => rust_question("syntax", [("file", string(file)), ("having", string(having))]) }, { file, said =>
+            if said.head.as_bool() == .Some(true) { for tree in move ra.trees(said.body.view_of(), 1) { each(file, move tree) } }
+        })
+    }
+
+    fn parts(project: u64, file: str, ranges: Vec<language_core.ByteRange>, kinds: Vec<str>) -> Vec<Option<RustPart>> {
+        let said = ask_project(project, "nodes", [("file", string(file)), ("ranges", list([range_pair(range) for range in ranges])), ("kinds", list([string(kind) for kind in kinds]))])
+        let around: Vec<Option<Vec<std.json.Value>>> = [if nodes.is_array() { .Some(items_in(nodes)) } else { .None } for nodes in items_in(said.head)]
+        let found = ra.trees(said.body.view_of(), around.count({ nodes => nodes.is_some() }))
+        let parts: Vec<Option<RustPart>> = [.None for _ in ranges]
+        let at: u64 = 0
+        for tree in move found {
+            while around[at].is_none() { at += 1 }
+            parts[at] = .Some(RustPart { tree: move tree, around: [rust_node(node) for node in around[at].clone() ?? []] })
+            at += 1
+        }
+        parts
+    }
+
+    fn definition(project: u64, file: str, offset: u32) -> Vec<RustTarget> {
+        [rust_target(target) for target in items_in(ask_project(project, "definition", name_at(file, offset)).head)]
+    }
+
+    fn references(project: u64, file: str, offset: u32) -> Vec<RustUses> {
+        let found: Vec<RustUses> = []
+        for uses in items_in(ask_project(project, "references", name_at(file, offset)).head) {
+            let places = [(text_at(place, 0), [rust_range(range) for range in items_at(place, 1)]) for place in elements(uses, "places")]
+            let declared = uses.get_view("declared") ?? continue
+            found.push(RustUses { declared: if declared.is_null() { .None } else { .Some(rust_target(declared)) }, places })
+        }
+        found
+    }
+
+    fn type_of(project: u64, file: str, nodes: Vec<(RustTyped, RustNode)>) -> Option<str> {
+        let asked: Vec<std.json.Value> = []
+        for (typed, node) in nodes { asked.push(list([string(typed.name()), list([string(node.kind_name), number_value(node.range.start), number_value(node.range.end)])])) }
+        ask_project(project, "type", [("file", string(file)), ("nodes", list(move asked))]).head.as_str()
+    }
+
+    fn module(project: u64, file: str) -> Option<RustModule> {
+        let found = ask_project(project, "module", [("file", string(file))]).head
+        let item: Option<(str, language_core.ByteRange)> = .None
+        if found.get_view("item") is .Some(at) && maybe_text(at, "file") is .Some(path) { item = .Some((path, rust_range(at.get_view("range") ?? return .None))) }
+        .Some(RustModule {
+            crate: (found.get_view("crate") ?? return .None).as_u64() ?? return .None
+            number: (found.get_view("number") ?? return .None).as_u64() ?? return .None
+            name: maybe_text(found, "name")
+            item
+        })
+    }
+
+    fn crate(project: u64, number: u64) -> Option<RustCrate> {
+        let found = ask_project(project, "crate", [("number", std.json.Value.from_u64(number))]).head
+        if found.get_view("modules").is_none() { return .None }
+        let modules: Vec<RustCrateModule> = []
+        for module in elements(found, "modules") {
+            let parent: Option<u64> = if module.at_view(1) is .Some(parent) { parent.as_u64() } else { .None }
+            modules.push(RustCrateModule { name: text_at(module, 0), parent, file: text_at(module, 2) })
+        }
+        .Some(RustCrate { name: maybe_text(found, "name"), modules, dependencies: [(text_at(one, 0) ?? "", number_at(one, 1)) for one in elements(found, "dependencies")] })
+    }
+
+    fn text(project: u64, file: str) -> Option<str> {
+        let said = ask_project(project, "text", [("file", string(file))])
+        if said.head.as_bool() == .Some(true) { .Some(std.text.from_utf8_lossy(said.body.view_of())) } else { .None }
+    }
+
+    fn same(project: u64, file: str, text: str) -> Option<bool> {
+        answer(C.rust_project_ask(project, message(rust_question("same", [("file", string(file))]), std.bytes.of_str(text).view_of()))).head.as_bool()
+    }
+
+    fn change(project: u64, texts: Map<str, str>) {
+        let files: Vec<std.json.Value> = []
+        let body: Vec<u8> = []
+        for (path, text) in texts.entries() {
+            files.push(list([string(path), std.json.Value.from_u64(text.len())]))
+            body.append_move(std.bytes.of_str(text))
+        }
+        let _ = answer(C.rust_project_ask(project, message(rust_question("change", [("files", list(move files))]), body.view_of())))
+    }
+
+    fn close(project: u64) { C.rust_project_close(project) }
+}
+
+priv fn RustTyped.name(typed: RustTyped) -> str {
+    match typed {
+        .Expression => "expression"
+        .Pattern => "pattern"
+        .Binding => "binding"
+        .Receiver => "receiver"
+        .Function => "function"
+        .Written => "written"
+    }
+}
+
+priv fn rust_question(what: str, given: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let head = std.json.object()
+    head.push("what", string(what))
+    for (name, value) in given { head.push(name, value) }
+    head.finish()
+}
+
+priv fn ask_project(project: u64, what: str, given: Vec<(str, std.json.Value)>) -> Message needs { C } { answer(C.rust_project_ask(project, message(rust_question(what, given), []))) }
+
+priv fn name_at(file: str, offset: u32) -> Vec<(str, std.json.Value)> { [("file", string(file)), ("offset", number_value(offset))] }
+
+/// Ask the same of several files.
+priv fn ask_files(project: u64, files: Vec<str>, asked: (str) -> std.json.Value, each: (str, Message) -> ()) needs { C, std.sys.Clock } {
+    if files.len() == 1 {
+        each(files[0], answer(C.rust_project_ask(project, message(asked(files[0]), []))))
+        return
+    }
+    together(files.len(), { at => C.rust_project_ask_later(project, message(asked(files[at]), [])) }, { at, said => each(files[at], said) })
+}
+
+/// How many questions are asked at the same time.
+priv const TOGETHER: u64 = 16
+
+/// Ask `count` questions, some at a time, and take the answers in order.
+fn together(count: u64, ask: (u64) -> u64, take_answer: (u64, Message) -> ()) needs { C, std.sys.Clock } {
+    let handles: Vec<u64> = Vec.with_capacity(count)
+    for at in 0..count {
+        while handles.len() < count && handles.len() < at + TOGETHER { handles.push(ask(handles.len())) }
+        take_answer(at, take(handles[at], size_when_there(handles[at])))
+    }
+}
+
+/// Wait for an answer, whether or not this task is canceled. Its size.
+fn size_when_there(handle: u64) -> u64 needs { C, std.sys.Clock } {
+    let pause = Pause {}
+    loop {
+        let size = C.answer_size(handle, 1)
+        if size != PENDING { return size }
+        pause.sleep()
+    }
+}
+
+/// Take a step towards a loaded project, and wait for it.
+priv fn stepped(project: u64, what: str, given: Vec<(str, std.json.Value)>) -> Result<std.json.Value, str> needs { C, std.sys.Clock } {
+    let handle = C.rust_project_step(project, message(rust_question(what, given), []))
+    let said = take(handle, size_when_there(handle)).head
+    if said.get_view("value") is .Some(value) { .Ok(value.to_owned()) } else { .Err(maybe_text(said, "refused") ?? text(said, "error")) }
+}
+
+priv fn number_value(value: u32) -> std.json.Value { std.json.Value.from_u64(value.to_u64()) }
+
+priv fn range_pair(range: language_core.ByteRange) -> std.json.Value { list([number_value(range.start), number_value(range.end)]) }
+
+priv fn items_in(list: std.json.Value) -> Vec<std.json.Value> {
+    let found: Vec<std.json.Value> = []
+    for at in 0..list.len() { if list.at_view(at) is .Some(item) { found.push(item.to_owned()) } }
+    found
+}
+
+priv fn items_at(list: std.json.Value, at: u64) -> Vec<std.json.Value> { if list.at_view(at) is .Some(items) { items_in(items) } else { [] } }
+
+priv fn rust_range(pair: std.json.Value) -> language_core.ByteRange { language_core.ByteRange { start: number_at(pair, 0).to_u32(), end: number_at(pair, 1).to_u32() } }
+
+priv fn rust_node(node: std.json.Value) -> RustNode {
+    RustNode { kind_name: text_at(node, 0) ?? "", range: language_core.ByteRange { start: number_at(node, 1).to_u32(), end: number_at(node, 2).to_u32() } }
+}
+
+priv fn rust_target(found: std.json.Value) -> RustTarget {
+    let range = language_core.ByteRange { start: 0, end: 0 }
+    if found.get_view("range") is .Some(whole) { range = rust_range(whole) }
+    let focus: Option<language_core.ByteRange> = .None
+    if found.get_view("focus") is .Some(part) && part.is_array() { focus = .Some(rust_range(part)) }
+    RustTarget { file: maybe_text(found, "file"), name: text(found, "name"), kind: maybe_text(found, "kind"), range, focus }
+}

@@ -1,0 +1,250 @@
+/// Automatic updates of script installs.
+///
+/// At most once a day a command starts `codemod self-update --background` on
+/// its own and goes on without waiting; the new binary is there for the next
+/// run. The hooks of agents (`codemod proxy --hook …`) go the same way, so
+/// that people who only use codemod through an agent stay current too, and a
+/// hook never waits for the network.
+namespace self_update
+
+priv const CHECK_INTERVAL: u64 = 24 * 60 * 60
+
+/// `<cache dir>/codemod/self-update.json`: when a check last started, and what
+/// the manifest said then.
+priv struct State {
+    /// Unix seconds.
+    last_check: Option<u64> = .None
+    latest_version: Option<semver.Version> = .None
+    minimum_version: Option<semver.Version> = .None
+}
+
+/// Where the state, the lock and the log are.
+pub fn state_dir() -> Option<str> needs { std.sys.Env } {
+    let cache = match std.os.target() {
+        .MacOs => in_home("Library/Caches"),
+        .Windows => std.sys.Env.var("LOCALAPPDATA"),
+        _ => {
+            let given = std.sys.Env.var("XDG_CACHE_HOME") ?? ""
+            if given.starts_with("/") { Option<str>.Some(given) } else { in_home(".cache") }
+        },
+    }
+    let .Some(cache) = cache else { return .None }
+    .Some(paths.join(cache, "codemod"))
+}
+
+priv fn in_home(path: str) -> Option<str> needs { std.sys.Env } {
+    let .Some(home) = layout.home_folder() else { return .None }
+    .Some(paths.join(home, path))
+}
+
+priv fn load_state(dir: str) -> State needs { std.sys.Fs } {
+    let .Some(text) = (try std.sys.Fs.read_text(paths.join(dir, "self-update.json"))).ok() else { return State {} }
+    (try wire.parse(std.bytes.of_str(text), { mut r => read_state(mut r)? })).ok() ?? State {}
+}
+
+priv fn read_state(mut r: wire.Reader) -> State fails { wire.BadJson } {
+    let state = State {}
+    r.fields("State", [wire.optional("last_check"), wire.optional("latest_version"), wire.optional("minimum_version")], { mut r, field =>
+        match field {
+            0 => state.last_check = r.opt_u64()?
+            1 => state.latest_version = if r.null()? { .None } else { .Some(read_version(mut r)?) }
+            _ => state.minimum_version = if r.null()? { .None } else { .Some(read_version(mut r)?) }
+        }
+    })?
+    state
+}
+
+priv fn save_state(state: State, dir: str) needs { std.sys.Fs, std.sys.Process } fails { UpdateError } {
+    let out = std.json.object()
+    out.push("last_check", if state.last_check is .Some(at) { std.json.Value.from_u64(at) } else { .Null })
+    out.push("latest_version", version_value(state.latest_version))
+    out.push("minimum_version", version_value(state.minimum_version))
+    replace_file(paths.join(dir, "self-update.json"), wire.pretty(out.finish()))?
+}
+
+priv fn version_value(version: Option<semver.Version>) -> std.json.Value { if version is .Some(known) { wire.text_value(known.to_str()) } else { .Null } }
+
+priv fn unix_seconds() -> u64 needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    if ns < 0 { 0 } else { (ns / 1_000_000_000).to_u64() }
+}
+
+/// Whether a day has passed since the last check. One from the future (the
+/// clock moved back) does not count, so that a bad time cannot stop updates.
+priv fn check_due(now: u64, last_check: Option<u64>) -> bool {
+    let .Some(last) = last_check else { return true }
+    now < last || now - last >= CHECK_INTERVAL
+}
+
+@derive(Copy, Eq)
+priv enum Action {
+    Nothing
+    /// Start an update and go on.
+    Background
+    /// The running version is below the release's `minimum_version`: update
+    /// before running the command.
+    Foreground
+}
+
+/// What the decision depends on.
+priv struct Situation {
+    ci: Option<str> = .None
+    no_auto_update: Option<str> = .None
+    owner: Owner
+    receipt: Option<Receipt>
+    state: State = State {}
+    now: u64
+    current: semver.Version
+    attended: bool = false
+}
+
+priv fn decide(s: Situation) -> Action {
+    if console.in_ci(s.ci) || console.is_on(s.no_auto_update) || s.owner != .Script { return .Nothing }
+    let .Some(receipt) = s.receipt else { return .Nothing }
+    if !receipt.is_script() || !receipt.auto_update { return .Nothing }
+    if s.attended && s.state.minimum_version is .Some(minimum) { if is_older(s.current, minimum) { return .Foreground } }
+    if check_due(s.now, s.state.last_check) { .Background } else { .Nothing }
+}
+
+/// Whether someone is at the terminal waiting for this command, so that it may
+/// update first: terminals on every stream, no CI, and nothing on the command
+/// line that asks for an unattended run.
+pub fn attended() -> bool needs { std.sys.Env, std.sys.Stdio } {
+    console.is_interactive(false) && std.sys.Stdio.is_tty(1) && !is_unattended(arguments())
+}
+
+/// What this program was called with, without its name.
+priv fn arguments() -> Vec<str> needs { std.sys.Env } {
+    let args: Vec<str> = []
+    while std.sys.Env.arg(args.len()) is .Some(arg) { args.push(arg) }
+    args
+}
+
+/// `--no-interactive`, output for programs (`--format json`, `jsonl`) or a
+/// control channel (`--control`), anywhere: the arguments of an implicit
+/// package run (`codemod @org/pkg --no-interactive`) are not parsed yet when
+/// this is decided.
+priv fn is_unattended(args: Vec<str>) -> bool {
+    for i in 0..args.len() {
+        let arg = args[i].clone()
+        if arg == "--no-interactive" || arg == "--control" || arg.starts_with("--control=") { return true }
+        if arg == "--format" && i + 1 < args.len() { if args[i + 1] != "text" { return true } }
+        if arg.starts_with("--format=") && arg != "--format=text" { return true }
+    }
+    false
+}
+
+/// Goes before every command but `self-update`, and never fails it. `say` gets
+/// the lines for the terminal, which come only when `attended`.
+pub fn before_command(version: semver.Version, attended: bool, say: str -> ()) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.ProcSys, web.Web } {
+    let (ci, no_auto_update) = (std.sys.Env.var("CI"), std.sys.Env.var("CODEMOD_NO_AUTO_UPDATE"))
+    // The cheap checks first: most runs stop at the missing receipt.
+    if console.in_ci(ci) || console.is_on(no_auto_update) { return }
+    let .Some(i) = script_install(version) else { return }
+    let .Some(receipt) = i.receipt() else { return }
+    let .Some(dir) = state_dir() else { return }
+    let state = load_state(dir)
+    let now = unix_seconds()
+    match decide(Situation { ci, no_auto_update, owner: owner(i), receipt: .Some(receipt), state: state.clone(), now, current: version.clone(), attended }) {
+        .Nothing => {},
+        .Background => {
+            // Stamped before it starts, so that a burst of hooks starts one.
+            state.last_check = .Some(now)
+            if (try save_state(state, dir)) is .Ok(_) { start_background(i.exe()) }
+        },
+        .Foreground => update_first(i, dir, state, say),
+    }
+}
+
+/// In a process group of its own: Ctrl-C in the terminal, or an agent that
+/// stops a hook's group, does not stop an update halfway. Nothing waits for
+/// it.
+priv fn start_background(exe: str) needs { std.sys.Process } {
+    let command = std.sys.command(exe)
+    command.args = ["self-update", "--background"]
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+    let .Some(child) = (try std.sys.spawn_io(command, options)).ok() else { return }
+    match std.sys.IoChild.detach(move child) {
+        .Ok(_) => {},
+        .Err(std.sys.IoDetachError { child, .. }) => std.sys.IoChild.abort(move child),
+    }
+}
+
+priv fn update_first(i: ScriptInstall, dir: str, state: State, say: str -> ()) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.ProcSys, web.Web } {
+    let current = i.version.to_str()
+    let minimum = if state.minimum_version is .Some(minimum) { minimum.to_str() } else { "" }
+    say("codemod ${current} is older than the oldest supported version, ${minimum}. Updating first…")
+    // An update in the background does the same.
+    let .Some(lock) = acquire_lock(dir) else { return }
+    let result = try follow_latest(i, dir, say)
+    lock.release()
+    match result {
+        .Ok(.Updated { to, .. }) => {
+            say("Updated codemod to ${to.to_str()}.")
+            run_again(i.exe(), say)
+        },
+        .Ok(.UpToDate(_)) => {},
+        .Err(why) => say("Could not update codemod: ${why.text()}. Continuing with ${current}."),
+    }
+}
+
+/// Updates to the latest release, and records it.
+priv fn follow_latest(i: ScriptInstall, dir: str, say: str -> ()) -> Outcome needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, web.Web } fails { UpdateError } {
+    let manifest = fetch_manifest(i.version, .Latest)?
+    record_manifest(dir, manifest)
+    let outcome = install(i, manifest, false, { line => say(line) })?
+    if outcome is .Updated { to, .. } { update_receipt(i, true, to)? }
+    outcome
+}
+
+/// Runs the command again with the updated binary.
+priv fn run_again(exe: str, say: str -> ()) needs { std.sys.Env, std.sys.Process, std.sys.ProcSys } {
+    if std.os.target() is .Windows {
+        let command = std.sys.command(exe)
+        command.args = arguments()
+        command.env = .Some(environment_without_updates().map { entry => "${entry.0}=${entry.1}" })
+        command.stdout = .Inherit
+        command.stderr = .Inherit
+        let output = try { std.sys.Process.run_status(command)? } catch {
+            why => return say("Could not restart codemod: ${wire.io_text(why.kind)}"),
+        }
+        let code: u8 = if output.status is .Code(code) { code } else { 1 }
+        return std.sys.Process.exit(code)
+    }
+    let argv: Vec<str> = [exe.clone()]
+    argv.append_move(arguments())
+    try {
+        let environment = std.sys.EnvMap.from_entries_in(if std.os.target() is .Windows { .AsciiFold } else { .Exact }, std.sys.Env.vars_bytes())?.set("CODEMOD_NO_AUTO_UPDATE", "1")?
+        std.sys.exec_replace(exe, argv, environment)?
+    } catch {
+        std.os.Errno { code } => say("Could not restart codemod: ${wire.io_text(std.sys.io_of(code, exe).kind)}"),
+        std.Malformed { .. } => say("Could not restart codemod: its environment is not valid"),
+    }
+}
+
+/// Remembers what the manifest said, and that there was a check now.
+pub fn record_manifest(dir: str, manifest: Manifest) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    let state = State { last_check: .Some(unix_seconds()), latest_version: .Some(manifest.version.clone()), minimum_version: manifest.minimum_version.clone() }
+    save_state(state, dir) ?? ()
+}
+
+/// `codemod self-update --background`, which `before_command` starts. The
+/// outcome goes into `<cache dir>/codemod/self-update.log`.
+pub fn run_background(version: semver.Version) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, web.Web } {
+    let (.Some(i), .Some(dir)) = (script_install(version), state_dir()) else { return }
+    if owner(i) != .Script { return }
+    let .Some(lock) = acquire_lock(dir) else { return }
+    defer { lock.release() }
+    // Under the lock: a `--version` or `--rollback` that finished since this
+    // update was started turned automatic updates off.
+    let .Some(receipt) = i.receipt() else { return }
+    if !receipt.auto_update { return }
+    let result = try follow_latest(i, dir, { _ => () })
+    let line = match result {
+        .Ok(.Updated { from, to }) => "updated ${from.to_str()} -> ${to.to_str()}",
+        .Ok(.UpToDate(current)) => "up to date (${current.to_str()})",
+        .Err(why) => "failed: ${why.text()}",
+    }
+    let time = wire.time_text(std.sys.Clock.wall())
+    replace_file(paths.join(dir, "self-update.log"), "${time[..time.len() - 1]}+00:00 ${line}\n") ?? ()
+}

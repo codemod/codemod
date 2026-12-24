@@ -1,0 +1,164 @@
+/// The root's overrides, brought along with an edit of a package.
+namespace deps.manifests
+
+/// Where the root keeps overrides.
+@derive(Eq)
+priv struct Section {
+    file: str
+    path: Vec<str>
+}
+
+priv fn Section.is_yaml(section: Section) -> bool { section.file == PNPM_WORKSPACE }
+
+priv fn Section.set(section: Section, text: str, key: str, range: str) -> str fails { deps.Failed } {
+    if section.is_yaml() { return (located(section.file, (try deps.edit.yaml_set(text, section.path, key, range)))?).text.clone() }
+    (located(section.file, (try deps.edit.json_set(text, section.path, key, range, [])))?).text.clone()
+}
+
+priv fn Section.remove(section: Section, text: str, key: str) -> str fails { deps.Failed } {
+    if section.is_yaml() { return deps.edit.yaml_remove(text, section.path, key).text.clone() }
+    (located(section.file, (try deps.edit.json_remove(text, section.path, key)))?).text.clone()
+}
+
+priv fn Section.rename(section: Section, text: str, key: str, to: str, value: Option<str>) -> str fails { deps.Failed } {
+    if section.is_yaml() { return deps.edit.yaml_rename(text, section.path, key, to, value).text.clone() }
+    (located(section.file, (try deps.edit.json_rename(text, section.path, key, to, value)))?).text.clone()
+}
+
+priv fn Section.entries(section: Section, text: str) -> Vec<(str, std.json.Value)> fails { deps.Failed } {
+    if section.is_yaml() {
+        let out: Vec<(str, std.json.Value)> = []
+        for (key, value) in deps.edit.yaml_entries(text, section.path) { out.push((key.clone(), deps.json.text(value))) }
+        return out
+    }
+    try { deps.edit.json_members(text, section.path)? } catch {
+        deps.Failed { message } => fail deps.Failed { message: "${section.file}: ${message}" },
+    }
+}
+
+priv fn apply_overrides(mut out: Applied, request: Overrides) fails { deps.Failed } {
+    let sections = [
+        Section { file: "package.json", path: ["overrides"] },
+        Section { file: "package.json", path: ["resolutions"] },
+        Section { file: "package.json", path: ["pnpm", "overrides"] },
+        Section { file: PNPM_WORKSPACE, path: ["overrides"] },
+    ]
+    for section in sections {
+        let .Some(text) = out.files.lookup(section.file) else { continue }
+        for (key, value) in section.entries(text)? {
+            if key == request.name || key == "**/${request.name}" {
+                match own_override(request, section, text, key, value)? {
+                    .Leave => (),
+                    .Report => out.skipped.push(reported(section, key, value)),
+                    .Edit { text: edited, edit } => {
+                        text = edited.clone()
+                        out.edits.push(edit.clone())
+                    },
+                }
+            } else {
+                report_related(mut out.skipped, request, section, key, value)
+            }
+        }
+        out.files.insert(section.file.clone(), move text)
+    }
+}
+
+priv fn reported(section: Section, key: str, value: std.json.Value) -> Skipped {
+    Skipped {
+        file: section.file.clone(), package: ".", name: key.clone(), kind: "override", range: value.as_str() ?? value.encode(),
+        reason: "override",
+    }
+}
+
+/// Report an entry under another key that concerns the package: a selector
+/// (`foo>react`, `react@<18`), or a nested or `$name` one.
+priv fn report_related(mut skipped: Vec<Skipped>, request: Overrides, section: Section, key: str, value: std.json.Value) {
+    let name = request.name.clone()
+    if overridden_package(key) == name { return skipped.push(reported(section, key, value)) }
+    // A `$react` follows a bump, and dangles after a remove or rename.
+    if value.as_str() is .Some(text) {
+        if request.action != .Set && text == "$$${name}" { skipped.push(reported(section, key, value)) }
+        return
+    }
+    // npm's nested overrides: `"foo": { "react": "^18.2.0" }`.
+    for (child, range) in deps.json.members(value) {
+        let dangling = request.action != .Set && range.as_str() == .Some("$$${name}")
+        if overridden_package(child) == name || dangling { skipped.push(reported(section, "${key}>${child}", range)) }
+    }
+}
+
+priv enum Outcome {
+    /// It follows the edit by itself, or already says it.
+    Leave
+    Report
+    Edit { text: str, edit: Edit }
+}
+
+/// What the edit does to the package's own override, `react` or `**/react`.
+priv fn own_override(
+    request: Overrides, section: Section, text: str, key: str, value: std.json.Value,
+) -> Outcome fails { deps.Failed } {
+    let current = value.as_str()
+    // `$react` follows the declaration, and `catalog:` its catalog entry.
+    let is_catalog = (current ?? "").starts_with("catalog:")
+    let is_reference = (current ?? "").starts_with("$")
+    let follows = is_catalog || is_reference
+    if request.scoped || (request.action == .Set && request.range.is_none()) {
+        return if follows && request.action == .Set { .Leave } else { .Report }
+    }
+    match request.action {
+        .Set => {
+            if follows { return .Leave }
+            let range = request.range.clone() ?? ""
+            let .Some(current) = current else { return set_nested(section, text, key, value, range)? }
+            if current == "-" || non_registry(current) { return .Report }
+            if current == range { return .Leave }
+            let edited = section.set(text, key, range)?
+            .Edit { text: move edited, edit: override_edit(section, key, .Some(current.clone()), .Some(move range), .None) }
+        },
+        .Remove => {
+            if follows || current.is_none() { return .Report }
+            .Edit { text: section.remove(text, key)?, edit: override_edit(section, key, move current, .None, .None) }
+        },
+        .Rename => {
+            let .Some(current) = current else { return .Report }
+            let follows_name = current == "$$${request.name}"
+            if is_catalog || (is_reference && !follows_name) { return .Report }
+            let .Some(to) = request.to.clone() else { return .Leave }
+            let to_key = if key.starts_with("**/") { "**/${to}" } else { to.clone() }
+            let wanted: Option<str> = if follows_name { .Some("$$${to}") } else { request.range.clone() }
+            let edited = section.rename(text, key, to_key, wanted)?
+            let to_value = wanted ?? current
+            .Edit { text: move edited, edit: override_edit(section, to_key, .Some(current.clone()), .Some(move to_value), .Some(key.clone())) }
+        },
+    }
+}
+
+/// npm's `"react": { ".": "^18.2.0", ... }`: its own range is `.`.
+priv fn set_nested(section: Section, text: str, key: str, value: std.json.Value, range: str) -> Outcome fails { deps.Failed } {
+    let .Some(own) = deps.json.str_at(value, ".") else { return .Report }
+    if own.starts_with("$") || own == range { return .Leave }
+    if non_registry(own) { return .Report }
+    let path = section.path.clone()
+    path.push(key.clone())
+    let nested = Section { file: section.file.clone(), path: move path }
+    let edited = nested.set(text, ".", range)?
+    .Edit { text: move edited, edit: override_edit(section, "${key}>.", .Some(move own), .Some(range.clone()), .None) }
+}
+
+priv fn override_edit(section: Section, name: str, move from: Option<str>, move to: Option<str>, move renamed_from: Option<str>) -> Edit {
+    Edit { file: section.file.clone(), name: name.clone(), kind: "override", from: move from, to: move to, renamed_from: move renamed_from }
+}
+
+/// The package an override key ends at: "react" for `react`, `**/react`,
+/// `foo/react`, `foo@1>react` and `react@<18`; "@a/b" for `x/@a/b@1`.
+priv fn overridden_package(key: str) -> str {
+    let steps = key.split(">")
+    let segments = steps[steps.len() - 1].split("/")
+    let n = segments.len()
+    let tail: str = segments[n - 1].clone()
+    if n >= 2 { if segments[n - 2].starts_with("@") { tail = "${segments[n - 2]}/${tail}" } }
+    let from: u64 = if tail.starts_with("@") { 1 } else { 0 }
+    let end = (try tail.find_from("@", from)).ok() ?? tail.len()
+    tail[..end].clone()
+}

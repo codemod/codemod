@@ -1,0 +1,66 @@
+/// The first four are ported from the Rust crate's `step.rs`. The rest pin
+/// what the Rust crate made of the same text: values, messages, positions.
+namespace models
+
+priv fn condition_of(line: str) -> Option<str> fails { Bad } {
+    read_step(from_yaml("name: \"test step\"\nrun: \"echo hi\"\n${line}\n")?)?.condition
+}
+
+priv fn shards(lines: str) -> BuiltinShard fails { Bad } { read_builtin_shard(from_yaml("type: directory\n${lines}\n")?)? }
+
+test "the condition of a step can be text or a boolean" {
+    assert condition_of(r#"if: 'params.flag == "yes"'"#)? == .Some(r#"params.flag == "yes""#)
+    assert condition_of("if: true")? == .Some("true")
+    assert condition_of("if: false")? == .Some("false")
+    assert condition_of("")? == .None
+}
+
+test "the size of a shard is a number or an expression" {
+    assert shards("max_files_per_shard: 20")?.max_files_per_shard.encode() == "20"
+    assert shards("max_files_per_shard: \"$${{ params.pr_size }}\"")?.max_files_per_shard.as_str() == .Some("$${{ params.pr_size }}")
+}
+
+test "the smallest shard is a number, an expression or not given" {
+    assert shards("max_files_per_shard: 20")?.min_shard_size.is_none()
+    let five = shards("max_files_per_shard: 20\nmin_shard_size: 5")?.min_shard_size ?? std.json.Value.Null
+    assert five.as_u64() == .Some(5)
+    let filled = shards("max_files_per_shard: 20\nmin_shard_size: \"$${{ params.min_size }}\"")?.min_shard_size ?? std.json.Value.Null
+    assert filled.as_str() == .Some("$${{ params.min_size }}")
+}
+
+/// The message about a workflow whose only step has these lines, or "".
+priv fn step_message(lines: str) -> str {
+    message("version: \"1\"\nnodes:\n  - id: a\n    name: A\n    steps:\n      - name: s\n${lines}\n")
+}
+
+priv fn message(text: str) -> str { try { parse_yaml(text)?; "" } catch { why => why.text() } }
+
+test "messages say where the mistake is" {
+    assert step_message("        js-ast-grep: {}") == "nodes[0].steps[0]: missing field `js_file` at line 6 column 9"
+    assert step_message("        run: 5") == "nodes[0].steps[0]: invalid type: integer `5`, expected a string at line 6 column 9"
+    assert step_message("        nothing: x") == "nodes[0].steps[0]: no variant of enum StepAction found in flattened data at line 6 column 9"
+    assert step_message("        run: x\n        if: [a]") == "nodes[0].steps[0]: unsupported type for `if` condition: expected string or boolean, got array at line 6 column 9"
+    assert message("nodes: []") == "missing field `version`"
+    assert message("version: 1\nversion: 2\nnodes: []") == "duplicate field `version`"
+    assert message("hello") == "invalid type: string \"hello\", expected struct Workflow"
+    assert message("version: 1\nnodes:\n  - id: a\n    name: A\n    type: maybe\n    steps: []") == "nodes[0].type: unknown variant `maybe`, expected `automatic` or `manual` at line 5 column 11"
+}
+
+test "a workflow in JSON" {
+    let w = parse_json_workflow(r#"{"version":"1","nodes":[{"id":"a","name":"A","type":"manual","steps":[{"name":"s","codemod":{"source":"x"}}]}]}"#)?
+    assert w.nodes[0].start == .Manual
+    let .Codemod(codemod) = w.nodes[0].steps[0].action else { assert false; return }
+    assert codemod.source == "x"
+}
+
+test "parameters that are not given have the schema's default" {
+    let w = parse_yaml("version: 1\nparams:\n  schema:\n    a: { type: string, default: x }\n    b: { type: number, default: 2.50 }\n    c: { type: boolean, default: true }\n    d: { type: string }\nnodes: []")?
+    let .Some(schema) = w.params else { assert false; return }
+    let given: Map<str, std.json.Value> = Map.new()
+    given.insert("a", std.json.Value.Str("mine"))
+    let filled = schema.with_defaults(given)
+    assert (filled.get_cloned("a") ?? std.json.Value.Null).encode() == "\"mine\""
+    assert (filled.get_cloned("b") ?? std.json.Value.Null).encode() == "2.5"
+    assert (filled.get_cloned("c") ?? std.json.Value.Null).encode() == "true"
+    assert !filled.contains("d")
+}

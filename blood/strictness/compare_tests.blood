@@ -1,0 +1,119 @@
+/// The levels of strictness, and what happens when one cannot be used.
+namespace strictness
+
+priv const OBJECT: str = "const obj = { a: 1, b: 2 };"
+priv const REORDERED: str = "const obj = { b: 2, a: 1 };"
+priv const CALL: str = "func(a=1, b=2)"
+priv const REORDERED_CALL: str = "func(b=2, a=1)"
+
+/// Has a parser only from the second time it is asked on.
+layer Trees.Late: Trees needs { std.sys.Fs } {
+    let known: Map<(str, str), Tree> = recorded_trees()
+    let asked: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+
+    fn parse(language: str, text: str) -> Tree fails { NoTree } {
+        if asked.fetch_add(1, .SeqCst) == 0 { fail .NoParser }
+        known.lookup((language.clone(), text.clone())) ?? fail .NoParser
+    }
+}
+
+test "only Loose ignores the order of members and keyword arguments" {
+    provide { std.sys.SystemFs, Trees.Recorded } {
+        for case in [("javascript", OBJECT, REORDERED), ("python", CALL, REORDERED_CALL)] {
+            assert compare(.Loose, case.1, case.2, case.0).same
+            assert !compare(.Ast, case.1, case.2, case.0).same
+            assert !compare(.Cst, case.1, case.2, case.0).same
+            assert !compare(.Strict, case.1, case.2, case.0).same
+        }
+        for level in [Strictness.Cst, .Ast, .Loose] { assert compare(level, OBJECT, OBJECT, "javascript").same }
+        assert same_at(.Loose, OBJECT, REORDERED, "javascript")?
+        assert !same_at(.Loose, OBJECT, "const obj = { a: 1, b: 3 };", "javascript")?
+    }
+}
+
+test "every level but Strict ignores white space between tokens" {
+    provide { std.sys.SystemFs, Trees.Recorded } {
+        for level in [Strictness.Cst, .Ast, .Loose] {
+            assert compare(level, "const x = 1;", "const  x  =  1 ;", "javascript").same
+            assert compare(level, "const obj = {a: 1};", "const obj = { a: 1 };", "javascript").same
+        }
+        assert !compare(.Strict, "const x = 1;", "const  x  =  1 ;", "javascript").same
+    }
+}
+
+test "code with mistakes is compared too" {
+    provide { std.sys.SystemFs, Trees.Recorded } {
+        for case in [
+            (Strictness.Cst, "javascript", "not { valid javascript"),
+            (.Ast, "python", "def foo( # incomplete python"),
+            (.Loose, "javascript", "const x = {"),
+        ] {
+            assert compare(case.0, case.2, case.2, case.1).same
+            assert !compare(case.0, case.2, "different invalid", case.1).same
+        }
+        assert compare(.Cst, "const x = { a: }", "const x = { a: }", "javascript").same
+        assert compare(.Ast, "def foo(x, ): pass", "def foo(x, ): pass", "python").same
+    }
+}
+
+test "without a parser the texts are compared, with a warning for each level" {
+    provide { Trees.Nothing } {
+        for level in [Strictness.Cst, .Ast, .Loose] {
+            assert compare(level, "some code", "some code", "unknown_lang").same
+            assert !compare(level, "some code", "different code", "unknown_lang").same
+            assert (try same_at(level, "code", "code", "unknown_lang")) is .Err(.UnsupportedLanguage(_))
+            assert (try same_at(level, "code", "code", "python")) is .Err(.NoParser(_))
+            assert !compare(level, CALL, REORDERED_CALL, "python").same
+        }
+        assert compare(.Loose, "a", "a", "Css").warnings == [
+            "Warning: Loose comparison failed (no normalizer found for language 'Css'), falling back to AST comparison",
+            "Warning: AST comparison failed (no normalizer found for language 'Css'), falling back to CST comparison",
+            "Warning: CST comparison failed (no normalizer found for language 'Css'), falling back to exact string comparison",
+        ]
+        assert compare(.Strict, "a", "a", "Css").warnings.is_empty()
+    }
+}
+
+test "a level that fails falls back to the next one" {
+    provide { std.sys.SystemFs, Trees.Late } {
+        let verdict = compare(.Loose, OBJECT, REORDERED, "javascript")
+        assert !verdict.same
+        assert verdict.warnings == ["Warning: Loose comparison failed (failed to create parser for language 'javascript'), falling back to AST comparison"]
+    }
+    provide { std.sys.SystemFs, Trees.Late } {
+        let verdict = compare(.Loose, OBJECT, OBJECT, "javascript")
+        assert verdict.same && verdict.warnings.len() == 1
+    }
+}
+
+test "errors say what is missing" {
+    assert CompareError.UnsupportedLanguage("foo").message() == "no normalizer found for language 'foo'"
+    assert CompareError.NoParser("bar").message() == "failed to create parser for language 'bar'"
+    assert CompareError.ExpectedNotParsed.message() == "failed to parse expected code"
+    assert CompareError.ActualNotParsed.message() == "failed to parse actual code"
+    assert (try strictness_named("Loose")) is .Ok(.Loose)
+    match (try strictness_named("Exact")) {
+        .Err(why) => assert why.message == "Invalid strictness level: 'Exact'. Valid options are: strict, cst, ast, loose"
+        .Ok(_) => assert false
+    }
+}
+
+test "differences leave out what Loose ignores" {
+    provide { std.sys.SystemFs, Trees.Recorded } {
+        let none = differences(OBJECT, REORDERED, "javascript")
+        assert none.semantic && none.found.is_empty()
+        let value = differences(OBJECT, "const obj = { a: 1, b: 3 };", "javascript")
+        assert value.semantic && value.found.any({ d => d.kind == .Value })
+        let missing = differences("const obj = { a: 1, b: 2, c: 3 };", OBJECT, "javascript")
+        assert missing.semantic
+        assert missing.text() == "Found 2 differences (semantic comparison):\n\n1. Child count mismatch at 'root > lexical_declaration[0] > variable_declarator[0] > object[1]'\n   Expected: 3 children\n   Actual:   2 children\n\n2. Missing element at 'root > lexical_declaration[0] > variable_declarator[0] > object[1] > pair'\n   Expected: 'c' present\n   Actual:   missing\n\n"
+        let texts = differences("some code", "different code", "unknown_language")
+        assert !texts.semantic && !texts.found.is_empty()
+    }
+}
+
+test "differences as text" {
+    let one = Differences { found: [Difference { kind: .Value, path: "root > object", expected: "1", actual: "2" }], semantic: true }.text()
+    assert one.contains("Value mismatch") && one.contains("Expected: 1") && one.contains("Actual:   2")
+    assert Differences { found: [], semantic: true }.text().contains("No differences found")
+}

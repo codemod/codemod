@@ -1,0 +1,185 @@
+/// Feedback that a coding agent drafts, which looks at what the codemod did.
+namespace report_server
+
+priv const TIMEOUT_NS: u64 = 120_000_000_000
+
+/// Every supported agent, with its executable when it is installed.
+struct Candidate { agent: agents.Agent, executable: Option<str> }
+
+fn candidates() -> Vec<Candidate> needs { std.sys.Env, std.sys.Fs } { [Candidate { agent: agent.clone(), executable: agent.installed() } for agent in agents.all()] }
+
+/// Feedback is drafted read-only, in the directory the codemod ran on: only
+/// an agent that can be kept read-only may do it.
+priv fn can_draft(agent: agents.Agent) -> bool { agent.read_only != .Unsupported }
+
+fn Candidate.is_available(c: Candidate) -> bool { c.executable.is_some() && can_draft(c.agent) }
+
+/// An agent as the page knows it.
+fn agent_json(agent: agents.Agent, available: Option<bool>) -> std.json.Value {
+    let out = std.json.object()
+    out.push("canonical", wire.text_value(agent.id))
+    out.push("label", wire.text_value(agent.label))
+    if available is .Some(value) { out.push("available", .Bool(value)) }
+    out.finish()
+}
+
+struct Drafter { agent: agents.Agent, executable: str }
+
+/// The agent that drafts feedback: the requested one, or the first that is
+/// installed and can be kept read-only.
+fn choose(all: Vec<Candidate>, requested: Option<str>) -> Drafter fails { auth.Error } {
+    let name = layout.trimmed(requested ?? "")
+    if name.is_empty() {
+        for c in all { if can_draft(c.agent) && c.executable is .Some(executable) { return Drafter { agent: c.agent.clone(), executable: executable.clone() } } }
+        fail auth.plain("No supported coding agent was found on PATH.")
+    }
+    let agent = agents.find(name) ?? fail auth.plain("'${name}' is not a supported coding agent.")
+    if !can_draft(agent) { fail auth.plain("${agent.label} cannot be kept read-only, so it cannot draft feedback. Choose another agent.") }
+    for c in all { if c.agent.id == agent.id && c.executable is .Some(executable) { return Drafter { agent, executable: executable.clone() } } }
+    fail auth.plain("${agent.label} was not found on PATH.")
+}
+
+/// What the agent is asked. It gets the shape of the changes, not their text
+/// or their files' names.
+fn draft_prompt(report: core.Report) -> str {
+    let shapes: Vec<std.json.Value> = []
+    for i in 0..std.num.min(report.diffs.len(), 12) {
+        let shape = std.json.object()
+        shape.push("extension", wire.text_value(layout.extension(report.diffs[i].path) ?? ""))
+        shape.push("additions", std.json.Value.from_u64(report.diffs[i].additions))
+        shape.push("deletions", std.json.Value.from_u64(report.diffs[i].deletions))
+        shapes.push(shape.finish())
+    }
+    let whole = json_of(report.json()) ?? std.json.Value.Null
+    let summary = std.json.object()
+    summary.push("codemodName", wire.text_value(report.codemod_name))
+    summary.push("codemodVersion", wire.opt_value(report.codemod_version))
+    summary.push("durationMs", whole.get("durationMs") ?? .Null)
+    summary.push("dryRun", .Bool(report.dry_run))
+    summary.push("targetPath", wire.text_value(report.target_path))
+    summary.push("stats", whole.get("stats") ?? .Null)
+    summary.push("changedFileCount", std.json.Value.from_u64(report.diffs.len()))
+    let Vec { items } = shapes
+    summary.push("changedFileShapeSample", .List(items))
+    summary.push("stepCount", std.json.Value.from_u64(report.diff_groups.len()))
+    let asked = r#"You are helping improve Codemod's codemod execution quality.
+
+Create anonymous product feedback about how this codemod performed.
+
+Use the targetPath and sanitized execution summary below to understand the run. You may inspect the targetPath with read-only actions such as listing files, reading files, searching, and checking git status or git diff. Do not edit files, write files, run formatters, run package installs, run tests that mutate state, submit code, include source code, include local paths, include secrets, include auth tokens, identify the user, or include long transcripts.
+
+Return exactly one JSON object and no markdown:
+{"message":"one concise paragraph, 3-5 sentences, under 1200 characters, that summarizes what the codemod changed and highlights shortcomings or risks Codemod should improve. Do not include code snippets, file contents, local paths, user identity, or secrets."}
+
+Execution context:
+"#
+    "${asked}${wire.compact(summary.finish())}"
+}
+
+/// Ask the agent, read-only, for a draft; returns its answer.
+fn Drafter.draft(d: Drafter, prompt: str, target: str, canceled: () -> bool, on_event: (move agents.AgentEvent) -> ()) -> str
+    needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.ProcSys } fails { auth.Error } {
+    let task = agents.Task { prompt: prompt.clone(), cwd: work_dir(target), autonomy: .ReadOnly }
+    let run = agents.Run { agent: d.agent.clone(), executable: d.executable.clone(), task, timeout_ns: .Some(TIMEOUT_NS) }
+    provide { agents.Help.Live } {
+        let outcome = run.run(canceled, on_event) catch { why => fail auth.plain("Agent feedback drafting failed: ${why.message()}") }
+        let answer = outcome.result ?? ""
+        if layout.trimmed(answer).is_empty() { fail auth.plain("${d.agent.label} did not answer.") }
+        answer
+    }
+}
+
+priv fn work_dir(target: str) -> str needs { std.sys.Fs } {
+    if target.is_empty() { return std.sys.Fs.resolve(".") ?? "." }
+    if layout.is_file(target) { return layout.directory_of(target) ?? "." }
+    target.clone()
+}
+
+/// What the page shows for one thing the agent did.
+fn progress_of(label: str, event: agents.AgentEvent) -> Option<std.json.Value> {
+    match event {
+        .Started { model, .. } => .Some(status_json(if model is .Some(name) { "${label} started (${name})." } else { "${label} started." }))
+        .ToolCall { name, .. } => .Some(status_json("Using ${name}."))
+        .Text { text, .. } => {
+            let said = layout.trimmed(text)
+            if said.is_empty() { return .None }
+            let out = std.json.object()
+            out.push("type", wire.text_value("output"))
+            out.push("stream", wire.text_value("stdout"))
+            out.push("text", wire.text_value(said))
+            .Some(out.finish())
+        }
+        .Warning { message } | .Error { message } => .Some(status_json(message))
+        .Output { stream, line } => .Some(status_json("[${if stream is .Stdout { "stdout" } else { "stderr" }}] ${shortened(line, 240)}"))
+        _ => .None
+    }
+}
+
+priv fn status_json(message: str) -> std.json.Value {
+    let out = std.json.object()
+    out.push("type", wire.text_value("status"))
+    out.push("message", wire.text_value(message))
+    out.finish()
+}
+
+priv fn shortened(line: str, most: u64) -> str {
+    let out = ""
+    let count = 0u64
+    for c in line.chars() {
+        if count == most { return "${out}..." }
+        out.push_scalar(c)
+        count += 1
+    }
+    out
+}
+
+/// The feedback in an agent's answer: the `message` of the JSON object it was
+/// asked for, alone or with text around it, or else the answer as it is.
+/// Without its code blocks, and without the path of the target.
+fn message_in(answer: str, target: str) -> str fails { auth.Error } {
+    let text = layout.trimmed(answer)
+    let message = message_of(text)
+    if message.is_none() {
+        let from = text.find("{") ?? text.len()
+        let to = text.rfind("}") ?? 0
+        if from <= to && from < text.len() { message = message_of(text[from..to + 1]) }
+    }
+    let kept = without_code(message ?? text)
+    checked_message(if layout.trimmed(target).is_empty() { kept } else { kept.replace(target, "[target path]") })?
+}
+
+priv fn json_of(text: str) -> Option<std.json.Value> { (try wire.parse<std.json.Value>(std.bytes.of_str(text), { mut r => r.value()? })).ok() }
+
+priv fn message_of(json: str) -> Option<str> {
+    let value = json_of(json) ?? return .None
+    if value.get_view("message") is .Some(message) { message.as_str() } else { .None }
+}
+
+priv fn without_code(message: str) -> str {
+    let out = ""
+    let in_code = false
+    for line in layout.lines_of(message) {
+        if line.trim_start().starts_with("```") { in_code = !in_code } else if !in_code { out.push("${line}\n") }
+    }
+    out
+}
+
+priv const MAX_MESSAGE: u64 = 4000
+
+fn checked_message(message: str) -> str fails { auth.Error } {
+    let text = layout.trimmed(agents.strip_ansi(message))
+    if text.is_empty() { fail auth.plain("Feedback message cannot be empty.") }
+    if text.len() > MAX_MESSAGE { fail auth.plain("Feedback message must be ${MAX_MESSAGE} characters or fewer.") }
+    text
+}
+
+fn checked_category(category: str) -> str fails { auth.Error } {
+    let text = layout.trimmed(category)
+    if text.is_empty() { fail auth.plain("Feedback category cannot be empty.") }
+    let plain = text.len() <= 64
+    for c in text.chars() {
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') { plain = false }
+    }
+    if !plain { fail auth.plain("Feedback category must be 64 characters or fewer and contain only letters, numbers, '.', '_', or '-'.") }
+    text
+}

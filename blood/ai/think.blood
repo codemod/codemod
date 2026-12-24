@@ -1,0 +1,46 @@
+/// The `sequentialthinking` and `task_done` tools.
+namespace ai
+
+/// What the model has thought so far in a run.
+struct Thoughts {
+    count: u64 = 0
+    /// The names of the branches it opened.
+    branches: Vec<str> = []
+}
+
+fn Thoughts.think(mut t: Thoughts, call: std.json.Value) -> str {
+    try { t.step(call)? } catch {
+        ToolFailure { message } => refusal("Sequential thinking failed: $message\n\nDetails:\n${to_json_pretty(json_object([("error", json_text(message)), ("status", json_text("failed"))]))}")
+    }
+}
+
+priv fn Thoughts.step(mut t: Thoughts, call: std.json.Value) -> str fails { ToolFailure } {
+    let thought = text_param(call, "thought") ?? fail failure("Invalid thought: must be a string")
+    let number = int_param(call, "thought_number") ?? fail failure("Invalid thought_number: must be a number")
+    let total = int_param(call, "total_thoughts") ?? fail failure("Invalid total_thoughts: must be a number")
+    let more = bool_param(call, "next_thought_needed") ?? fail failure("Invalid next_thought_needed: must be a boolean")
+    if number < 1 { fail failure("thought_number must be at least 1") }
+    if total < 1 { fail failure("total_thoughts must be at least 1") }
+
+    t.count += 1
+    if (int_param(call, "branch_from_thought") ?? 0) > 0 && text_or_none(call, "branch_id") is .Some(branch) {
+        if !t.branches.contains(branch) { t.branches.push(branch) }
+    }
+    let status = json_object([
+        ("thought_number", json_int(number))
+        ("total_thoughts", json_int(std.num.max(number, total)))
+        ("next_thought_needed", json_bool(more))
+        ("branches", json_list([json_text(branch) for branch in t.branches]))
+        ("thought_history_length", std.json.Value.from_u64(t.count))
+    ])
+    "Sequential thinking step completed.\n\nThought: $thought\n\nStatus:\n${to_json_pretty(status)}"
+}
+
+priv fn json_int(number: i64) -> std.json.Value { std.json.Value.from_i64(number) }
+
+/// What a run ends with once the model says it is done.
+fn task_done(call: std.json.Value) -> str fails { ToolFailure } {
+    let summary = text_param(call, "summary")?
+    if text_or_none(call, "details") is .Some(details) { return "Summary: $summary\n\nDetails:\n$details" }
+    "Summary: $summary"
+}

@@ -1,0 +1,144 @@
+/// Tells whether a codemod package is complete: its files, its workflow, its
+/// test cases, and that nothing of what `codemod init` wrote as an example is
+/// left. Agents ask for this before they say that they are done.
+namespace package_check
+
+pub struct Request {
+    /// The package's directory; else the current one.
+    pub path: Option<str> = .None
+    /// Run the package's script `test`, or `check-types`, when it has it.
+    pub run_test: bool = false
+    pub run_check_types: bool = false
+    /// How long each script may take.
+    pub timeout_seconds: u64 = 120
+}
+
+/// Something to put right before the package is ready.
+pub struct Issue { pub code: str, pub message: str, pub path: str }
+
+pub struct Report {
+    pub root: str
+    pub files: Files
+    pub test_script: Option<str>
+    pub check_types_script: Option<str>
+    pub workflow_valid: bool
+    pub cases: Cases
+    pub has_starter_transform: bool
+    pub has_starter_readme: bool
+    pub has_risky_regex: bool
+    pub issues: Vec<Issue>
+    pub test_run: Option<ScriptRun> = .None
+    pub check_types_run: Option<ScriptRun> = .None
+}
+
+priv const STARTER_TRANSFORM: str = r#"pattern: "var $VAR = $VALUE""#
+priv const STARTER_README: [str; 3] = ["Converting `var` declarations to `const`/`let`", "Modernizing syntax patterns", "This codemod transforms"]
+
+pub fn check(request: Request) -> Report needs { workflow_build.Builder, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.ProcSys } fails { std.sys.IoError } {
+    let given = request.path.clone() ?? ""
+    let root = if layout.trimmed(given).is_empty() { std.sys.Fs.resolve(".")? } else { given }
+    let manifest_path = layout.join(root, "codemod.yaml")
+    let manifest = read_manifest(manifest_path)
+    let workflow = find_workflow(root, manifest)
+    let files = files_of(root, workflow.path())
+    let kind = kind_of(root, workflow.path(), files)
+    let workflow_valid = is_valid_workflow(workflow.path())
+    // A `workflow.ts` can hold the transform itself, in a `forEachFile`
+    // callback, as `codemod init` writes it.
+    let in_workflow = !files.transform && is_typescript_file(workflow.path())
+    let transform_name = if in_workflow { without_dots(workflow.file) } else { "scripts/codemod.ts" }
+    let transform_path = if in_workflow { workflow.path() } else { layout.join(root, transform_name) }
+    let transform = text_at(transform_path) ?? ""
+    let readme = text_at(layout.join(root, "README.md")) ?? ""
+    let tests = layout.join(root, "tests")
+    let cases = cases_in(tests)
+    let package_json_path = layout.join(root, "package.json")
+    let package_json = read_package_json(package_json_path)
+    let manager = package_json.manager ?? manager_in(root)
+    let risky = risky_lines(transform)
+    let report = Report {
+        root: root.clone(), files, workflow_valid, cases, issues: []
+        test_script: package_json.script("test")
+        check_types_script: package_json.script("check-types")
+        has_starter_transform: transform.contains(STARTER_TRANSFORM)
+        has_starter_readme: STARTER_README.to_vec().any({ words => readme.contains(words) })
+        has_risky_regex: !risky.is_empty()
+    }
+    if request.run_test && report.test_script.is_some() { report.test_run = .Some(run_script(root, manager, "test", request.timeout_seconds)) }
+    if request.run_check_types && report.check_types_script.is_some() {
+        report.check_types_run = .Some(run_script(root, manager, "check-types", request.timeout_seconds))
+    }
+
+    if manifest is .Broken { report.add("codemod_yaml_invalid", "codemod.yaml failed to parse; falling back to workflow.yaml.", manifest_path) }
+    if workflow.leaves_package {
+        report.add("workflow_path_invalid", "codemod.yaml workflow path must stay within the package root; falling back to workflow.yaml.", manifest_path)
+    }
+    if files.package_json && package_json.broken { report.add("invalid_package_json", "package.json failed to parse.", package_json_path) }
+    if bad_name(manifest) is .Some(name) {
+        report.add("invalid_package_name", "Package name `${name}` is invalid for publish. Use optional @scope/ then only letters, numbers, hyphens, or underscores — no dots (e.g. `lib-1-2-to-1-3`, not `lib-1.2-to-1.3`).", manifest_path)
+    }
+    if !files.manifest { report.add("missing_codemod_yaml", "codemod.yaml is missing.", manifest_path) }
+    if !files.workflow { report.add("missing_workflow_yaml", "workflow.yaml is missing.", workflow.path()) }
+    if kind.needs_transform() && !files.package_json { report.add("missing_package_json", "package.json is missing.", package_json_path) }
+    if !files.readme { report.add("missing_readme", "README.md is missing.", layout.join(root, "README.md")) }
+    if kind.needs_transform() && !files.transform && !in_workflow {
+        report.add("missing_transform_script", "scripts/codemod.ts is missing (a workflow.ts may hold the transform itself).", transform_path)
+    }
+    if kind.needs_tests() && !files.tests { report.add("missing_tests_dir", "tests/ directory is missing.", tests) }
+    if files.workflow && !workflow_valid { report.add("workflow_invalid", "workflow.yaml failed schema or structural validation.", workflow.path()) }
+    if report.has_starter_transform { report.add("starter_transform_present", "${transform_name} still contains the starter transform scaffold.", transform_path) }
+    if report.has_starter_readme { report.add("generic_readme_present", "README.md still contains starter or generic package text.", layout.join(root, "README.md")) }
+    if cases.has_starter { report.add("starter_fixtures_present", "tests still contain the default starter fixtures.", tests) }
+    if kind.needs_tests() && files.tests && cases.total == 0 {
+        report.add("missing_real_test_cases", "tests/ exists but does not contain any real input/expected fixture cases.", tests)
+    }
+    if report.has_risky_regex {
+        report.add("risky_regex_transform_detected", "${transform_name} uses regex or string operations in likely raw-source transform logic at lines ${std.text.join(["$line" for line in risky], ", ")}.", transform_path)
+    }
+    let drifting = package_json.scripts_of_others(manager)
+    if !drifting.is_empty() {
+        report.add("package_manager_drift_in_scripts", "package.json scripts (${std.text.join(["`$name`" for name in drifting], ", ")}) use commands from a different package manager than the scaffold-selected package manager (`${manager.program()}`). Keep package-local install/run/test invocations consistent.", package_json_path)
+    }
+    if report.test_run is .Some(run) && !run.success { report.add("default_test_failed", "The package default test command failed.", root) }
+    if report.check_types_run is .Some(run) && !run.success { report.add("check_types_failed", "The package check-types command failed.", root) }
+    report
+}
+
+priv fn Report.add(mut r: Report, code: str, message: str, path: str) {
+    r.issues.push(Issue { code: code.clone(), message: message.clone(), path: path.clone() })
+}
+
+pub fn Report.is_ready(r: Report) -> bool { r.issues.is_empty() }
+
+/// The text of a file, unless there is none or it is not UTF-8.
+fn text_at(path: str) -> Option<str> needs { std.sys.Fs } { (try layout.read_text(path)).ok() }
+
+fn is_typescript_file(path: str) -> bool needs { std.sys.Fs } { layout.extension(path) == .Some("ts") && layout.is_file(path) }
+
+/// Without the `./` that it starts with.
+priv fn without_dots(path: str) -> str {
+    let from: u64 = 0
+    while path[from..].starts_with("./") || path[from..].starts_with("/") { from += 1 }
+    path[from..].clone()
+}
+
+priv fn is_valid_workflow(path: str) -> bool needs { workflow_build.Builder, std.sys.Fs } {
+    if params.is_typescript(path) { return (try workflow.load(path)).is_ok() }
+    let .Some(read) = (try core.parse_workflow_file(path)).ok() else { return false }
+    (try core.validate_workflow(read, layout.directory_of(path) ?? "")).is_ok()
+}
+
+/// The lines, from 1, that seem to change source text with regular
+/// expressions or string operations instead of its syntax tree.
+fn risky_lines(transform: str) -> Vec<u64> {
+    let operations: [str; 6] = ["regexp(", ".replace(", ".replaceall(", ".match(", ".matchall(", ".split("]
+    let subjects: [str; 11] = ["source", "bodytext", "body_text", "originaltext", "original_text", "rawtext", "raw_text", "filetext", "file_text", "content", "code"]
+    let out: Vec<u64> = []
+    let number: u64 = 0
+    for line in layout.lines_of(transform) {
+        number += 1
+        let lower = std.text.ascii_lower_str(line)
+        if operations.to_vec().any({ word => lower.contains(word) }) && subjects.to_vec().any({ word => lower.contains(word) }) { out.push(number) }
+    }
+    out
+}

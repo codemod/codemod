@@ -1,0 +1,160 @@
+/// Approvals: pausing, resuming, rejecting and canceling runs.
+namespace workflow
+
+priv const NEEDS_APPROVAL: str = r#"
+import { step, approval, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step(forEachFile("*.txt", (file) => { file.write(file.text + "1"); }));
+  await step(approval("Ship it?"));
+  await step(forEachFile("*.txt", (file) => { file.write(file.text + "2"); }));
+}
+"#
+
+priv const TWO_APPROVALS: str = r#"
+import { step, approval, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step(forEachFile("*.txt", (file) => { file.write(file.text + "1"); }));
+  await step(approval("Go on?"));
+  await step(forEachFile("*.txt", (file) => { file.write(file.text + "2"); }));
+  await step(approval("Finish?"));
+  await step(forEachFile("*.txt", (file) => { file.write(file.text + "3"); }));
+}
+"#
+
+/// Resume with every question answered yes.
+priv fn approved(run: str, force: bool) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { EngineError } {
+    provide { Interaction.Unattended(true) } { resume(run, Resume { force })? }
+}
+
+/// The questions so far, with the step that asked each.
+priv shareable service Answered { fn questions() -> Vec<str>; }
+
+/// Says yes to the questions with these ids, and no to every other.
+priv layer Interaction.ById(move yes: Vec<str>): Interaction, Answered {
+    let asked: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
+
+    fn is_interactive() -> bool { true }
+    fn ask(ask: Ask, _approval: Approval) -> Decision {
+        let question = "${ask.id} at ${ask.step ?? "?"}"
+        asked.with_mutex({ mut asked => asked.push(question) })
+        if yes.contains(ask.id) { .Approved } else { .Denied }
+    }
+    fn questions() -> Vec<str> { asked.with_mutex({ mut asked => asked.clone() }) }
+}
+
+test "an approval nobody can give pauses the run until resumed" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a")?
+            let first = h.start(NEEDS_APPROVAL, .Null)?
+            assert first.ending == .AwaitingApproval("Ship it?")
+            assert first.run.status == .AwaitingApproval
+            assert first.run.awaiting == .Some("Ship it?")
+            assert h.read("a.txt")? == "a1"
+            // The step that waits is on record, so `status` can name it.
+            assert first.steps.len() == 2
+            assert first.steps[1].status == .AwaitingApproval
+            // And the question, so `resume --approve <id>` can name it.
+            assert first.run.question == .Some("approval:1")
+
+            let second = approved(first.run.id, false)?
+            assert second.ending is .Succeeded(_)
+            assert h.read("a.txt")? == "a12"
+        })?
+    }
+}
+
+test "canceling a run that waits for approval marks it canceled" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a")?
+            let first = h.start(NEEDS_APPROVAL, .Null)?
+            assert cancel(first.run.id)? == .Marked
+            let run = found(state.RunStore.get_run(first.run.id)?)?
+            assert run.status == .Canceled
+            assert run.awaiting is .None
+            assert cancel(first.run.id)? == .AlreadyFinished(.Canceled)
+        })?
+    }
+}
+
+test "a rejected approval ends the run as rejected and keeps earlier changes" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a")?
+            provide { Interaction.ById(["approval:1"]) } {
+                let report = h.start(TWO_APPROVALS, .Null)?
+                assert report.ending == .Rejected("Finish?")
+                assert report.run.status == .Rejected
+                assert report.run.error == .Some("rejected: Finish?")
+                assert h.read("a.txt")? == "a12"
+                assert report.steps[3].status == .Rejected
+                assert report.steps.len() == 4
+                assert Answered.questions() == ["approval:1 at 1", "approval:3 at 3"]
+                let ended = Said.take()
+                assert ended.any({ event => event is .RunFinished { status: .Rejected, .. } })
+
+                // Over, unless forced.
+                let refused = try resume(report.run.id, Resume {})
+                assert refused is .Err(why) && why.message().contains("rejected") && why.message().contains("--force")
+                let resumed = provide { Interaction.ById(["approval:3"]) } { resume(report.run.id, Resume { force: true })? }
+                assert resumed.ending is .Succeeded(_)
+                assert h.read("a.txt")? == "a123"
+            }
+        })?
+    }
+}
+
+test "a rejection stops steps running alongside" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.ById([]) } {
+        in_harness({ h =>
+            let report = h.start(r#"
+import { step, approval } from "codemod/workflow";
+export default async function main() {
+  await Promise.all([
+    step("Spin", () => { while (true) {} }),
+    step(approval("Stop it?")),
+  ]);
+}
+"#, .Null)?
+            assert report.ending == .Rejected("Stop it?")
+            assert report.run.status == .Rejected
+        })?
+    }
+}
+
+test "a canceled run is resumed only when forced" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a")?
+            let first = h.start(NEEDS_APPROVAL, .Null)?
+            let _ = cancel(first.run.id)?
+            assert (try approved(first.run.id, false)) is .Err(.Ended { status: .Canceled, .. })
+            assert h.read("a.txt")? == "a1"
+            let second = approved(first.run.id, true)?
+            assert second.ending is .Succeeded(_)
+            assert h.read("a.txt")? == "a12"
+        })?
+    }
+}
+
+test "an approval the body swallows still pauses the run" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a")?
+            let report = h.start(r#"
+import { step, approval, forEachFile } from "codemod/workflow";
+export default async function main() {
+  try {
+    await step(approval("Ship it?"));
+  } catch {}
+  await step(forEachFile("*.txt", (file) => { file.write("shipped"); }));
+  return "done";
+}
+"#, .Null)?
+            assert report.ending == .AwaitingApproval("Ship it?")
+            assert h.read("a.txt")? == "a"
+        })?
+    }
+}

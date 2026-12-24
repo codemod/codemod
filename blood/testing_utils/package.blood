@@ -1,0 +1,9 @@
+Package {
+    name: "testing_utils"
+    deps: [
+        Dep { name: "expr", source: .Path { path: "../expr" } }
+        Dep { name: "line_diff", source: .Path { path: "../line_diff" } }
+        Dep { name: "strictness", source: .Path { path: "../strictness" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+    ]
+}

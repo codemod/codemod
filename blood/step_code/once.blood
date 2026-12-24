@@ -1,0 +1,62 @@
+/// A function that is called once, and a module that is only loaded.
+namespace step_code
+
+fn once(step: Step, ground: Ground) -> Done needs { Engine, language_core.SemanticProvider } fails { Failed } {
+    let me = staging.new_worker()
+    provide { staging.InMemory(ground.base) } { provide { sandbox.AtStepStart } {
+        let said = drive(step, once_job(step), ground, me, { mut _isolate, _name, _args => .Unknown }) catch { bad => fail Failed { why: unparsed(step, bad.why) ?? bad.why } }
+        let returned = std.json.Value.parse(said.returned) catch { bad => fail Failed { why: "the function's result is no JSON" } }
+        Done {
+            returned
+            failure: said.effects.failed()
+            changes: each_file.changed_files(me, renames_of(said.effects.transformed))
+            committed: said.effects.committed.clone()
+        }
+    } }
+}
+
+priv fn once_job(step: Step) -> Job {
+    let job = Job { kind: "step", code: step.code.clone(), module: module_of(step, step.code) }
+    match step.work {
+        .Call { args, ask } => {
+            job.ask = ask
+            if args is .Some(args) {
+                job.kind = "call"
+                let Vec { items } = args.clone()
+                job.given = std.json.Value.List(items)
+            }
+        }
+        .Graph { lockfiles, skipped } => {
+            job.kind = "graph"
+            job.lockfiles = lockfiles.clone()
+            job.skipped = skipped.clone()
+        }
+        .Load { module, .. } => {
+            job.kind = "load"
+            job.module = module.clone()
+        }
+        _ => {}
+    }
+    job
+}
+
+/// What `jssgTransform` renamed files to, by their paths without links.
+priv fn renames_of(transformed: Vec<sandbox.Transformed>) -> Map<str, str> needs { std.sys.Fs } {
+    let renames: Map<str, str> = Map.new()
+    for one in transformed {
+        if one.rename_to is .Some(to) { let _ = renames.insert((try layout.canonical(one.path)).ok() ?? one.path.clone(), to.clone()) }
+    }
+    renames
+}
+
+/// An upgrade wrote the files that it plans, so that one of them does not
+/// parse is no import gone wrong.
+priv fn unparsed(step: Step, why: str) -> Option<str> {
+    let .Load { planned, .. } = step.work else { return .None }
+    let named = (try why.split_once("Error loading module '")).ok()?
+    let told = (try named.after.split_once("': Transpilation failed: ")).ok()?
+    if !planned.contains(told.before) { return .None }
+    let problem = told.after.split("\n")[0].clone()
+    let end = problem.rfind(" (line ") ?? problem.len()
+    .Some("generated module does not parse: ${problem[..end]}")
+}

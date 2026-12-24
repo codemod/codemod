@@ -1,0 +1,48 @@
+namespace edits
+
+/// Finds a `)` missing at the end of a line, and nothing else.
+priv layer OnlyBrackets: Parser {
+    fn faults(language: str, text: str) -> Option<Vec<Fault>> {
+        if language == "cobol" { return .None }
+        let found: Vec<Fault> = []
+        let at: u64 = 0
+        for line in text.lines() {
+            if line.count("(") > line.count(")") { found.push(.Missing { at: at + line.len() - 1, kind: ")" }) }
+            at += line.len() + 1
+        }
+        .Some(found)
+    }
+}
+
+priv fn checked(language: Option<str>, path: str, before: str, after: str) -> Option<str> {
+    provide { OnlyBrackets } { new_syntax_error(Recent.new(), language, path, before, after) }
+}
+
+test "an edit that breaks the syntax names the error and its place" {
+    assert checked(.None, "a.ts", "f(a);\ng(b);\n", "f(a);\ng(b;\n") == .Some("edit produced a syntax error at 2:4 (missing \")\")")
+}
+
+test "the column counts characters" {
+    assert checked(.None, "a.ts", "é", "é☕(b;") == .Some("edit produced a syntax error at 1:5 (missing \")\")")
+}
+
+test "errors the file already had are not the edit's" {
+    assert checked(.None, "a.ts", "f(;\n", "g(;\n") == .None
+}
+
+test "the error named is one in what changed" {
+    assert checked(.None, "a.ts", "f(;\ng();\n", "f(;\ng(;\n") == .Some("edit produced a syntax error at 2:3 (missing \")\")")
+}
+
+test "a file of no known language is not checked" {
+    assert checked(.None, "notes.txt", "a", "a+ ((") == .None
+    assert checked(.Some("typescript"), "notes.txt", "a", "a+ ((") == .None
+    assert checked(.Some("cobol"), "a.ts", "a", "a+ ((") == .None
+}
+
+test "an error in an edit of codemod/ast-edit names its template" {
+    let recent = Recent.new()
+    recent.remember(Spliced { text: "x = (1;\n", written: [Written { start: 4, end: 6, origin: "migrate.ts:17" }] })
+    let why = provide { OnlyBrackets } { new_syntax_error(recent, .Some("javascript"), "a.js", "x = 1;\n", "x = (1;\n") } ?? ""
+    assert why.ends_with("from template at migrate.ts:17")
+}

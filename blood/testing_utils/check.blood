@@ -1,0 +1,65 @@
+/// Whether an output is as expected, and what to say when not.
+namespace testing_utils
+
+/// `path` is the file's, for its language when the options name none.
+fn matches(expected: str, actual: str, path: Option<str>, options: TestOptions) -> bool needs { Output, strictness.Trees } {
+    let level = options.strictness
+    if options.ignore_whitespace && level != .Strict {
+        Output.err("Warning: --ignore-whitespace only applies to strict mode. It has no effect with ${level.name()} mode, which already handles whitespace differences.\n")
+    }
+    if level == .Strict { return if options.ignore_whitespace { trimmed_lines(expected) == trimmed_lines(actual) } else { expected == actual } }
+    let language = options.language.clone()
+    if language.is_none() && path is .Some(file) { language = strictness.language_of_path(file).map({ move found => found.name() }) }
+    let .Some(name) = language else {
+        Output.err("Warning: Language could not be detected for ${level.name()} comparison mode. Tree-based comparison (loose/ast/cst) requires a language to select the parser. Falling back to strict (exact string) comparison. Use --language to specify the language explicitly.\n")
+        return expected == actual
+    }
+    let verdict = strictness.compare(level, expected, actual, name)
+    for warning in verdict.warnings { Output.err("$warning\n") }
+    verdict.same
+}
+
+/// The lines that are not blank, without the white space around them.
+priv fn trimmed_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let (start, end, at): (Option<u64>, u64, u64) = (.None, 0, 0)
+        while at < line.len() {
+            let next = std.text.decode_char(line, at)
+            at += next.len
+            if std.text.is_whitespace(next.c) { continue }
+            if start.is_none() { start = .Some(at - next.len) }
+            end = at
+        }
+        if start is .Some(from) { out.push(line[from..end].clone()) }
+    }
+    out
+}
+
+fn mismatch(name: str, expected: str, actual: str, options: TestOptions) -> str {
+    "Output mismatch for test '$name':\n${changes(expected, actual, options.context_lines)}"
+}
+
+/// The lines that changed with their sign, and some around them.
+fn changes(expected: str, actual: str, context: u64) -> str {
+    let (old, new) = (line_diff.split_lines(expected), line_diff.split_lines(actual))
+    let ops = line_diff.diff_lines(old, new)
+    let out = ""
+    for hunk in line_diff.hunks(ops.clone(), context) { signed_lines(hunk, old, new, mut out) }
+    if out.is_empty() { signed_lines(ops, old, new, mut out) }
+    out
+}
+
+priv fn signed_lines(ops: Vec<line_diff.Op>, old: Vec<str>, new: Vec<str>, mut out: str) {
+    for op in ops {
+        for i in op.old_at..op.old_end() { signed_line(if op.tag == .Equal { " " } else { "-" }, old[i], mut out) }
+        if op.tag == .Equal { continue }
+        for i in op.new_at..op.new_end() { signed_line("+", new[i], mut out) }
+    }
+}
+
+priv fn signed_line(sign: str, line: str, mut out: str) {
+    out.push(sign)
+    out.push(line)
+    if !line.ends_with("\n") && !line.ends_with("\r") { out.push("\n") }
+}

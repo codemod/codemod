@@ -1,0 +1,150 @@
+namespace ai
+
+/// Edits a file with this JSON: the tool's answer and the file afterwards.
+priv fn edit_with(text: str, operation: str, path: Option<str>, value: Option<str>) -> (str, std.json.Value) needs { std.sys.Fs } fails { ToolFailure } {
+    try { provide { std.sys.Env.Empty } {
+        std.r#test.with_temp_dir("json", { folder =>
+            let file = std.path.join(folder, "data.json")
+            write_file(file, text)?
+            let call: Vec<(str, std.json.Value)> = [("operation", json_text(operation)), ("file_path", json_text(file))]
+            if path is .Some(at) { call.push(("json_path", json_text(at))) }
+            if value is .Some(new) { call.push(("value", parse_json(new)?)) }
+            let answer = edit_json(json_object(move call))?
+            (answer, parse_json(read_file(file)?)?)
+        })?
+    } } catch {
+        ToolFailure { message } => fail failure(message)
+        JsonError { message } => fail failure(message)
+        std.sys.IoError { kind, path: at } => fail failure(io_text(std.sys.IoError { kind, path: at }))
+    }
+}
+
+/// The value at the end of these keys, as JSON; empty when there is none.
+priv fn json_at(value: std.json.Value, keys: Vec<str>) -> str {
+    let here = value.clone()
+    for key in keys { here = if here.get_view(key) is .Some(inner) { inner.to_owned() } else { return "" } }
+    to_json(here)
+}
+
+test "view a whole JSON file" {
+    provide { std.sys.Host } {
+        let (answer, _) = edit_with(r#"{"name":"test","version":"1.0.0","config":{"enabled":true}}"#, "view", .None, .None)?
+        assert !answer.starts_with("Error")
+        assert answer.contains("\"name\"")
+        assert answer.contains("\"test\"")
+    }
+}
+
+test "view one value" {
+    provide { std.sys.Host } {
+        let (answer, _) = edit_with(r#"{"database":{"host":"localhost","port":5432}}"#, "view", .Some("$$.database.host"), .None)?
+        assert !answer.starts_with("Error")
+        assert answer.contains("localhost")
+    }
+}
+
+test "set a value" {
+    provide { std.sys.Host } {
+        let (answer, now) = edit_with(r#"{"config":{"port":3000}}"#, "set", .Some("$$.config.port"), .Some("8080"))?
+        assert !answer.starts_with("Error")
+        assert json_at(now, ["config", "port"]) == "8080"
+    }
+}
+
+test "set a value by keys in brackets" {
+    provide { std.sys.Host } {
+        let (_, now) = edit_with(r#"{"bulk-actions-dropdown":{"accessibility":{"toggle-menu":"Old value"}}}"#, "set", .Some(r#"$["bulk-actions-dropdown"]["accessibility"]["toggle-menu"]"#), .Some(r#""Toggle bulk select menu""#))?
+        assert json_at(now, ["bulk-actions-dropdown", "accessibility", "toggle-menu"]) == r#""Toggle bulk select menu""#
+    }
+}
+
+test "set a value by keys of both kinds" {
+    provide { std.sys.Host } {
+        let (_, now) = edit_with(r#"{"my-config":{"database":{"host":"localhost"}}}"#, "set", .Some(r#"$["my-config"].database.host"#), .Some(r#""remote-server""#))?
+        assert json_at(now, ["my-config", "database", "host"]) == r#""remote-server""#
+    }
+}
+
+test "add a property" {
+    provide { std.sys.Host } {
+        let (answer, now) = edit_with(r#"{"config":{"existing":"value"}}"#, "add", .Some("$$.config.new_property"), .Some(r#""new value""#))?
+        assert !answer.starts_with("Error")
+        assert json_at(now, ["config", "new_property"]) == r#""new value""#
+        assert json_at(now, ["config", "existing"]) == r#""value""#
+    }
+}
+
+test "add a property under ones that are missing" {
+    provide { std.sys.Host } {
+        let (answer, now) = edit_with(r#"{"config":{}}"#, "add", .Some("$$.config.database.connection.pool"), .Some("10"))?
+        assert !answer.starts_with("Error")
+        assert json_at(now, ["config", "database", "connection", "pool"]) == "10"
+    }
+}
+
+test "remove a property" {
+    provide { std.sys.Host } {
+        let (answer, now) = edit_with(r#"{"config":{"to_keep":"keep this","to_remove":"remove this"}}"#, "remove", .Some("$$.config.to_remove"), .None)?
+        assert !answer.starts_with("Error")
+        assert json_at(now, ["config", "to_keep"]) == r#""keep this""#
+        assert json_at(now, ["config", "to_remove"]) == ""
+    }
+}
+
+test "remove a property by keys in brackets" {
+    provide { std.sys.Host } {
+        let (_, now) = edit_with(r#"{"my-key":{"nested-key":"value"}}"#, "remove", .Some(r#"$["my-key"]["nested-key"]"#), .None)?
+        assert now.get_view("my-key") is .Some(inner) && inner.is_object()
+        assert json_at(now, ["my-key", "nested-key"]) == ""
+    }
+}
+
+test "set the whole document" {
+    provide { std.sys.Host } {
+        let (answer, now) = edit_with(r#"{"old":"data"}"#, "set", .Some("$$"), .Some(r#"{"new":"data"}"#))?
+        assert !answer.starts_with("Error")
+        assert json_at(now, ["new"]) == r#""data""#
+        assert json_at(now, ["old"]) == ""
+    }
+}
+
+test "a JSON file that is missing" {
+    provide { std.sys.Host } {
+        let outcome = try edit_json(json_object([("operation", json_text("view")), ("file_path", json_text("/nonexistent/file.json"))]))
+        assert outcome is .Err(error) && error.message.contains("does not exist")
+    }
+}
+
+test "a file that is not JSON" {
+    provide { std.sys.Host } {
+        let outcome = try edit_with("not valid json", "view", .None, .None)
+        assert outcome is .Err(error) && error.message.contains("Invalid JSON")
+    }
+}
+
+test "a path that is no JSONPath" {
+    provide { std.sys.Host } {
+        let (answer, _) = edit_with(r#"{"key":"value"}"#, "set", .Some("invalid_path"), .Some(r#""new value""#))?
+        assert answer.starts_with("Error")
+        assert answer.contains("JSONPath must start with") || answer.contains("Invalid JSONPath")
+    }
+}
+
+test "setting a deep value leaves its neighbors" {
+    provide { std.sys.Host } {
+        let (answer, now) = edit_with(r#"{"translations":{"en":{"buttons":{"submit":"Submit","cancel":"Cancel"}}}}"#, "set", .Some("$$.translations.en.buttons.submit"), .Some(r#""Send""#))?
+        assert !answer.starts_with("Error")
+        assert json_at(now, ["translations", "en", "buttons", "submit"]) == r#""Send""#
+        assert json_at(now, ["translations", "en", "buttons", "cancel"]) == r#""Cancel""#
+    }
+}
+
+test "keys in brackets make nested objects, not one long key" {
+    provide { std.sys.Host } {
+        let path = r#"$["bulk-actions-dropdown"]["accessibility"]["toggle-menu"]"#
+        let (answer, now) = edit_with("{}", "set", .Some(path.clone()), .Some(r#""Toggle Zap bulk select menu""#))?
+        assert !answer.starts_with("Error")
+        assert json_at(now, ["bulk-actions-dropdown", "accessibility", "toggle-menu"]) == r#""Toggle Zap bulk select menu""#
+        assert now.get_view(path[1..]).is_none()
+    }
+}

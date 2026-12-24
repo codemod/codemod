@@ -1,0 +1,127 @@
+namespace deps.project
+
+/// A project of these files, held in memory.
+priv fn project(files: Vec<(str, str)>, present: Vec<str>) -> Project {
+    let paths: Vec<str> = []
+    for (path, _) in files { if path.ends_with("package.json") { paths.push(path.clone()) } }
+    read(paths, present, { path => entry(files, path) })
+}
+
+priv fn resolved(project: Project, name: str, range: str) -> Option<str> { project.resolve(name, range).resolved.clone() }
+
+/// The text of `path`, noting that it was asked for.
+priv fn noting(asked: std.sync.Mutex<Vec<str>>, files: Vec<(str, str)>, path: str) -> Option<str> {
+    asked.with({ mut asked => asked.push(path.clone()) })
+    entry(files, path)
+}
+
+// The manifest read never asks for a lockfile's text: the package manager
+// comes from their presence only.
+test "reading the manifests never reads a lockfile" {
+    let asked = std.sync.Mutex.new<Vec<str>>([])
+    let files: Vec<(str, str)> = [
+        ("package.json", r#"{ "name": "root" }"#),
+        ("pnpm-workspace.yaml", "packages:\n  - apps/*\ncatalog:\n  solid-js: ^1.9.0\n"),
+        ("apps/web/package.json", r#"{ "name": "web", "dependencies": { "solid-js": "catalog:" } }"#),
+    ]
+    let p = read(["package.json", "apps/web/package.json"], ["pnpm-lock.yaml", "package-lock.json"], { path => noting(asked, files, path) })
+    let asked = std.sync.Mutex.into_inner(move asked)
+    assert !asked.is_empty()
+    assert !asked.any({ path => lockfiles().any({ lockfile => path.ends_with(lockfile.0) }) })
+    assert resolved(p, "solid-js", "catalog:") == .Some("^1.9.0")
+    let .Some(pm) = p.package_manager else { assert false; return }
+    assert pm.name == .Pnpm
+    assert pm.lockfile == .Some("pnpm-lock.yaml")
+}
+
+test "workspaces pick the packages and the root comes first" {
+    let p = project([
+        ("package.json", r#"{ "name": "root", "workspaces": ["packages/*", "!packages/old"], "devDependencies": { "typescript": "^5.0.0" } }"#),
+        ("packages/web/package.json", r#"{ "name": "web", "version": "1.0.0", "dependencies": { "react": "^18.2.0" } }"#),
+        ("packages/old/package.json", r#"{ "name": "old" }"#),
+        ("examples/x/package.json", r#"{ "name": "x" }"#),
+    ], ["package-lock.json"])
+    let dirs: Vec<str> = []
+    for package in p.packages {
+        if package.member { dirs.push(package.dir.clone()) }
+        if package.dir == "packages/web" { assert package.declarations[0].name == "react" }
+    }
+    assert dirs == [".", "packages/web"]
+    let .Some(pm) = p.package_manager else { assert false; return }
+    assert pm.name == .Npm
+    assert pm.lockfile == .Some("package-lock.json")
+    assert pm.detected_from == "lockfile"
+}
+
+test "without workspaces only the root is a member" {
+    let p = project([("package.json", r#"{ "name": "root" }"#), ("examples/x/package.json", r#"{ "name": "x" }"#)], [])
+    let members: Vec<(str, bool)> = []
+    for package in p.packages { members.push((package.dir.clone(), package.member)) }
+    assert members == [(".", true), ("examples/x", false)]
+    let .Some(pm) = p.package_manager else { assert false; return }
+    assert pm.detected_from == "default"
+}
+
+test "pnpm catalogs and workspace refs resolve" {
+    let p = project([
+        ("package.json", r#"{ "name": "root", "packageManager": "pnpm@9.12.0+sha512.abc" }"#),
+        ("pnpm-workspace.yaml", "packages:\n  - packages/*\ncatalog:\n  react: ^18.2.0\ncatalogs:\n  legacy:\n    react: ^17.0.2\n"),
+        ("packages/web/package.json", r#"{ "name": "web", "dependencies": { "react": "catalog:", "shared": "workspace:^" } }"#),
+        ("packages/shared/package.json", r#"{ "name": "shared", "version": "1.2.0", "dependencies": { "react": "catalog:legacy" } }"#),
+    ], ["pnpm-lock.yaml"])
+    let .Some(pm) = p.package_manager else { assert false; return }
+    assert pm.name == .Pnpm
+    assert pm.version == .Some("9.12.0")
+    assert p.resolve("react", "catalog:") == Resolved {
+        protocol: "catalog", resolved: .Some("^18.2.0"), catalog: .Some(("default", "pnpm-workspace.yaml")), readable: true,
+    }
+    assert resolved(p, "react", "catalog:legacy") == .Some("^17.0.2")
+    let shared = p.resolve("shared", "workspace:^")
+    assert shared.protocol == "workspace"
+    assert shared.resolved == .Some("^1.2.0")
+    let .Some(local) = shared.local else { assert false; return }
+    assert p.packages[local].dir == "packages/shared"
+    assert resolved(p, "x", "npm:other@^2.0.0") == .Some("^2.0.0")
+    let git = p.resolve("x", "github:a/b")
+    assert git.protocol == "other"
+    assert !git.readable
+    assert p.resolve("x", "latest").protocol == "other"
+}
+
+test "bun catalogs live in package json" {
+    let p = project([
+        ("package.json", r#"{ "name": "root", "workspaces": { "packages": ["packages/*"], "catalog": { "react": "^18.2.0" }, "catalogs": { "testing": { "vitest": "^3.0.0" } } } }"#),
+    ], ["bun.lock"])
+    assert resolved(p, "react", "catalog:") == .Some("^18.2.0")
+    assert resolved(p, "vitest", "catalog:testing") == .Some("^3.0.0")
+    let .Some(pm) = p.package_manager else { assert false; return }
+    assert pm.name == .Bun
+}
+
+test "a manifest with a byte order mark is read and one that cannot be is listed" {
+    let p = project([
+        ("package.json", "\u{feff}{ \"name\": \"root\", \"workspaces\": [\"packages/*\"], \"dependencies\": { \"react\": \"^18.2.0\" } }"),
+        ("packages/bad/package.json", "{ \"name\": "),
+    ], [])
+    assert p.packages[0].declarations[0].name == "react"
+    assert p.unreadable.len() == 1
+    assert p.unreadable[0].0 == "packages/bad/package.json"
+}
+
+test "the catalogs a lockfile recorded are read" {
+    let pnpm = "lockfileVersion: '9.0'\ncatalogs:\n  default:\n    react:\n      specifier: ^18.2.0\n      version: 18.2.0\nimporters: {}\n"
+    assert locked_catalogs("pnpm-lock.yaml", pnpm) == .Some([("default", "react", "^18.2.0")])
+    assert locked_catalogs("pnpm-lock.yaml", "lockfileVersion: '9.0'\n") == .None
+    let bun = "{\n  \"lockfileVersion\": 1,\n  \"catalog\": {\n    \"react\": \"^18.2.0\",\n  },\n  \"catalogs\": { \"t\": { \"vitest\": \"^3.0.0\", }, },\n}\n"
+    assert locked_catalogs("bun.lock", bun) == .Some([("default", "react", "^18.2.0"), ("t", "vitest", "^3.0.0")])
+    assert locked_catalogs("yarn.lock", "") == .None
+}
+
+test "a project and a resolved range are written with the field names workflows read" {
+    let p = project([
+        ("package.json", r#"{ "name": "root", "devDependencies": { "vitest": "catalog:" } }"#),
+        (".yarnrc.yml", "catalog:\n  vitest: ^3.0.0\n"),
+    ], [])
+    assert p.to_json().encode() == r#"{"packages":[{"dir":".","manifest":"package.json","name":"root","version":null,"declarations":[{"name":"vitest","range":"catalog:","kind":"dev"}],"member":true}],"catalogs":[{"name":"default","file":".yarnrc.yml","entries":[["vitest","^3.0.0"]]}],"packageManager":{"name":"npm","version":null,"lockfile":null,"detectedFrom":"default"},"unreadable":[]}"#
+    assert p.resolve("vitest", "catalog:").to_json().encode() == r#"{"protocol":"catalog","resolved":"^3.0.0","catalog":["default",".yarnrc.yml"],"local":null,"readable":true}"#
+}

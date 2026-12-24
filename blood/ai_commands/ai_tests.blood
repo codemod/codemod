@@ -1,0 +1,148 @@
+/// The commands as they are typed. Nothing here installs in a project: that
+/// would be the directory the tests run in.
+namespace ai_commands
+
+/// Answers a manifest that does not exist, and takes all else; says on
+/// standard error what was sent.
+priv layer Listener: web.Web needs { std.sys.Stdio } {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        if request.method == "GET" { return web.Response { status: 404, body: [] } }
+        console.warn("${request.method} ${request.url} ${std.text.from_utf8_lossy(request.body.view_of())}")
+        web.Response { status: 200, body: std.bytes.of_str("{}") }
+    }
+}
+
+struct Said { code: u8, out: str, err: str }
+
+/// Runs a command as it is typed after `codemod ai`, with a home directory of
+/// its own. Words are separated by one space, and `_` stands for one in them.
+priv fn typed_in(home: str, line: str, terminal: bool, answers: Vec<console.Answer>) -> Said
+    needs { std.sys.Clock, std.sys.Env, std.sys.Env.TestControl, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Stdio.CaptureControl }
+    fails { args.Printed, auth.Error, std.NotFound, std.Malformed, telemetry.SendError } {
+    for (name, value) in [("HOME", home.clone()), ("CODEX_HOME", ""), ("CI", ""), ("NO_COLOR", "1"), ("CODEMOD_REGISTRY_URL", "https://registry.test")] {
+        std.sys.Env.Test.set(name, value)
+    }
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    std.sys.Stdio.Capture.set_tty(terminal)
+    let words: Vec<str> = ["ai"]
+    for word in line.split(" ") { if !word.is_empty() { words.push(std.text.replace(word, "_", " ")) } }
+    let sender = telemetry.Sender { origin: telemetry.Origin { distinct_id: "someone", role: "CLI", version: "2.2.0" }, posthog: .Some(telemetry.PostHog.new("https://events.test", "key")?) }
+    provide { command_line.Checked, managed_updates.Signatures.Std, std.Log.Null, console.Prompts.Script(answers.clone()), Listener } {
+        let typed = args.read(command_line.program("2.2.0"), words.view_of())?
+        let code = command(typed).get()?.run(typed.has("allow-feedback"), sender)?
+        Said { code, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()? }
+    }
+}
+
+priv fn options_of(line: str) -> Install needs { args.Checks } fails { args.Printed, std.NotFound } {
+    let typed = args.read(command_line.program("2.2.0"), line.split(" ").view_of())?
+    match command(typed) {
+        .Some(.Install(options)) => options.clone()
+        _ => fail std.NotFound {}
+    }
+}
+
+test "flags become options" {
+    provide { std.sys.Host } { provide { command_line.Checked } {
+        let usual = options_of("ai")?
+        assert !usual.update && usual.harness is .Auto && !usual.no_interactive && !usual.force
+        assert !usual.scope.project && !usual.scope.user
+        assert usual.policy is .AutoSafe && usual.source == "registry" && usual.signed.is_none() && usual.format is .Logs
+        let all = options_of("ai update --harness goose --no-interactive --user --force --update-policy notify --update-source local --require-signed-manifest --format yaml")?
+        assert all.update && all.harness is .Goose && all.no_interactive && all.force
+        assert all.scope.user && !all.scope.project
+        assert all.policy is .Notify && all.source == "local" && all.signed == .Some(true) && all.format is .Yaml
+        assert options_of("ai --allow-unsigned-manifest")?.signed == .Some(false)
+        assert command(args.read(command_line.program("2.2.0"), ["ai", "tools"])?).is_none()
+    } }
+}
+
+test "an installation is listed, and updated where it is" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.r#test.with_temp_dir("ai", { home =>
+            let first = typed_in(home, "--harness claude --user --no-interactive", false, [])?
+            assert first.code == 0
+            assert first.err.starts_with("Experimental: codemod ai may change in a minor release.")
+            assert first.out.contains("Setting up Codemod for Claude Code for all your projects.")
+            assert std.sys.Fs.exists("${home}/.claude/skills/codemod/SKILL.md")?
+            for part in ["\"commandName\":\"codemod.ai.install\"", "\"requestedHarness\":\"claude\"", "\"scope\":\"user\"", "\"updatePolicy\":\"auto-safe\"", "\"requireSignedManifest\":\"default\"", "\"updateSourceKind\":\"registry\"", "\"mcpInstalled\":\"true\""] {
+                assert first.err.contains(part)
+            }
+
+            let again = typed_in(home, "--harness claude --user --no-interactive", false, [])?
+            assert again.out.contains("Codemod is already set up for Claude Code for all your projects; nothing changed.")
+
+            let listed = typed_in(home, "list --harness claude --format json", false, [])?
+            assert listed.out.contains("\"scope\": \"user\"")
+            assert listed.err.contains("\"commandName\":\"codemod.ai.list\"")
+
+            let update = typed_in(home, "update --harness claude --format json", false, [])?
+            assert update.code == 0
+            assert update.out.contains("No managed state found for `project` scope; using existing `user` scope state.")
+            assert update.out.contains("Executed managed update reconciliation for existing components.")
+            assert update.out.contains("\"next_steps\": []")
+            assert update.err.contains("\"commandName\":\"codemod.ai.update\"")
+        })?
+    } }
+}
+
+test "at a terminal the agent, the scope and writing over files are asked" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.r#test.with_temp_dir("ai", { home =>
+            let file = "${home}/.cursor/skills/codemod/SKILL.md"
+            let first = typed_in(home, "", true, [.Pick("Cursor"), .Pick("All my projects (~/.cursor/skills)")])?
+            assert first.code == 0
+            assert first.err.contains("? Which coding agent do you use?") && first.err.contains("? Set it up for:")
+            assert first.err.contains("\"interactive\":\"true\"")
+            std.sys.write_text(file, "mine")?
+            for answer in [console.Answer.Enter, console.Answer.Yes(false), console.Answer.Cancel, console.Answer.Interrupt] {
+                let kept = typed_in(home, "--harness cursor --user", true, [answer.clone()])?
+                assert kept.code == 0
+                assert kept.err.contains("Kept your existing skill files.")
+                assert std.sys.Fs.read_text(file)? == "mine"
+            }
+            let over = typed_in(home, "--harness cursor --user", true, [.Yes(true)])?
+            assert over.out.contains("Updated Codemod skill")
+            assert std.sys.Fs.read_text(file)? != "mine"
+            let left = typed_in(home, "", true, [.Cancel])?
+            assert left.code != 0
+            assert left.err.contains("interactive harness prompt failed: Operation was canceled by the user")
+        })?
+    } }
+}
+
+priv fn refusal_of(opinion: feedback.Opinion) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, web.Web } {
+    match (try give_feedback(opinion)) { .Ok(_) => "sent", .Err(why) => why.text() }
+}
+
+test "feedback has a category and a message of a certain size" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test, std.sys.Stdio.Capture, Listener } {
+        std.r#test.with_temp_dir("ai", { home =>
+            std.sys.Env.Test.set("HOME", home)
+            let cases: [(str, str, str); 5] = [
+                (" ", "x", "Feedback category cannot be empty."), ("cli", " ", "Feedback message cannot be empty.")
+                ("a b", "x", "Feedback category must be 64 characters or fewer and contain only letters, numbers, '.', '_', or '-'.")
+                ("${"x".repeat(65)}", "x", "Feedback category must be 64 characters or fewer and contain only letters, numbers, '.', '_', or '-'.")
+                ("cli", "${"é".repeat(40001)}", "Feedback message must be 40000 characters or fewer.")
+            ]
+            for (category, message, why) in cases { assert refusal_of(feedback.Opinion { category: category.clone(), message: message.clone() }) == why }
+            assert !std.sys.Fs.exists("${home}/Library")?
+        })?
+    } }
+}
+
+test "feedback is sent, trimmed, and that is consent" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.r#test.with_temp_dir("ai", { home =>
+            std.sys.Env.Test.set("DISABLE_ANALYTICS", "")
+            let said = typed_in(home, "feedback --category cli --message _Good_", false, [])?
+            assert said.code == 0
+            assert said.out.starts_with("Anonymous feedback submitted. Feedback consent recorded at 20")
+            assert said.err.contains("POST https://registry.test/api/v1/ai/feedback") && said.err.contains("\"message\":\"Good\"")
+            // From now on the registry hears of commands too.
+            let listed = typed_in(home, "list --harness claude", false, [])?
+            assert listed.err.contains("\"event\":\"list\"") && listed.err.contains("\"command\":\"codemod.ai.list\"")
+        })?
+    } }
+}

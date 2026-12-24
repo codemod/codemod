@@ -1,0 +1,472 @@
+/// Writes the TypeScript workflow that does what a workflow.yaml does.
+///
+/// - a workflow with one plain node becomes a `main` that runs its steps;
+///   otherwise each node becomes an async function, run in order when the
+///   nodes form a chain, together when they are independent, and through a
+///   promise graph for anything else, so independent nodes still run at the
+///   same time;
+/// - matrix nodes run once per value (`values`, or the array in state for
+///   `from_state`), concurrently, or one value at a time when the node uses
+///   git steps: those share one checkout and refuse to run alongside others;
+/// - workflow state is a plain object local to the run, `state`. A shell step
+///   gets it as `CODEMOD_STATE_<KEY>` variables, and the lines it writes to
+///   `$STATE_OUTPUTS` are printed at the end of its stdout, from where
+///   `applyStateOutputs` copies them into `state`. This shell transport
+///   requires POSIX; workflows that use it fail before starting on Windows.
+///   The engine has no workflow state; a jssg transform can neither read nor
+///   set it, so the YAML engine's `getState`/`setState` in a transform cannot
+///   be translated;
+/// - `trigger: manual` becomes an `approval` step; `branch_name`,
+///   `pull_request` and step `commit` become git steps.
+namespace compat
+
+/// The first line of every workflow.ts `codemod workflow upgrade` writes.
+pub const GENERATED_HEADER: str = "// Generated from workflow.yaml by `codemod workflow upgrade`."
+
+/// How a workflow is translated.
+priv struct Mode {
+    /// For an upgrade: how to call each jssg transform, by its `js_file`.
+    /// Without, the compatibility adapter calls all of them.
+    calls: Option<Map<str, Call>> = .None
+    /// For `workflow run`: what the package uses of codemod 1.x.
+    v1: V1Usage = V1Usage {}
+}
+
+/// A translation in progress.
+struct Writer {
+    mode: Mode
+    warnings: Vec<str> = []
+    /// The warnings as comments, for the code that is written next.
+    comments: str = ""
+    /// The functions the source calls, which it imports or defines.
+    uses: Set<str> = Set.new()
+    /// Every name the source declares.
+    taken: Set<str> = Set.new()
+    /// The functions of nodes and templates, by kind and id.
+    functions: Map<str, str> = Map.new()
+    modules: Vec<Module> = []
+    selectors: Vec<Selector> = []
+    /// Shell steps get state as variables and copy what they set into it: the
+    /// workflow reads state, or has more than one step that could set it.
+    shares_state: bool = false
+    /// Tasks get the run's params anyway; pass `params` explicitly only when
+    /// it differs from them (defaults, template inputs).
+    pass_params: bool = false
+    /// The workflow has one jssg transform, imported as `transform`.
+    single_transform: bool = false
+    /// Templates take the run's target: a transform there reads `targetDir`.
+    templates_take_target: bool = false
+    /// A transform or `getSelector` gets `params`, typed as jssg types it.
+    params_to_transforms: bool = false
+    /// Some param defaults to a value that is no string.
+    other_defaults: bool = false
+    /// Transforms whose need of the adapter has been explained.
+    explained: Set<str> = Set.new()
+}
+
+/// One node, written before deciding how `main` runs it.
+priv struct NodeCode {
+    function: str
+    /// Warnings and doc comment, without indentation.
+    preamble: str
+    /// The node's statements, indented for a function body.
+    inner: str
+    /// Matrix values (`values` or state) when the node runs once per value.
+    matrix: Option<str>
+    uses_params: bool
+    uses_target: bool
+    uses_state: bool
+}
+
+/// The names of the values that a node's function takes.
+priv fn NodeCode.arguments(code: NodeCode) -> Vec<str> {
+    let names: Vec<str> = []
+    if code.uses_params { names.push("params") }
+    if code.uses_target { names.push("target") }
+    if code.uses_state { names.push("state") }
+    names
+}
+
+priv fn NodeCode.call(code: NodeCode) -> str { "${code.function}(${std.text.join(code.arguments(), ", ")})" }
+
+/// What a step is written in.
+priv struct Place {
+    env: Map<str, str> = Map.new()
+    /// A matrix node fed from state: steps default to the shard's files.
+    files_of_shard: bool = false
+    matrix: bool = false
+}
+
+priv fn write_workflow(workflow: models.Workflow, move mode: Mode) -> Translated {
+    let w = Writer { mode }
+    let body = w.workflow(workflow)
+    Translated { source: w.source(body), warnings: w.warnings }
+}
+
+/// Warn, in a comment too.
+fn Writer.warn(mut w: Writer, message: str) {
+    w.warnings.push(message.clone())
+    w.comments.push("// codemod upgrade: ${comment_text(message)}\n")
+}
+
+fn Writer.take_comments(mut w: Writer) -> str {
+    let comments = w.comments.clone()
+    w.comments = ""
+    comments
+}
+
+/// The function of a node or a template.
+fn Writer.function(mut w: Writer, kind: str, id: str) -> str {
+    let key = "${kind}:${id}"
+    if w.functions.lookup(key) is .Some(known) { return known }
+    let name = camel(id, false)
+    if name.is_empty() || std.text.is_ascii_digit(name.byte(0)) { name = "_${name}" }
+    let function = unique(mut w.taken, "${name}${kind}")
+    w.functions.insert(key, function.clone())
+    function
+}
+
+/// The parts of a text that make an identifier, in camel case.
+priv fn camel(text: str, underscores: bool) -> str {
+    let name = ""
+    let upper = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !(std.text.is_ascii_alnum(c) || (underscores && is_name_byte(c))) {
+            upper = true
+            continue
+        }
+        let part = text[i..i + 1].clone()
+        name.push(if upper && !name.is_empty() { std.text.ascii_upper_str(part) } else { part })
+        upper = false
+    }
+    name
+}
+
+/// Everything below the imports and the types.
+fn Writer.workflow(mut w: Writer, workflow: models.Workflow) -> str {
+    if workflow.state.is_some() { w.warnings.push("state.schema is not used: workflow state is not validated") }
+    w.uses.insert("step")
+    let defaults = param_defaults(workflow)
+    let has_defaults = !defaults.is_empty()
+    w.other_defaults = defaults.values_view().any({ value => value.as_str().is_none() })
+    let has_templates = !workflow.templates.is_empty()
+    w.pass_params = has_defaults || has_templates
+    // 1.x transforms and shell steps shared one state.
+    w.shares_state = shares_state(workflow) || w.mode.v1.state
+    if w.mode.calls.is_some() {
+        let files: Set<str> = Set.new()
+        for js in jssg_steps(workflow) { files.insert(js.js_file.clone()) }
+        w.single_transform = files.len() == 1
+        for template in workflow.templates {
+            for js in jssg_of(template.steps) {
+                if w.call_of(js) is .Some(.Plain(module)) && module.takes_options { w.templates_take_target = true }
+            }
+        }
+    }
+
+    let order = topological(workflow.nodes)
+    let nodes: Vec<NodeCode> = []
+    for node in order { nodes.push(w.node(node)) }
+    let templates = ""
+    for template in workflow.templates { templates.push(w.template(template)) }
+
+    let posix = w.uses.contains("platform")
+    let fields: Vec<str> = []
+    let takes_params = w.pass_params || nodes.any({ node => node.uses_params })
+    if takes_params { fields.push(if has_defaults { "params: input" } else { "params" }) }
+    if nodes.any({ node => node.uses_target }) { fields.push("target") }
+    if posix { fields.push("platform") }
+    let out = "export default async function main("
+    if !fields.is_empty() {
+        w.uses.insert("WorkflowContext")
+        out.push("{ ${std.text.join(fields, ", ")} }: WorkflowContext${if takes_params { "<Params>" } else { "" }}")
+    }
+    out.push(") {\n")
+    if has_defaults { out.push("  const params: Params = { ...DEFAULT_PARAMS, ...input };\n") }
+    // Checks the host that runs it, not the one that ran `workflow upgrade`:
+    // an external script may use STATE_OUTPUTS without naming it in YAML.
+    if posix { out.push(REFUSE_WINDOWS) }
+    if has_templates || nodes.any({ node => node.uses_state }) { out.push("  const state: State = {};\n") }
+
+    let single = nodes.len() == 1 && nodes[0].matrix.is_none() && !has_templates
+    if single {
+        out.push(indented(nodes[0].preamble.replace("/** ", "// ").replace(" */", "")))
+        out.push(nodes[0].inner)
+    } else {
+        out.push(w.run_nodes(order, nodes))
+    }
+    // What 1.x printed at the end of a run.
+    if w.mode.v1.metrics { out.push("  return v1Report();\n") }
+    out.push("}\n")
+    if !single {
+        for i in 0..nodes.len() { out.push(node_functions(nodes[i], uses_git(order[i], workflow))) }
+    }
+    out.push(templates)
+    if !has_defaults { return out }
+    "const DEFAULT_PARAMS: Params = ${json_literal(models.map_json(defaults))};\n\n${out}"
+}
+
+priv const REFUSE_WINDOWS: str = r#"  if (platform === "win32") {
+    throw new Error("This translated YAML workflow requires POSIX shell state output ($STATE_OUTPUTS), which is not supported on Windows. Run it on a POSIX host or migrate its shell steps to workflow.ts.");
+  }
+"#
+
+/// The defaults of a workflow's params, by name in order.
+priv fn param_defaults(workflow: models.Workflow) -> Map<str, std.json.Value> {
+    let .Some(schema) = workflow.params else { return Map.new() }
+    let found = schema.with_defaults(Map.new())
+    let names: Vec<str> = [name.clone() for name in found.keys_view()]
+    names.sort()
+    let sorted: Map<str, std.json.Value> = Map.new()
+    for name in names {
+        if found.lookup(name) is .Some(value) { sorted.insert(name.clone(), value) }
+    }
+    sorted
+}
+
+/// The statements of `main` that run the nodes, in an order that keeps every
+/// node after what it depends on.
+fn Writer.run_nodes(mut w: Writer, order: Vec<models.Node>, nodes: Vec<NodeCode>) -> str {
+    let out = ""
+    let chain = true
+    let independent = true
+    for i in 0..order.len() {
+        let needs = order[i].depends_on
+        if !needs.is_empty() { independent = false }
+        if i == 0 { chain = needs.is_empty() } else if needs.len() != 1 || needs[0] != order[i - 1].id { chain = false }
+    }
+    if chain {
+        for node in nodes { out.push("  await ${node.call()};\n") }
+        return out
+    }
+    let started: Vec<str> = []
+    for i in 0..nodes.len() {
+        let call = nodes[i].call()
+        if independent {
+            started.push(call)
+            continue
+        }
+        let variable = "${nodes[i].function}Done"
+        if !order[i].depends_on.is_empty() {
+            w.uses.insert("after")
+            let needs: Vec<str> = []
+            for id in order[i].depends_on { needs.push("${w.function("Node", id)}Done") }
+            call = "after([${std.text.join(needs, ", ")}], () => ${call})"
+        }
+        out.push("  const ${variable} = ${call};\n")
+        started.push(variable)
+    }
+    out.push("  await Promise.all([${std.text.join(started, ", ")}]);\n")
+    out
+}
+
+/// A node's function; for a matrix, one that runs another for each value.
+priv fn node_functions(code: NodeCode, git: bool) -> str {
+    let names = code.arguments()
+    let declared: Vec<str> = names.map({ name =>
+        match name {
+            "params" => "params: Params",
+            "target" => "target: string",
+            _ => "state: State",
+        }
+    })
+    let function = code.function
+    let out = "\n${code.preamble}async function ${function}(${std.text.join(declared, ", ")}) {\n"
+    if code.matrix is .Some(values) {
+        names.push("")
+        let pass = std.text.join(names, ", ")
+        if git {
+            out.push("  // Git steps share one checkout: one value at a time.\n  const values: Matrix[] = ${values};\n  if (!Array.isArray(values)) {\n    throw new Error(\"matrix values must be a list\");\n  }\n  for (let index = 0; index < values.length; index++) {\n    await ${function}For(${pass}values[index], index);\n  }\n")
+        } else {
+            out.push("  await Promise.all(${values}.map((matrix: Matrix, index: number) => ${function}For(${pass}matrix, index)));\n")
+        }
+        declared.push("matrix: Matrix")
+        declared.push("index: number")
+        out.push("}\n\nasync function ${function}For(${std.text.join(declared, ", ")}) {\n")
+    }
+    "${out}${code.inner}}\n"
+}
+
+fn Writer.template(mut w: Writer, template: models.Template) -> str {
+    let name = w.function("Template", template.id)
+    if !template.outputs.is_empty() || !template.env.is_empty() || template.runtime.is_some() {
+        w.warn("template '${template.id}': outputs, env and runtime had no effect and are dropped")
+    }
+    let target = if w.templates_take_target { ", target: string" } else { "" }
+    let head = "\n${w.take_comments()}/** ${template.name} */\nasync function ${name}(params: Params, matrix: Matrix, state: State${target}) {\n"
+    "${head}${w.steps(template.steps, Place { matrix: true })}}\n"
+}
+
+fn Writer.node(mut w: Writer, node: models.Node) -> NodeCode {
+    let function = w.function("Node", node.id)
+    if node.runtime is .Some(runtime) {
+        let shown = match runtime.kind {
+            .Direct => "",
+            .Docker => "Docker",
+            .Podman => "Podman",
+        }
+        if !shown.is_empty() { w.warn("node '${node.id}': runtime '${shown}' is not supported; its steps run directly") }
+    }
+    let described = if node.description is .Some(text) { "${node.name}: ${text}" } else { node.name.clone() }
+    let preamble = "${w.take_comments()}/** ${comment_text(described)} */\n"
+
+    let values: Option<str> = .None
+    if node.matrix is .Some(matrix) { values = .Some(matrix_values(matrix)) }
+    let place = Place {
+        env: node.env.clone()
+        files_of_shard: if node.matrix is .Some(matrix) { matrix.from_state.is_some() } else { false }
+        matrix: values.is_some()
+    }
+
+    let inner = ""
+    if node.start is .Manual || node.trigger is .Some(.Manual) {
+        w.uses.insert("approval")
+        inner.push("  await step(approval(${js_string("Run '${node.name}'?")}));\n")
+    }
+    if node.branch_name.is_some() || node.pull_request.is_some() {
+        w.uses.insert("branch")
+        let branch = if node.branch_name is .Some(name) {
+            template(name)
+        } else if place.matrix {
+            "`codemod-${node.id}-$${index}`"
+        } else {
+            js_string("codemod-${node.id}")
+        }
+        inner.push("  const branchName = ${branch};\n  await step(branch(branchName));\n")
+    }
+    inner.push(w.steps(node.steps, place))
+    if node.pull_request is .Some(pull) { inner.push(w.pull_request(pull)) }
+
+    // What the node uses, its selectors included.
+    let used = inner.clone()
+    for i in 0..w.selectors.len() { used = used.replace(selector_mark(i), object(w.selectors[i].fields)) }
+    if !place.matrix && mentions(used, "matrix") { inner = "  const matrix: Matrix = null;\n${inner}" }
+    NodeCode {
+        function
+        preamble
+        inner
+        uses_params: mentions(used, "params")
+        uses_target: used.contains("targetDir: target") || used.contains(", target)")
+        uses_state: mentions(used, "state") || mentions(values ?? "", "state")
+        matrix: values
+    }
+}
+
+priv fn matrix_values(matrix: models.Matrix) -> str {
+    if matrix.values is .Some(values) {
+        return json_literal(models.list_json([models.map_json(value) for value in values]))
+    }
+    if matrix.from_state is .Some(key) { "(state[${js_string(key)}] ?? [])" } else { "[]" }
+}
+
+fn Writer.pull_request(mut w: Writer, pull: models.PullRequest) -> str {
+    w.uses.insert("commit")
+    w.uses.insert("pullRequest")
+    let title = template(pull.title)
+    let fields: Vec<(str, str)> = [("title", title.clone())]
+    if pull.body is .Some(body) { fields.push(("body", template(body))) }
+    if pull.draft is .Some(draft) { fields.push(("draft", "${draft}")) }
+    if pull.base is .Some(base) { fields.push(("base", template(base))) }
+    fields.push(("branch", "branchName"))
+    "  await step(commit(${title}));\n  await step(pullRequest(${object(fields)}));\n"
+}
+
+/// Nodes ordered so that every node comes after what it depends on.
+priv fn topological(nodes: Vec<models.Node>) -> Vec<models.Node> {
+    let ordered: Vec<models.Node> = []
+    let placed: Set<str> = Set.new()
+    while ordered.len() < nodes.len() {
+        let before = ordered.len()
+        for node in nodes {
+            if !placed.contains(node.id) && node.depends_on.all({ id => placed.contains(id) }) {
+                placed.insert(node.id.clone())
+                ordered.push(node.clone())
+            }
+        }
+        // A cycle or a missing dependency, which validation reports.
+        if ordered.len() == before {
+            for node in nodes { if !placed.contains(node.id) { ordered.push(node.clone()) } }
+            return ordered
+        }
+    }
+    ordered
+}
+
+/// The js-ast-grep steps of a workflow, its templates' included.
+priv fn jssg_steps(workflow: models.Workflow) -> Vec<models.JsAstGrep> {
+    let found: Vec<models.JsAstGrep> = []
+    for node in workflow.nodes { found.append_move(jssg_of(node.steps)) }
+    for template in workflow.templates { found.append_move(jssg_of(template.steps)) }
+    found
+}
+
+priv fn jssg_of(steps: Vec<models.Step>) -> Vec<models.JsAstGrep> {
+    let found: Vec<models.JsAstGrep> = []
+    for step in steps {
+        match step.action {
+            .JsAstGrep(js) => found.push(js.clone()),
+            .Shard(shard) => { if shard.js_ast_grep is .Some(js) { found.push(js.clone()) } },
+            _ => {},
+        }
+    }
+    found
+}
+
+/// Whether translated steps must carry state from one to the next: the
+/// workflow reads it (`state.` in an expression, `from_state`), or more than
+/// one step could set it (shell, shard), so a later one may read it. A
+/// template's steps count once for each time it is used.
+priv fn shares_state(workflow: models.Workflow) -> bool {
+    if workflow.to_json().encode().contains("state.") { return true }
+    let setters: u64 = 0
+    let known: Map<str, u64> = Map.new()
+    for node in workflow.nodes {
+        if node.matrix is .Some(matrix) && matrix.from_state.is_some() { return true }
+        setters += count_steps(workflow, node.steps, .SetsState, [], mut known)
+    }
+    setters > 1
+}
+
+/// Whether a node has git steps: a branch, a pull request, or a step's
+/// commit, its own or in a template it uses.
+priv fn uses_git(node: models.Node, workflow: models.Workflow) -> bool {
+    if node.branch_name.is_some() || node.pull_request.is_some() { return true }
+    let known: Map<str, u64> = Map.new()
+    count_steps(workflow, node.steps, .Commits, [], mut known) > 0
+}
+
+@derive(Copy, Eq)
+priv enum Effect { SetsState, Commits }
+
+/// How many of these steps have the effect, up to two, following the
+/// templates they use. `following` holds the templates being followed, so one
+/// that uses itself (an error elsewhere) ends the walk; `known` keeps each
+/// template's count, so it is walked once however often it is used.
+priv fn count_steps(workflow: models.Workflow, steps: Vec<models.Step>, effect: Effect, following: Vec<str>, mut known: Map<str, u64>) -> u64 {
+    let total: u64 = 0
+    for step in steps {
+        if effect == .Commits && step.commit.is_some() {
+            total += 1
+            continue
+        }
+        match step.action {
+            .RunScript(_) | .Shard(_) => { if effect == .SetsState { total += 1 } },
+            .UseTemplate(used) => {
+                let .Some(at) = workflow.templates.find_index({ template => template.id == used.template }) else { continue }
+                if following.contains(used.template) { continue }
+                if known.lookup(used.template) is .Some(count) {
+                    total += count
+                    continue
+                }
+                let deeper = following.clone()
+                deeper.push(used.template.clone())
+                let count = count_steps(workflow, workflow.templates[at].steps, effect, deeper, mut known)
+                known.insert(used.template.clone(), count)
+                total += count
+            },
+            _ => {},
+        }
+    }
+    if total > 2 { 2 } else { total }
+}

@@ -1,0 +1,286 @@
+/// Python lockfiles: `uv.lock`, `poetry.lock` and `Pipfile.lock`. Package
+/// names are normalized as PyPI does (PEP 503), so `Django`, `django` and
+/// `typing_extensions` / `typing-extensions` are one package each.
+///
+/// - uv.lock keeps every package with its dependencies, and the ranges of
+///   the repository's own packages in their `metadata`.
+/// - poetry.lock keeps every package with its dependencies and ranges; the
+///   project itself is in `pyproject.toml`.
+/// - Pipfile.lock keeps installed versions only, with no edges between
+///   packages; the project's own ranges are in `Pipfile`. Packages the
+///   Pipfile does not name are in the graph but reached by no chain.
+namespace deps.lock
+
+/// What a dependency without a range accepts.
+const ANY: str = "*"
+
+pub fn uv(text: str) -> deps.Graph fails { deps.Failed } {
+    let packages = deps.tml.array(deps.tml.document(text)?.get("package"))
+    let graph = deps.Graph.from_lockfile("uv.lock")
+    let by_name: Map<str, Vec<u64>> = Map.new()
+    let ids: Vec<u64> = []
+    for package in packages {
+        let name = normalize(package.get_str("name") ?? "")
+        let version = package.get_str("version")
+        let local: Option<str> = .None
+        for key in ["editable", "virtual", "directory"] {
+            if local.is_none() { local = toml_str(package, ["source", key.clone()]) }
+        }
+        let id = match local {
+            .Some(dir) => graph.workspace(.Pypi, name, version ?? UNVERSIONED, dir),
+            .None => graph.node(.Pypi, name, version ?? ""),
+        }
+        by_name.push_entry(move name, id)
+        ids.push(id)
+    }
+
+    let index: u64 = 0
+    for package in packages {
+        let from = ids[index]
+        index += 1
+        let sections: Vec<(Option<toml.Value>, deps.Kind)> = [(package.get("dependencies"), .Prod)]
+        for (_, group) in deps.tml.table(package.get("optional-dependencies")) { sections.push((.Some(group.clone()), .Optional)) }
+        for (_, group) in deps.tml.table(package.get("dev-dependencies")) { sections.push((.Some(group.clone()), .Dev)) }
+        // Only the repository's own packages have their requirements in
+        // uv.lock, not third-party ones.
+        let is_workspace = graph.nodes[from].workspace.is_some()
+        let ranges = uv_ranges(package)
+        for (section, kind) in sections {
+            for dependency in deps.tml.array(section) {
+                let name = normalize(dependency.get_str("name") ?? "")
+                let to = installed(graph, by_name, name, dependency.get_str("version"))
+                let range: Option<str> = .None
+                if is_workspace {
+                    if ranges.get_view((name.clone(), kind)) is .Some(ranges) {
+                        let version: Option<str> = if to is .Some(id) { .Some(graph.nodes[id].version.clone()) } else { .None }
+                        range = .Some(matching_ranges(ranges, version))
+                    }
+                }
+                graph.edge(from, to, name, move range, kind)
+            }
+        }
+    }
+    graph
+}
+
+/// What a uv.lock package's `metadata` asks for. A requirement split by
+/// environment markers is listed once per marker, so a name can have several
+/// ranges.
+priv fn uv_ranges(package: toml.Value) -> Map<(str, deps.Kind), Vec<str>> {
+    let ranges: Map<(str, deps.Kind), Vec<str>> = Map.new()
+    for requirement in deps.tml.array(deps.tml.at(package, ["metadata", "requires-dist"])) {
+        let specifier: str = requirement.get_str("specifier") ?? ANY
+        let is_extra = (requirement.get_str("marker") ?? "").contains("extra ==")
+        let key = (normalize(requirement.get_str("name") ?? ""), if is_extra { deps.Kind.Optional } else { deps.Kind.Prod })
+        ranges.push_entry(move key, move specifier)
+    }
+    for (_, group) in deps.tml.table(deps.tml.at(package, ["metadata", "requires-dev"])) {
+        for requirement in deps.tml.array(.Some(group.clone())) {
+            let specifier: str = requirement.get_str("specifier") ?? ANY
+            ranges.push_entry((normalize(requirement.get_str("name") ?? ""), deps.Kind.Dev), move specifier)
+        }
+    }
+    ranges
+}
+
+pub fn poetry(text: str, read: |str| -> Option<str>) -> deps.Graph fails { deps.Failed } {
+    let packages = deps.tml.array(deps.tml.document(text)?.get("package"))
+    let graph = deps.Graph.from_lockfile("poetry.lock")
+    let by_name: Map<str, Vec<u64>> = Map.new()
+    let ids: Vec<u64> = []
+    for package in packages {
+        let name = normalize(package.get_str("name") ?? "")
+        let version = package.get_str("version") ?? ""
+        let id = if toml_str(package, ["source", "type"]) == .Some("directory") {
+            graph.workspace(.Pypi, name, version, toml_str(package, ["source", "url"]) ?? "")
+        } else {
+            graph.node(.Pypi, name, version)
+        }
+        by_name.push_entry(move name, id)
+        ids.push(id)
+    }
+    let index: u64 = 0
+    for package in packages {
+        let from = ids[index]
+        index += 1
+        for (key, value) in deps.tml.table(package.get("dependencies")) {
+            let (range, optional) = poetry_constraints(value)
+            let name = normalize(key)
+            let to = installed_for(graph, by_name, name, range)
+            graph.edge(from, to, name, .Some(move range), if optional { .Optional } else { .Prod })
+        }
+    }
+
+    let .Some(manifest) = toml_text(read("pyproject.toml")) else { return graph }
+    let name = toml_str(manifest, ["project", "name"]) ?? toml_str(manifest, ["tool", "poetry", "name"]) ?? ""
+    let version = toml_str(manifest, ["project", "version"]) ?? toml_str(manifest, ["tool", "poetry", "version"]) ?? UNVERSIONED
+    let root = graph.workspace(.Pypi, if name.is_empty() { "<.>" } else { normalize(name) }, version, ".")
+    // A requirement split by environment markers is listed once per marker:
+    // those that resolve to one locked version are one edge with every range.
+    let edges: Vec<(deps.Declared, Option<u64>, Vec<str>)> = []
+    for declared in pyproject_dependencies(manifest) {
+        let to = installed_for(graph, by_name, declared.name, declared.range)
+        let known = edges.find_index({ edge => edge.0.name == declared.name && edge.0.kind == declared.kind && edge.1 == to })
+        match known {
+            .Some(at) => edges[at].2.push(declared.range.clone()),
+            .None => edges.push((declared.clone(), to, [declared.range.clone()])),
+        }
+    }
+    for (declared, to, ranges) in edges { graph.edge(root, to, declared.name, .Some(alternatives(ranges)), declared.kind) }
+    graph
+}
+
+pub fn pipfile(text: str, read: |str| -> Option<str>) -> deps.Graph fails { deps.Failed } {
+    let doc = deps.json.document(text)?
+    let graph = deps.Graph.from_lockfile("Pipfile.lock")
+    let by_name: Map<str, Vec<u64>> = Map.new()
+    for section in ["default", "develop"] {
+        let .Some(locked) = doc.get_view(section) else { continue }
+        for (key, entry) in deps.json.members(locked) {
+            let name = normalize(key)
+            let id = match deps.json.str_at(entry, "path") {
+                .Some(dir) => graph.workspace(.Pypi, name, UNVERSIONED, dir),
+                .None => {
+                    let pinned: str = deps.json.str_at(entry, "version") ?? ""
+                    while pinned.starts_with("==") { pinned = pinned[2..].clone() }
+                    graph.node(.Pypi, name, pinned)
+                },
+            }
+            let known = if by_name.get_view(name) is .Some(ids) { ids.contains(id) } else { false }
+            if !known { by_name.push_entry(move name, id) }
+        }
+    }
+
+    let .Some(manifest) = toml_text(read("Pipfile")) else { return graph }
+    let root = graph.workspace(.Pypi, "<.>", UNVERSIONED, ".")
+    let sections: Vec<(str, deps.Kind)> = [("packages", .Prod), ("dev-packages", .Dev)]
+    for (field, kind) in sections {
+        for (key, value) in deps.tml.table(manifest.get(field)) {
+            let name = normalize(key)
+            graph.edge(root, installed(graph, by_name, name, .None), name, .Some(constraint(value)), kind)
+        }
+    }
+    graph
+}
+
+/// A PEP 508 requirement (`requests[socks] >= 2.31 ; python_version < "3.13"`)
+/// as its normalized name and version specifier.
+pub fn requirement(text: str) -> (str, str) {
+    let bare = until(text, ";").trim()
+    let end = bare.skip_bytes(0, { b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' })
+    let rest: str = bare[end..].trim_start()
+    if rest.starts_with("[") {
+        let close = (try rest.find("]")).ok() ?? rest.len() - 1
+        rest = rest[close + 1..].clone()
+    }
+    let from: u64 = 0
+    rest = rest.trim()
+    while from < rest.len() && rest.byte(from) == '(' { from += 1 }
+    let to = rest.len()
+    while to > from && rest.byte(to - 1) == ')' { to -= 1 }
+    let range = rest[from..to].trim()
+    let name = normalize(bare[..end].clone())
+    (move name, if range.is_empty() || range.starts_with("@") { ANY } else { range })
+}
+
+/// PEP 503: lowercase, with each run of `-`, `_` and `.` as one `-`.
+pub fn normalize(name: str) -> str {
+    let out = std.text.ascii_lower_str(name).replace("_", "-").replace(".", "-")
+    while out.contains("--") { out = out.replace("--", "-") }
+    out
+}
+
+/// A pyproject.toml's dependencies, from PEP 621 `[project]`, PEP 735
+/// `[dependency-groups]` and Poetry's own tables. Every group is `dev`.
+priv fn pyproject_dependencies(manifest: toml.Value) -> Vec<deps.Declared> {
+    let out: Vec<deps.Declared> = []
+    let lists: Vec<(Option<toml.Value>, deps.Kind)> = [(deps.tml.at(manifest, ["project", "dependencies"]), .Prod)]
+    for (_, extra) in deps.tml.table(deps.tml.at(manifest, ["project", "optional-dependencies"])) {
+        lists.push((.Some(extra.clone()), .Optional))
+    }
+    for (_, group) in deps.tml.table(manifest.get("dependency-groups")) { lists.push((.Some(group.clone()), .Dev)) }
+    for (list, kind) in lists {
+        for item in deps.tml.array(list) {
+            let .Some(text) = deps.tml.str_of(item) else { continue }
+            let (name, range) = requirement(text)
+            out.push(deps.Declared { name: move name, range: move range, kind })
+        }
+    }
+
+    let tables: Vec<(Option<toml.Value>, deps.Kind)> = [
+        (deps.tml.at(manifest, ["tool", "poetry", "dependencies"]), .Prod),
+        (deps.tml.at(manifest, ["tool", "poetry", "dev-dependencies"]), .Dev),
+    ]
+    for (_, group) in deps.tml.table(deps.tml.at(manifest, ["tool", "poetry", "group"])) { tables.push((group.get("dependencies"), .Dev)) }
+    for (table, kind) in tables {
+        for (key, value) in deps.tml.table(table) {
+            if key == "python" { continue }
+            let (range, optional) = poetry_constraints(value)
+            out.push(deps.Declared { name: normalize(key), range: move range, kind: if optional { .Optional } else { kind } })
+        }
+    }
+    out
+}
+
+/// A Poetry dependency's range and whether it is optional. The value is one
+/// constraint, or several split by environment markers: their ranges are
+/// joined by `||`, and it is optional only when every one of them is.
+priv fn poetry_constraints(value: toml.Value) -> (str, bool) {
+    let constraints: Vec<toml.Value> = if value is .Array { items } { items.clone() } else { [value.clone()] }
+    let ranges: Vec<str> = []
+    let optional = true
+    for item in constraints {
+        ranges.push(constraint(item))
+        optional = optional && item.get_bool("optional") == .Some(true)
+    }
+    (std.text.join(ranges, " || "), optional)
+}
+
+/// The range of `"^1.2"` or `{ version = "^1.2" }`.
+priv fn constraint(value: toml.Value) -> str { deps.tml.str_of(value) ?? value.get_str("version") ?? ANY }
+
+/// The installed package a dependency on `name` resolves to: the one with
+/// `version` when the lockfile names it, otherwise the first.
+priv fn installed(graph: deps.Graph, by_name: Map<str, Vec<u64>>, name: str, version: Option<str>) -> Option<u64> {
+    let .Some(candidates) = by_name.get_view(name) else { return .None }
+    if version is .Some(locked) {
+        for id in candidates[..] { if graph.nodes[id].version == locked { return .Some(id) } }
+    }
+    candidates.get_cloned(0)
+}
+
+/// The installed package a dependency on `name` with `range` resolves to:
+/// the first one whose version satisfies the range, otherwise the first.
+priv fn installed_for(graph: deps.Graph, by_name: Map<str, Vec<u64>>, name: str, range: str) -> Option<u64> {
+    let .Some(candidates) = by_name.get_view(name) else { return .None }
+    for id in candidates[..] {
+        if deps.versions.satisfies(.Pypi, range, graph.nodes[id].version) == .Some(true) { return .Some(id) }
+    }
+    candidates.get_cloned(0)
+}
+
+/// Of a name's ranges, those `version` meets joined by `||`; all of them
+/// when it meets none or is unknown.
+priv fn matching_ranges(ranges: Vec<str>, version: Option<str>) -> str {
+    let .Some(locked) = version else { return alternatives(ranges) }
+    let met: Vec<str> = []
+    for range in ranges { if deps.versions.satisfies(.Pypi, range, locked) == .Some(true) { met.push(range.clone()) } }
+    if met.is_empty() { alternatives(ranges) } else { alternatives(met) }
+}
+
+/// Ranges as one, joined by `||` without repeats; `*` when any is.
+priv fn alternatives(ranges: Vec<str>) -> str {
+    let unique: Vec<str> = []
+    for range in ranges {
+        if range == ANY { return ANY }
+        if !unique.contains(range) { unique.push(range.clone()) }
+    }
+    std.text.join(unique, " || ")
+}
+
+priv fn toml_str(value: toml.Value, keys: Vec<str>) -> Option<str> { deps.tml.str_of(deps.tml.at(value, keys)?) }
+
+/// A manifest's TOML, or `None` when it is missing or cannot be read.
+priv fn toml_text(text: Option<str>) -> Option<toml.Value> {
+    (try deps.tml.document(text?)).ok()
+}

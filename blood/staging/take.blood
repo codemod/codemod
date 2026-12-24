@@ -1,0 +1,49 @@
+/// Taking a file, or finding out what to wait for.
+namespace staging
+
+/// What came of trying to take a file.
+priv linear enum Try { Taken(TakenText), Wait(bell.Listener), No(Unavailable) }
+
+/// Take the file kept as `name` if nobody has it. `asked` is how the caller
+/// wrote its path.
+priv fn try_take(mut state: State, base: Base, me: u64, asked: str, name: str, creating: bool, deadline: u64) -> Try
+    needs { std.sys.Fs, std.sys.Clock } {
+    let _ = state.waiting.remove(me)
+    let holder = holder_of(state, name)
+    if holder.is_some() && holder != .Some(me) { return wait_for(mut state, me, asked, name, deadline) }
+    let taken = Taken { path: name.clone(), token: state.tokens + 1, me }
+    let text = ""
+    if state.files.get_view(name) is .Some(file) {
+        if file.deleted { return .No(Unavailable { why: NOT_FOUND, missing: true }) }
+        if file.busy { return .No(Unavailable { why: "'${asked}' is being transformed already; return its new text from that transform instead" }) }
+        text = file.text.clone()
+    } else {
+        text = base_text(base, name) catch { why => if creating && why.missing { "" } else { return .No(why) } }
+        state.files.insert(name.clone(), Pending { original: .Some(text.clone()), text: text.clone() })
+    }
+    let _ = state.files.modify(name) { mut file =>
+        // Else it was taken earlier in this transaction, and is free again.
+        if file.holder.is_none() {
+            file.holder = .Some(me)
+            file.before = .Some(file.text.clone())
+            file.before_deleted = false
+        }
+        file.busy = true
+        file.token = taken.token
+    }
+    state.tokens = taken.token
+    if holder.is_none() { hold(mut state, name, me) }
+    .Taken(TakenText { text, taken })
+}
+
+/// Another worker has the file: wait for it, unless that worker waits for a
+/// file of this one.
+priv fn wait_for(mut state: State, me: u64, asked: str, name: str, deadline: u64) -> Try needs { std.sys.Clock } {
+    if would_deadlock(state, me, name) {
+        if holder_of(state, name) is .Some(holder) { state.aborted.insert(me, Winner { holder, ended: times_ended(state, holder) }) }
+        return .No(Unavailable { why: "'${asked}' is held by another file's transform, which is waiting for a file this one holds" })
+    }
+    if std.sys.Clock.now() >= deadline { return .No(Unavailable { why: "timed out waiting for another transform of '${asked}'" }) }
+    state.waiting.insert(me, name.clone())
+    .Wait(state.bell.listen())
+}

@@ -1,0 +1,66 @@
+/// `f.bind(…)`: hands over arguments, but does not call the function.
+namespace flow
+
+/// `f` in `f.bind(…)`, unless something else is stored as its `bind`.
+fn bind_receiver(p: Program, id: CallId) -> Option<u32> {
+    let facts = p.at(id.file)
+    let call = facts.calls[id.index]
+    if !p.rules.parameter_inputs || call.is_new || call.is_jsx { return .None }
+    let .Member { object, property } = call.callee else { return .None }
+    if property != BIND { return .None }
+    if binding_of_member_object(facts, object) is .Some(binding) {
+        for store in facts.binding_stores.of(binding) { if store.name == BIND { return .None } }
+    }
+    .Some(object)
+}
+
+/// What binding a value in this call makes. None for a value that is
+/// neither a function nor a class.
+fn bind_origin(p: Program, origin: Origin, id: CallId) -> Option<Origin> {
+    let call = p.call(id)
+    let (value, bound) = match origin {
+        .Bound { origin, call } => (origin.clone(), call.clone())
+        _ => {
+            if !p.is_function(origin) && !p.is_class(origin) { return .None }
+            let receiver = ArgumentMode.Call.receiver(call).map({ move node => NodeId { file: id.file, node } })
+            (origin.clone(), BoundCall { receiver })
+        }
+    }
+    let args: Option<Vec<NodeId>> = .None
+    if call.arg_names.is_empty() && bound.args.clone() is .Some(earlier) {
+        let all = earlier.clone()
+        for at in 1..call.args.len() { all.push(NodeId { file: id.file, node: call.args[at] }) }
+        args = .Some(all)
+    }
+    .Some(.Bound { origin: value, call: BoundCall { args, receiver: bound.receiver } })
+}
+
+/// The functions that the call binds, if it is a bind.
+fn bind_invocations(mut p: Program, call: CallId) -> Vec<BoundFunction> needs { Files, Host } {
+    let targets: Vec<BoundFunction> = []
+    if bind_receiver(p, call) is .Some(node) {
+        for origin in origins_of(mut p, NodeId { file: call.file, node }) {
+            if bind_origin(p, origin, call) is .Some(bound) { bound_functions(mut p, bound, mut targets) }
+        }
+    }
+    targets
+}
+
+/// The functions that a bind binds when its object is `argument`.
+fn bind_argument_invocations(mut p: Program, call: CallId, argument: NodeId) -> Vec<BoundFunction> needs { Files, Host } {
+    let targets: Vec<BoundFunction> = []
+    if !p.open(argument.file) { return targets }
+    for origin in origins_of(mut p, argument) {
+        if !p.is_function(origin) { continue }
+        if bind_origin(p, origin, call) is .Some(bound) { bound_functions(mut p, bound, mut targets) }
+    }
+    targets
+}
+
+/// The functions `property` of a known receiver may be.
+fn receiver_member_invocations(mut p: Program, receiver: NodeId, property: Name) -> Vec<BoundFunction> needs { Files, Host } {
+    let targets: Vec<BoundFunction> = []
+    if !p.open(receiver.file) { return targets }
+    for base in origins_of(mut p, receiver) { member_functions(mut p, base, property, mut targets) }
+    targets
+}

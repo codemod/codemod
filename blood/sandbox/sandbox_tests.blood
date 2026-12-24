@@ -1,0 +1,119 @@
+namespace sandbox
+
+/// What the code of `/dir/main.ts` says, in a folder with these files.
+priv fn said_in(files: [(str, str)], code: str, change: |mut Setting| -> ()) -> str needs { Given } fails { std.sys.IoError } {
+    let told = "no folder"
+    std.r#test.with_temp_dir("sandbox", { made =>
+        let dir = std.sys.Fs.resolve(made)?
+        for (name, text) in files {
+            layout.make_dirs(layout.directory_of("${dir}/${name}") ?? dir)?
+            layout.write_text("${dir}/${name}", text)?
+        }
+        provide { staging.InMemory(.Disk) } { provide { AtStepStart, language_core.SemanticProvider.Noop([]) } {
+            told = heard(dir, code, change).told().replace(dir, "DIR")
+        } }
+    })?
+    told
+}
+
+priv fn said(code: str) -> str needs { Given } fails { std.sys.IoError } { said_in([], code, { mut _s => () })? }
+
+priv fn why_not(name: str) -> str needs { Given } fails { std.sys.IoError } { said("import '${name}'")? }
+
+test "code sees codemod modules, and what they do reaches the program" {
+    provide { Machinery } {
+        assert said("import { parse } from 'codemod/ast-grep';\nconst n = parse('typescript', 'f(1); g(2)').root().find('g($$A)');\nconsole.log(n!.getMatch('A')!.text());")? == "2"
+    }
+}
+
+test "modules that are not there say why" {
+    provide { Machinery } {
+        assert why_not("codemod/llm")?.contains("Error loading module 'codemod/llm': it needs the fetch capability")
+        assert why_not("codemod:assess")?.contains("it moved to codemod/ai")
+        assert why_not("codemod/ast-grep/langs/tsx")?.contains("it has types only")
+        assert why_not("codemod/nothing")?.contains("it is part of the codemod package for Node.js")
+    }
+}
+
+test "internal modules are not to be had" {
+    provide { Machinery } {
+        for name in ["codemod-internal:engine", "codemod-internal:nodes", "codemod-internal:builders"] {
+            std.r#test.assert_msg(why_not(name)?.contains("Error resolving module '${name}'"), why_not(name)?)
+        }
+    }
+}
+
+test "files are imported from packages and by path, and YAML as its content" {
+    provide { Machinery } {
+        let files = [("node_modules/a/package.json", "{\"main\":\"m.js\"}"), ("node_modules/a/m.js", "export default 'pkg'"), ("b.ts", "export const b: number = 2"), ("c.yaml", "x: [1, 2.5]\n__proto__: y\n"), ("d.yml", "1\n---\n~\n---\nb\n")]
+        let got = said_in(files, "import a from 'a'; import { b } from './b'; import c from './c.yaml'; import d from './d.yml';\nconsole.log(a, b, JSON.stringify(c), JSON.stringify(d));", { mut _s => () })?
+        std.r#test.assert_msg(got == "pkg 2 {\"x\":[1,2.5],\"__proto__\":\"y\"} [1,\"b\"]", got)
+    }
+}
+
+test "roots of files outside of workflows are written and renamed" {
+    provide { Machinery } {
+        let code = """
+            import { parse } from 'codemod/ast-grep';
+            const tried = (f) => { try { f(); console.log('fine') } catch (e) { console.log(e.message) } };
+            const file = (path, text) => parse({ path, text, language: 'typescript' });
+            const r = file('a.ts', 'let a = 1');
+            console.log(r.relativeFilename());
+            tried(() => r.rename('sub/b.ts'));
+            tried(() => r.rename('c.ts'));
+            tried(() => file('q.ts', 'x').rename('../c.ts'));
+            tried(() => r.write('let (('));
+            tried(() => r.write('let c = 1'));
+            tried(() => file('b/new.ts', 'x').write('y'));
+            """
+        let got = said_in([("a.ts", "let a = 1\n")], code, { mut _s => () })?
+        let want = """
+            a.ts
+            fine
+            rename() has already been called for this file. It can only be called once.
+            rename() path 'DIR/../c.ts' is outside the target directory 'DIR'
+            DIR/a.ts: edit produced a syntax error at 1:1 (unexpected "let ((")
+            fine
+            Failed to write file 'DIR/b/new.ts': No such file or directory (os error 2)
+            """
+        std.r#test.assert_msg(got == want.trim(), got)
+    }
+}
+
+test "a workflow's roots are not written, and its edits are collected" {
+    provide { Machinery } {
+        let code = """
+            import { parse, jssgTransform } from 'codemod/ast-grep';
+            import { files } from 'codemod/files';
+            const tried = async (f) => { try { console.log('' + await f()) } catch (e) { console.log(e.message) } };
+            const r = parse({ path: 'a.ts', text: 'f(1)' });
+            await tried(() => r.write('g()'));
+            await tried(() => r.rename('g.ts'));
+            await tried(() => files.read('a.ts'));
+            await tried(() => files.exists('no.ts'));
+            await tried(() => jssgTransform((root, options) => { console.log(root.filename(), JSON.stringify(options)); return root.root().commitEdits([root.root().find('f($$A)').replace('g()')]) }, 'DIR/a.ts', 'typescript'));
+            await tried(() => files.read('a.ts'));
+            await tried(() => jssgTransform(() => 7, 'DIR/a.ts', 'typescript'));
+            await tried(() => jssgTransform(() => null, '/etc/hosts', 'typescript'));
+            await tried(() => jssgTransform(async () => { throw new Error('x') }, 'DIR/a.ts', 'typescript'));
+            """
+        let got = said_in([("a.ts", "f(1)\n")], code, { mut s => s.workflow = true })?
+        let want = """
+            root.write() is for files found through symbols(lang).definition or .references, which roots parsed in a forEachFile callback have none of; call file.write(text) for the callback's file
+            root.rename() is for jssg transforms; in a forEachFile callback, call file.rename(path)
+            f(1)
+
+            false
+            DIR/a.ts {"params":{},"language":"TypeScript","dryRun":false,"targetDir":"DIR"}
+            g()
+
+            g()
+
+            Transform result error: Codemod transform functions must return a string, null/undefined, or { edit, data }. Received int
+            jssgTransform() path '/etc/hosts' is outside the target directory 'DIR'
+            Transform failed: Exception generated by QuickJS
+            transformed a.ts true
+            """
+        std.r#test.assert_msg(got == want.trim(), got)
+    }
+}

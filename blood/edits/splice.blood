@@ -1,0 +1,319 @@
+/// Applying a `commitEdits` list. Edits from `codemod/ast-edit` compose: an
+/// edit inside the node a template copied lands in the copy. Any other two
+/// edits that overlap are an error, unless the codemod asked for the first of
+/// them to win.
+namespace edits
+
+/// Bytes `start..end` of a text.
+@derive(Eq, Copy)
+pub struct Range { pub start: u64, pub end: u64 }
+
+/// Where an edit's text holds a copy of the document's `from`: `len` bytes at
+/// byte `at`. Each line of the copy after the first lost up to `dedent` leading
+/// spaces or tabs and gained `indent`, so it sits at the template's
+/// indentation.
+pub struct Hole {
+    pub from: Range
+    pub at: u64
+    pub len: u64
+    pub dedent: u64 = 0
+    pub indent: str = ""
+}
+
+/// Replace `start..end` with `text`.
+pub struct Edit {
+    pub start: u64
+    pub end: u64
+    pub text: str
+    pub holes: Vec<Hole> = []
+    /// The script line that made the edit, for an edit from ast-edit.
+    pub origin: Option<str> = .None
+}
+
+/// What two edits that overlap do.
+@derive(Eq, Copy)
+pub enum Overlaps {
+    Refused
+    /// The first of the two is applied and the other dropped, as before 2.1.
+    FirstWins
+}
+
+/// The part of a text that the script line `origin` wrote.
+@derive(Eq)
+pub struct Written { pub start: u64, pub end: u64, pub origin: str }
+
+/// A text with edits applied, and what each ast-edit edit wrote of it.
+@derive(Eq)
+pub struct Spliced { pub text: str = "", pub written: Vec<Written> = [] }
+
+/// One edit as it lands: with the edits inside its copies applied, so it has no
+/// holes left. `written` is relative to `text`.
+@derive(Eq)
+pub struct Resolved {
+    pub start: u64
+    pub end: u64
+    pub text: str
+    pub written: Vec<Written> = []
+}
+
+/// Why edits cannot be applied, starting with `commitEdits: `.
+pub struct BadEdits { pub why: str }
+
+priv struct Doc {
+    old: str
+    /// Where `old` starts in the document.
+    offset: u64
+    edits: Vec<Edit>
+    parents: Vec<Option<Parent>>
+    overlaps: Overlaps
+}
+
+/// The hole of an edit whose copy another edit falls in.
+@derive(Copy)
+priv struct Parent { edit: u64, hole: u64 }
+
+/// Apply `edits`, positions in document bytes, to `old`, the text that starts
+/// at document byte `offset`.
+pub fn splice(old: str, offset: u64, edits: Vec<Edit>, overlaps: Overlaps) -> Spliced fails { BadEdits } {
+    let doc = read_doc(old, offset, edits, overlaps)?
+    apply(doc, Range { start: offset, end: offset + old.len() }, top(doc))?
+}
+
+/// The edits `splice` would apply to the whole of `old`, each with what lands
+/// inside it, in document order: what a commit merges with others' edits.
+pub fn resolve(old: str, edits: Vec<Edit>, overlaps: Overlaps) -> Vec<Resolved> fails { BadEdits } {
+    let doc = read_doc(old, 0, edits, overlaps)?
+    let whole = Range { start: 0, end: old.len() }
+    // The same failures, and nothing kept: only the edits are wanted.
+    let _ = apply(doc, whole, top(doc))?
+    let out: Vec<Resolved> = []
+    for i in landed(doc, whole, top(doc))? {
+        let rendered = render(doc, i)?
+        out.push(Resolved { start: doc.edits[i].start, end: doc.edits[i].end, text: rendered.text.clone(), written: with_own(doc.edits[i], rendered, 0) })
+    }
+    out
+}
+
+/// `old` with `edits` applied, which must not overlap: what `resolve` gave, or
+/// several of those merged.
+pub fn apply_resolved(old: str, edits: [Resolved]) -> Spliced {
+    let out = Spliced {}
+    let done: u64 = 0
+    for edit in edits {
+        out.text.push(old[done..edit.start])
+        move_to(mut out.written, edit.written, out.text.len())
+        out.text.push(edit.text)
+        done = edit.end
+    }
+    out.text.push(old[done..])
+    out
+}
+
+priv fn move_to(mut all: Vec<Written>, some: Vec<Written>, at: u64) {
+    for one in some { all.push(Written { start: one.start + at, end: one.end + at, origin: one.origin.clone() }) }
+}
+
+/// What the edit wrote and what others wrote inside it, from `at`.
+priv fn with_own(edit: Edit, rendered: Spliced, at: u64) -> Vec<Written> {
+    let all: Vec<Written> = []
+    if edit.origin is .Some(origin) { all.push(Written { start: at, end: at + rendered.text.len(), origin: origin.clone() }) }
+    move_to(mut all, rendered.written, at)
+    all
+}
+
+priv fn read_doc(old: str, offset: u64, edits: Vec<Edit>, overlaps: Overlaps) -> Doc fails { BadEdits } {
+    for edit in edits {
+        let inside = edit.start >= offset && edit.end >= edit.start && edit.end - offset <= old.len()
+        if !inside || !old.is_char_boundary(edit.start - offset) || !old.is_char_boundary(edit.end - offset) {
+            fail BadEdits { why: "commitEdits: the edit at ${edit.start}..${edit.end} is outside this node (${offset}..${offset + old.len()}); commit edits on a node that contains them, such as the root" }
+        }
+        for hole in edit.holes {
+            let end = hole.at + hole.len
+            if end > edit.text.len() || !edit.text.is_char_boundary(hole.at) || !edit.text.is_char_boundary(end) {
+                fail BadEdits { why: "commitEdits: the edit at ${edit.start}..${edit.end} copies a node to bytes ${hole.at}..${end} of a ${edit.text.len()}-byte text" }
+            }
+        }
+    }
+    let parents: Vec<Option<Parent>> = [innermost_hole(edits, i) for i in 0..edits.len()]
+    refuse_cycles(edits, parents)?
+    Doc { old: old.clone(), offset, edits: edits.clone(), parents, overlaps }
+}
+
+/// The hole whose copy the edit falls in, the smallest when copies nest.
+priv fn innermost_hole(edits: Vec<Edit>, child: u64) -> Option<Parent> {
+    let best: Option<Parent> = .None
+    let size: u64 = 0
+    let edit = edits[child]
+    for parent in 0..edits.len() {
+        // An edit cannot fall in a copy of its own range.
+        if parent == child || (edits[parent].start == edit.start && edits[parent].end == edit.end) { continue }
+        for index in 0..edits[parent].holes.len() {
+            let from = edits[parent].holes[index].from
+            if from.start <= edit.start && edit.end <= from.end && (best.is_none() || from.end - from.start < size) {
+                best = .Some(Parent { edit: parent, hole: index })
+                size = from.end - from.start
+            }
+        }
+    }
+    best
+}
+
+/// Edits that copy each other's nodes (`a` replaced with a copy of `b` and `b`
+/// with a copy of `a`): each would land inside the other, so neither would.
+priv fn refuse_cycles(edits: Vec<Edit>, parents: Vec<Option<Parent>>) fails { BadEdits } {
+    for start in 0..edits.len() {
+        let at = start
+        for _ in 0..edits.len() {
+            let .Some(parent) = parents[at] else { break }
+            if parent.edit == start {
+                fail BadEdits { why: "commitEdits: the edits at ${edits[start].start}..${edits[start].end} and ${edits[at].start}..${edits[at].end} each copy a node the other replaces, so neither can land. Replace the node around both once, with a template that holds both copies" }
+            }
+            at = parent.edit
+        }
+    }
+}
+
+priv fn top(doc: Doc) -> Vec<u64> { [i for i in 0..doc.edits.len() if doc.parents[i].is_none()] }
+
+/// Which of the edits `inside` the document's `range` land, in order. Edits go
+/// by start, then in the order they were made: an insert made after a replace
+/// at the same place starts inside it, so it overlaps; one made before it lands
+/// in front.
+priv fn landed(doc: Doc, range: Range, inside: Vec<u64>) -> Vec<u64> fails { BadEdits } {
+    let order = inside.clone()
+    order.sort_by { a, b => if doc.edits[a].start == doc.edits[b].start { a.cmp(b) } else { doc.edits[a].start.cmp(doc.edits[b].start) } }
+    let landed: Vec<u64> = []
+    let done = range.start
+    for i in order {
+        if doc.edits[i].start >= done {
+            landed.push(i)
+            done = doc.edits[i].end
+            continue
+        }
+        let edit = doc.edits[i]
+        let before = doc.edits[landed[landed.len() - 1]]
+        let same = before.start == edit.start && before.end == edit.end && before.text == edit.text
+        if !same && doc.overlaps == .Refused { fail overlap(before, edit) }
+    }
+    landed
+}
+
+/// The document's `range` with the edits `inside` it applied.
+priv fn apply(doc: Doc, range: Range, inside: Vec<u64>) -> Spliced fails { BadEdits } {
+    let out = Spliced {}
+    let done = range.start
+    for i in landed(doc, range, inside)? {
+        out.text.push(part(doc, done, doc.edits[i].start))
+        let rendered = render(doc, i)?
+        out.written.append_move(with_own(doc.edits[i], rendered, out.text.len()))
+        out.text.push(rendered.text)
+        done = doc.edits[i].end
+    }
+    out.text.push(part(doc, done, range.end))
+    out
+}
+
+/// An edit's text with each copy made again from the document with the edits
+/// inside it.
+priv fn render(doc: Doc, i: u64) -> Spliced fails { BadEdits } {
+    let edit = doc.edits[i]
+    let order: Vec<u64> = [index for index in 0..edit.holes.len()]
+    order.sort_by { a, b => if edit.holes[a].at == edit.holes[b].at { a.cmp(b) } else { edit.holes[a].at.cmp(edit.holes[b].at) } }
+    let out = Spliced {}
+    let done: u64 = 0
+    for index in order {
+        let hole = edit.holes[index]
+        let children = copied(doc, i, hole.from)
+        if children.is_empty() || hole.at < done { continue }
+        if !is_part(doc, hole.from) {
+            fail BadEdits { why: "commitEdits: the edit at ${edit.start}..${edit.end} copies ${hole.from.start}..${hole.from.end}, which is outside this node (${doc.offset}..${doc.offset + doc.old.len()}); commit edits on a node that contains them, such as the root" }
+        }
+        out.text.push(edit.text[done..hole.at])
+        let copy = reindent(apply(doc, hole.from, children)?, hole.dedent, hole.indent)
+        move_to(mut out.written, copy.written, out.text.len())
+        out.text.push(copy.text)
+        done = hole.at + hole.len
+    }
+    out.text.push(edit.text[done..])
+    out
+}
+
+/// The edits inside what the edit `parent` copies `from`. A node the template
+/// copies twice gets them in every copy.
+priv fn copied(doc: Doc, parent: u64, from: Range) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..doc.edits.len() {
+        if doc.parents[i] is .Some(at) {
+            if at.edit == parent && doc.edits[parent].holes[at.hole].from == from { out.push(i) }
+        }
+    }
+    out
+}
+
+priv fn is_part(doc: Doc, range: Range) -> bool {
+    range.start >= doc.offset && range.end <= doc.offset + doc.old.len() && doc.old.is_char_boundary(range.start - doc.offset) && doc.old.is_char_boundary(range.end - doc.offset)
+}
+
+priv fn part(doc: Doc, start: u64, end: u64) -> str { doc.old[start - doc.offset..end - doc.offset].clone() }
+
+priv fn overlap(before: Edit, edit: Edit) -> BadEdits {
+    let origins = ""
+    if before.origin is .Some(line) { origins.push(" (from ${line})") }
+    if edit.origin is .Some(line) { origins.push(" (from ${line})") }
+    BadEdits { why: "commitEdits: edits overlap at ${before.start}..${before.end} (${preview(before.text)}) and ${edit.start}..${edit.end} (${preview(edit.text)})${origins}. Each place takes one edit: skip matches inside another match (find them with .inside()), or copy the inner node with a codemod/ast-edit template hole so the inner edit lands in the copy. If the first edit is always the one you want, pass { overlaps: \"first-wins\" }" }
+}
+
+priv fn preview(text: str) -> str {
+    let short = first_line(text, 30)
+    "${wire.quoted(short)}${if short.len() < text.len() { "..." } else { "" }}"
+}
+
+/// Up to `count` characters of the first line.
+priv fn first_line(text: str, count: u64) -> str {
+    let end = text.find("\n") ?? text.len()
+    if end < text.len() && end > 0 && text.byte(end - 1) == '\r' { end -= 1 }
+    let short = ""
+    let taken: u64 = 0
+    for c in text[..end].chars() {
+        if taken == count { break }
+        short.push_scalar(c)
+        taken += 1
+    }
+    short
+}
+
+/// A line of a copy: where it starts there, how many bytes it lost, and where
+/// what is left of it starts in the result.
+@derive(Copy)
+priv struct Line { at: u64, stripped: u64, to: u64 }
+
+/// Move the lines of `copy` after its first: take up to `dedent` leading spaces
+/// or tabs from each, and add `indent` unless it is blank.
+priv fn reindent(copy: Spliced, dedent: u64, indent: str) -> Spliced {
+    let text = ""
+    let lines: Vec<Line> = []
+    let at: u64 = 0
+    while at < copy.text.len() {
+        let end = if (try copy.text.find_from("\n", at)).ok() is .Some(found) { found + 1 } else { copy.text.len() }
+        let from = at
+        while at > 0 && from < end && from - at < dedent && (copy.text.byte(from) == ' ' || copy.text.byte(from) == '\t') { from += 1 }
+        if at > 0 && !layout.trimmed(copy.text[from..end]).is_empty() { text.push(indent) }
+        lines.push(Line { at, stripped: from - at, to: text.len() })
+        text.push(copy.text[from..end])
+        at = end
+    }
+    Spliced { text, written: [Written { start: moved(lines, one.start), end: moved(lines, one.end), origin: one.origin.clone() } for one in copy.written] }
+}
+
+priv fn moved(lines: Vec<Line>, offset: u64) -> u64 {
+    let i = lines.len()
+    while i > 0 {
+        i -= 1
+        let line = lines[i]
+        if line.at <= offset {
+            let into = offset - line.at
+            return line.to + if into > line.stripped { into - line.stripped } else { 0 }
+        }
+    }
+    offset
+}

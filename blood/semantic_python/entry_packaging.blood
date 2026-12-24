@@ -1,0 +1,121 @@
+/// Scripts and plugins that `pyproject.toml` and `setup.cfg` declare: a value
+/// `package.module:function` names what an installed command calls.
+namespace semantic_python
+
+/// How deep below the workspace root such files are looked for.
+priv const MANIFEST_DEPTH: u64 = 3
+
+struct Declared { kind: str, label: str, value: str }
+
+fn EntrySearch.mark_packaged(mut search: EntrySearch, tree: Tree, root: str, mut texts: Map<str, str>) needs { std.sys.Fs, engines.Python } {
+    for manifest in manifests(root) {
+        if !texts.contains(manifest) { texts.insert(manifest.clone(), std.sys.Fs.read_text(manifest) ?? continue) }
+        let text = texts.lookup(manifest) ?? continue
+        let directory = layout.directory_of(manifest) ?? "/"
+        let found = if manifest.ends_with("/pyproject.toml") { in_pyproject(text) } else { in_setup_cfg(text) }
+        for Declared { kind, label, value } in found { if search.declared(tree, directory, value) is .Some(def) { search.emit(def, kind, label) } }
+    }
+}
+
+priv fn manifests(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    let open: Vec<(str, u64)> = [(root.clone(), 0)]
+    while (try open.pop()).ok() is .Some((directory, depth)) {
+        for name in ["pyproject.toml", "setup.cfg"] { if has_file(directory, name) { found.push(layout.join(directory, name)) } }
+        if depth >= MANIFEST_DEPTH { continue }
+        for entry in std.sys.Fs.list(directory) ?? [] { if entry.kind is .Dir && !is_without_manifests(entry.name) { open.push((layout.join(directory, entry.name), depth + 1)) } }
+    }
+    found.sort_by({ a, b => selection.path_order(a, b) })
+    found
+}
+
+priv fn is_without_manifests(directory: str) -> bool {
+    match directory {
+        "node_modules" | "__pycache__" | "site-packages" | "venv" | "env" | "build" | "dist" => true
+        _ => directory.starts_with(".")
+    }
+}
+
+fn in_pyproject(text: str) -> Vec<Declared> {
+    let document = toml.parse_with(text, .V1_0) ?? return []
+    let found: Vec<Declared> = []
+    let tables: Vec<Vec<str>> = [["project", "scripts"], ["project", "gui-scripts"], ["tool", "poetry", "scripts"]]
+    for keys in tables {
+        let .Some(.Table { entries }) = table_at(document, keys) else { continue }
+        for entry in entries { if script_value(entry.value) is .Some(value) { found.push(Declared { kind: "script", label: entry.key.clone(), value }) } }
+    }
+    let .Some(.Table { entries: groups }) = table_at(document, ["project", "entry-points"]) else { return found }
+    for group in groups {
+        let .Table { entries } = group.value else { continue }
+        for entry in entries { if entry.value is .Str { v } { found.push(Declared { kind: "plugin", label: "${group.key}:${entry.key}", value: v.clone() }) } }
+    }
+    found
+}
+
+priv fn table_at(document: toml.Value, keys: Vec<str>) -> Option<toml.Value> {
+    let current = document.clone()
+    for key in keys { current = current.get(key)? }
+    .Some(current)
+}
+
+/// Poetry also has `{ reference = "…", type = "console" }` and
+/// `{ callable = "…" }`.
+priv fn script_value(value: toml.Value) -> Option<str> {
+    match value {
+        .Str { v } => .Some(v.clone())
+        .Table { .. } => {
+            let named = value.get("callable") ?? value.get("reference")?
+            if named is .Str { v } { .Some(v.clone()) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+/// `[options.entry_points]`: a line `group =`, then lines `name = value` that
+/// are indented.
+fn in_setup_cfg(text: str) -> Vec<Declared> {
+    let found: Vec<Declared> = []
+    let is_inside = false
+    let group: Option<str> = .None
+    for line in std.text.lines(text) {
+        let written = std.text.trim(line)
+        if written.is_empty() || written.starts_with("#") || written.starts_with(";") { continue }
+        if written.starts_with("[") {
+            is_inside = written == "[options.entry_points]"
+            group = .None
+            continue
+        }
+        if !is_inside { continue }
+        let (name, value) = key_and_value(written) ?? continue
+        if !line.starts_with(" ") && !line.starts_with("\t") {
+            group = .Some(name.clone())
+            if value.is_empty() { continue }
+            let (inner, target) = key_and_value(value) ?? continue
+            name = inner
+            value = target
+        }
+        let .Some(group) = group else { continue }
+        let is_script = group == "console_scripts" || group == "gui_scripts"
+        found.push(Declared { kind: if is_script { "script" } else { "plugin" }, label: if is_script { name } else { "$group:$name" }, value })
+    }
+    found
+}
+
+priv fn key_and_value(line: str) -> Option<(str, str)> {
+    let parts = (try std.text.split_once(line, "=")).ok()?
+    .Some((std.text.trim(parts.before), std.text.trim(parts.after)))
+}
+
+/// The function that `package.module:Class.method [extra]` names, looked up
+/// from the directory of the file that has it and its `src/`.
+priv fn EntrySearch.declared(mut search: EntrySearch, tree: Tree, directory: str, value: str) -> Option<Def> needs { std.sys.Fs, engines.Python } {
+    let written = std.text.trim(value.split("[")[0])
+    let parts = (try std.text.split_once(written, ":")).ok()?
+    let module = std.text.trim(parts.before)
+    // Only the directory of the file that asks matters.
+    let file = search.module_path(tree, layout.join(directory, "x.py"), module)
+    if file.is_none() { file = search.module_path(tree, layout.join(directory, "src/x.py"), module) }
+    let found: Val = .Module(file?)
+    for name in std.text.trim(parts.after).split(".") { found = search.attr(tree, found, name, 0) }
+    search.function(found)
+}

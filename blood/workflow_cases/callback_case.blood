@@ -1,0 +1,123 @@
+namespace workflow_cases
+
+/// What the callback did to one file.
+priv struct Planned {
+    /// From the target.
+    path: str
+    file: str
+    run: workflow.CallbackFileRun
+}
+
+/// Run a `forEachFile` callback's file on every file of `target` in
+/// `language`, and apply what it does. The result has the shape of a workflow
+/// run's (with no steps), and `outputs` (`[{ file, data }]`) and `failures`
+/// (`[{ path, error }]`); it failed when any file did.
+fn run_callback_case(callback: str, target: str, language: str) -> std.json.Value needs { step_code.Library, running.World } fails { console.Failure } {
+    if !layout.is_file(callback) { fail console.failure("no callback file at ${callback}") }
+    let .Some(kind) = selection.language(language) else { fail console.failure("${language} is not supported!") }
+    let root = std.sys.Fs.resolve(target) catch { why => fail console.failure(wire.io_text(why.kind)) }
+    let paths: Vec<str> = []
+    find_files(root, "", kind.extensions, mut paths)
+    paths.sort()
+
+    let logs: Vec<std.json.Value> = []
+    let outputs: Vec<std.json.Value> = []
+    let failures: Vec<(str, str)> = []
+    // Applied once every file has run, so that none sees another's changes or
+    // new name.
+    let planned: Vec<Planned> = []
+    for path in paths {
+        let file = layout.join(root, path)
+        let .Some(text) = (try layout.read_text(file)).ok() else { continue }
+        let request = workflow.CallbackFile { callback: callback.clone(), target: root.clone(), path: path.clone(), text, language: .Some(language.clone()) }
+        match (try workflow.run_callback_file(request, { said => if said is .Progress { message, .. } { logs.push(body_line(message)) } })) {
+            .Err(why) => failures.push((path.clone(), why.message.clone()))
+            .Ok(run) => {
+                if run.output is .Some(data) { outputs.push(record([("file", wire.text_value(path)), ("data", data.clone())])) }
+                planned.push(Planned { path: path.clone(), file, run: run.clone() })
+            }
+        }
+    }
+    apply(root, planned, mut failures)
+
+    let error: Option<str> = if failures.is_empty() { .None } else { .Some("the callback failed on ${failures[0].0}: ${failures[0].1}") }
+    record([
+        ("status", wire.text_value(if error.is_some() { "failed" } else { "succeeded" }))
+        ("output", .Null)
+        ("error", wire.opt_value(error))
+        ("awaiting", .Null)
+        ("stoppedAt", .Null)
+        ("steps", list([]))
+        ("logs", list(logs))
+        ("outputs", list(outputs))
+        ("failures", list([record([("path", wire.text_value(failure.0)), ("error", wire.text_value(failure.1))]) for failure in failures]))
+    ])
+}
+
+fn list(items: Vec<std.json.Value>) -> std.json.Value {
+    let kept = std.buf.new<std.json.Value>()
+    for item in items { kept.push(item.clone()) }
+    .List { items: move kept }
+}
+
+priv fn record(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for field in fields { out.push(field.0, field.1) }
+    out.finish()
+}
+
+/// The files below `dir` with one of these extensions, links left out.
+priv fn find_files(root: str, dir: str, extensions: Vec<str>, mut found: Vec<str>) needs { std.sys.Fs } {
+    for entry in (std.sys.Fs.list(if dir.is_empty() { root.clone() } else { layout.join(root, dir) }) ?? []) {
+        let path = if dir.is_empty() { entry.name.clone() } else { "${dir}/${entry.name}" }
+        if entry.kind == .Dir { find_files(root, path, extensions, mut found) }
+        if entry.kind == .File && extensions.any({ extension => entry.name.ends_with(extension) }) { found.push(path) }
+    }
+}
+
+/// Make the changes. Every rename must land inside the target, through links
+/// as well, before anything is changed.
+priv fn apply(root: str, planned: Vec<Planned>, mut failures: Vec<(str, str)>) needs { std.sys.Fs } {
+    let refused: Vec<(str, str)> = []
+    for plan in planned {
+        let .Some(to) = plan.run.renamed else { continue }
+        if (try check_inside(root, layout.join(root, to))) is .Err(why) { refused.push((plan.path.clone(), "cannot rename to '${to}': ${why.message}")) }
+    }
+    if !refused.is_empty() {
+        failures.append_cloned(refused)
+        return
+    }
+    for plan in planned {
+        if (try change(plan)) is .Err(why) { failures.push((plan.path.clone(), "cannot apply its changes: ${wire.io_text(why.kind)}")) }
+    }
+    for plan in planned {
+        let .Some(to) = plan.run.renamed else { continue }
+        if plan.run.deleted { continue }
+        if (try move_file(plan.file, layout.join(root, to))) is .Err(why) { failures.push((plan.path.clone(), "cannot rename it: ${wire.io_text(why.kind)}")) }
+    }
+}
+
+priv fn change(plan: Planned) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if plan.run.deleted { std.sys.Fs.remove(plan.file)? } else if plan.run.written is .Some(text) { layout.write_text(plan.file, text)? }
+}
+
+priv fn move_file(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if layout.directory_of(to) is .Some(dir) { layout.make_dirs(dir)? }
+    std.sys.Fs.rename(from, to)?
+}
+
+priv struct Outside { message: str }
+
+/// Whether `path` is inside `target` once links are followed: the nearest
+/// directory above it that exists is.
+fn check_inside(target: str, path: str) needs { std.sys.Fs } fails { Outside } {
+    let above = layout.directory_of(path)
+    while above is .Some(dir) {
+        if layout.exists(dir) { break }
+        above = layout.directory_of(dir)
+    }
+    let .Some(dir) = above else { fail Outside { message: "the path is outside the target" } }
+    let resolved = std.sys.Fs.resolve(dir) catch { why => fail Outside { message: wire.io_text(why.kind) } }
+    if resolved != target && layout.below(resolved, target).is_none() { fail Outside { message: "the path is outside the target" } }
+    if !layout.is_dir(resolved) { fail Outside { message: "'${dir}' is a file" } }
+}

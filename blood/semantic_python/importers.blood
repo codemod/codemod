@@ -1,0 +1,112 @@
+/// Which files of the workspace name which modules.
+namespace semantic_python
+
+/// Made by the first question that needs it. It stays as it was then, like
+/// the texts, even when the run says another text for a file.
+struct ImportersSlot { made: Option<Shared<Importers>> = .None }
+
+struct Importers {
+    files: Vec<Importing> = []
+    /// Files that do not parse.
+    unparsed: Vec<language_core.UnparsedFile> = []
+    /// The places that name a module: the file's in `files`, and theirs there.
+    by_target: Map<str, Vec<(u32, u32)>> = Map.new()
+    by_file: Map<str, u32> = Map.new()
+}
+
+struct Importing { file: str, revision: u64, imports: Vec<language_core.Import> }
+
+fn ImportersSlot.release(move slot: ImportersSlot) {
+    let ImportersSlot { made } = move slot
+    if move made is .Some(made) { Shared.release(move made) }
+}
+
+priv fn Tree.importers_table(tree: Tree, roots: Roots) -> Shared<Importers> needs { std.sys.Fs, engines.Python } {
+    tree.importers.with_mutex({ mut slot =>
+        if slot.made is .Some(made) { return made.share() }
+        let made = Shared.new(make_importers(tree, roots))
+        if std.mem.replace(mut slot.made, .Some(made.share())) is .Some(old) { Shared.release(move old) }
+        made
+    })
+}
+
+priv fn make_importers(tree: Tree, roots: Roots) -> Importers needs { std.sys.Fs, engines.Python } {
+    tree.texts.keep_older()
+    let table = Importers {}
+    // The files of one directory find the same modules.
+    let known: Map<str, Map<str, Option<str>>> = Map.new()
+    for file in tree.files() {
+        let Text { text, revision } = (try tree.text(file)).ok() ?? continue
+        let outline = python_facts.outline_of(python_facts.read(text))
+        if outline.failed is .Some(why) {
+            table.unparsed.push(language_core.UnparsedFile { file_path: file.clone(), message: why.clone() })
+            continue
+        }
+        let directory = layout.directory_of(file) ?? "/"
+        let modules = known.take_or_default(directory)
+        let imports = imports_of(tree, roots, file, outline, mut modules)
+        known.insert(directory, move modules)
+        if !imports.is_empty() { table.add(file, revision, move imports) }
+    }
+    table
+}
+
+priv fn imports_of(tree: Tree, roots: Roots, file: str, outline: python_facts.Outline, mut modules: Map<str, Option<str>>) -> Vec<language_core.Import> needs { std.sys.Fs } {
+    let imports: Vec<language_core.Import> = []
+    for mention in mentions_of(outline) {
+        for module in mention.modules {
+            if !modules.contains(module) { modules.insert(module.clone(), roots.resolve(tree, file, module)) }
+            if modules.lookup(module) is .Some(.Some(target)) {
+                imports.push(language_core.Import { range: mention.range, kind: mention.kind, specifier: mention.specifier.clone(), target })
+                break
+            }
+        }
+    }
+    imports.sort_by({ a, b => a.range.cmp(b.range) })
+    imports.dedup_by({ a, b => a.target == b.target && a.range == b.range })
+    imports
+}
+
+priv fn Importers.add(mut table: Importers, file: str, revision: u64, move imports: Vec<language_core.Import>) {
+    let at = table.files.len().to_u32()
+    for index in 0..imports.len() { table.by_target.push_entry(imports[index].target.clone(), (at, index.to_u32())) }
+    table.by_file.insert(file.clone(), at)
+    table.files.push(Importing { file: file.clone(), revision, imports })
+}
+
+/// Every place in the workspace that names the module at a path.
+fn Tree.importers_of(tree: Tree, roots: Roots, path: str) -> language_core.ImportersResult needs { std.sys.Fs, engines.Python } {
+    let .Some(target) = tree.module_at(path) else { return language_core.ImportersResult {} }
+    let table = tree.importers_table(roots)
+    let found = Shared.with(table, { table => table.of(tree, target) })
+    Shared.release(move table)
+    found
+}
+
+priv fn Importers.of(table: Importers, tree: Tree, target: str) -> language_core.ImportersResult {
+    let files: Vec<language_core.ImportersFile> = []
+    let last: Option<u32> = .None
+    for (at, index) in table.by_target.lookup(target) ?? [] {
+        let importing = table.files[at]
+        if last != .Some(at) {
+            last = .Some(at)
+            files.push(language_core.ImportersFile { file_path: importing.file.clone(), content: tree.texts.then(importing.file, importing.revision), importers: [] })
+        }
+        let found = importing.imports[index]
+        let end = files.len() - 1
+        files[end].importers.push(language_core.Importer { range: found.range, kind: found.kind, specifier: found.specifier.clone() })
+    }
+    language_core.ImportersResult { files, unparsed: table.unparsed.clone() }
+}
+
+/// The workspace's own modules that a file names.
+fn Tree.imports_in(tree: Tree, roots: Roots, path: str) -> Vec<language_core.Import> needs { std.sys.Fs, engines.Python } {
+    let file = tree.texts.canonical(path)
+    let table = tree.importers_table(roots)
+    let found = Shared.with(table, { table =>
+        if table.by_file.lookup(file) is .Some(at) { table.files[at].imports.clone() } else { [] }
+    })
+    Shared.release(move table)
+    found.retain({ import => tree.is_own(import.target) })
+    found
+}

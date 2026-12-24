@@ -1,0 +1,6 @@
+namespace wire
+
+test "what cannot be seen is escaped" {
+    assert quoted("a\"\\\n\t\0é日😀") == "\"a\\\"\\\\\\n\\t\\0é日😀\""
+    assert quoted("\u{1b}\u{7f}\u{a0}\u{200b}e\u{301}\u{feff}") == "\"\\u{1b}\\u{7f}\\u{a0}\\u{200b}e\\u{301}\\u{feff}\""
+}

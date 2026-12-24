@@ -1,0 +1,145 @@
+/// The codemod 1.x binary: kept in the data directory, from npm.
+namespace v1_cli
+
+/// npm's `dist.integrity` of each platform package of `VERSION`, so that a
+/// download is checked against what this program was built with, not against
+/// what the registry says today.
+priv const PLATFORMS: [(str, str); 7] = [
+    ("darwin-arm64", "sha512-ZxvZOk8dTqoL5/MB5BcXccrJGavvlv44mZnoOvvbKtoyFEDwJlMcE0SDsLQ6/1WiEPUaBxfIUMqlPlon0EvLJA==")
+    ("darwin-x64", "sha512-yaUFBYiRtX8l/+U1/061xHjFsmxMJgCNVCdixg91LBp+t0Znbh02AQkH5iBV5uK/VsljUwd3Z680X43YIbed8w==")
+    ("linux-x64-gnu", "sha512-KrmyOe+NlzAj/E4qn7YpKF/bm4CbDbshRBI3upPNGXWLAxSVuy/zIMVic9KJcfgnNRqHNhKzzGKSBvGJkyzgpA==")
+    ("linux-x64-musl", "sha512-e7JhVMyJde+Ko4rCWvggcCOCGZy2dYSxs7QI/xtdBs5t9DZD2UuJLoJM+WX+7UiqRDOGppjCSY3+CT0hpcRTTA==")
+    ("linux-arm64-gnu", "sha512-hvR3eYmRZLbjz/+/rmxhOTE5cRAxAqFTqItiHXEJQTHSkPVKupD3tccLmRl0pfxrVf4aBGhUwZ8gpGVVSbsfcw==")
+    ("linux-arm64-musl", "sha512-sqyFtpjfBYONpprA9V+AEPnK5iLm8aL9XddOL6rYWFKVgHQZa1reaVt/cZ2uiM+CDTn2YKAurVX54rkRaL+bqw==")
+    ("win32-x64-msvc", "sha512-DnKzYRDXah1q3qH2WOST47dLndapje3qAqc6lI6RJwPw4oZhrM7lBBKWbDkMRJPKe3rtf6q1cYT3m/CsypB5Jw==")
+]
+
+/// The C library of a build for Linux. A build for musl has to say so here:
+/// Blood does not tell which one it links.
+priv const LINUX_LIBC: str = "gnu"
+
+/// The largest binary that is unpacked.
+priv const MAX_UNPACKED: u64 = 2_000_000_000
+
+pub struct Binary {
+    pub path: str
+    /// It was downloaded just now.
+    pub downloaded: bool = false
+}
+
+/// The binary to run: `CODEMOD_V1_BIN` (not checked: the person's own), else
+/// the kept one if it still has the hash recorded when it was downloaded, else
+/// one downloaded now from npm and checked against the pinned hash.
+pub fn find_binary() -> Binary needs { web.Web, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log } fails { console.Failure } {
+    if std.sys.Env.var("CODEMOD_V1_BIN") is .Some(path) { return Binary { path } }
+    let path = kept_at()?
+    if is_intact(path) { return Binary { path } }
+    if layout.exists(path) {
+        std.Log.warn("The cached codemod ${VERSION} at ${path} does not have the hash recorded when it was downloaded; downloading it again")
+    }
+    let platform = platform(std.os.target(), std.os.host_cpu())
+    let archive = download("https://registry.npmjs.org/@codemod.com/cli-${platform}/-/cli-${platform}-${VERSION}.tgz")?
+    check_integrity(archive, pinned(platform) ?? "")?
+    keep(path, unpack(archive)?)?
+    Binary { path, downloaded: true }
+}
+
+/// npm's name for this machine.
+priv fn platform(os: std.os.Os, cpu: std.os.CpuArch) -> str {
+    let machine = if cpu is .Aarch64 { "arm64" } else { "x64" }
+    match os {
+        .MacOs => "darwin-${machine}"
+        .Windows => "win32-${machine}-msvc"
+        _ => "linux-${machine}-${LINUX_LIBC}"
+    }
+}
+
+priv fn pinned(platform: str) -> Option<str> {
+    for (name, integrity) in PLATFORMS { if name == platform { return .Some(integrity.clone()) } }
+    .None
+}
+
+priv fn binary_name() -> str { if std.os.target() is .Windows { "codemod.exe" } else { "codemod" } }
+
+/// Where the binary is kept.
+priv fn kept_at() -> str needs { std.sys.Env } fails { console.Failure } {
+    let .Some(data) = layout.data_folder() else { fail console.failure("Could not find the data directory") }
+    "${data}/codemod/cache/cli-v1/${VERSION}/${binary_name()}"
+}
+
+/// Where the hash of the kept binary is recorded.
+priv fn record_of(binary: str) -> str { "${binary}.sha512" }
+
+priv fn integrity_of(bytes: Vec<u8>) -> str { "sha512-${std.enc.base64_str(std.crypto.sha512(bytes), .Standard)}" }
+
+/// Whether the kept binary is still the one downloaded.
+priv fn is_intact(binary: str) -> bool needs { std.sys.Fs } {
+    let .Some(recorded) = (try std.sys.Fs.read_text(record_of(binary))).ok() else { return false }
+    let .Some(bytes) = (try std.sys.Fs.read(binary)).ok() else { return false }
+    integrity_of(bytes) == layout.trimmed(recorded)
+}
+
+priv fn download(url: str) -> Vec<u8> needs { web.Web } fails { console.Failure } {
+    let what = "Could not download codemod ${VERSION} from ${url}"
+    let response = web.Web.send(web.get(url)) catch {
+        why => {
+            let causes: Vec<str> = [why.reason.clone()]
+            causes.append_cloned(why.causes)
+            fail console.Failure { message: what, causes }
+        }
+    }
+    if response.status >= 400 {
+        let whose = if response.status < 500 { "client" } else { "server" }
+        let at = if response.url.is_empty() { url } else { response.url }
+        fail console.because(what, "HTTP status ${whose} error (${web.status_text(response.status)}) for url (${at})")
+    }
+    response.body.clone()
+}
+
+/// Check a download against its `sha512-<base64>`.
+priv fn check_integrity(bytes: Vec<u8>, integrity: str) fails { console.Failure } {
+    if !integrity.starts_with("sha512-") { fail console.failure("unsupported integrity ${integrity}") }
+    if integrity_of(bytes) != integrity {
+        fail console.failure("The codemod ${VERSION} download doesn't match its pinned hash; not running it")
+    }
+}
+
+/// The binary in npm's archive of a platform package.
+priv fn unpack(archive: Vec<u8>) -> Vec<u8> fails { console.Failure } {
+    let wanted = "package/${binary_name()}"
+    // Its hash is right by now, so what cannot be read is not there either.
+    let found = (try entry_named(archive, wanted)).ok()
+    (found ?? .None) ?? fail console.failure("The codemod ${VERSION} package has no ${wanted}")
+}
+
+priv fn entry_named(archive: Vec<u8>, wanted: str) -> Option<Vec<u8>> fails { std.compress.gzip.Error, tar.Error } {
+    let reader = tar.Reader.with_options(tar.Options.raw())
+    reader.push(std.compress.gzip.decompress(archive, MAX_UNPACKED)?)
+    reader.finish()
+    let taken = false
+    let out: Vec<u8> = []
+    loop {
+        match reader.next()? {
+            .Entry { header } => taken = header.path == wanted
+            .Data { at, len } => { if taken { out.append_copy(reader.buffer()[at..at + len].to_vec()) } }
+            .EntryEnd => { if taken { return .Some(out) } }
+            .End | .NeedMore => return .None
+        }
+    }
+}
+
+/// Write the binary, then its hash: a binary without one is downloaded again.
+priv fn keep(path: str, binary: Vec<u8>) needs { std.sys.Fs, std.sys.Process } fails { console.Failure } {
+    let folder = layout.directory_of(path) ?? "."
+    let mine = std.sys.Process.pid()
+    let new = "${folder}/.${binary_name()}.${mine}"
+    let new_hash = "${folder}/.${binary_name()}.sha512.${mine}"
+    try {
+        layout.make_dirs(folder)?
+        std.sys.Fs.write(new, binary)?
+        layout.set_mode(std.path.OsPath.from_str(new), 0o755)?
+        layout.write_text(new_hash, integrity_of(binary))?
+        std.sys.Fs.rename(new, path)?
+        std.sys.Fs.rename(new_hash, record_of(path))?
+    } catch { std.sys.IoError { kind, .. } => fail console.failure(wire.io_text(kind)) }
+}

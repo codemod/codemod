@@ -1,0 +1,67 @@
+/// The questions that value flow answers.
+namespace semantic_js
+
+/// Ranges are in the file that is asked about.
+enum Question {
+    Member { range: language_core.ByteRange, options: language_core.DefinitionOptions }
+    MemberUses(language_core.ByteRange)
+    /// The same, but nothing for what is no declaration of a member.
+    DeclaredMemberUses(language_core.ByteRange)
+    Flow { range: language_core.ByteRange, options: language_core.FlowOptions }
+    Calls { range: language_core.ByteRange, options: language_core.CallGraphOptions }
+    Mutations { range: language_core.ByteRange, options: language_core.MutationOptions }
+    EntryPoints(language_core.ByteRange)
+    /// These two are about all files.
+    AllEntryPoints
+    Candidates
+}
+
+enum Answer {
+    Member(Option<language_core.DefinitionResult>)
+    Uses(Vec<language_core.FileReferences>)
+    Flow(language_core.FlowResult)
+    Calls(language_core.CallGraphResult)
+    Mutations(language_core.MutationsResult)
+    EntryPoints(Vec<language_core.EntryPoint>)
+    AllEntryPoints(Vec<language_core.FunctionEntryPoints>)
+    Candidates(Candidates)
+}
+
+fn ask_values(values: flow.Workspace, path: str, question: Question) -> Answer needs { flow.Files, flow.Host, std.sys.Clock } fails { language_core.SemanticError } {
+    let answer: Result<Answer, language_core.SemanticError> = values.ask({ mut p => try answer(mut p, path, question) })
+    match answer {
+        .Ok(found) => found.clone()
+        .Err(error) => fail error.clone()
+    }
+}
+
+priv fn answer(mut p: flow.Program, path: str, question: Question) -> Answer needs { flow.Files, flow.Host } fails { language_core.SemanticError } {
+    let file = p.file(path)
+    match question {
+        .Member { range, options } => .Member(member_definition(mut p, path, range, options))
+        .MemberUses(range) => .Uses(member_uses(mut p, path, range))
+        .DeclaredMemberUses(range) => .Uses(if declares_member(mut p, path, range) { member_uses(mut p, path, range) } else { [] })
+        .Flow { range, options } => {
+            flow.applicable(mut p, flow.Place { file, range }, .Flow)?
+            .Flow(flow.data_flow(mut p, flow.Place { file, range }, options))
+        }
+        .Calls { range, options } => {
+            if options.direction == .Callers { flow.applicable(mut p, flow.Place { file, range }, .Callers)? }
+            .Calls(flow.call_graph(mut p, flow.Place { file, range }, options))
+        }
+        .Mutations { range, options } => {
+            flow.applicable(mut p, flow.Place { file, range }, .Mutations)?
+            .Mutations(flow.mutations(mut p, flow.Place { file, range }, options))
+        }
+        .EntryPoints(range) => {
+            flow.applicable(mut p, flow.Place { file, range }, .Callers)?
+            .EntryPoints(flow.entry_points(mut p, flow.Place { file, range }))
+        }
+        .AllEntryPoints => .AllEntryPoints([language_core.FunctionEntryPoints {
+            file_path: p.path(entered.function.file).to_owned()
+            range: entered.function.range
+            entry_points: entered.entry_points.clone()
+        } for entered in flow.all_entry_points(mut p)])
+        .Candidates => .Candidates(candidates(mut p))
+    }
+}

@@ -1,0 +1,186 @@
+/// The texts of files as they were when the step started, whoever asks: the
+/// queries here, those of `flow`, and ty.
+namespace semantic_python
+
+/// Who reads a file first settles its text, unless the run says what it is.
+struct Texts {
+    held: Shared<Mutex<Held>>
+    names: Shared<Mutex<layout.RealNames>>
+    /// The answers of `canonical` for files that exist: every question asks,
+    /// and the disk is slow to say.
+    found: Shared<Mutex<Map<str, str>>>
+}
+
+struct Held {
+    /// By the path that the disk has for the file.
+    kept: Map<str, Text> = Map.new()
+    /// Files whose text the run has said.
+    told: Set<str> = Set.new()
+    /// What the flow queries read of a file: the revision, or `MISSING`.
+    read: Map<str, u64> = Map.new()
+    /// Why files do not parse.
+    failed: Map<str, str> = Map.new()
+    /// The workspace that ty has open.
+    ty: Option<u64> = .None
+    /// Whether ty's index has the texts as they are.
+    indexed: bool = false
+    /// Texts that have changed since, by revision, if they are to be kept.
+    older: Option<Map<u64, str>> = .None
+}
+
+/// Texts with the same revision are the same.
+struct Text { text: str, revision: u64 }
+
+const MISSING: u64 = 0
+
+fn Text.new(move text: str) -> Text {
+    let hash = std.hash.xxh64(text, 0)
+    Text { text, revision: if hash == MISSING { 1 } else { hash } }
+}
+
+fn Texts.new() -> Texts { Texts { held: Shared.new_mutex(Held {}), names: Shared.new_mutex(layout.RealNames.new()), found: Shared.new_mutex(Map.new()) } }
+
+fn Texts.release(move texts: Texts) needs { engines.Python } {
+    let Texts { held, names, found } = move texts
+    if held.with_mutex({ mut held => held.ty.take() }) is .Some(ty) { engines.Python.close(ty) }
+    Shared.release_mutex(move held)
+    Shared.release_mutex(move names)
+    Shared.release_mutex(move found)
+}
+
+/// `path` as the disk has it; `path` itself when nothing is there.
+fn Texts.canonical(texts: Texts, path: str) -> str needs { std.sys.Fs } {
+    if texts.found.with_mutex({ found => found.lookup(path) }) is .Some(known) { return known }
+    let real: Option<str> = texts.names.with_mutex({ mut names => if (try names.canonical(path)) is .Ok(real) { .Some(real) } else { .None } })
+    let real = real ?? return path.clone()
+    texts.found.with_mutex({ mut found => found.insert(path.clone(), real.clone()) })
+    real
+}
+
+fn Texts.kept(texts: Texts, path: str) -> Option<Text> { texts.held.with_mutex({ held => held.kept.lookup(path) }) }
+
+/// Settle the text of a file that was just read. The answer is an earlier
+/// one if the file has it.
+fn Texts.keep(texts: Texts, path: str, move text: str) -> Text needs { engines.Python } {
+    let read = Text.new(move text)
+    texts.held.with_mutex({ mut held =>
+        if held.kept.lookup(path) is .Some(first) { return first }
+        if held.ty is .Some(ty) && engines.Python.offer(ty, path, read.text) is .Some(first) { read = Text.new(move first) }
+        held.kept.insert(path.clone(), read.clone())
+        read
+    })
+}
+
+/// What changed when the run said the text of a file.
+@derive(Copy)
+struct Told {
+    /// The text is new to the flow queries.
+    is_news: bool
+    /// They have read the file already, with another text.
+    was_read: bool
+}
+
+/// Use this text of a file from now on.
+fn Texts.tell(texts: Texts, path: str, text: str) -> Told needs { engines.Python } {
+    let new = Text.new(text.clone())
+    texts.held.with_mutex({ mut held =>
+        let same = if held.kept.get_view(path) is .Some(kept) { kept.revision == new.revision } else { false }
+        if !held.told.contains(path) || !same { held.indexed = false }
+        held.told.insert(path.clone())
+        let read = held.read.lookup(path)
+        let told = Told { is_news: read != .Some(new.revision), was_read: read.is_some() && read != .Some(new.revision) }
+        if !same {
+            if held.ty is .Some(ty) { engines.Python.give(ty, path, new.text) }
+            held.set_aside(path)
+            held.kept.insert(path.clone(), move new)
+        }
+        told
+    })
+}
+
+/// Remember what the flow queries read of a file.
+fn Texts.note_read(texts: Texts, path: str, revision: u64) {
+    texts.held.with_mutex({ mut held =>
+        if held.read.lookup(path) != .Some(revision) { let _ = held.failed.remove(path) }
+        held.read.insert(path.clone(), revision)
+    })
+}
+
+/// Remember why a text of a file does not parse, unless there is a newer one.
+fn Texts.note_failure(texts: Texts, path: str, revision: u64, why: str) {
+    texts.held.with_mutex({ mut held => if held.read.lookup(path) == .Some(revision) { held.failed.insert(path.clone(), why.clone()) } })
+}
+
+/// The files that the flow queries read or the run told of.
+fn Texts.seen(texts: Texts) -> Vec<str> {
+    let files = texts.held.with_mutex({ held =>
+        let files = [path.clone() for path in held.read.keys_view() if held.read.lookup(path) != .Some(MISSING)]
+        for path in held.told.items_view() { if !held.read.contains(path) { files.push(path.clone()) } }
+        files
+    })
+    files.sort_by({ a, b => selection.path_order(a, b) })
+    files
+}
+
+/// The files the run told of that nobody has parsed.
+fn Texts.unread(texts: Texts) -> Vec<str> {
+    texts.held.with_mutex({ held => [path.clone() for path in held.told.items_view() if !held.read.contains(path)] })
+}
+
+/// The files that do not parse, among those that were read.
+fn Texts.failures(texts: Texts) -> Vec<language_core.UnparsedFile> {
+    let failures = texts.held.with_mutex({ held =>
+        [language_core.UnparsedFile { file_path: path.clone(), message: held.failed.lookup(path) ?? "" } for path in held.failed.keys_view()]
+    })
+    failures.sort_by({ a, b => selection.path_order(a.file_path, b.file_path) })
+    failures
+}
+
+fn Texts.failure(texts: Texts, path: str) -> Option<str> { texts.held.with_mutex({ held => held.failed.lookup(path) }) }
+
+/// The workspace that ty has open, with every text that is settled.
+fn Texts.ty(texts: Texts, root: str) -> u64 needs { engines.Python } { texts.held.with_mutex({ mut held => held.open(root) }) }
+
+priv fn Held.open(mut held: Held, root: str) -> u64 needs { engines.Python } {
+    if held.ty is .Some(ty) { return ty }
+    let ty = engines.Python.open(root)
+    for path in held.kept.keys_view() { if held.kept.get_view(path) is .Some(kept) { engines.Python.give(ty, path, kept.text) } }
+    held.ty = .Some(ty)
+    ty
+}
+
+/// The same with an index of the texts as they are now.
+fn Texts.indexed_ty(texts: Texts, root: str) -> u64 needs { engines.Python } fails { language_core.SemanticError } {
+    let made: Result<u64, str> = texts.held.with_mutex({ mut held =>
+        let ty = held.open(root)
+        if held.indexed { return .Ok(ty) }
+        if (try engines.Python.index(ty)) is .Err(refused) { return .Err(refused.why.clone()) }
+        held.indexed = true
+        .Ok(ty)
+    })
+    match made {
+        .Ok(ty) => ty
+        .Err(why) => fail language_core.SemanticError.Internal(why)
+    }
+}
+
+/// The revision of a file that the flow queries read.
+fn Texts.read_as(texts: Texts, path: str) -> Option<u64> { texts.held.with_mutex({ held => held.read.lookup(path) }) }
+
+/// Keep the texts that change from now on, for `then`.
+fn Texts.keep_older(texts: Texts) { texts.held.with_mutex({ mut held => if held.older.is_none() { held.older = .Some(Map.new()) } }) }
+
+priv fn Held.set_aside(mut held: Held, path: str) {
+    let kept = held.kept.lookup(path) ?? return
+    let older = held.older.take() ?? return
+    older.insert(kept.revision, kept.text)
+    held.older = .Some(move older)
+}
+
+/// The text of a file at a revision.
+fn Texts.then(texts: Texts, path: str, revision: u64) -> str {
+    texts.held.with_mutex({ held =>
+        if held.kept.get_view(path) is .Some(kept) && kept.revision == revision { return kept.text.clone() }
+        if held.older is .Some(older) { older.lookup(revision) ?? "" } else { "" }
+    })
+}

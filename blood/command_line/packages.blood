@@ -1,0 +1,181 @@
+namespace command_line
+
+priv const INIT_HELP: str = "Non-interactive mode (--no-interactive, no terminal to ask on, or CI) requires:\n  PATH, --language, --description, --author, --license\n  --project-type                  for workflow packages (omit with --skill)\n  --package-manager               for workflow packages (any --project-type, including legacy\n                                  shell/ast-grep-yaml), or with --workspace\n\nExample:\n  codemod init my-codemod --no-interactive --project-type ast-grep-js \\\n    --package-manager npm --language typescript \\\n    --description \"Migrate X to Y\" --author \"Jane Doe <jane@example.com>\" --license MIT"
+
+fn init_command() -> args.Command {
+    args.Command {
+        name: "init",
+        about: "Initialize a new workflow",
+        after_help: INIT_HELP,
+        args: [
+            args.Arg { check: args.PATH, ..args.place("path", "PATH", "Project directory name (required with --no-interactive)") },
+            args.option("name", "NAME", "Project name (defaults to directory name)"),
+            args.option("git-repository-url", "GIT_REPOSITORY_URL", "Git repository URL"),
+            args.Arg { choices: [args.Choice { name: "ast-grep-js", help: "JavaScript ast-grep codemod" }, args.Choice { name: "hybrid", help: "Multi-step workflow: Shell + YAML + jssg" }, args.Choice { name: "shell", help: "Shell command workflow codemod (legacy)" }, args.Choice { name: "ast-grep-yaml", help: "YAML ast-grep codemod (legacy)" }], ..args.option("project-type", "PROJECT_TYPE", "Project type (required with --no-interactive unless --skill is set)") },
+            args.flag("skill", "Scaffold a skill-focused package with an install-skill workflow (experimental)"),
+            args.option("package-manager", "PACKAGE_MANAGER", "Package manager (required with --no-interactive for workflow packages, i.e. any --project-type, or with --workspace)"),
+            args.option("language", "LANGUAGE", "Target language (required with --no-interactive)"),
+            args.option("description", "DESCRIPTION", "Project description (required with --no-interactive)"),
+            args.option("author", "AUTHOR", "Author name and email (required with --no-interactive)"),
+            args.option("license", "LICENSE", "License (required with --no-interactive)"),
+            args.flag("private", "Make package private"),
+            args.flag("force", "Overwrite existing files"),
+            args.flag("no-interactive", "Skip prompts; required values must then be passed as flags (see below)"),
+            args.flag("github-action", "Create GitHub Actions workflow for publishing"),
+            args.flag("workspace", "Create a monorepo workspace structure"),
+        ],
+    }
+}
+
+fn publish_command() -> args.Command {
+    args.Command {
+        name: "publish",
+        about: "Publish a workflow",
+        args: [
+            args.Arg { check: args.PATH, ..args.place("path", "PATH", "Path to codemod directory") },
+            args.Arg { default: .Some("latest"), ..args.option("tag", "TAG", "Release channel to update") },
+            args.Arg { default: .Some("text"), choices: names(["text", "json"]), ..args.option("format", "FORMAT", "Output format") },
+        ],
+    }
+}
+
+fn manifest_command() -> args.Command {
+    args.Command {
+        name: "manifest",
+        about: "Manage codemod package manifests",
+        needs_command: true,
+        commands: [manifest_set_publish_workflow_command(), manifest_set_repository_command()],
+    }
+}
+
+priv fn manifest_set_publish_workflow_command() -> args.Command {
+    args.Command {
+        name: "set-publish-workflow",
+        about: "Install the Builder stable publish workflow in a repository",
+        args: [
+            args.Arg { required: true, check: args.PATH, ..args.option("repository-root", "REPOSITORY_ROOT", "Git repository root where .github/workflows is stored") },
+            args.Arg { required: true, ..args.option("package-name", "PACKAGE_NAME", "Published codemod package name") },
+            args.Arg { required: true, ..args.option("directory", "DIRECTORY", "Package directory relative to the repository root; use `.` for the root") },
+            args.Arg { required: true, ..args.option("default-branch", "DEFAULT_BRANCH", "Repository default branch that publishes stable versions") },
+            args.Arg { default: .Some("text"), choices: names(["text", "json"]), ..args.option("output", "OUTPUT", "Command output format") },
+        ],
+    }
+}
+
+priv fn manifest_set_repository_command() -> args.Command {
+    args.Command {
+        name: "set-repository",
+        about: "Set the source repository metadata in codemod.yaml",
+        args: [
+            args.Arg { required: true, check: args.PATH, ..args.option("path", "PACKAGE_ROOT", "Codemod package root containing codemod.yaml") },
+            args.Arg { required: true, ..args.option("url", "URL", "Public source repository URL") },
+            args.Arg { required: true, ..args.option("directory", "DIRECTORY", "Package directory relative to the repository root; use `.` for the root") },
+            args.Arg { default: .Some("text"), choices: names(["text", "json"]), ..args.option("output", "OUTPUT", "Command output format") },
+        ],
+    }
+}
+
+fn search_command() -> args.Command {
+    args.Command {
+        name: "search",
+        about: "Search for packages in the registry",
+        args: [
+            args.place("query", "QUERY", "Search query"),
+            args.option("language", "LANGUAGE", "Filter by programming language"),
+            args.option("framework", "FRAMEWORK", "Filter by framework"),
+            args.option("category", "CATEGORY", "Filter by category"),
+            args.Arg { default: .Some("20"), check: "u32", ..args.option("size", "SIZE", "Number of results to return") },
+            args.Arg { default: .Some("0"), check: "u32", ..args.option("from", "FROM", "Pagination offset") },
+            args.option("scope", "SCOPE", "Filter by organization scope"),
+            args.option("registry", "REGISTRY", "Registry URL"),
+            args.Arg { default: .Some("table"), choices: names(["table", "json", "yaml"]), ..args.option("format", "FORMAT", "Output format") },
+        ],
+    }
+}
+
+fn run_command() -> args.Command {
+    let takes: Vec<args.Arg> = [
+        args.Arg { required: true, ..args.place("package", "PACKAGE", "Package name with optional version (e.g., @org/package@1.0.0)") },
+        args.option("registry", "REGISTRY", "Registry URL"),
+        args.flag("force", "Force re-download even if cached"),
+        args.flag("dry-run", "Dry run mode - don't make actual changes"),
+        args.Arg { takes: .Many, ..args.option("param", "KEY=VALUE", "Additional arguments to pass to the codemod") },
+        args.flag("allow-dirty", "Allow dirty git status"),
+        args.Arg { short: "t", check: args.PATH, ..args.option("target", "TARGET_PATH", "Optional target path to run the codemod on (default: current directory)") },
+        args.flag("no-color", "Disable colored diff output in dry-run mode"),
+        args.flag("report", "Open a web-based execution report after the run completes"),
+        args.Arg { check: args.PATH, ..args.option("llm-usage-output", "PATH", "Write provider-reported nested LLM usage JSON to this path") },
+        args.option("workflow", "NAME", "Name of the workflow to run when the package defines multiple workflows"),
+        args.flag("v1", "Run a 1.x package with codemod 1.18.7 (deprecated, will be removed). Also CODEMOD_V1=on"),
+    ]
+    takes.append_cloned(start_flags())
+    takes.append_cloned(run_flags())
+    args.Command {
+        name: "run",
+        about: "Run a codemod from the registry",
+        args: takes,
+    }
+}
+
+fn unpublish_command() -> args.Command {
+    args.Command {
+        name: "unpublish",
+        about: "Unpublish a package from the registry",
+        args: [
+            args.Arg { required: true, ..args.place("package", "PACKAGE", "Package name (e.g., @org/package or package)") },
+            args.option("version", "VERSION", "Specific version to unpublish (if not provided, requires --force to unpublish all)"),
+            args.flag("force", "Force unpublish all versions of the package"),
+            args.option("registry", "REGISTRY", "Target registry URL"),
+            args.flag("dry-run", "Show what would be unpublished without actually doing it"),
+            args.Arg { short: "y", ..args.flag("yes", "Unpublish without asking for confirmation (needed when there is no terminal to ask on)") },
+        ],
+    }
+}
+
+fn cache_command() -> args.Command {
+    args.Command {
+        name: "cache",
+        about: "Manage package cache",
+        needs_command: true,
+        commands: [cache_info_command(), cache_list_command(), cache_clear_command(), cache_prune_command()],
+    }
+}
+
+priv fn cache_info_command() -> args.Command {
+    args.Command {
+        name: "info",
+        about: "Show cache information and statistics",
+    }
+}
+
+priv fn cache_list_command() -> args.Command {
+    args.Command {
+        name: "list",
+        about: "List cached packages",
+        args: [
+            args.flag("detailed", "Show package details"),
+        ],
+    }
+}
+
+priv fn cache_clear_command() -> args.Command {
+    args.Command {
+        name: "clear",
+        about: "Clear cache for specific package",
+        args: [
+            args.place("package", "PACKAGE", "Package name (e.g., @org/package or package)"),
+            args.flag("all", "Clear all cached packages"),
+        ],
+    }
+}
+
+priv fn cache_prune_command() -> args.Command {
+    args.Command {
+        name: "prune",
+        about: "Prune old or unused cache entries",
+        args: [
+            args.Arg { default: .Some("30"), check: "u32", ..args.option("max-age", "MAX_AGE", "Maximum age in days to keep") },
+            args.flag("dry-run", "Dry run - show what would be removed"),
+        ],
+    }
+}

@@ -1,0 +1,176 @@
+namespace running
+
+/// What a run uses from outside of it, and the program provides.
+pub bundle World = { Outside, Installer }
+
+/// All of that but what a command provides.
+pub bundle Outside = { Machine, std.sys.Tty, std.sys.Signals, launcher_ui.Terminal }
+
+/// The part of it that the engine uses, in a task of its own.
+pub bundle Machine = { Common, std.sys.Env }
+
+/// What of it several tasks can use at once.
+bundle Common = {
+    workflow_build.Builder, step_code.Library, engines.Syntax, engines.TypeScript, engines.Modules, web.Web, state.RunStore, deps.Registry,
+    workflow.Packages, core.NestedRuns, std.Log, std.tasks.Tasks, std.sys.ProcSys, std.os.Libc,
+    std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, std.sys.Poll,
+}
+
+/// A run to start.
+pub struct Request {
+    pub workflow: str
+    pub target: str
+    /// An object.
+    pub params: std.json.Value
+    pub name: Option<str> = .None
+    pub dry_run: bool = false
+    pub settings: Settings
+}
+
+/// A control channel speaks JSONL.
+priv fn Settings.check_control(s: Settings) fails { console.Failure } {
+    if s.control && s.format != .Jsonl { fail console.failure("--control stdio needs --format jsonl: events go to stdout as JSON lines") }
+}
+
+/// Fill in what the person saved where the flags say nothing. `recorded` is
+/// the agent that a resumed run was started with, which comes before the saved
+/// one.
+priv fn Settings.with_saved(s: Settings, recorded: Option<str>) -> Settings needs { std.sys.Env, std.sys.Fs } {
+    let saved = settings.load()
+    let agent = if s.agent.is_some() { s.agent.clone() } else if recorded.is_some() { recorded.clone() } else { saved.agent_for(.None) }
+    Settings { agent, decision_model: .Some(saved.model_for(s.decision_model)), ..s.clone() }
+}
+
+priv fn Settings.allowed(s: Settings) -> workflow.Allowed {
+    workflow.Allowed { capabilities: s.capabilities.clone(), managed_git: s.managed_git, agent: s.agent.clone(), skip_shard_steps: s.skip_shard_steps, compat: s.compat }
+}
+
+priv fn failed(why: workflow.EngineError) -> console.Failure { runs.engine_failure(why) }
+
+/// Start a run, show it and say how it ended.
+pub fn start(request: Request) -> Outcome needs { World } fails { workflow.EngineError, console.Failure } {
+    request.settings.check_control()?
+    let settings = request.settings.with_saved(.None)
+    let loaded = workflow.load(request.workflow) catch { why => fail failed(why) }
+    // Nothing is asked here: each ask() call that runs is checked. The model
+    // chosen for this run counts more than a saved one.
+    let models = models_for(loaded.path, request.settings.decision_model, settings.allow_ai)?
+    if settings.launcher { return start_on_screen(request, settings, models)? }
+    // Picked here, so that `hello` can name the run before it starts.
+    let id = new_id()?
+    if settings.control { say_hello(settings, id, .Run, request.dry_run, loaded.path, request.target) }
+    carry_out(settings, .Start(request.job(settings, id, loaded, request.dry_run)), models, request.dry_run)?
+}
+
+/// What the engine is to do: run `loaded` as run `id`.
+priv fn Request.job(request: Request, settings: Settings, id: str, loaded: workflow.Loaded, dry_run: bool) -> workflow.Start {
+    workflow.Start {
+        id: .Some(id.clone())
+        workflow: loaded.clone()
+        target: request.target.clone()
+        params: request.params.clone()
+        name: request.name.clone()
+        dry_run
+        // Before the first write, not now: a run that only reads is never
+        // stopped by uncommitted changes.
+        check_uncommitted: !settings.allow_dirty
+        trusted: settings.trusted
+        allowed: settings.allowed()
+    }
+}
+
+/// Continue a run with the settings it was started with, plus what `settings`
+/// adds: the rest of the run behaves like its start.
+pub fn resume(id: str, wanted: Settings) -> Outcome needs { World } fails { workflow.EngineError, console.Failure } {
+    wanted.check_control()?
+    let record = runs.find_run(id)? ?? fail console.failure("run '${id}' not found")
+    // Before asking anything: a run that is over stays over.
+    match record.status.resumable() {
+        .Yes => {}
+        .WithForce => if !wanted.force { fail workflow.EngineError.Ended { run: id.clone(), status: record.status } }
+        .No => fail workflow.EngineError.AlreadyFinished(id.clone())
+    }
+    let settings = wanted.with_saved(record.settings.agent)
+    for name in record.settings.capabilities { if !settings.capabilities.contains(name) { settings.capabilities.push(name.clone()) } }
+    if record.settings.managed_git { settings.managed_git = true }
+    // Asked again when a call runs: a key given for the start is not kept.
+    let models = models_for(record.workflow_path, wanted.decision_model, settings.allow_ai)?
+    if settings.control { say_hello(settings, id, .Resume, false, record.workflow_path, record.target) }
+    let options = settings.resuming()
+    if settings.launcher {
+        launcher_ui.say_experimental()
+        let title = record.name.clone() ?? (layout.file_name(record.workflow_path) ?? id)
+        return on_screen(title, settings, .Resume { id: id.clone(), options }, models, true)?.outcome
+    }
+    carry_out(settings, .Resume { id: id.clone(), options }, models, false)?
+}
+
+priv fn Settings.resuming(settings: Settings) -> workflow.Resume {
+    workflow.Resume {
+        allow_dirty: settings.allow_dirty
+        force: settings.force
+        rerun_steps: settings.rerun_steps.clone()
+        skip_steps: settings.skip_steps.clone()
+        params: settings.secret_params.clone()
+        allowed: settings.allowed()
+    }
+}
+
+/// A dry run on the screen can be made again for real: that is a run like any
+/// other, which asks about uncommitted changes before its first write.
+priv fn start_on_screen(request: Request, settings: Settings, models: assess.Models) -> Outcome needs { World } fails { workflow.EngineError, console.Failure } {
+    let title = request.name.clone() ?? request.workflow
+    let dry_run = request.dry_run
+    loop {
+        let loaded = workflow.load(request.workflow) catch { why => fail failed(why) }
+        let job = Job.Start(request.job(settings, new_id()?, loaded, dry_run))
+        let shown = on_screen(title, settings, job, models, settings.skip_shard_steps)?
+        if !shown.again { return shown.outcome }
+        dry_run = false
+    }
+}
+
+priv fn new_id() -> str needs { std.sys.Random } fails { console.Failure } {
+    let id = std.Uuid.v4() catch { why => fail console.failure("cannot make an id for the run: ${why}") }
+    "${id}"
+}
+
+/// The decision models of a run of `path`. `chosen` is the model picked for it.
+pub fn models_for(path: str, chosen: Option<settings.DecisionModel>, allow_ai: bool) -> assess.Models needs { workflow_build.Builder, std.sys.Env, std.sys.Fs } fails { console.Failure } {
+    let setup = model_setup(path)
+    if chosen is .Some(model) { setup.chosen = .Some(assess.ModelPreference { provider: .Some(model.provider.clone()), model: .Some(model.model.clone()) }) }
+    assess.run_models(setup, allow_ai, { => workflow_build.Builder.uses_ask(path) }) catch { why => fail console.failure(why.message) }
+}
+
+/// What the decision models of the workflow at `path` are read from.
+pub fn model_setup(path: str) -> assess.Setup needs { std.sys.Env, std.sys.Fs } {
+    assess.Setup { package_dir: workflow.package_dir(path), user_config: assess.user_config_path(), env: environment(), version: workflow.VERSION }
+}
+
+priv fn environment() -> Map<str, str> needs { std.sys.Env } {
+    let all: Map<str, str> = Map.new()
+    for entry in std.sys.Env.snapshot().entries_bytes() {
+        all.insert(std.text.from_utf8_lossy(entry.key), std.text.from_utf8_lossy(entry.value))
+    }
+    all
+}
+
+priv fn say_hello(settings: Settings, id: str, mode: run_control.Mode, dry_run: bool, workflow: str, target: str) needs { std.sys.Stdio } {
+    let capabilities = settings.capabilities.clone()
+    capabilities.sort()
+    let hello = run_control.Hello {
+        run_id: id.clone()
+        mode
+        dry_run
+        workflow: workflow.clone()
+        target: target.clone()
+        settings: run_control.HelloSettings {
+            capabilities
+            managed_git: settings.managed_git
+            agent: settings.agent.clone()
+            decision_model: if settings.decision_model is .Some(model) { .Some(model.id()) } else { .None }
+            approvals: settings.approvals.clone()
+        }
+    }
+    console.say(wire.compact(hello.to_json()))
+}

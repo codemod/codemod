@@ -1,0 +1,202 @@
+/// The value-flow facts of a module while its tree is walked. Names are
+/// resolved here with Python's scoping rules (module, function, class and
+/// comprehension scopes, `global` and `nonlocal`), not with ty: that is fast
+/// and needs no project, at the cost of precision. Types come from
+/// annotations only.
+namespace python_facts
+
+struct Builder {
+    facts: flow.Facts = flow.Facts { bound_self: true }
+    graph: flow.Graph = flow.Graph.new()
+    names: Names
+    /// The node of a range: two pieces of syntax can share one.
+    by_range: Map<u64, u32> = Map.new()
+    class_methods: Map<u32, Vec<flow.Named>> = Map.new()
+    class_fields: Map<u32, Vec<flow.Named>> = Map.new()
+    object_members: Map<u32, Vec<flow.Named>> = Map.new()
+    array_elements: Map<u32, Vec<Option<u32>>> = Map.new()
+    decorators: Map<u32, Vec<flow.Name>> = Map.new()
+    scopes: Vec<Scope> = []
+    /// `self` and `cls` parameters: their reads are `this`.
+    self_bindings: Set<u32> = Set.new()
+    /// The statement being visited runs once, in order, in a function body.
+    is_straight: bool = false
+    /// The assignment being bound replaces the name's value from here on.
+    is_rebinding: bool = false
+}
+
+/// The value-flow facts of a module that parses.
+pub fn facts_of(move code: Code) -> flow.Source {
+    let b = Builder { names: Names { first: code.tree.texts.len().to_u32() } }
+    b.push_scope(.Module, .None, .None)
+    b.declare_block(code, engines.python.BODY)
+    b.statements(code, engines.python.BODY)
+    let Builder { facts, graph, names, class_methods, class_fields, object_members, array_elements, decorators, .. } = b
+    let (out, into) = graph.edges()
+    facts.out_edges = out
+    facts.in_edges = into
+    facts.class_methods = flow.Lists.from_map(class_methods)
+    facts.class_fields = flow.Lists.from_map(class_fields)
+    facts.object_members = flow.Lists.from_map(object_members)
+    facts.array_elements = flow.Lists.from_map(array_elements)
+    facts.decorators = flow.Lists.from_map(decorators)
+    let Code { tree, text, .. } = move code
+    let engines.python.Tree { texts, .. } = tree
+    texts.append_move(names.into_texts())
+    flow.Source { facts, names: texts, text }
+}
+
+/// Names are the texts of the tree, and after them those that are only a
+/// part of one or a piece of source.
+struct Names {
+    /// The number of the first name that is not a text of the tree.
+    first: u32
+    added: Map<str, ()> = Map.new()
+    /// The texts of the tree, once somebody looks for one.
+    known: Map<str, u32> = Map.new()
+}
+
+/// A name that is not compared with others here.
+fn Names.written(mut names: Names, text: view str) -> flow.Name { flow.Name { id: names.first + names.added.ensure_str(text, ()).to_u32() } }
+
+/// The name with a text, which may be one of the tree's.
+fn Names.same_as(mut names: Names, c: Code, text: view str) -> flow.Name {
+    if names.known.is_empty() { for id in 0..c.tree.texts.len() { names.known.insert(c.tree.texts[id].clone(), id.to_u32()) } }
+    if names.known.lookup_str(text) is .Some(id) { flow.Name { id } } else { names.written(text) }
+}
+
+priv fn Names.into_texts(move names: Names) -> Vec<str> { names.added.keys_view().to_vec() }
+
+@derive(Copy, Eq)
+enum ScopeKind { Module, Function, Class, Comprehension }
+
+struct Scope {
+    kind: ScopeKind
+    /// The innermost function that code in this scope runs in.
+    function: Option<u32>
+    names: Map<flow.Name, u32> = Map.new()
+    globals: Set<flow.Name> = Set.new()
+    nonlocals: Set<flow.Name> = Set.new()
+    /// The class node, for a class body.
+    class_node: Option<u32>
+    /// In a function: the names that its nested functions, lambdas, classes
+    /// and generators use, which see the name's latest value whenever they
+    /// run.
+    captured: Set<flow.Name> = Set.new()
+}
+
+fn Builder.push_scope(mut b: Builder, kind: ScopeKind, function: Option<u32>, class_node: Option<u32>) { b.scopes.push(Scope { kind, function, class_node }) }
+
+fn Builder.pop_scope(mut b: Builder) { b.scopes.truncate(b.scopes.len() - 1) }
+
+fn Builder.function(b: Builder) -> Option<u32> { b.scopes[b.scopes.len() - 1].function }
+
+/// The class whose body is the innermost scope.
+fn Builder.class_scope(b: Builder) -> Option<u32> { b.scopes[b.scopes.len() - 1].class_node }
+
+/// The binding that a name refers to here.
+fn Builder.resolve(b: Builder, name: flow.Name) -> Option<u32> {
+    let top = b.scopes.len() - 1
+    let at = b.scopes.len()
+    while at > 0 {
+        at -= 1
+        // A class body's names are not visible in the functions inside it.
+        if b.scopes[at].kind is .Class && at != top { continue }
+        if b.scopes[at].globals.contains(name) { return b.scopes[0].names.lookup(name) }
+        if b.scopes[at].names.lookup(name) is .Some(binding) { return .Some(binding) }
+    }
+    .None
+}
+
+fn Builder.node(mut b: Builder, range: language_core.ByteRange) -> u32 {
+    let key = range.start.to_u64() << 32 | range.end.to_u64()
+    if b.by_range.lookup(key) is .Some(known) { return known }
+    let node = b.facts.nodes.len().to_u32()
+    b.facts.nodes.push(flow.Node { range, kind: .Expression, name: .None, index: .None, function: b.function(), binding: false })
+    b.graph.add_node()
+    b.by_range.insert(key, node)
+    node
+}
+
+/// Say what a node is. Of two pieces of syntax with one range, the first that
+/// says something counts.
+fn Builder.describe(mut b: Builder, range: language_core.ByteRange, kind: language_core.FlowNodeKind, name: Option<flow.Name>) -> u32 {
+    let node = b.node(range)
+    if b.facts.nodes[node].kind is .Expression { b.facts.nodes[node].kind = kind }
+    if b.facts.nodes[node].name.is_none() { b.facts.nodes[node].name = name }
+    node
+}
+
+fn Builder.edge(mut b: Builder, from: u32, to: u32, kind: language_core.FlowEdgeKind) { let _ = b.graph.add(from, to, kind) }
+
+/// `value` comes out of the enclosing function: returned, or yielded (what a
+/// generator yields comes out through its result).
+fn Builder.returned(mut b: Builder, value: u32) {
+    if b.function() is .Some(function) { b.edge(value, b.facts.functions[function].node, .Return) }
+}
+
+/// How a binding or its value is changed.
+@derive(Copy)
+struct Change { kind: language_core.MutationKind, confidence: language_core.MutationConfidence = .Definite, name: Option<flow.Name> = .None }
+
+fn Builder.mutation(mut b: Builder, binding: Option<u32>, range: language_core.ByteRange, change: Change) {
+    let .Some(binding) = binding else { return }
+    b.facts.mutations.push(flow.MutationSite { binding, range, kind: change.kind, confidence: change.confidence, name: change.name, function: b.function() })
+}
+
+/// The binding at the root of `a.b[c].d`.
+fn Builder.root_binding(b: Builder, c: Code, node: u32) -> Option<u32> {
+    let at = node
+    while c.kind(at) is .ExprAttribute | .ExprSubscript { at += 1 }
+    if c.kind(at) is .ExprName { b.resolve(c.flow_name(at)) } else { .None }
+}
+
+/// The text of a node as a name.
+fn Code.flow_name(c: Code, node: u32) -> flow.Name { flow.Name { id: c.id(node) } }
+
+/// The key of `d["q"]` and `{"q": v}`.
+fn Code.string_key(c: Code, node: u32) -> Option<flow.Name> { if c.kind(node) is .ExprStringLiteral { .Some(c.flow_name(node)) } else { .None } }
+
+/// A name that a scope binds, from the first place that binds it.
+@derive(Copy)
+struct Declaration {
+    name: flow.Name
+    range: language_core.ByteRange
+    kind: language_core.FlowNodeKind = .Variable
+    imported: Option<flow.Imported> = .None
+}
+
+/// Bind a name in the innermost scope, if it has no binding yet.
+fn Builder.declare(mut b: Builder, declaration: Declaration) -> u32 {
+    let scope = b.scopes.len() - 1
+    if b.scopes[scope].names.lookup(declaration.name) is .Some(known) { return known }
+    let name = declaration.name
+    let binding = b.describe(declaration.range, declaration.kind, .Some(name))
+    b.facts.nodes[binding].kind = declaration.kind
+    b.facts.nodes[binding].binding = true
+    if declaration.imported is .Some(imported) { b.facts.imports.insert(binding, imported) }
+    b.scopes[scope].names.insert(name, binding)
+    if b.scopes[scope].kind is .Module { b.facts.module_bindings.insert(name, binding) }
+    // `objects = Manager()`, `name: str`: class attributes are fields.
+    if b.scopes[scope].class_node is .Some(class) { b.add_field(class, flow.Named { name, at: binding }) }
+    binding
+}
+
+fn Builder.add_field(mut b: Builder, class: u32, field: flow.Named) {
+    if b.class_fields.get_view(class) is .Some(fields) && fields.any({ known => known.at == field.at }) { return }
+    b.class_fields.push_entry(class, field)
+}
+
+/// Declare the names that a block binds before any of it is visited: in
+/// Python a name assigned anywhere in a function is local to all of it.
+fn Builder.declare_block(mut b: Builder, c: Code, block: u32) {
+    let found = Declarations { in_class: b.class_scope().is_some() }
+    found.block(c, mut b.names, block)
+    let Declarations { all, globals, nonlocals, .. } = found
+    for declaration in all {
+        if !globals.contains(declaration.name) && !nonlocals.contains(declaration.name) { let _ = b.declare(declaration) }
+    }
+    let scope = b.scopes.len() - 1
+    b.scopes[scope].globals = globals
+    b.scopes[scope].nonlocals = nonlocals
+}

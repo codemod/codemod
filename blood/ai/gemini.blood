@@ -1,0 +1,164 @@
+/// Google's Gemini API.
+namespace ai
+
+priv fn gemini_body(request: CompletionRequest) -> std.json.Value fails { CompletionError } {
+    let contents: Vec<std.json.Value> = []
+    // The documents a search found are not sent: this provider's format in
+    // rig-core has no place for them.
+    for message in request.history { contents.push(gemini_content(message)?) }
+    let body: Vec<(str, std.json.Value)> = [("contents", json_list(move contents))]
+    if !request.tools.is_empty() {
+        body.push(("tools", json_list([json_object([
+            ("functionDeclarations", json_list([json_object([
+                ("name", json_text(tool.name))
+                ("description", json_text(tool.description))
+                ("parameters", gemini_schema(tool.parameters))
+            ]) for tool in request.tools]))
+            ("codeExecution", std.json.Value.Null)
+        ])])))
+    }
+    for unset in ["toolConfig", "generationConfig", "safetySettings"] { body.push((unset.clone(), std.json.Value.Null)) }
+    let instruction = std.json.Value.Null
+    if request.preamble is .Some(preamble) { instruction = json_object([("parts", json_list([gemini_text(preamble, false)])), ("role", json_text("model"))]) }
+    body.push(("systemInstruction", instruction))
+    json_object(move body)
+}
+
+priv fn gemini_text(text: str, thought: bool) -> std.json.Value { json_object([("thought", json_bool(thought)), ("text", json_text(text))]) }
+
+/// Part of a message: whether it is a thought, its signature, and what it is.
+priv fn gemini_part(thought: bool, signature: Option<str>, key: str, move value: std.json.Value) -> std.json.Value {
+    let fields: Vec<(str, std.json.Value)> = [("thought", json_bool(thought))]
+    if signature is .Some(found) { fields.push(("thoughtSignature", json_text(found))) }
+    fields.push((key.clone(), value))
+    json_object(move fields)
+}
+
+priv fn gemini_content(message: Message) -> std.json.Value fails { CompletionError } {
+    let role = "user"
+    let parts: Vec<std.json.Value> = []
+    match message {
+        .User { content } => for part in content {
+            match part {
+                .Text(text) => parts.push(gemini_text(text, false))
+                .Document(text) => parts.push(gemini_part(false, .None, "inlineData", json_object([("mimeType", json_text("text/plain")), ("data", json_text(text))])))
+                .ToolResult(result) => parts.push(gemini_part(false, .None, "functionResponse", gemini_result(result)?))
+            }
+        }
+        .Assistant { content, .. } => {
+            role = "model"
+            for part in content {
+                match part {
+                    .Text(text) => parts.push(gemini_text(text, false))
+                    .ToolCall(call) => parts.push(gemini_part(false, call.signature, "functionCall", json_object([("name", json_text(call.name)), ("args", call.arguments.clone())])))
+                    .Reasoning(reasoning) => parts.push(gemini_part(true, reasoning.first_signature(), "text", json_text(reasoning.display_text())))
+                }
+            }
+        }
+    }
+    json_object([("parts", json_list(move parts)), ("role", json_text(role))])
+}
+
+/// Gemini takes a tool's result as an object, and output that is JSON as JSON.
+priv fn gemini_result(result: ToolResultPart) -> std.json.Value fails { CompletionError } {
+    let response: Vec<(str, std.json.Value)> = []
+    let images: Vec<std.json.Value> = []
+    for output in result.content {
+        match output {
+            .Text(text) => response.push((if response.is_empty() { "result" } else { "text" }, parse_json(text) ?? json_text(text)))
+            .Image(image) => {
+                if image.is_url {
+                    let media_type = if image.media_type is .Some(found) { json_text(found) } else { std.json.Value.Null }
+                    images.push(json_object([("fileData", json_object([("mimeType", media_type), ("fileUri", json_text(image.data))]))]))
+                } else {
+                    let .Some(media_type) = image.media_type.clone() else { fail conversion("Image media type is required for Gemini tool results") }
+                    images.push(json_object([("inlineData", json_object([("mimeType", json_text(media_type)), ("data", json_text(image.data))]))]))
+                }
+            }
+        }
+    }
+    let fields: Vec<(str, std.json.Value)> = [("name", json_text(result.id))]
+    if !response.is_empty() { fields.push(("response", json_object(move response))) }
+    if !images.is_empty() { fields.push(("parts", json_list(move images))) }
+    json_object(move fields)
+}
+
+/// The part of JSON schema Gemini reads, for the tools' own schemas: they use
+/// neither references nor alternatives.
+priv fn gemini_schema(schema: std.json.Value) -> std.json.Value {
+    let fields: Vec<(str, std.json.Value)> = [("type", json_text(text_at(schema, "type") ?? ""))]
+    for key in ["format", "description"] { if text_at(schema, key) is .Some(text) { fields.push((key.clone(), json_text(text))) } }
+    if schema.get_view("nullable") is .Some(nullable) && nullable.is_bool() { fields.push(("nullable", nullable.to_owned())) }
+    if schema.get_view("enum") is .Some(words) { fields.push(("enum", json_list([word.clone() for word in items_of(words) if word.is_str()]))) }
+    if schema.get_view("maxItems") is .Some(limit) { fields.push(("max_items", limit.to_owned())) }
+    if schema.get_view("minItems") is .Some(limit) { fields.push(("min_items", limit.to_owned())) }
+    if schema.get_view("properties") is .Some(properties) {
+        let inner: Vec<(str, std.json.Value)> = []
+        for (name, property) in fields_of(properties) { if property.is_object() { inner.push((name.clone(), gemini_schema(property))) } }
+        fields.push(("properties", json_object(move inner)))
+    }
+    if schema.get_view("required") is .Some(names) { fields.push(("required", json_list([name.clone() for name in items_of(names) if name.is_str()]))) }
+    if schema.get_view("items") is .Some(items) && items.is_object() { fields.push(("items", gemini_schema(items))) }
+    json_object(move fields)
+}
+
+priv const FINISH_REASONS: [str; 11] = ["FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS", "SAFETY", "RECITATION", "LANGUAGE", "OTHER", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "MALFORMED_FUNCTION_CALL"]
+
+/// `MaxTokens` for `MAX_TOKENS`.
+priv fn camel_reason(reason: str) -> str {
+    let out = ""
+    let starts = true
+    for i in 0..reason.len() {
+        let b = reason.byte(i)
+        if b == '_' { starts = true; continue }
+        out.push_byte((if starts { b } else { std.text.ascii_lower(b) }) & 127)
+        starts = false
+    }
+    out
+}
+
+priv fn gemini_completion(reply: Reply) -> Completion fails { JsonError, CompletionError } {
+    let json = reply.json
+    let _ = reply.need_text(json, "responseId")?
+    let candidates = reply.need_list(json, "candidates")?
+    let reasons: Vec<Option<str>> = []
+    for candidate in candidates {
+        reasons.push(if reply.optional(candidate, "finishReason").is_some() { .Some(reply.need_word(candidate, "finishReason", FINISH_REASONS)?) } else { .None })
+    }
+    let total_tokens: u64 = 0
+    if reply.optional(json, "usageMetadata") is .Some(counts) {
+        let _ = reply.need_count(counts, "promptTokenCount")?
+        total_tokens = reply.need_count(counts, "totalTokenCount")?
+    }
+    if candidates.is_empty() { fail CompletionError.Response("No response candidates in response") }
+    let .Some(said) = reply.optional(candidates[0], "content") else {
+        let reason = if reasons[0] is .Some(word) { camel_reason(word) } else { "<unknown>" }
+        let note = reply.optional_text(candidates[0], "finishMessage")? ?? "no finish message provided"
+        fail CompletionError.Response("Gemini candidate missing content (finish_reason=$reason, finish_message=$note)")
+    }
+    let content: Vec<AssistantContent> = []
+    if said.get_view("parts") is .Some(parts) {
+        for part in items_of(parts) { content.push(gemini_said(reply, part)?) }
+    }
+    if content.is_empty() { fail CompletionError.Response(EMPTY_ANSWER) }
+    Completion { content, total_tokens }
+}
+
+priv fn gemini_said(reply: Reply, part: std.json.Value) -> AssistantContent fails { JsonError, CompletionError } {
+    let signature = reply.optional_text(part, "thoughtSignature")?
+    let thought = if part.get_view("thought") is .Some(flag) { flag.as_bool() ?? false } else { false }
+    if text_at(part, "text") is .Some(text) {
+        if !thought { return AssistantContent.Text(text) }
+        return AssistantContent.Reasoning(ReasoningPart { content: [ReasoningContent.Text { text, signature }] })
+    }
+    if part.get_view("functionCall") is .Some(call) {
+        let name = reply.need_text(call, "name")?
+        // Gemini names no call, so the function's name stands in for an id.
+        return AssistantContent.ToolCall(ToolCallPart { id: name.clone(), name, arguments: reply.field(call, "args")?, signature })
+    }
+    if part.get_view("inlineData").is_some() { fail CompletionError.Response("Unsupported media type") }
+    for key in ["functionResponse", "fileData", "executableCode", "codeExecutionResult"] {
+        if part.get_view(key).is_some() { fail CompletionError.Response("Response did not contain a message or tool call") }
+    }
+    reply.wrong("no variant of enum PartKind found in flattened data")?
+}

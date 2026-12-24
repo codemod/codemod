@@ -1,0 +1,266 @@
+/// What `codemod workflow upgrade` changes in a codemod 1.x package besides
+/// its workflow file, and what stops it.
+///
+/// - `codemod:metrics` imports point at a small module that is added to the
+///   package, and the transform is called through a wrapper that returns the
+///   counts as the file's data;
+/// - `fs` reads are rewritten where possible; other `fs` imports are reported
+///   (they keep their 1.x behaviour), and `child_process` imports stop the
+///   upgrade: their calls would fail when they run;
+/// - workflow state in a transform stops it too.
+namespace compat
+
+/// Where the upgrade puts the files it adds to a package.
+priv const SUPPORT_DIR: str = "__codemod_v1"
+
+/// `codemod:workflow` exports that 1.x transforms could call and 2.0 removed.
+priv const STATE_API: [str; 7] = [
+    "getState", "setState", "unsetState", "acquireLock", "setStepOutput", "getStepOutput", "getOrSetStepOutput"
+]
+
+/// What upgrading changes besides the workflow file.
+struct Changes {
+    files: Vec<TextFile> = []
+    /// The wrapper that takes a transform's place, by `js_file`.
+    wrappers: Map<str, str> = Map.new()
+    /// How to call the wrappers.
+    calls: Map<str, Call> = Map.new()
+    /// What changed, for the person upgrading.
+    notes: Vec<str> = []
+    /// What still needs a look after the upgrade.
+    warnings: Vec<str> = []
+    /// What cannot be rewritten; with any, there is no upgrade.
+    problems: Vec<str> = []
+}
+
+/// The transforms that import a Node.js module in one file.
+priv struct Importers { file: str, fs: Vec<str> = [], child_process: bool = false }
+
+/// Rewrite what 2.0 removed in the transforms of these steps. `dir` is the
+/// workflow's.
+priv fn change_transforms(steps: Vec<models.JsAstGrep>, dir: str) -> Changes needs { PackageFiles, Scripts } {
+    let bundle = normalize(dir)
+    let changes = Changes {}
+    let stateful: Set<str> = Set.new()
+    let metric_files: Vec<str> = []
+    let importers: Vec<Importers> = []
+    for js in steps {
+        let entry = normalize(join_path(bundle, js.js_file))
+        let files: Vec<str> = []
+        match (try closure(entry, bundle)) {
+            .Ok(found) => { files = found }
+            .Err(e) => {
+                changes.problems.push(e.why)
+                continue
+            }
+        }
+        let uses_metrics = false
+        for file in files {
+            let .Some(text) = PackageFiles.read(file) else { continue }
+            let shown = below(file, bundle) ?? file.clone()
+            let state = state_calls(text)
+            if !state.is_empty() && !stateful.contains(shown) {
+                stateful.insert(shown.clone())
+                changes.problems.push("${shown} calls ${std.text.join(state, ", ")} from codemod:workflow. 2.0 has no workflow state, so this transform cannot run as written: it has to return what it found (`{ edit, data }`) for the workflow to read from the step's result")
+            }
+            if text.contains("\"codemod:metrics\"") || text.contains("'codemod:metrics'") {
+                uses_metrics = true
+                if !metric_files.contains(file) { metric_files.push(file.clone()) }
+            }
+            let modules = node_modules_imported(file, text)
+            if modules.is_empty() { continue }
+            let at = importers.find_index({ known => known.file == shown }) ?? importers.len()
+            if at == importers.len() { importers.push(Importers { file: shown }) }
+            if modules.contains("child_process") { importers[at].child_process = true }
+            if modules.contains("fs") && !importers[at].fs.contains(js.js_file) { importers[at].fs.push(js.js_file.clone()) }
+        }
+        if !uses_metrics || changes.wrappers.contains(js.js_file) { continue }
+        if below(entry, bundle) is .Some(relative) {
+            changes.wrap(js.js_file, relative, bundle)
+        } else {
+            changes.problems.push("${entry} uses codemod:metrics and is outside the package")
+        }
+    }
+    importers.sort_by({ a, b => a.file.cmp(b.file) })
+    let without_fs = changes.replace_node_modules(importers, bundle)
+    metric_files.sort_by({ a, b => path_order(a, b) })
+    changes.replace_metrics(metric_files, mut without_fs, bundle)
+    without_fs.sort_by({ a, b => path_order(a.path, b.path) })
+    changes.files.append_move(without_fs)
+    changes
+}
+
+/// The workflow with the wrappers in place, and without capabilities, which
+/// 2.0 does not have.
+fn Changes.applied(changes: Changes, workflow: models.Workflow) -> models.Workflow {
+    let changed = workflow.clone()
+    for i in 0..changed.nodes.len() { changed.nodes[i].steps = changes.steps(workflow.nodes[i].steps) }
+    for i in 0..changed.templates.len() { changed.templates[i].steps = changes.steps(workflow.templates[i].steps) }
+    changed
+}
+
+fn Changes.steps(changes: Changes, steps: Vec<models.Step>) -> Vec<models.Step> {
+    let changed: Vec<models.Step> = []
+    for step in steps {
+        let action = step.action.clone()
+        match step.action {
+            .JsAstGrep(js) => { action = .JsAstGrep(changes.step(js)) },
+            .Shard(shard) => {
+                if shard.js_ast_grep is .Some(js) { action = .Shard(models.Shard { js_ast_grep: .Some(changes.step(js)), ..shard.clone() }) }
+            },
+            _ => {},
+        }
+        changed.push(models.Step { action, ..step.clone() })
+    }
+    changed
+}
+
+fn Changes.step(changes: Changes, js: models.JsAstGrep) -> models.JsAstGrep {
+    models.JsAstGrep { js_file: changes.wrappers.lookup(js.js_file) ?? js.js_file.clone(), capabilities: .None, ..js.clone() }
+}
+
+/// Add a module that runs the transform and returns what it counted.
+fn Changes.wrap(mut changes: Changes, js_file: str, relative: str, bundle: str) needs { PackageFiles, Scripts } {
+    let stem = if (try relative.rfind(".")).ok() is .Some(dot) { relative[..dot].clone() } else { relative.clone() }
+    let wrapper = "${SUPPORT_DIR}/${stem.replace("/", "__")}.ts"
+    let call = how_to_call(join_path(bundle, relative))
+    let get_selector = if call is .Plain(module) { module.get_selector } else { false }
+    if call is .Plain(_) {
+        call = .Plain(TransformModule { takes_options: true, is_async: true, returns_result: true, get_selector })
+    }
+    changes.files.push(TextFile { path: join_path(bundle, wrapper), text: wrapper_source(relative, get_selector), added: true })
+    changes.calls.insert(wrapper.clone(), call)
+    changes.wrappers.insert(js_file.clone(), wrapper)
+}
+
+/// The files whose `fs` imports are gone, and what to say about the others.
+fn Changes.replace_node_modules(mut changes: Changes, importers: Vec<Importers>, bundle: str) -> Vec<TextFile> needs { PackageFiles, Scripts } {
+    let replaced: Vec<TextFile> = []
+    for importer in importers {
+        let file = importer.file
+        if !importer.fs.is_empty() {
+            let path = join_path(bundle, file)
+            if without_fs_import(path, bundle) is .Some(text) {
+                changes.notes.push("${file}: replaced fs calls with codemod/files")
+                replaced.push(TextFile { path, text })
+            } else {
+                let transforms = importer.fs.clone()
+                transforms.sort()
+                changes.warnings.push("${file} imports fs in transform ${std.text.join(transforms, ", ")}. It keeps its 1.x behaviour (reads and writes inside the target) while workflow.ts has the comment `upgrade` writes; moving to codemod/files is optional.")
+            }
+        }
+        // Its calls would fail only when they run, and the package would have
+        // lost its workflow.yaml (and `codemod run --v1`) by then.
+        if importer.child_process {
+            changes.problems.push("${file} imports child_process: an upgraded workflow's transforms cannot start processes, so its calls would fail when they run. Move the commands to a shell() step, then upgrade; until then the package keeps workflow.yaml.")
+        }
+    }
+    replaced
+}
+
+/// The file with its `fs` calls through `codemod/files`, when none is left.
+priv fn without_fs_import(path: str, bundle: str) -> Option<str> needs { PackageFiles, Scripts } {
+    let _ = below(path, bundle)?
+    let text = Scripts.files_for_fs(path, PackageFiles.read(path)?)?
+    if node_modules_imported(path, text).contains("fs") { .None } else { .Some(text) }
+}
+
+/// Point `codemod:metrics` at the module that this adds. A file in `changed`
+/// moves to `files` with its new text.
+fn Changes.replace_metrics(mut changes: Changes, files: Vec<str>, mut changed: Vec<TextFile>, bundle: str) needs { PackageFiles } {
+    if files.is_empty() { return }
+    changes.files.push(TextFile { path: join_path(bundle, "${SUPPORT_DIR}/metrics.ts"), text: METRICS_MODULE, added: true })
+    let names: Vec<str> = []
+    for file in files {
+        names.push(below(file, bundle) ?? file.clone())
+        let .Some(relative) = below(file, bundle) else {
+            changes.problems.push("${file} uses codemod:metrics and is outside the package")
+            continue
+        }
+        let text = PackageFiles.read(file) ?? ""
+        if changed.find_index({ known => known.path == file }) is .Some(at) {
+            text = changed[at].text.clone()
+            changed = changed.filter({ known => known.path != file })
+        }
+        let depth = places(relative, "/").len()
+        let module = "${if depth == 0 { "./" } else { std.text.repeat("../", depth) }}${SUPPORT_DIR}/metrics.ts"
+        text = text.replace("\"codemod:metrics\"", "\"${module}\"").replace("'codemod:metrics'", "'${module}'")
+        changes.files.push(TextFile { path: file.clone(), text })
+    }
+    let now = if names.len() == 1 { "it now imports" } else { "they now import" }
+    changes.notes.push("${std.text.join(names, ", ")} used codemod:metrics, which 2.0 removed: ${now} ${SUPPORT_DIR}/metrics.ts, and the counts are each file's data in the step's result")
+}
+
+/// The module and the package files it imports, relatively.
+priv fn closure(entry: str, bundle: str) -> Vec<str> needs { PackageFiles } fails { Refused } {
+    let seen: Set<str> = Set.new()
+    let order: Vec<str> = []
+    let queue: Vec<str> = [entry.clone()]
+    while queue.try_pop() is .Some(file) {
+        if seen.len() > 500 || seen.contains(file) { continue }
+        seen.insert(file.clone())
+        if !PackageFiles.contains(bundle, file) { fail refused("transform source leaves the workflow directory: ${file}") }
+        let .Some(text) = PackageFiles.read(file) else { continue }
+        for imported in imported_files(parent_of(file), text) { queue.push(normalize(imported)) }
+        order.push(file)
+    }
+    order
+}
+
+/// The state functions a module imports from `codemod:workflow`.
+priv fn state_calls(text: str) -> Vec<str> {
+    if !text.contains("\"codemod:workflow\"") && !text.contains("'codemod:workflow'") { return [] }
+    let found: Vec<str> = []
+    for name in STATE_API { if !word_places(text, name).is_empty() { found.push(name.clone()) } }
+    found
+}
+
+/// Every module the file imports, also in code that it evaluates from a
+/// string. Comments do not count, but a file that does not parse is read as
+/// text.
+priv fn modules_imported(file: str, text: str) -> Vec<str> needs { Scripts } {
+    let .Some(imports) = Scripts.imports(file, text) else { return imports_in_text(text) }
+    let found: Vec<str> = []
+    for item in imports {
+        match item.clone() {
+            .Module(name) => found.push(name),
+            .Evaluated(code) => found.append_move(imports_in_text(code)),
+        }
+    }
+    found
+}
+
+/// Which of `fs` and `child_process` the file imports.
+priv fn node_modules_imported(file: str, text: str) -> Vec<str> needs { Scripts } {
+    let found: Vec<str> = []
+    for module in modules_imported(file, text) {
+        match without_prefix(module, "node:") {
+            "fs" | "fs/promises" => found.push("fs"),
+            "child_process" => found.push("child_process"),
+            _ => {},
+        }
+    }
+    found
+}
+
+priv fn wrapper_source(relative: str, get_selector: bool) -> str {
+    let selector = if get_selector { "export { getSelector } from \"../${relative}\";\n" } else { "" }
+    """
+    // Added by codemod: runs ${relative} as codemod 1.x did. The counts it records
+    // with codemod:metrics are each file's data in the step's result.
+    import transform from "../${relative}";
+    import { takeMetrics } from "./metrics.ts";
+    ${selector}
+    export default async function transformWithMetrics(root, options) {
+      takeMetrics();
+      const out = await transform(root, options);
+      const metrics = takeMetrics();
+      if (metrics === null) return out;
+      if (out !== null && typeof out === "object" && "edit" in out) {
+        return { edit: out.edit, data: { data: out.data, metrics } };
+      }
+      return { edit: out ?? null, data: { metrics } };
+    }
+
+    """
+}

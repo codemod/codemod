@@ -1,0 +1,24 @@
+namespace rules
+
+priv fn fix(at: u64, deleted: u64, text: str) -> engines.RuleMatch { engines.RuleMatch { rule: "r", start: at, end: at + deleted, fix: .Some(engines.Fix { at, deleted, text: text.clone() }) } }
+
+test "it says which fixes were applied" {
+    // `f(g(x))`: the outer call wins over the inner one; a separate fix
+    // applies too.
+    let done = applied("f(g(x)); y", [fix(0, 7, "F(g(x))"), fix(2, 4, "G(x)"), fix(9, 1, "Y")])
+    assert done.text == "F(g(x)); Y"
+    assert done.outcomes == [.Fixed, .Overlapping, .Fixed]
+}
+
+test "a fix inside an earlier one is dropped" { assert applied("f(g(x));", [fix(0, 7, "F(g(x))"), fix(2, 4, "G(x)")]).text == "F(g(x));" }
+
+test "of two fixes at one position the first wins" { assert applied("a.b.c", [fix(0, 5, "outer"), fix(0, 1, "i")]).text == "outer" }
+
+test "separate fixes all apply whatever their order" {
+    assert applied("a = b + c;", [fix(8, 1, "Z"), fix(0, 1, "X"), fix(4, 1, "Y"), fix(9, 0, "!")]).text == "X = Y + Z!;"
+}
+
+test "a match without a fix is only detected" {
+    let done = applied("a", [engines.RuleMatch { rule: "r", start: 0, end: 1, fix: .None }])
+    assert done.text == "a" && done.outcomes == [.Detected]
+}

@@ -1,0 +1,214 @@
+/// What arrays, objects, maps and sets hold, whatever the keys: what is stored
+/// in one can come out at every read of it. Only for those of which all uses
+/// are understood.
+namespace javascript_facts
+
+/// The variable or field that has a container. As with properties, a field is
+/// that of all instances of its class.
+@derive(Copy, Eq, Hash)
+priv enum Slot {
+    Binding(u32)
+    Field { owner: u32, is_static: bool, is_private: bool, name: flow.Name }
+}
+
+@derive(Copy, Eq)
+enum Container { Map, Set, Array, Object }
+
+priv struct Candidate {
+    kind: Container
+    /// The only assignment to a field that is empty before.
+    init_write: Option<engines.script.Span>
+    has_escaped: bool = false
+    reads: Vec<u32> = []
+    stores: Vec<u32> = []
+    registry: Option<Registry>
+}
+
+fn Builder.collect_containers(mut b: Builder) {
+    let places: Map<Slot, u64> = Map.new()
+    let candidates: Vec<Candidate> = []
+    for at in 0..b.count() { b.find_container(at, mut places, mut candidates) }
+    if candidates.is_empty() { return }
+    for at in 0..b.count() {
+        let slot = b.slot_at(at) ?? continue
+        if places.lookup(slot) is .Some(place) { b.use_container(mut candidates[place], at) }
+    }
+    for candidate in move candidates { b.finish_container(move candidate) }
+}
+
+/// Where a container is made. A place that gets two of them is none to
+/// follow.
+priv fn Builder.find_container(mut b: Builder, at: u64, mut places: Map<Slot, u64>, mut candidates: Vec<Candidate>) {
+    let (slot, init) = match b.kind(at) {
+        .VariableDeclarator => b.variable_slot(at) ?? return
+        .PropertyDefinition => b.field_slot(at) ?? return
+        .AssignmentExpression => b.assigned_slot(at) ?? return
+        _ => return
+    }
+    let kind = b.container_kind(b.inner(init)) ?? return
+    let registry: Option<Registry> = if slot is .Binding(_) { b.new_registry(at, init) } else { .None }
+    if places.lookup(slot) is .Some(place) {
+        candidates[place].has_escaped = true
+        candidates[place].registry = .None
+        return
+    }
+    places.insert(slot, candidates.len())
+    let init_write: Option<engines.script.Span> = if b.kind(at) is .AssignmentExpression { .Some(b.span(at + 1)) } else { .None }
+    candidates.push(Candidate { kind, init_write, registry })
+}
+
+/// Code that is not known can use an exported variable.
+priv fn Builder.variable_slot(b: Builder, declarator: u64) -> Option<(Slot, u64)> {
+    if !(b.kind(declarator + 1) is .BindingIdentifier) { return .None }
+    let init = b.script.tree.init(declarator) ?? return .None
+    if b.parent_kind(b.parent(declarator)) is .ExportNamedDeclaration { return .None }
+    .Some((.Binding(b.binding(declarator + 1) ?? return .None), init))
+}
+
+priv fn Builder.field_slot(mut b: Builder, field: u64) -> Option<(Slot, u64)> {
+    let node = b.script.tree.nodes[field]
+    if node.is_computed { return .None }
+    let init = b.script.tree.field_value(field) ?? return .None
+    let owner = b.member_class(field) ?? return .None
+    let key = b.script.tree.after_decorators(field)
+    let is_private = b.kind(key) is .PrivateIdentifier
+    let name = if is_private { b.name_at(key) } else { b.static_name(key) ?? return .None }
+    .Some((.Field { owner, is_static: node.is_static, is_private, name }, init))
+}
+
+/// `this.name ??= …`, or `this.name = …` in a constructor.
+priv fn Builder.assigned_slot(mut b: Builder, assignment: u64) -> Option<(Slot, u64)> {
+    let starts = match b.text(b.name_at(assignment)) {
+        "||=" | "??=" => true
+        "=" => b.is_in_constructor(assignment)
+        _ => false
+    }
+    if !starts || !(b.kind(assignment + 1) is .StaticMemberExpression | .PrivateFieldExpression) { return .None }
+    .Some((b.slot_at(assignment + 1) ?? return .None, b.script.tree.after(assignment + 1)))
+}
+
+priv fn Builder.is_in_constructor(b: Builder, at: u64) -> bool {
+    let method = b.parent(b.function_nodes[b.enclosing(at) ?? return false])
+    b.kind(method) is .MethodDefinition && b.script.tree.nodes[method].is_constructor()
+}
+
+/// The variable or field of `this` that an expression is.
+priv fn Builder.slot_at(mut b: Builder, at: u64) -> Option<Slot> {
+    match b.kind(at) {
+        .IdentifierReference => .Some(.Binding(b.binding(at) ?? return .None))
+        .StaticMemberExpression | .PrivateFieldExpression => b.this_slot(at, b.member_name(at), b.kind(at) is .PrivateFieldExpression)
+        .ComputedMemberExpression => if b.kind(b.inner(at + 1)) is .ThisExpression { b.this_slot(at, b.written_key(at) ?? return .None, false) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn Builder.this_slot(mut b: Builder, member: u64, name: flow.Name, is_private: bool) -> Option<Slot> {
+    let this = b.inner(member + 1)
+    if !(b.kind(this) is .ThisExpression) { return .None }
+    let receiver = b.class_of_this(this) ?? return .None
+    .Some(.Field { owner: receiver.class_node, is_static: receiver.is_constructor, is_private, name })
+}
+
+priv fn Builder.container_kind(b: Builder, made: u64) -> Option<Container> {
+    match b.kind(made) {
+        .ArrayExpression => .Some(.Array)
+        .ObjectExpression => .Some(.Object)
+        .NewExpression => if b.is_global(made + 1, "Map") || b.is_global(made + 1, "WeakMap") { .Some(.Map) } else if b.is_global(made + 1, "Set") { .Some(.Set) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn Builder.use_container(mut b: Builder, mut candidate: Candidate, at: u64) {
+    if candidate.init_write == .Some(b.span(at)) || candidate.has_escaped && candidate.registry.is_none() { return }
+    let whole = b.with_wrappers(at)
+    let registry = std.mem.take(mut candidate.registry)
+    if move registry is .Some(registry) {
+        if !b.use_registry(mut registry, candidate.kind, whole) { registry.is_valid = false }
+        candidate.registry = .Some(registry)
+    }
+    // Other names, calls that are not known and new values are not followed.
+    if !candidate.has_escaped { candidate.has_escaped = !b.follow_use(mut candidate, whole) }
+}
+
+/// Note what a use stores or reads. False when it is not understood.
+priv fn Builder.follow_use(mut b: Builder, mut candidate: Candidate, at: u64) -> bool {
+    let user = b.parent(at)
+    let kind = candidate.kind
+    match b.kind(user) {
+        .ComputedMemberExpression if kind is .Array | .Object && b.span(user + 1) == b.span(at) => b.follow_member(mut candidate, user)
+        .StaticMemberExpression if b.span(user + 1) == b.span(at) => b.follow_method(mut candidate, user, b.text(b.member_name(user)).to_owned())
+        // From here the edges go on to the names of the loop.
+        .ForOfStatement if kind is .Array | .Set && b.span(b.script.tree.after(user + 1)) == b.span(at) => {
+            candidate.reads.push(b.node(at))
+            true
+        }
+        _ => false
+    }
+}
+
+/// `container[key]`.
+priv fn Builder.follow_member(mut b: Builder, mut candidate: Candidate, member: u64) -> bool {
+    let user = b.parent(member)
+    let is_first = b.span(user + 1) == b.span(member)
+    if b.kind(user) is .AssignmentExpression && is_first {
+        if b.text(b.name_at(user)) != "=" { return false }
+        candidate.stores.push(b.node(b.script.tree.after(user + 1)))
+        return true
+    }
+    // A method that is not known gets the container as `this`.
+    if b.kind(user) is .CallExpression && is_first { return false }
+    candidate.reads.push(b.node(member))
+    true
+}
+
+/// `container.method(…)`. A method that is not called may be replaced.
+priv fn Builder.follow_method(mut b: Builder, mut candidate: Candidate, member: u64, method: str) -> bool {
+    let call = b.parent(member)
+    if !(b.kind(call) is .CallExpression) || b.span(call + 1) != b.span(member) { return false }
+    let arguments = b.script.tree.arguments(call)
+    match candidate.kind {
+        .Map if method == "set" => b.follow_store(mut candidate, call, arguments, 1)
+        .Set if method == "add" => b.follow_store(mut candidate, call, arguments, 0)
+        .Array if method == "push" => {
+            if arguments.any({ argument => b.kind(argument) is .SpreadElement }) { return false }
+            for argument in arguments { candidate.stores.push(b.node(argument)) }
+            true
+        }
+        .Map if method == "get" => b.follow_read(mut candidate, call)
+        .Array if method == "find" || method == "findLast" || method == "at" => b.follow_read(mut candidate, call)
+        .Array | .Set if method == "values" => {
+            let loop_at = b.parent(call)
+            if !(b.kind(loop_at) is .ForOfStatement) || b.span(b.script.tree.after(loop_at + 1)) != b.span(call) { return false }
+            b.follow_read(mut candidate, call)
+        }
+        .Map | .Set => method == "has" || method == "delete" || method == "clear"
+        _ => false
+    }
+}
+
+/// These give the container back, so that a use of what they give would be
+/// another name for it.
+priv fn Builder.follow_store(mut b: Builder, mut candidate: Candidate, call: u64, arguments: Vec<u64>, position: u64) -> bool {
+    if !(b.parent_kind(call) is .ExpressionStatement) || arguments.len() != position + 1 || arguments.any({ argument => b.kind(argument) is .SpreadElement }) { return false }
+    candidate.stores.push(b.node(arguments[position]))
+    true
+}
+
+priv fn Builder.follow_read(mut b: Builder, mut candidate: Candidate, call: u64) -> bool {
+    candidate.reads.push(b.node(call))
+    true
+}
+
+priv fn Builder.finish_container(mut b: Builder, move candidate: Candidate) {
+    let Candidate { kind, has_escaped, reads, stores, registry, .. } = move candidate
+    if move registry is .Some(registry) { b.finish_registry(move registry, kind) }
+    if has_escaped || reads.is_empty() || stores.is_empty() { return }
+    reads.sort_unstable()
+    reads.dedup()
+    stores.sort_unstable()
+    stores.dedup()
+    let slot = b.facts.container_slots.len().to_u32()
+    for node in reads { b.lists.container_sites.push_entry(node, flow.ContainerSite { slot, store: false }) }
+    for node in stores { b.lists.container_sites.push_entry(node, flow.ContainerSite { slot, store: true }) }
+    b.facts.container_slots.push(flow.ContainerSlot { reads, stores })
+}

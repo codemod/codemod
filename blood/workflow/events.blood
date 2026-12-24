@@ -1,0 +1,272 @@
+/// Events the engine reports while a run progresses. The engine never writes
+/// to the terminal; the CLI decides how to show these (text, JSONL, ...).
+///
+/// As JSON, they are the events of the CLI's `--format jsonl` output and of a
+/// run's journal; `crates/cli/npm/types/protocol.d.ts` declares them for
+/// TypeScript, and a test keeps the two in step.
+namespace workflow
+
+pub shareable service Events {
+    fn emit(event: Event);
+}
+
+/// Discards every event.
+pub layer Events.None: Events { fn emit(_event: Event) {} }
+
+/// Which step an event is about.
+@derive(Eq)
+pub struct StepAt {
+    /// The step's place in its workflow's list of steps.
+    pub position: u64
+    /// The step's key, stable across resumes: its position, after the key of
+    /// the step it is nested in for a step of a nested codemod (`3`, `3/0`).
+    pub step: str
+    /// The key of the step whose nested codemod this step belongs to; none
+    /// for the run's own steps.
+    pub parent: Option<str> = .None
+}
+
+/// One of the run's own steps.
+pub fn StepAt.top(position: u64) -> StepAt { StepAt { position, step: "${position}" } }
+
+/// The step of the run's own that this one is, or is nested in.
+pub fn StepAt.root(at: StepAt) -> StepAt { StepAt.top(root_position(at.step) ?? at.position) }
+
+/// The position of the run's own step that a step key is, or is under.
+priv fn root_position(key: str) -> Option<u64> { (try std.num.parse_u64(key.split("/")[0])).ok() }
+
+/// What a question asks for.
+@derive(Copy, Eq)
+pub enum QuestionKind {
+    /// Yes or no: `approve`, `reject`, or (manual approvals) `later`.
+    Approval
+    /// A coding agent for an `agent(...)` step, or none for the built-in one.
+    Agent
+}
+
+/// What closed a question.
+@derive(Copy, Eq)
+pub enum ClosedBy {
+    /// A command answered it.
+    Answer
+    /// The run was asked to stop.
+    Stop
+    /// The controlling process closed stdin.
+    Eof
+}
+
+pub enum Event {
+    Experimental { api: str }
+    /// The first use in the run of an API deprecated in 2.x, and what to use
+    /// instead. It keeps working.
+    Deprecated { api: str, instead: str }
+    /// The package runs in 2.1 compatibility mode: it was written before 2.2
+    /// (no `engine: "2.2"` in its codemod.yaml, or a workflow.yaml). Once per
+    /// package in a run; `package` is its name, or its directory.
+    Compat { package: str }
+    RunStarted {
+        run_id: str
+        workflow: str
+        resumed: bool
+        target: str
+        params: std.json.Value
+        dry_run: bool
+        settings: state.RunSettings
+    }
+    /// `kind` is the step's task: `forEachFile`, `function`, `approval`,
+    /// `shell`, `agent`, `codemod`, ...
+    StepStarted { at: StepAt, label: str, kind: Option<str> }
+    /// A finished step whose recorded result was reused.
+    StepReplayed { at: StepAt, label: str, kind: Option<str> }
+    StepProgress { at: StepAt, processed: u64, total: u64 }
+    StepLog { at: StepAt, line: str }
+    /// `console` output from a workflow body: the run's own (no `step`), or a
+    /// nested codemod's (`step` is the step running it).
+    RunLog { line: str, step: Option<str> }
+    /// What the coding agent running an `agent(...)` step did. `agent` is its
+    /// id (`claude-code`, `codex`, ...).
+    StepAgent { at: StepAt, agent: str, activity: agents.AgentEvent }
+    /// A step failed and runs again, as its `retries` allow. `attempt` is the
+    /// one that failed, counting from 1, of `attempts` in all.
+    StepRetrying { at: StepAt, label: str, attempt: u64, attempts: u64, error: str }
+    StepFinished { at: StepAt, label: str, kind: Option<str>, status: state.StepStatus, error: Option<str>, duration_ms: u64 }
+    /// One file that a step of a real run changed: reported when the step
+    /// writes it, before `StepFinished`. Dry runs report `RunDiff` instead.
+    StepDiff { at: StepAt, change: FileDiff }
+    /// The run waits for an answer (only with a control channel, which the
+    /// CLI owns): `answer`, `approve` or `reject` it by `id`.
+    Question {
+        /// Stable across resumes: `approval:<step>`, `shell:<step>`,
+        /// `pull-request:<step>`, `capabilities:<step>`, `agent:<step>`, or
+        /// `uncommitted-changes`.
+        id: str
+        kind: QuestionKind
+        /// The key of the step asking; none when no step does.
+        step: Option<str>
+        /// The question, to show as it is.
+        message: str
+        /// For approvals: what is to be approved.
+        approval: Option<Approval>
+        /// For agent questions: the agents to pick from.
+        choices: Option<Vec<AgentChoice>>
+    }
+    /// A question was answered, or closed unanswered. The answer is
+    /// `approved`, `rejected` or `later` for an approval; the agent's id, or
+    /// null for the built-in one, for an agent question.
+    QuestionClosed { id: str, answer: std.json.Value, by: ClosedBy }
+    /// A command on the control channel could not be followed.
+    ControlError { message: str, line: str }
+    /// What a dry run would have changed in one file, all its steps together:
+    /// reported when the run ends, before `RunFinished`.
+    RunDiff { change: FileDiff }
+    RunFinished {
+        run_id: str
+        status: state.RunStatus
+        error: Option<str>
+        /// For a run waiting for an approval: what it asks, and the
+        /// question's id (`workflow resume --approve <id>`).
+        awaiting: Option<str>
+        question: Option<str>
+        /// How many files failed in the run's partial steps, counting steps a
+        /// resume reused. A run that succeeded with failed files did not
+        /// change those files.
+        failed_files: u64
+        /// The steps some files failed in, by position.
+        partial_steps: Vec<PartialStep>
+        /// What the workflow returned, or gave `fail()`. Dry runs report it
+        /// too.
+        output: Bounded
+        /// Every recorded step with its result, by position. Results share
+        /// `STEP_RESULTS_LIMIT`.
+        steps: Vec<StepResult>
+    }
+}
+
+/// One changed file, as a unified diff. A renamed file is its old path
+/// removed and its new one added.
+@derive(Eq)
+pub struct FileDiff {
+    pub path: str
+    /// Empty when it is left out for its size (see `omitted`).
+    pub diff: str
+    pub additions: u64
+    pub deletions: u64
+    pub omitted: Option<Omitted> = .None
+}
+
+/// The task a step runs (`forEachFile`, `approval`, ...), from its recorded
+/// key: the canonical `[label, task]` JSON.
+pub fn step_kind(key: str) -> Option<str> {
+    let parsed = std.json.Value.parse(key) ?? std.json.Value.Null
+    let .Some(task) = parsed.at_view(1) else { return .None }
+    let .Some(kind) = task.get_view("kind") else { return .None }
+    kind.as_str()
+}
+
+/// The most one `StepDiff` carries of a file's diff.
+pub const STEP_DIFF_LIMIT: u64 = 262_144
+/// The most JSON the output in `RunFinished` carries.
+pub const OUTPUT_LIMIT: u64 = 1_048_576
+/// The most JSON the step results in one `RunFinished` carry together.
+pub const STEP_RESULTS_LIMIT: u64 = 1_048_576
+
+/// A value left out of an event for its size.
+@derive(Copy, Eq)
+pub struct Omitted {
+    /// Its size as JSON.
+    pub bytes: u64
+    /// What was left for it.
+    pub limit: u64
+}
+
+/// A value, or null and why.
+pub struct Bounded {
+    pub value: std.json.Value = .Null
+    pub omitted: Option<Omitted> = .None
+}
+
+/// `value` if it is at most `limit` bytes as JSON.
+pub fn bounded(value: std.json.Value, limit: u64) -> Bounded {
+    let bytes = wire.compact(value).len()
+    if bytes <= limit { Bounded { value: value.clone() } } else { Bounded { omitted: .Some(Omitted { bytes, limit }) } }
+}
+
+/// A step as `RunFinished` reports it.
+pub struct StepResult {
+    pub position: u64
+    pub label: str
+    pub status: state.StepStatus
+    pub result: Bounded
+}
+
+/// `steps` with their results, within `STEP_RESULTS_LIMIT` together.
+pub fn StepResult.of(steps: [state.StepRecord]) -> Vec<StepResult> {
+    let left = STEP_RESULTS_LIMIT
+    let out: Vec<StepResult> = []
+    for step in steps {
+        let result = bounded(step.result ?? std.json.Value.Null, left)
+        if result.omitted.is_none() { left -= wire.compact(result.value).len() }
+        out.push(StepResult { position: step.position, label: step.label.clone(), status: step.status, result })
+    }
+    out
+}
+
+/// A step that finished with some of its files failed.
+@derive(Eq)
+pub struct PartialStep {
+    pub position: u64
+    pub label: str
+    pub failed_files: u64
+    /// How many files the step ran on, when known.
+    pub files: u64
+}
+
+/// The partial steps among `steps`.
+pub fn PartialStep.of(steps: [state.StepRecord]) -> Vec<PartialStep> {
+    let out: Vec<PartialStep> = []
+    for step in steps {
+        if step.status != state.StepStatus.Partial { continue }
+        let files = if step.files is .Some(files) { files.total } else { 0 }
+        out.push(PartialStep { position: step.position, label: step.label.clone(), failed_files: step.failed_files(), files })
+    }
+    out
+}
+
+/// The event as a view of the run's own steps shows it, the way the text
+/// output and the launcher do: what a nested codemod's steps do becomes log
+/// lines, progress, agent activity and diffs of the run's step running it.
+/// None: nothing to show.
+pub fn Event.top_level(event: Event) -> Option<Event> {
+    match event {
+        .StepStarted { at, label, .. } if at.parent.is_some() => nested_line(at, "▸ ${label}")
+        .StepReplayed { at, label, .. } if at.parent.is_some() => nested_line(at, "↺ ${label}")
+        .StepRetrying { at, label, attempt, attempts, error } if at.parent.is_some() =>
+            nested_line(at, "↻ ${label}: attempt ${attempt} of ${attempts} failed: ${error}")
+        .StepFinished { at, label, status, error, .. } if at.parent.is_some() => {
+            let why = if error is .Some(error) && status is .Partial | .Failed { ": ${error}" } else { "" }
+            match status {
+                .Succeeded => nested_line(at, "✓ ${label}")
+                .Skipped => nested_line(at, "↷ ${label}: skipped")
+                .Partial => nested_line(at, "◐ ${label}${why}")
+                .Failed => nested_line(at, "✗ ${label}${why}")
+                .Canceled => nested_line(at, "■ ${label}: canceled")
+                .AwaitingApproval => nested_line(at, "‖ ${label}: waiting for approval")
+                .Rejected => nested_line(at, "✗ ${label}: rejected")
+                // Never reported: a step that began to wait has not finished.
+                .Waiting | .Started => .None
+            }
+        }
+        .StepLog { at, line } if at.parent.is_some() => nested_line(at, "  ${line}")
+        .RunLog { line, step } => {
+            let .Some(step) = step else { return .Some(event.clone()) }
+            .Some(.StepLog { at: StepAt.top(root_position(step) ?? 0), line: line.clone() })
+        }
+        .StepProgress { at, processed, total } if at.parent.is_some() => .Some(.StepProgress { at: at.root(), processed, total })
+        .StepAgent { at, agent, activity } if at.parent.is_some() =>
+            .Some(.StepAgent { at: at.root(), agent: agent.clone(), activity: activity.clone() })
+        .StepDiff { at, change } if at.parent.is_some() => .Some(.StepDiff { at: at.root(), change: change.clone() })
+        _ => .Some(event.clone())
+    }
+}
+
+priv fn nested_line(at: StepAt, line: str) -> Option<Event> { .Some(.StepLog { at: at.root(), line: line.clone() }) }

@@ -1,0 +1,55 @@
+/// The names of packages in the registry.
+namespace core
+
+/// `@scope/name@version`. A name can have directories, and the version may be
+/// a tag such as `latest`.
+pub struct PackageSpec {
+    /// With its `@`.
+    pub scope: Option<str> = .None
+    pub name: str
+    pub version: Option<str> = .None
+}
+
+/// Whether `source` names a package directory on this machine rather than a
+/// package in the registry.
+pub fn is_local_source(source: str) -> bool { source.starts_with("./") || source.starts_with("../") || source.starts_with("/") }
+
+pub fn parse_package_spec(package: str) -> PackageSpec fails { RegistryError } {
+    let rest = package.clone()
+    let scope: Option<str> = .None
+    if package.starts_with("@") {
+        let .Some(slash) = (try package.find("/")).ok() else { fail RegistryError.InvalidScopedPackageName(package.clone()) }
+        scope = .Some(package[..slash].clone())
+        rest = package[slash + 1..].clone()
+    }
+    let version: Option<str> = .None
+    if (try rest.rfind("@")).ok() is .Some(at) {
+        version = .Some(rest[at + 1..].clone())
+        rest = rest[..at].clone()
+    }
+    let spec = PackageSpec { scope, name: rest, version }
+    spec.validate()?
+    spec
+}
+
+pub fn PackageSpec.text(s: PackageSpec) -> str { if s.version is .Some(version) { "${s.path()}@${version}" } else { s.path() } }
+
+/// The spec without its version, as in the registry's URLs.
+pub fn PackageSpec.path(s: PackageSpec) -> str { if s.scope is .Some(scope) { "${scope}/${s.name}" } else { s.name.clone() } }
+
+fn PackageSpec.validate(s: PackageSpec) fails { RegistryError } {
+    for part in s.name.split("/") { validate_component(part)? }
+    if s.scope is .Some(scope) {
+        if !scope.starts_with("@") { fail RegistryError.InvalidComponent }
+        validate_component(scope[1..])?
+    }
+    if s.version is .Some(version) { validate_component(version)? }
+}
+
+/// These become the names of directories in the cache.
+fn validate_component(value: str) fails { RegistryError } {
+    if value.is_empty() || value.starts_with(".") || value.ends_with(".") { fail RegistryError.InvalidComponent }
+    for c in std.bytes.of_str(value) {
+        if !std.text.is_ascii_alnum(c) && !(c is '-' | '.' | '_' | '+') { fail RegistryError.InvalidComponent }
+    }
+}

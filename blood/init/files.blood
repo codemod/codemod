@@ -1,0 +1,201 @@
+namespace init
+
+/// The template at `path` with its blanks filled in.
+priv fn filled(path: str, blanks: [(str, str)]) -> str { fill(templates.text(path), blanks) }
+
+/// Fill in the blanks one after another, so that a later one can be in the
+/// text for an earlier one.
+priv fn fill(template: str, blanks: [(str, str)]) -> str {
+    let text = template.clone()
+    for (blank, value) in blanks { text = text.replace("{${blank}}", value) }
+    text
+}
+
+/// Write a file of the project, with the directories it is in.
+priv fn put(root: str, path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let full = layout.join(root, path)
+    layout.make_dirs(layout.directory_of(full) ?? "")?
+    layout.write_text(full, text)?
+}
+
+fn Project.write(p: Project, root: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    layout.make_dirs(root)?
+    p.write_package(p.package_path(root))?
+    put(root, ".gitignore", templates.text("common/.gitignore"))?
+    if p.workspace {
+        if p.manager() == "pnpm" { put(root, "pnpm-workspace.yaml", "packages:\n  - \"codemods/*\"\n")? }
+        put(root, "package.json", p.workspace_package_json())?
+        if p.kind == .Skill { put(root, "README.md", p.workspace_readme())? }
+    }
+    if p.github_action {
+        put(root, ".github/workflows/publish.yml", templates.text(if p.workspace { "common/publish-workspace.yml" } else { "common/publish.yml" }))?
+    }
+}
+
+fn Project.write_package(p: Project, root: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    put(root, "codemod.yaml", p.manifest())?
+    put(root, p.workflow_file(), p.workflow())?
+    match p.kind {
+        .Skill => {
+            let skill = layout.join(layout.join(root, layout.SKILL_FOLDER), p.folder())
+            let blanks = [("name", p.name.clone()), ("description", p.description.clone())]
+            put(skill, layout.SKILL_FILE, filled("skill/SKILL.md", blanks))?
+            put(skill, "references/index.md", filled("skill/references/index.md", blanks[..1]))?
+            put(skill, "references/usage.md", filled("skill/references/usage.md", blanks))?
+        }
+        .Hybrid => {
+            for name in ["setup.sh", "transform.sh", "cleanup.sh"] {
+                let path = "src/scripts/${name}"
+                put(root, path, templates.text("shell/scripts/${name}"))?
+                // The workflow runs them directly.
+                layout.set_mode(std.path.OsPath.from_str(layout.join(root, path)), 0o755)?
+            }
+            if has_rules(p.language) {
+                let rules = templates.find("astgrep-yaml/rules/config.${extension_of(p.language) ?? ""}.yml")
+                put(root, "src/rules/config.yml", rules ?? templates.text("astgrep-yaml/rules/config.ts.yml"))?
+            }
+        }
+        .Callback => {}
+    }
+    if p.kind != .Skill {
+        p.write_tests(layout.join(root, "tests"))?
+        put(root, "package.json", p.package_json(installed_version(p.manager())))?
+        put(root, "tsconfig.json", templates.text("js-astgrep/tsconfig.json"))?
+    }
+    put(root, "README.md", p.readme())?
+}
+
+/// `workflow.test.ts` runs the workflow on each case below `fixtures`; for the
+/// languages with a template there is one to start with.
+fn Project.write_tests(p: Project, tests: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put(tests, "workflow.test.ts", filled("js-astgrep/tests/workflow.test.ts", [("name", p.name.clone())]))?
+    put(tests, "tsconfig.json", templates.text("js-astgrep/tests/tsconfig.json"))?
+    let basic = layout.join(tests, "fixtures/basic")
+    layout.make_dirs(basic)?
+    let .Some(extension) = extension_of(p.language) else { return }
+    // JavaScript's case is good for TypeScript.
+    let shared = if extension == "ts" { "js" } else { extension.clone() }
+    let expected = templates.text("js-astgrep/tests/fixtures/expected.${shared}")
+    // Rules that change more have another outcome.
+    if p.kind == .Hybrid { expected = templates.find("hybrid/tests/fixtures/expected.${extension}") ?? expected }
+    put(basic, "input.${extension}", templates.text("js-astgrep/tests/fixtures/input.${shared}"))?
+    put(basic, "expected.${extension}", expected)?
+}
+
+/// The extension of the files a language's workflow selects.
+priv fn extension_of(language: str) -> Option<str> {
+    .Some(match language {
+        "javascript" => "js"
+        "typescript" => "ts"
+        "python" => "py"
+        "rust" => "rs"
+        "csharp" => "cs"
+        "ruby" => "rb"
+        "elixir" => "ex"
+        "kotlin" => "kt"
+        "go" | "java" | "xml" | "cpp" | "c" | "php" | "html" | "css" | "json" | "yaml" | "toml" => language.clone()
+        _ => return .None
+    })
+}
+
+/// ast-grep's YAML rules do not support TOML.
+priv fn has_rules(language: str) -> bool { language != "toml" }
+
+fn Project.manifest(p: Project) -> str {
+    let access = if p.private { "private" } else { "public" }
+    filled(if p.kind == .Skill { "skill/codemod.yaml" } else { "codemod.yaml" }, [
+        ("name", p.name.clone()), ("description", p.description.clone()), ("author", p.author.clone()), ("license", p.license.clone())
+        ("language", p.language.clone()), ("access", access.clone()), ("visibility", access)
+        ("repository", if p.repository is .Some(url) { "repository: \"${url}\"" } else { "" }), ("workflow", p.workflow_file())
+    ])
+}
+
+fn Project.workflow(p: Project) -> str {
+    if p.kind == .Skill {
+        // Only a workflow.yaml can install a skill.
+        return filled("skill/workflow.yaml", [("name", p.name.clone()), ("skill_path", layout.authored_skill_hint(p.name))])
+    }
+    let own = templates.find("js-astgrep/workflows/${p.language}.ts") ?? templates.text("js-astgrep/workflows/javascript.ts")
+    if p.kind == .Hybrid { hybrid_workflow(own, has_rules(p.language)) } else { own }
+}
+
+/// The step that runs the script with its name.
+priv fn script_step(name: str) -> str {
+    "  await step(\"${name}\", shell`$${import.meta.dirname}/scripts/${std.text.ascii_lower_str(name)}.sh`);\n"
+}
+
+/// A workflow with one callback, between the steps of a hybrid package.
+priv fn hybrid_workflow(own: str, rules: bool) -> str {
+    let imports = "import { forEachFile, shell, step } from \"codemod/workflow\";\n"
+    let before = "${script_step("Setup")}${script_step("Transform")}"
+    let text = own.clone()
+    if rules {
+        text = replaced_once(text, "import { parse", "import { astGrep, parse")
+        imports.push("import rules from \"./rules/config.yml\";\n")
+        before.push("  await step(\"Apply ast-grep rules\", forEachFile(astGrep(rules)));\n")
+    }
+    text = replaced_once(text, "import { forEachFile, step } from \"codemod/workflow\";\n", imports)
+    text = replaced_once(text, MAIN, "${MAIN}${before}")
+    assert text.ends_with("}\n")
+    "${text[..text.len() - 2]}${script_step("Cleanup")}}\n"
+}
+
+priv const MAIN: str = "export default async function main() {\n"
+
+/// `text` with the first `old`, which has to be there, replaced.
+priv fn replaced_once(text: str, old: str, new: str) -> str {
+    let parts = (try std.text.split_once(text, old)).ok()
+    assert parts.is_some()
+    if parts is .Some(found) { "${found.before}${new}${found.after}" } else { text.clone() }
+}
+
+/// `packageManager` must name an exact version: corepack, and pnpm itself,
+/// refuse to run with a range. So it is left out when the version is not
+/// known.
+fn Project.package_json(p: Project, version: Option<str>) -> str {
+    let text = templates.text("js-astgrep/package.json")
+    if version is .Some(exact) {
+        text = text.replace("{package_manager}", "${p.manager()}@${exact}")
+    } else {
+        text = replaced_once(text, "  \"packageManager\": \"{package_manager}\",\n", "")
+    }
+    fill(text, [("name", p.name.clone()), ("description", p.description.clone()), ("cli_version", p.cli_version.clone())])
+}
+
+fn Project.workspace_package_json(p: Project) -> str {
+    // pnpm has a file of its own for this.
+    let packages = if p.manager() == "pnpm" { "" } else { ",\n  \"workspaces\": [\n    \"codemods/*\"\n  ]" }
+    "{\n  \"name\": \"${p.folder()}-workspace\",\n  \"private\": true,\n  \"description\": \"Monorepo workspace for codemods\"${packages}\n}"
+}
+
+fn Project.readme(p: Project) -> str {
+    let skill = p.kind == .Skill
+    filled(if skill { "skill/README.md" } else { "common/README.md" }, [
+        ("name", p.name.clone()), ("description", p.description.clone()), ("language", p.language.clone())
+        ("test_command", if skill { "${published_command(p.manager(), p.cli_version)} ${p.name}" } else { test_command(p.manager()) })
+        ("license", p.license.clone()), ("workflow", p.workflow_file())
+    ])
+}
+
+fn Project.workspace_readme(p: Project) -> str {
+    let (title, label, guidance) = if scope_of(p.name) is .Some(scope) {
+        (
+            "# @${scope} Codemods", "the `@${scope}` organization scope"
+            "Publish packages under the `@${scope}/*` scope so they stay grouped in the Codemod Registry."
+        )
+    } else {
+        (
+            "# Organization Codemods", "your organization"
+            "Reserve an organization scope in Codemod before publishing so your packages stay grouped in the Codemod Registry."
+        )
+    }
+    filled("common/workspace-skill-root-README.md", [("title", title), ("org_label", label), ("scope_guidance", guidance)])
+}
+
+/// `scope` in `@scope/name`.
+priv fn scope_of(name: str) -> Option<str> {
+    let bare = layout.trimmed(name)
+    if !bare.starts_with("@") { return .None }
+    let .Some(parts) = (try std.text.split_once(bare, "/")).ok() else { return .None }
+    .Some(parts.before[1..].clone())
+}

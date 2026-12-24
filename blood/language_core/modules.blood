@@ -1,0 +1,90 @@
+/// Module resolution exposed to codemods: what a specifier resolves to, what
+/// a module's export lands on, which specifier reaches a file, which files
+/// import one, and which modules a file imports.
+namespace language_core
+
+/// Which kind of specifier `specifier_for` should prefer.
+@derive(Copy, Eq)
+pub enum SpecifierStyle {
+    /// `./a/b`, `../c`.
+    Relative
+    /// A tsconfig `paths` alias (`@/components/button`, `~utils`).
+    Alias
+}
+
+/// Options for `specifier_for`.
+@derive(Eq)
+pub struct SpecifierOptions {
+    /// Prefer this style when both kinds reach the file.
+    pub prefer: Option<SpecifierStyle> = .None
+    /// The specifier being replaced. Its style (relative or alias), its alias
+    /// prefix and whether it names an extension (`./x.js`) are kept when a
+    /// specifier like it reaches the file. Takes precedence over `prefer`.
+    pub like: Option<str> = .None
+}
+
+/// How a file refers to a module.
+@derive(Copy, Eq)
+pub enum ImportKind {
+    /// `import … from "m"`, `import "m"`.
+    Import
+    /// `export … from "m"`, `export * from "m"`.
+    Export
+    /// `require("m")`.
+    Require
+    /// `import("m")`.
+    Dynamic
+    /// A test-framework module reference: `jest.mock("m")`, `vi.mock`,
+    /// `jest.requireActual`, `vi.importActual`, and their siblings.
+    Mock
+}
+
+/// The name JavaScript callers see.
+pub fn ImportKind.as_str(k: ImportKind) -> str {
+    match k {
+        .Import => "import"
+        .Export => "export"
+        .Require => "require"
+        .Dynamic => "dynamic"
+        .Mock => "mock"
+    }
+}
+
+/// One place that refers to the queried module.
+@derive(Eq)
+pub struct Importer {
+    /// The statement (`import`, `export … from`) or call (`require`,
+    /// `import()`, `jest.mock`) that names the module.
+    pub range: ByteRange
+    pub kind: ImportKind
+    /// The specifier as written.
+    pub specifier: str
+}
+
+/// Importers in one file, with its content.
+@derive(Eq)
+pub struct ImportersFile {
+    pub file_path: str
+    pub content: str
+    pub importers: Vec<Importer>
+}
+
+/// One place a file refers to a workspace module, and the module.
+@derive(Eq)
+pub struct Import {
+    /// The statement or call that names the module, as for `Importer`.
+    pub range: ByteRange
+    pub kind: ImportKind
+    /// The specifier as written.
+    pub specifier: str
+    /// The module's file.
+    pub target: str
+}
+
+/// Result of an importers query.
+@derive(Eq)
+pub struct ImportersResult {
+    pub files: Vec<ImportersFile> = []
+    /// Workspace files that did not parse: references in them are missing.
+    pub unparsed: Vec<UnparsedFile> = []
+}

@@ -1,0 +1,57 @@
+namespace hints
+
+/// `core.registry_link`, as it is there.
+priv fn core_link(registry: str, package_path: Option<str>, access: Option<str>) -> str {
+    let base = layout.trimmed(registry)
+    if base.ends_with("/") { base = base[..base.len() - 1].clone() }
+    let home = "${if base.is_empty() { "https://app.codemod.com" } else { base }}/registry"
+    let path = layout.trimmed(package_path ?? "")
+    if path.is_empty() || access == .Some("private") { home } else { "${home}/${path}" }
+}
+
+priv fn page(default_registry: str, origin: Option<Origin>) -> str { registry_page(default_registry, origin, { (r, p, a) -> str => core_link(r, p, a) }) }
+
+test "a report links to the page of a public package, else to the registry" {
+    let usual = "https://app.codemod.com"
+    let origin = Origin { registry: usual.clone(), path: "debarrel", access: .Some("public") }
+    assert page(usual, .Some(origin.clone())) == "https://app.codemod.com/registry/debarrel"
+    origin.registry = "   "
+    assert page(usual, .Some(origin.clone())) == "https://app.codemod.com/registry/debarrel"
+    origin.registry = "https://other.example"
+    assert page(usual, .Some(origin.clone())) == "https://other.example/registry/debarrel"
+    origin.registry = usual.clone()
+    origin.path = ""
+    assert page(usual, .Some(origin)) == "https://app.codemod.com/registry"
+    assert page(usual, .None) == "https://app.codemod.com/registry" && page("", .None) == "https://app.codemod.com/registry"
+}
+
+test "hints run this version, not the latest" {
+    assert npx_codemod("2.2.0", "login") == "npx codemod@2.2.0 login"
+    assert !npx_codemod("2.2.0", "login").contains("@latest")
+}
+
+/// The lines below `directory` that name the latest version, in sources that
+/// are not tests.
+priv fn offenders(directory: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, layout.Unreadable } {
+    let found: Vec<str> = []
+    for entry in std.sys.Fs.list(directory)? {
+        let path = layout.join(directory, entry.name)
+        if entry.name.starts_with(".") { continue }
+        if entry.kind is .Dir { found.append_move(offenders(path)?) }
+        if !entry.name.ends_with(".blood") || entry.name.ends_with("_tests.blood") { continue }
+        let number = 0u64
+        for line in layout.lines_of(layout.read_text(path)?) {
+            number += 1
+            if line.contains("codemod@latest") { found.push("${path}:${number}") }
+        }
+    }
+    found
+}
+
+test "no message points at codemod@latest" {
+    provide { std.sys.Host } {
+        let workspace = layout.find_above(std.sys.Fs.resolve(".")?, "workspace.blood")
+        assert workspace.is_some()
+        assert offenders(layout.directory_of(workspace ?? "") ?? "")?.is_empty()
+    }
+}

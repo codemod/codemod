@@ -1,0 +1,155 @@
+/// Drawing a question over and over on the same rows of the terminal.
+namespace console
+
+const DARK_RED: u8 = 1
+const LIGHT_RED: u8 = 9
+const LIGHT_GREEN: u8 = 10
+const LIGHT_CYAN: u8 = 14
+
+/// The rows of one state of a question, and where the cursor belongs.
+struct Frame {
+    width: u64
+    colors: bool
+    rows: Vec<str> = []
+    /// The row being written, and how much of the width it takes.
+    row: str = ""
+    used: u64 = 0
+    cursor: Option<(u64, u64)> = .None
+}
+
+/// Write `text` in a color, 0 for none; it goes on in the next row where it
+/// does not fit.
+fn Frame.put(mut f: Frame, text: str, color: u8) {
+    let paint = f.colors && color > 0
+    if paint { f.row.push("\u{1b}[38;5;${color}m") }
+    let code = false
+    for c in text.chars() {
+        let size = if code { 0 } else { std.text.char_width(c) }
+        // A caller's own style takes no room, up to the letter that ends it.
+        if c == '\u{1b}' { code = true } else if code && std.text.is_alphabetic(c) { code = false }
+        if c == '\n' || f.used + size > f.width {
+            if paint { f.row.push("\u{1b}[39m") }
+            f.end_row()
+            if paint { f.row.push("\u{1b}[38;5;${color}m") }
+        }
+        if c != '\n' {
+            f.row.push_char(c)
+            f.used += size
+        }
+    }
+    if paint { f.row.push("\u{1b}[39m") }
+}
+
+fn Frame.end_row(mut f: Frame) {
+    if f.row.is_empty() { return }
+    f.rows.push(f.row.clone())
+    f.row = ""
+    f.used = 0
+}
+
+/// The cursor belongs after `before`, which is written next.
+fn Frame.mark(mut f: Frame, before: str) {
+    let at = f.used
+    for c in before.chars() { at += std.text.char_width(c) }
+    f.cursor = .Some((f.rows.len() + at / f.width, at % f.width))
+}
+
+/// What was drawn last, and where the cursor is in it.
+struct Screen {
+    rows: Vec<str> = []
+    row: u64 = 0
+    col: u64 = 0
+}
+
+/// The bytes that turn the screen into `frame`; the last one leaves the
+/// cursor below it.
+fn Screen.draw(mut s: Screen, frame: Frame, last: bool) -> str {
+    let out = "\u{1b}[?25l"
+    s.go(mut out, 0, 0)
+    let count = if s.rows.len() > frame.rows.len() { s.rows.len() } else { frame.rows.len() }
+    for i in 0..count {
+        if i >= frame.rows.len() {
+            out.push("\u{1b}[2K")
+        } else if i >= s.rows.len() {
+            out.push(frame.rows[i])
+        } else if frame.rows[i] != s.rows[i] {
+            out.push("${frame.rows[i]}\u{1b}[K")
+        }
+        out.push("\r")
+        if i + 1 < count { out.push("\n") }
+    }
+    s.row = if count > 0 { count - 1 } else { 0 }
+    s.col = 0
+    if last {
+        out.push("\n")
+        s.row += 1
+    }
+    s.rows = frame.rows.clone()
+    if frame.cursor is .Some((row, col)) { s.go(mut out, row, col) }
+    out.push("\u{1b}[?25h")
+    out
+}
+
+fn Screen.go(mut s: Screen, mut out: str, row: u64, col: u64) {
+    if s.row > row { out.push("\u{1b}[${s.row - row}A") }
+    if s.row < row { out.push("\u{1b}[${row - s.row}B") }
+    if s.col > col { out.push("\u{1b}[${s.col - col}D") }
+    if s.col < col { out.push("\u{1b}[${col - s.col}C") }
+    s.row = row
+    s.col = col
+}
+
+/// Leave the cursor below what is drawn.
+fn Screen.leave(mut s: Screen) -> str {
+    let out = ""
+    s.go(mut out, s.rows.len(), 0)
+    out.push("\u{1b}[?25h")
+    out
+}
+
+priv fn io_broken(kind: std.sys.IoKind) -> NoAnswer { .Broken { why: "IO error: ${wire.io_text(kind)}" } }
+
+/// Ask until there is an answer.
+priv fn converse(mut prompt: Prompt) needs { std.sys.Stdio, std.sys.Tty, std.sys.Env, Typing } fails { NoAnswer } {
+    let input = std.os.from_raw(0)
+    defer { let _ = std.os.into_raw(move input) }
+    let mode = std.sys.Tty.raw_mode(input) catch {
+        std.sys.IoError { kind, .. } => fail if std.sys.Stdio.is_tty(0) { io_broken(kind) } else { NoAnswer.NotATerminal }
+    }
+    let screen = Screen {}
+    put(2, "\u{1b}[?2004h")
+    defer {
+        put(2, "${screen.leave()}\u{1b}[?2004l")
+        let _ = try std.sys.Tty.restore(input, mode)
+    }
+    let colors = std.sys.Env.var("NO_COLOR").is_none()
+    let keys = Keys {}
+    let step: Step = .Draw
+    loop {
+        if step is .Draw { put(2, screen.draw(prompt.frame(.Asking, columns(), colors), false)) }
+        let key = keys.next()
+        while key.is_none() {
+            if !Typing.wait() { fail NoAnswer.Closed }
+            let more = std.sys.Stdio.read_in(mut keys.bytes) catch { std.sys.IoError { kind, .. } => fail io_broken(kind) }
+            if more == 0 { fail io_broken(.UnexpectedEof) }
+            key = keys.next()
+        }
+        step = prompt.press(key ?? .Other)
+        if step is .Interrupted { fail NoAnswer.Interrupted }
+        if step is .Done | .Canceled {
+            let state: State = if step is .Done { .Answered } else { .Canceled }
+            put(2, screen.draw(prompt.frame(state, columns(), colors), true))
+            if step is .Canceled { fail NoAnswer.Canceled }
+            return
+        }
+    }
+}
+
+/// How wide the terminal is; wide enough for anything when it does not say.
+priv fn columns() -> u64 needs { std.sys.Tty } {
+    let output = std.os.from_raw(2)
+    let size = (try std.sys.Tty.winsize(output)).ok()
+    let _ = std.os.into_raw(move output)
+    if size is .Some(cells) { if cells.cols > 0 { return cells.cols.to_u64() } }
+    1000
+}

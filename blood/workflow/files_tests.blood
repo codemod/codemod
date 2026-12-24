@@ -1,0 +1,683 @@
+/// `forEachFile` steps and nested codemods: which files a callback sees, and
+/// what becomes of its changes.
+namespace workflow
+
+priv const SOME_FILES_FAIL: str = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const some = await step("Some", forEachFile("*.ts", (file) => {
+    if (file.path === "a.ts") throw new Error("cannot handle a");
+    file.write(file.text.trim() + "x\n");
+  }));
+  await step("Next", () => { throw new Error("not yet"); });
+  return some.failures.map((failure) => failure.path);
+}
+"#
+
+/// What every step of a dry run returns, and what it reports it would
+/// change in all, as a real run of the same workflow does it.
+priv const LATER_STEPS_SEE_EARLIER_ONES: str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  await step("One", forEachFile("**/*.ts", (file) => {
+    if (file.path === "gone.ts") return file.delete();
+    file.write(file.text.replace("1", "2"));
+    if (file.path === "old.ts") file.rename("new.ts");
+  }));
+  const seen = await step("Two", forEachFile("**/*.ts", (file) => {
+    file.write(file.text.replace("2", "3"));
+    return file.path;
+  }));
+  const rules = await step("Three", forEachFile(astGrep({ id: "let", language: "typescript", rule: { pattern: "const $A = 3" }, fix: "let $A = 3;" })));
+  await step("Four", forEachFile("a.ts", (file) => file.write(file.text.replace("let", "var"))));
+  return { seen: seen.outputs, matches: rules.matches };
+}
+"#
+
+priv fn later_steps_target(h: Harness) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.write("a.ts", "const a = 1;\n")?
+    h.write("old.ts", "const o = 1;\n")?
+    h.write("gone.ts", "const g = 1;\n")?
+}
+
+/// The names of the files in `dir`, without hidden ones.
+priv fn names(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = [entry.name.clone() for entry in std.sys.Fs.list(dir)? if !entry.name.starts_with(".")]
+    names.sort()
+    names
+}
+
+priv fn diff(path: str, before: str, after: str) -> (str, str) { (path.clone(), core.unified_diff(path, before, after, core.DiffConfig {}).text) }
+
+/// The path and text of each diff that a dry run reported at its end.
+priv fn run_diffs(events: Vec<Event>) -> Vec<(str, str)> {
+    let diffs: Vec<(str, str)> = []
+    for event in events { if event is .RunDiff { change } { diffs.push((change.path.clone(), change.diff.clone())) } }
+    diffs
+}
+
+priv fn write_bytes(h: Harness, path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(std.path.join(h.target, path), bytes)? }
+
+test "rename cannot write through an external symlink" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let outside = outside_of(h)?
+            h.write("a.txt", "original")?
+            std.sys.Fs.symlink(outside, std.path.join(h.target, "link"))?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step(forEachFile("a.txt", (file) => file.rename("link/new/file.txt")));
+}
+"#, .Null)?
+            assert error_of(report).contains("must stay inside the target")
+            assert h.read("a.txt")? == "original"
+            assert !is_there(std.path.join(outside, "new"))
+        })?
+    }
+}
+
+/// Files that failed in a nested codemod are failed files of the run that
+/// called it.
+test "a nested codemod step is partial when some of its files failed" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "a\n")?
+            h.write("b.ts", "b\n")?
+            h.bundle_file("child/workflow.ts", r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Child", forEachFile("*.ts", (file) => {
+    if (file.path === "a.ts") throw new Error("cannot handle a");
+    file.write("bx\n");
+  }));
+}
+"#)?
+            let report = h.start(r#"
+import { step, codemod } from "codemod/workflow";
+export default async function main() {
+  await step("Nested", codemod("./child"));
+}
+"#, .Null)?
+            let _ = output(report)?
+            assert h.read("b.ts")? == "bx\n"
+            let nested = report.steps[0].clone()
+            assert nested.status == .Partial
+            assert nested.error == .Some("1 of 2 files failed")
+            assert report.failed_files() == 1
+        })?
+    }
+}
+
+test "renames are compared by the file they name" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a")?
+            h.write("b.txt", "b")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  // Renaming a file to its own path, spelled differently, changes nothing.
+  const same = await step("Same", forEachFile("a.txt", (file) => { file.rename("./a.txt"); }));
+  return same.changes;
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "written": [], "renamed": [], "deleted": [] }"#)
+
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Collide", forEachFile("*.txt", (file) => {
+    file.rename(file.path === "a.txt" ? "./c.txt" : "c.txt");
+  }));
+}
+"#, .Null)?
+            assert error_of(report).contains("both renamed to 'c.txt'")
+            assert h.exists("a.txt") && h.exists("b.txt") && !h.exists("c.txt")
+        })?
+    }
+}
+
+/// Paths that differ only by letter case are one file on macOS and Windows
+/// and two on Linux: a step that would put two files there, or a file next
+/// to one that stays, is refused on every OS and changes nothing. A rename
+/// that only changes a file's own case still works.
+test "renames that differ only by case are refused" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "a")?
+            h.write("b.ts", "b")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Collide", forEachFile("*.ts", (file) => {
+    file.rename(file.path === "a.ts" ? "Result.ts" : "result.ts");
+  }));
+}
+"#, .Null)?
+            assert error_of(report).contains("'Result.ts' and 'result.ts' differ only by letter case")
+            assert names(h.target)? == ["a.ts", "b.ts"]
+            assert h.read("a.ts")? == "a"
+            assert h.read("b.ts")? == "b"
+
+            // Onto a file that stays, spelled with another case.
+            h.write("keep.ts", "keep")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Collide", forEachFile("a.ts", (file) => { file.rename("Keep.ts"); }));
+}
+"#, .Null)?
+            assert error_of(report).contains("'Keep.ts' differs only by letter case from 'keep.ts'")
+            assert names(h.target)? == ["a.ts", "b.ts", "keep.ts"]
+            assert h.read("keep.ts")? == "keep"
+            assert h.read("a.ts")? == "a"
+
+            // A rename that only changes a file's own case.
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Own case", forEachFile("b.ts", (file) => { file.rename("B.ts"); }));
+}
+"#, .Null)?
+            let _ = output(report)?
+            assert names(h.target)? == ["B.ts", "a.ts", "keep.ts"]
+            assert h.read("B.ts")? == "b"
+        })?
+    }
+}
+
+test "for each file refuses what a transform cannot take" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.bundle_file("rules.yaml", "id: r\nlanguage: javascript\nrule:\n  pattern: a\n")?
+            let source = "import { step, forEachFile, shell } from \"codemod/workflow\";\nimport { astGrep } from \"codemod/ast-grep\";\nimport rules from \"./rules.yaml\";\nexport default async function main() { await step(@call@); }\n"
+            let refusals: Vec<(str, str)> = [
+                (r#"forEachFile({ include: "a/**" }, astGrep(rules, { include: "b/**" }))"#, "astGrep: 'include' goes in forEachFile's selector: forEachFile({ include }, astGrep(rules))"),
+                (r#"forEachFile(astGrep(rules, { repeat: 0 }))"#, "astGrep: repeat must be true (up to 10 passes) or the most passes to make"),
+                (r#"forEachFile(astGrep(rules, { again: true }))"#, "astGrep: unknown option 'again' (it takes repeat, findings and byFile)"),
+                (r#"forEachFile(astGrep(rules, { findings: "all" }))"#, "astGrep: findings must be true or false"),
+                (r#"forEachFile(astGrep(rules, { byFile: 1 }))"#, "astGrep: byFile must be true or false"),
+                (r#"astGrep(rules)"#, "astGrep(...) is not a step on its own; run it on files with step(forEachFile(selector, astGrep(rules)))"),
+                (r#"forEachFile({ concurrency: 2 }, astGrep(rules))"#, "selector.concurrency is for callbacks, not for astGrep(...)"),
+                (r#"forEachFile({ semanticAnalysis: "none" }, astGrep(rules))"#, "selector.semanticAnalysis is for callbacks, not for astGrep(...)"),
+                (r#"forEachFile({ language: "tsx" }, astGrep(rules))"#, "the rules of astGrep(...) name their languages"),
+                (r#"forEachFile(shell("true"))"#, "forEachFile takes a callback, written inline as a function or imported from its file, or astGrep(...)"),
+            ]
+            for (call, message) in refusals { assert error_of(h.start(source.replace("@call@", call), .Null)?).contains(message) }
+        })?
+    }
+}
+
+test "for each file selects hidden files and languages" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            // Hidden directories are searched, and a language means the same files
+            // for both tasks.
+            h.write(".github/workflows/ci.yml", "on: push\n")?
+            h.write("src/a.ts", "export {};\n")?
+            h.write("src/b.kt", "fun main() {}\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const hidden = await step("Hidden", forEachFile(".github/**/*.yml", (file) => file.path));
+  const kotlin = await step("Kotlin", forEachFile({ language: "kotlin" }, (file) => file.path));
+  return { hidden: hidden.outputs, kotlin: kotlin.outputs };
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "hidden": [".github/workflows/ci.yml"], "kotlin": ["src/b.kt"] }"#)
+        })?
+    }
+}
+
+test "a for each file step is partial when some files fail" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "a\n")?
+            h.write("b.ts", "b\n")?
+            let first = h.start(SOME_FILES_FAIL, .Null)?
+
+            // The step finished with what the other files did, and the run went on.
+            let some = first.steps[0].clone()
+            assert some.status == .Partial
+            assert some.error == .Some("1 of 2 files failed")
+            assert h.read("b.ts")? == "bx\n"
+            assert first.steps[1].label == "Next"
+            assert first.steps.len() == 2
+            let events = Said.take()
+            assert events.any({ event => event is .StepFinished { label: "Some", status: .Partial, error: .Some("1 of 2 files failed"), .. } })
+            assert events.any({ event => event is .StepLog { line: "a.ts", .. } })
+
+            // A resume reuses the partial step instead of running it again.
+            let second = h.resume(first, .Some(SOME_FILES_FAIL.replace("throw new Error(\"not yet\");", "")))?
+            assert output(second)? == json(r#"["a.ts"]"#)
+            assert h.read("b.ts")? == "bx\n"
+        })?
+    }
+}
+
+/// A run that finishes with failed files says how many, in its report and
+/// in `run_finished`, also when a resume reused the partial step.
+test "a run with failed files counts them when it finishes" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "a\n")?
+            h.write("b.ts", "b\n")?
+            h.write("c.ts", "c\n")?
+            let script = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Some", forEachFile("*.ts", (file) => {
+    if (file.path !== "b.ts") throw new Error("cannot handle it");
+    file.write("bx\n");
+  }));
+  await step("Next", () => { throw new Error("not yet"); });
+}
+"#
+            let first = h.start(script, .Null)?
+            assert first.steps[0].files == .Some(state.FileCount { failed: 2, total: 3 })
+            assert first.failed_files() == 2
+            let events = Said.take()
+            assert events[events.len() - 1] is .RunFinished { status: .Failed, failed_files: 2, partial_steps, .. }
+                && partial_steps == [PartialStep { position: 0, label: "Some", failed_files: 2, files: 3 }]
+
+            let second = h.resume(first, .Some(script.replace("throw new Error(\"not yet\");", "")))?
+            assert second.ending is .Succeeded(_)
+            assert second.failed_files() == 2
+            let later = Said.take()
+            assert later[later.len() - 1] is .RunFinished { status: .Succeeded, failed_files: 2, .. }
+        })?
+    }
+}
+
+test "a for each file step fails when every file fails" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "a\n")?
+            h.write("b.ts", "b\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("All", forEachFile("*.ts", (file) => { throw new Error(`cannot handle ${file.path}`); }));
+}
+"#, .Null)?
+            assert error_of(report).contains("the callback failed on every file; first error: a.ts:")
+            assert report.steps[0].status == .Failed
+        })?
+    }
+}
+
+/// Files that are not text, or lack the `containing` text, are not the
+/// step's: the callback does not see them and they do not count.
+test "for each file leaves out files that are not text or lack the containing text" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "needle\n")?
+            h.write("b.ts", "hay\n")?
+            write_bytes(h, "c.ts", [0xff, 0xfe, 0x6e, 0xff])?
+            let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const all = await step("All", forEachFile("*.ts", (file) => file.path));
+  const some = await step("Some", forEachFile({ include: "*.ts", containing: "needle" }, @callback@));
+  return { all: all.outputs, some: some.outputs };
+}
+"#
+            let report = h.start(source.replace("@callback@", "(file) => file.path"), .Null)?
+            assert output(report)? == json(r#"{ "all": ["a.ts", "b.ts"], "some": ["a.ts"] }"#)
+
+            // The one file the selector keeps failed: that is every file.
+            let report = h.start(source.replace("@callback@", r#"(file) => { throw new Error("no"); }"#), .Null)?
+            assert error_of(report).contains("the callback failed on every file; first error: a.ts: Error: no")
+        })?
+    }
+}
+
+/// A file is read from where the walk found it, not from its `/`-path: on
+/// Unix a `\` in a name is not a separator, so `a\..\b.ts` is its own file,
+/// not `b.ts`.
+test "for each file reads a file whose name has a backslash" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            std.sys.Fs.make_dir_all(std.path.join(h.target, "a"))?
+            h.write("b.ts", "b\n")?
+            h.write("a\\..\\b.ts", "backslash\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  return step(forEachFile("*.ts", (file) => [file.path, file.text]));
+}
+"#, .Null)?
+            assert at(output(report)?, "outputs") == json(r#"[["a/../b.ts", "backslash\n"], ["b.ts", "b\n"]]"#)
+        })?
+    }
+}
+
+/// Writing a file its own text is leaving it alone: it is not part of the
+/// commit.
+test "a callback that writes a file its own text does not change it" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "a\n")?
+            h.write("b.ts", "b\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  return step(forEachFile({ include: "*.ts" }, async (file) => {
+    if (file.path === "a.ts") return file.write("A\n");
+    file.write(file.text);
+  }));
+}
+"#, .Null)?
+            assert at(output(report)?, "changes") == json(r#"{ "written": ["a.ts"], "renamed": [], "deleted": [] }"#)
+            assert h.read("a.ts")? == "A\n"
+            assert h.read("b.ts")? == "b\n"
+            assert report.changed.diffs.len() == 1
+        })?
+    }
+}
+
+test "a workflow in src finds its files and its package" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.bundle_file("codemod.yaml", "schema_version: \"1.0\"\nname: p\nversion: 0.1.0\ntargets:\n  languages: [\"python\"]\n")?
+            h.bundle_file("src/scripts/echo.sh", "printf '%s|' \"$@\"\n")?
+            h.write("a.py", "x = 1\n")?
+            h.write("b.ts", "x\n")?
+            let workflow = h.workflow_file("src/workflow.ts", r#"
+import { step, shell, forEachFile } from "codemod/workflow";
+const here = import.meta.dirname;
+export default async function main() {
+  const echoed = await step(shell`sh ${import.meta.dirname}/scripts/echo.sh ${"two words"} ${["it's", 3]}`);
+  // No selector: the package's languages, from the codemod.yaml above src/.
+  const seen = await step(forEachFile((file) => ({
+    path: file.path,
+    dirname: import.meta.dirname,
+    filename: import.meta.filename,
+  })));
+  return { here, url: import.meta.url, echoed: echoed.stdout, seen: seen.outputs };
+}
+"#)?
+            let report = h.start_loaded(workflow, .Null, false)?
+            let result = output(report)?
+
+            let src = std.path.join(h.bundle, "src")
+            assert at(result, "here") == wire.text_value(src)
+            assert at(result, "url") == wire.text_value("file://${src}/workflow.ts")
+            assert (at(result, "echoed").as_str() ?? "").contains("two words|it's|3|")
+            assert at(result, "seen") == json(r#"[{ "path": "a.py", "dirname": "@src@", "filename": "@src@/workflow.ts" }]"#.replace("@src@", src))
+        })?
+    }
+}
+
+/// In a dry run, a file can't be moved under a path an earlier step moved a
+/// file to, as a real run can't.
+test "a dry run refuses a move under a file an earlier step made" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("One", forEachFile("a.txt", (file) => file.rename("out")));
+  await step("Two", forEachFile("b.txt", (file) => file.rename("out/b.txt")));
+}
+"#
+            for dry in [false, true] {
+                h.write("a.txt", "a\n")?
+                h.write("b.txt", "b\n")?
+                let report = if dry { h.dry_run(source)? } else { h.start(source, .Null)? }
+                assert !(report.ending is .Succeeded(_)) || report.steps.any({ step => step.label == "Two" && step.status != .Succeeded })
+            }
+        })?
+    }
+}
+
+test "imported yaml is data in the body and in callbacks" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "var x = 1;\n")?
+            h.bundle_file("rules.yaml", "id: one\nlanguage: javascript\nrule:\n  pattern: var $$A = $$B\nfix: let $$A = $$B;\n---\nid: two\nlanguage: javascript\nrule:\n  pattern: nothing()\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+import rules from "./rules.yaml";
+export default async function main() {
+  const ids = await step("Ids", forEachFile("a.js", () => rules.map((rule) => rule.id)));
+  const applied = await step(forEachFile(astGrep(rules)));
+  return { ids: ids.outputs[0], written: applied.changes.written };
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "ids": ["one", "two"], "written": ["a.js"] }"#)
+            assert h.read("a.js")? == "let x = 1;\n"
+        })?
+    }
+}
+
+/// A callback's lookups see the whole target. `semanticAnalysis` is gone:
+/// accepted, ignored, and warned about with where each setting moved.
+test "callback lookups see the workspace and semantic analysis is ignored" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/lib.ts", "export function helper() {}\n")?
+            h.write("src/b.ts", "import { helper } from \"./lib\";\nhelper();\n")?
+            let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/lib.ts", language: "typescript"@options@ }, (file) => {
+    const name = parse(file).root().find({ rule: { kind: "identifier", inside: { kind: "function_declaration" } } });
+    const names = (symbols("typescript").references.get(name) ?? []).map((edge) => edge.node.getRoot().filename().split("/").pop());
+    return [...new Set(names)].sort();
+  }));
+  return found.outputs;
+}
+"#
+            assert output(h.start(source.replace("@options@", ""), .Null)?)? == json(r#"[["b.ts"]]"#)
+            let _ = Said.take()
+            let old = source.replace("@options@", r#", semanticAnalysis: { mode: "none", root: "src", types: "ts7" }"#)
+            assert output(h.start(old, .Null)?)? == json(r#"[["b.ts"]]"#)
+            let warnings = lines(Said.take(), "semanticAnalysis")
+            assert warnings == ["warning: forEachFile's `semanticAnalysis` is ignored: lookups always see the workspace; `root` is now `symbols(lang, { root })`; `types: \"ts7\"` is now importing `types` from codemod/semantic"]
+        })?
+    }
+}
+
+/// Importing `types` turns on the TypeScript 7 checker for `typeOf`.
+test "importing types turns on the checker" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a.ts", "const value: number = 1;\nconsole.log(value);\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { types } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/**/*.ts", language: "typescript" }, (file) => {
+    const value = parse(file).root().find({ rule: { pattern: "console.log($A)" } }).getMatch("A");
+    return types("typescript").typeOf.get(value) ?? null;
+  }));
+  return found.outputs;
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["number"]"#)
+        })?
+    }
+}
+
+/// Semantic analysis reads only the target: `symbols(lang, { root })`
+/// outside it fails the step, and a file reached through a link inside the target
+/// that points out of it is never read or handed to a callback.
+test "semantic analysis reads only the target" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let outside = outside_of(h)?
+            write_file(outside, "lib.ts", "export function helper() { return \"SENTINEL-outside-source\"; }\n")?
+            h.write("src/b.ts", "import { helper } from \"./link\";\nhelper();\n")?
+            std.sys.Fs.symlink(std.path.join(outside, "lib.ts"), std.path.join(h.target, "src/link.ts"))?
+            std.sys.Fs.symlink(outside, std.path.join(h.target, "linked"))?
+
+            for root in ["..", "linked"] {
+                let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  await step(forEachFile({ include: "src/b.ts", language: "typescript" }, () => { symbols("typescript", { root: "@root@" }); }));
+}
+"#.replace("@root@", root), .Null)?
+                assert error_of(report).contains("not a directory inside the target")
+            }
+
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/b.ts", language: "typescript" }, (file) => {
+    const call = parse(file).root().find({ rule: { pattern: "helper()" } });
+    const [definition] = symbols("typescript").definition.get(call.field("function")) ?? [];
+    const root = definition?.node.getRoot();
+    return root ? { file: root.filename(), text: root.root().text() } : null;
+  }));
+  return found.outputs[0];
+}
+"#, .Null)?
+            let text = wire.compact(output(report)?)
+            assert !text.contains("SENTINEL-outside-source")
+            assert !text.contains(outside)
+        })?
+    }
+}
+
+/// Work a callback leaves running (a promise it does not wait for) does
+/// not crash the run when the step's workers finish. Timers fail in
+/// callbacks, so they leave none.
+test "work a callback leaves running does not crash the run" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "const a = 1;\n")?
+            h.write("b.ts", "const b = 1;\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Edit", forEachFile("*.ts", (file) => {
+    (async () => { for (let i = 0; i < 1000; i++) await null; })();
+    file.write(file.text.replace("1", "2"));
+  }));
+}
+"#, .Null)?
+            assert report.ending is .Succeeded(_)
+            assert h.read("a.ts")? == "const a = 2;\n"
+            assert h.read("b.ts")? == "const b = 2;\n"
+        })?
+    }
+}
+
+/// In a dry run each step reads what the earlier ones would have left:
+/// edited text, renamed files at their new paths, deleted files gone. The
+/// diff it reports at the end is a real run's, and nothing is written.
+test "a dry run lets later steps see what earlier ones would change" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            later_steps_target(h)?
+            let before = [("a.ts", h.read("a.ts")?), ("old.ts", h.read("old.ts")?), ("gone.ts", h.read("gone.ts")?)]
+            let expected = json(r#"{ "seen": ["a.ts", "new.ts"], "matches": 2 }"#)
+            assert output(h.dry_run(LATER_STEPS_SEE_EARLIER_ONES)?)? == expected
+            for (path, text) in before { assert h.read(path)? == text }
+            assert !h.exists("new.ts")
+            let diffs = run_diffs(Said.take())
+
+            assert output(h.start(LATER_STEPS_SEE_EARLIER_ONES, .Null)?)? == expected
+            assert h.read("a.ts")? == "var a = 3;\n"
+            assert h.read("new.ts")? == "let o = 3;\n"
+            assert !h.exists("old.ts") && !h.exists("gone.ts")
+
+            assert diffs == [
+                diff("a.ts", "const a = 1;\n", h.read("a.ts")?),
+                diff("gone.ts", "const g = 1;\n", ""),
+                diff("new.ts", "", h.read("new.ts")?),
+                diff("old.ts", "const o = 1;\n", ""),
+            ]
+            assert diffs[0].1.contains("+var a = 3;")
+        })?
+    }
+}
+
+/// A real run reports no run diff: its steps' diffs are in the summary.
+test "only a dry run reports its diff when it ends" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "1\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() { await step(forEachFile("a.txt", (file) => file.write("2\n"))); }
+"#, .Null)?
+            assert report.ending is .Succeeded(_)
+            assert run_diffs(Said.take()).is_empty()
+        })?
+    }
+}
+
+test "an empty include picks no file" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a.ts", "export const a = 1;\n")?
+            h.write("src/b.ts", "export const b = 2;\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const approved: string[] = [];
+  const none = await step(forEachFile({ include: approved, language: "typescript" }, () => 1));
+  const all = await step(forEachFile({ language: "typescript" }, () => 1));
+  return [none.outputs, all.outputs.length];
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[[], 2]"#)
+        })?
+    }
+}
+
+/// The run summary counts the files a `forEachFile` callback ran on and left
+/// as they were (1.x printed them as "Unmodified").
+test "files a callback leaves alone count as unmodified" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "old\n")?
+            h.write("b.ts", "keep\n")?
+            h.write("c.ts", "keep\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step(forEachFile("**/*.ts", (file) => {
+    if (file.text.includes("old")) file.write("new\n");
+    if (file.path === "c.ts") file.write(file.text);
+  }));
+}
+"#, .Null)?
+            let _ = output(report)?
+            assert report.changed.files.modified == 1
+            assert report.changed.files.unmodified == 2
+        })?
+    }
+}
+
+/// A selected file that is not UTF-8 is left out, and the step's log says
+/// which (1.x reported each as an error).
+test "files that are not utf8 are named in the step log" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "ok\n")?
+            write_bytes(h, "latin1.ts", [0x63, 0x61, 0x66, 0xe9, 0x0a])?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const result = await step(forEachFile("**/*.ts", (file) => file.path));
+  return result.outputs;
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["a.ts"]"#)
+            assert lines(Said.take(), "not UTF-8") == ["left out 1 file that is not UTF-8 text: latin1.ts"]
+        })?
+    }
+}

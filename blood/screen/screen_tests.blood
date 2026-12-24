@@ -1,0 +1,59 @@
+namespace screen
+
+/// The keys in `text`, all of it read at once.
+priv fn keys_of(text: str) -> Vec<Key> {
+    let keys = Keys.new()
+    keys.feed(std.bytes.of_str(text).view_of(), false)
+}
+
+priv fn plain_key(code: Code) -> Key { Key { code, ctrl: false } }
+
+test "keys are read from what the terminal sends" {
+    assert keys_of("aé日") == [plain_key(.Char('a')), plain_key(.Char(0xE9)), plain_key(.Char(0x65E5))].to_vec()
+    assert keys_of("\u{1b}[A\u{1b}[B\u{1b}[C\u{1b}[D") == [plain_key(.Up), plain_key(.Down), plain_key(.Right), plain_key(.Left)].to_vec()
+    assert keys_of("\r\t\u{7f}") == [plain_key(.Enter), plain_key(.Tab), plain_key(.Backspace)].to_vec()
+    assert keys_of("\u{1b}[Z\u{1b}[H\u{1b}[F\u{1b}[5~\u{1b}[6~") == [plain_key(.BackTab), plain_key(.Home), plain_key(.End), plain_key(.PageUp), plain_key(.PageDown)].to_vec()
+    assert keys_of("\u{3}") == [Key { code: .Char('c'), ctrl: true }].to_vec()
+}
+
+test "Esc is a key when nothing follows it, and the rest of a sequence may come later" {
+    assert keys_of("\u{1b}") == [plain_key(.Esc)].to_vec()
+    let keys = Keys.new()
+    assert keys.feed(std.bytes.of_str("\u{1b}").view_of(), true).is_empty()
+    assert keys.feed(std.bytes.of_str("[").view_of(), true).is_empty()
+    assert keys.feed(std.bytes.of_str("A").view_of(), false) == [plain_key(.Up)].to_vec()
+}
+
+test "text is as wide as terminals draw it" {
+    for (text, width) in [("abc", 3u64), ("日本", 4), ("e\u{301}", 1), ("👍🏽", 2), ("👨‍👩‍👧", 2), ("🇩🇪", 2), ("🇩", 1), ("✔️", 2), ("क्षि", 3)] { assert text_width(text) == width }
+}
+
+test "a frame writes only the cells that changed" {
+    let before = Frame.new(10, 2)
+    let after = Frame.new(10, 2)
+    after.lines(after.area(), [Line { spans: [styled("ab", Style { fg: .Red, bold: true })] }, text_line("日c", Style {})])
+    let end = "\u{1b}[39m\u{1b}[49m\u{1b}[59m\u{1b}[0m\u{1b}[?25l"
+    assert after.changes(after, true) == end
+    let bytes = after.changes(before, true)
+    assert bytes.starts_with("\u{1b}[1;1H\u{1b}[1m\u{1b}[38;5;1;49mab\u{1b}[2;1H\u{1b}[22m")
+    assert bytes.ends_with("日\u{1b}[2;3Hc${end}")
+    assert !after.changes(before, false).contains("38;5;1")
+}
+
+test "long lines wrap at words, or are cut" {
+    let frame = Frame.new(8, 3)
+    let long: Vec<Line> = [text_line("one two three", Style {})]
+    frame.wrapped(frame.area(), long)
+    assert row(frame, 0) == "one two" && row(frame, 1) == "three"
+    let cut = Frame.new(8, 3)
+    cut.lines(cut.area(), long)
+    assert row(cut, 0) == "one two" && row(cut, 1) == ""
+}
+
+test "a border has its title in its first row" {
+    let frame = Frame.new(9, 3)
+    frame.border(frame.area(), Style {}, text_line(" Hi ", Style {}))
+    assert row(frame, 0) == "┌ Hi ───┐" && row(frame, 1) == "│       │" && row(frame, 2) == "└───────┘"
+}
+
+priv fn row(frame: Frame, y: u64) -> str { std.text.trim_end(std.text.join([frame.cell(x, y).symbol.clone() for x in 0..frame.width], "")) }

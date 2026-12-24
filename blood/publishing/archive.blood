@@ -1,0 +1,68 @@
+/// The archive that the registry gets, and the bundled scripts in it.
+namespace publishing
+
+priv const MAX_ARCHIVE: u64 = 10 * 1024 * 1024
+
+/// Pack the package as a `.tar.gz`, with `scripts` bundled.
+fn pack(directory: str, m: manifest.Manifest, scripts: Vec<str>) -> Vec<u8>
+    needs { std.sys.Fs, std.Log, workflow_build.Builder, engines.Bundler }
+    fails { console.Failure } {
+    let bundles: Vec<(str, str)> = []
+    for script in scripts { bundles.push((script.clone(), bundle_script(directory, script)?)) }
+
+    let writer = tar.Writer.for_format(.Gnu, tar.Options.raw())
+    let packed: Vec<u8> = []
+    let missing = scripts.clone()
+    let count: u64 = 0
+    for file in package_files(directory)? {
+        let header = tar.Header.file(file.name, 0)
+        let content: Vec<u8> = []
+        if bundles.find_index({ bundle => bundle.0 == file.name }) is .Some(at) {
+            missing.retain({ name => name != file.name })
+            content = std.bytes.of_str(bundles[at].1)
+            std.Log.info("Replaced ${file.name} with bundled version (${content.len()} bytes)")
+        } else {
+            content = std.sys.Fs.read(file.path) catch { why => fail console.failure(wire.io_text(why.kind)) }
+            header.mode = file.mode
+            header.mtime = file.modified
+        }
+        header.size = content.len()
+        writer.write_entry(header, content, mut packed) catch { _ => fail console.failure("Cannot publish: '${file.name}' does not fit in an archive") }
+        count += 1
+    }
+    std.Log.info("Added ${count} files to bundle")
+    // The unbundled original would not be published either.
+    if !missing.is_empty() {
+        fail console.failure("Cannot publish: '${missing[0]}' was bundled but is not among the package's published files (is it gitignored?)")
+    }
+    writer.finish(mut packed) catch { _ => fail console.failure("Cannot publish: the archive cannot be finished") }
+
+    let archive = std.compress.gzip.compress(packed)
+    if archive.len() > MAX_ARCHIVE {
+        fail console.failure("Compressed bundle too large: ${archive.len()} bytes. Maximum allowed: ${MAX_ARCHIVE} bytes.")
+    }
+    std.Log.info("Created bundle: ${m.name.replace("/", "__")}-${m.version}.tar.gz (${archive.len()} bytes)")
+    archive
+}
+
+/// A script of the package with everything it imports.
+fn bundle_script(directory: str, script: str) -> str
+    needs { std.sys.Fs, workflow_build.Builder, engines.Bundler }
+    fails { console.Failure } {
+    let .Some(path) = layout.path_within(directory, script) else {
+        fail console.failure("Cannot publish: JS file path must be package-relative and stay within the package root: ${script}")
+    }
+    // The callbacks and the YAML that a workflow imports stay imports of
+    // their own files: callbacks are bundled on their own, as the modules
+    // that the build extracts import them, and YAML is read as data.
+    let externals: Vec<str> = []
+    if (try layout.read_text(path)).ok() is .Some(source) {
+        if (try workflow_build.Builder.inspect(path, source)).ok() is .Some(found) { externals = found.external_imports }
+    }
+    let code = engines.Bundler.bundle(engines.Entry { file: path.clone(), base_dir: directory.clone(), externals, strict: true }) catch {
+        why => fail console.failure("Cannot publish: JS file ${script} imports a module that could not be resolved or bundled.\n${why.why}")
+    }
+    // Bundling drops comments; an upgraded workflow keeps the header that
+    // gives its transforms the file access of 1.x.
+    if compat.is_upgraded(path) { "${compat.GENERATED_HEADER}\n${code}" } else { code }
+}

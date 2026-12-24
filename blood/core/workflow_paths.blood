@@ -1,0 +1,26 @@
+/// The paths and globs a workflow gives. They are relative to the workspace,
+/// and may not lead out of it.
+namespace core
+
+/// Why something is not possible, for the user.
+pub struct Problem { pub message: str }
+
+/// The path without white space around it.
+priv fn checked_path(value: str, field: str) -> str fails { models.Error } {
+    let path = layout.trimmed(value)
+    if path.is_empty() { fail models.Error.WorkflowValidation("Workflow path field `${field}` must not be empty") }
+    if path.contains("\0") { fail models.Error.WorkflowValidation("Workflow path field `${field}` must not contain null bytes") }
+    if leads_out(path) { fail models.Error.WorkflowValidation("Workflow path field `${field}` must be relative and stay within the workspace root") }
+    path
+}
+
+priv fn leads_out(path: str) -> bool { path.starts_with("/") || paths.components(path).contains("..") }
+
+/// `!` in front of a glob turns it around, and is not part of the path.
+priv fn check_glob(value: str, field: str) fails { models.Error } {
+    let _ = checked_path(without_leading(layout.trimmed(value), '!'), field)?
+}
+
+priv fn check_globs(values: Option<Vec<str>>, field: str) fails { models.Error } {
+    if values is .Some(globs) { for glob in globs { check_glob(glob, field)? } }
+}

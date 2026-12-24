@@ -1,0 +1,99 @@
+/// What the commands' tests share: folders with files, layers without a
+/// terminal, git, browser or network, and what a command printed.
+namespace jssg
+
+layer Allowed: GitCheck { fn check(path: str, allow_dirty: bool, no_interactive: bool) fails { console.Failure } { if !allow_dirty { fail console.failure("not committed: ${path}") } } }
+
+layer Plain: Diagnostics { fn render(message: str) -> str { message.clone() } }
+
+/// Notes a run's progress on standard error.
+layer Followed: Progress needs { std.sys.Stdio } {
+    fn started(total: u64) { console.warn("progress: 0 of ${total}") }
+    fn at(file: str) {}
+    fn advanced() { console.warn("progress: one more") }
+    fn ended() { console.warn("progress: ended") }
+}
+
+/// Takes telemetry, and notes it on standard error.
+layer Taken: web.Web needs { std.sys.Stdio } {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        console.warn("sent: ${std.text.from_utf8_lossy(request.body.view_of())}")
+        web.Response { status: 200 }
+    }
+}
+
+layer Machine = {
+    std.sys.Env.Test, std.sys.Stdio.Capture, std.sys.Clock.Live, std.sys.SystemFs, std.sys.Random.Live, workflow_build.Builder.Live, sandbox.LibraryLive, engines.Syntax.Live, strictness.Trees.Unread, std.tasks.PoolTasks, std.Log.Null,
+    Allowed, Plain, Progress.Hidden, Taken
+}
+
+/// The fixtures here are compared as text.
+layer strictness.Trees.Unread: strictness.Trees { fn parse(language: str, text: str) -> strictness.Tree fails { strictness.NoTree } { fail strictness.NoTree.NoParser } }
+
+/// Sends to `Taken`.
+fn counted() -> telemetry.Sender {
+    let sender = nobody()
+    sender.posthog = (try telemetry.PostHog.new("https://telemetry.test", "key")).ok()
+    sender
+}
+
+fn nobody() -> telemetry.Sender { telemetry.Sender { origin: telemetry.Origin { distinct_id: "someone", role: "CLI", version: "2.2.0" } } }
+
+/// A folder of a test, and its files by their path in it.
+struct Folder { root: str }
+
+fn Folder.path(f: Folder, name: str) -> str { layout.join(f.root, name) }
+
+fn Folder.put(f: Folder, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = f.path(name)
+    layout.make_dirs(layout.directory_of(path) ?? "/")?
+    layout.write_text(path, text)?
+}
+
+fn Folder.read(f: Folder, name: str) -> str needs { std.sys.Fs } { layout.read_text(f.path(name)) ?? "(no ${name})" }
+
+fn Folder.has(f: Folder, name: str) -> bool needs { std.sys.Fs } { layout.exists(f.path(name)) }
+
+fn Folder.json(f: Folder, name: str) -> std.json.Value needs { std.sys.Fs } fails { std.json.Bad } { std.json.Value.parse(f.read(name))? }
+
+fn in_folder(files: Vec<(str, str)>, body: Folder -> () fails E) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, E } {
+    let dir = std.r#test.TempDir.with_prefix("codemod-jssg")?
+    defer dir.close_quiet()
+    let folder = Folder { root: std.sys.Fs.resolve(dir.path())? }
+    for (name, text) in files { folder.put(name, text)? }
+    body(folder)?
+}
+
+/// The run's exit code; the report it hands back is noted on standard error.
+fn Run.finish(args: Run, usage: telemetry.Sender) -> u8
+    needs {
+        workflow_build.Builder, sandbox.Library, std.tasks.Tasks, GitCheck, Diagnostics, Progress, console.Prompts, web.Web
+        std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.Log
+    }
+    fails { console.Failure } {
+    let finished = args.run(usage)?
+    if finished.report is .Some(report) { console.warn("report: ${report.json()}") }
+    finished.exit
+}
+
+/// How a command ended, and what it printed.
+@derive(Eq)
+struct Ran { code: u8, out: str, err: str }
+
+fn Ran.text(r: Ran) -> str { "${r.out}${r.err}" }
+
+fn times(text: str, part: str) -> u64 { text.split(part).len() - 1 }
+
+/// Run a command as the CLI does: a failure goes to standard error, and is 1.
+fn ran(command: () -> Result<u8, console.Failure>) -> Ran needs { std.sys.Stdio, std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let code = match command() {
+        .Ok(code) => code
+        .Err(why) => {
+            console.warn(why.text())
+            1
+        }
+    }
+    Ran { code, out: std.text.from_utf8_lossy(std.sys.Stdio.Capture.stdout_bytes()), err: std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes()) }
+}

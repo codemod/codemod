@@ -1,0 +1,296 @@
+/// The questions of an `ask()` call, as `yesNo`, `choice`, `number` and
+/// `list` build them, and the typed answers made of what the model said.
+///
+/// Decision APIs take yes/no, choice and score questions. `number` is a score
+/// over its integer range; `list` is one yes/no question per option.
+namespace assess
+
+/// Most options of a choice; System One takes 255.
+priv const MAX_OPTIONS: u64 = 255
+/// Most levels of a number; both APIs take 10.
+priv const MAX_LEVELS: i64 = 10
+/// Most options of a list: each is a question of its own.
+priv const MAX_LIST_OPTIONS: u64 = 50
+/// Ids the engine uses for its own questions start with this.
+priv const RESERVED_PREFIX: str = "__codemod"
+/// Chances a model gives may be this far off their range.
+priv const SLACK: f64 = 0.000001
+
+priv struct Question {
+    id: str
+    /// What the model is asked: one question, or one per option of a list.
+    asked: Vec<(str, DecisionQuestion)>
+    read: Reading
+}
+
+/// How the answer to a question becomes a value.
+priv enum Reading {
+    YesNo { threshold: f64 }
+    Choice { options: Vec<str> }
+    Number { min: i64, max: i64 }
+    List { options: Vec<str>, threshold: f64 }
+}
+
+/// The questions of one call, in the order written.
+priv fn read_questions(questions: std.json.Value) -> Vec<Question> fails { Failed } {
+    let .Object { keys, values } = questions else {
+        fail Failed { message: "ask(): questions must be an object of questions by id, such as { handlesErrors: yesNo(\"...\") }" }
+    }
+    if keys.len() == 0 { fail Failed { message: "ask(): questions must have at least one question" } }
+    let read: Vec<Question> = []
+    for i in 0..keys.len() {
+        let id = keys[i].clone()
+        if is_blank(id) { fail Failed { message: "ask(): a question id must not be empty" } }
+        if id.starts_with(RESERVED_PREFIX) || id == "__proto__" || id == "constructor" || id == "prototype" {
+            fail Failed { message: "ask(): '${id}' cannot be a question id" }
+        }
+        read.push(question(i, id, values[i]) catch {
+            Failed { message } => fail Failed { message: "ask(): question '${id}': ${message}" }
+        })
+    }
+    read
+}
+
+priv fn question(index: u64, id: str, value: std.json.Value) -> Question fails { Failed } {
+    let spec = read_spec(value) catch {
+        Failed { message } => fail Failed { message: "${message}; build questions with yesNo, choice, number or list from codemod/ai" }
+    }
+    match spec.kind {
+        0 => {
+            let threshold = threshold_of(spec.threshold)?
+            let asked: DecisionQuestion = .YesNo { instructions: instructions_of(spec.instructions ?? "")?, yes: spec.yes.clone(), no: spec.no.clone() }
+            Question { id: id.clone(), asked: [(id.clone(), asked)], read: .YesNo(threshold) }
+        }
+        1 => {
+            let options = options_of(spec.options, 2, MAX_OPTIONS)?
+            let instructions = if spec.instructions is .Some(text) { instructions_of(text)? } else { "Which option fits best for '${id}'?" }
+            let names = [option.name.clone() for option in options]
+            Question { id: id.clone(), asked: [(id.clone(), DecisionQuestion.Choice { instructions, options })], read: .Choice(names) }
+        }
+        2 => number_question(id, spec)?
+        _ => {
+            let instructions = instructions_of(spec.instructions ?? "")?
+            let options = options_of(spec.options, 1, MAX_LIST_OPTIONS)?
+            let asked: Vec<(str, DecisionQuestion)> = []
+            for option in options {
+                let about = if option.description is .Some(description) { " (${description})" } else { "" }
+                asked.push((
+                    "${RESERVED_PREFIX}_list_${index}_${asked.len()}",
+                    DecisionQuestion.YesNo { instructions: "${instructions}\n\nDoes this one apply: ${option.name}${about}?" },
+                ))
+            }
+            let names = [option.name.clone() for option in options]
+            Question { id: id.clone(), asked, read: .List { options: names, threshold: threshold_of(spec.threshold)? } }
+        }
+    }
+}
+
+priv fn number_question(id: str, spec: Spec) -> Question fails { Failed } {
+    let (low, high) = (spec.min, spec.max)
+    if !low.is_finite() || !high.is_finite() || low.trunc() != low || high.trunc() != high {
+        fail Failed { message: "min and max must be whole numbers, not ${expr.plain_float(low)} and ${expr.plain_float(high)}" }
+    }
+    let (min, max) = (low.to_i64(), high.to_i64())
+    let count = max.wrapping_sub(min).wrapping_add(1)
+    if count < 2 || count > MAX_LEVELS {
+        fail Failed { message: "a number's range must have 2 to ${MAX_LEVELS} whole numbers; ${min} to ${max} has ${count}" }
+    }
+    let described = spec.levels ?? []
+    if spec.levels.is_some() && described.len() != count.to_u64() {
+        fail Failed { message: "levels must describe each number from ${min} to ${max}: ${count} of them, not ${described.len()}" }
+    }
+    let levels: Vec<Described> = []
+    for i in 0..count.to_u64() {
+        let description: Option<str> = if i < described.len() && !is_blank(described[i]) { .Some(described[i].clone()) } else { .None }
+        levels.push(Described { name: "${min + i.to_i64()}", description })
+    }
+    let asked: DecisionQuestion = .Score { instructions: instructions_of(spec.instructions ?? "")?, levels }
+    Question { id: id.clone(), asked: [(id.clone(), asked)], read: .Number { min, max } }
+}
+
+priv fn threshold_of(threshold: Option<f64>) -> f64 fails { Failed } {
+    let .Some(t) = threshold else { return 0.5 }
+    if !(t > 0.0 && t < 1.0) { fail Failed { message: "threshold must be between 0 and 1, not ${expr.plain_float(t)}" } }
+    t
+}
+
+priv fn instructions_of(written: str) -> str fails { Failed } {
+    let text = trimmed(written)
+    if text.is_empty() { fail Failed { message: "instructions must not be empty" } }
+    text
+}
+
+priv fn options_of(options: Vec<Described>, min: u64, max: u64) -> Vec<Described> fails { Failed } {
+    if options.len() < min { fail Failed { message: "needs at least ${min} options" } }
+    if options.len() > max { fail Failed { message: "takes at most ${max} options, not ${options.len()}" } }
+    let seen: Set<str> = Set.new()
+    let out: Vec<Described> = []
+    for option in options {
+        if is_blank(option.name) { fail Failed { message: "an option must not be empty" } }
+        if seen.contains(option.name) { fail Failed { message: "option '${option.name}' is given twice" } }
+        seen.insert(option.name.clone())
+        let description: Option<str> = if option.description is .Some(text) && !is_blank(text) { .Some(text.clone()) } else { .None }
+        out.push(Described { name: option.name.clone(), description })
+    }
+    out
+}
+
+/// A question as it was sent. Which fields it can have is up to its kind, an
+/// index into `KINDS`.
+priv struct Spec {
+    kind: u64
+    instructions: Option<str> = .None
+    yes: Option<str> = .None
+    no: Option<str> = .None
+    threshold: Option<f64> = .None
+    options: Vec<Described> = []
+    min: f64 = 0.0
+    max: f64 = 0.0
+    levels: Option<Vec<str>> = .None
+}
+
+priv const KINDS: [str; 4] = ["yesNo", "choice", "number", "list"]
+
+priv fn read_spec(value: std.json.Value) -> Spec fails { Failed } {
+    // The kind, and the question without it.
+    let (kind, rest) = match value {
+        .Object { keys, values } => {
+            let kind: Option<std.json.Value> = .None
+            let rest = std.json.object()
+            for i in 0..keys.len() { if keys[i] == "type" { kind = .Some(values[i].clone()) } else { rest.push(keys[i], values[i].clone()) } }
+            (kind, rest.finish())
+        }
+        .List { items } => {
+            let rest: Vec<std.json.Value> = []
+            for i in 1..items.len() { rest.push(items[i].clone()) }
+            (if items.len() > 0 { Option<std.json.Value>.Some(items[0].clone()) } else { Option<std.json.Value>.None }, list_of(move rest))
+        }
+        _ => fail mistyped(value, "internally tagged enum Spec")
+    }
+    let .Some(kind) = kind else { fail Failed { message: "missing field `type`" } }
+    let .Str(name) = kind else { fail mistyped(kind, "variant identifier") }
+    let spec = Spec { kind: KINDS.len() }
+    for i in 0..KINDS.len() { if KINDS[i] == name { spec.kind = i } }
+    let (label, fields): (str, Vec<wire.Key>) = match spec.kind {
+        0 => ("YesNo", [wire.required("instructions"), wire.optional("yes"), wire.optional("no"), wire.optional("threshold")])
+        1 => ("Choice", [wire.optional("instructions"), wire.required("options")])
+        2 => ("Number", [wire.required("instructions"), wire.required("min"), wire.required("max"), wire.optional("levels")])
+        3 => ("List", [wire.required("instructions"), wire.required("options"), wire.optional("threshold")])
+        _ => fail Failed { message: "unknown variant `${name}`, expected one of `yesNo`, `choice`, `number`, `list`" }
+    }
+    record_in(rest, "struct variant Spec::${label}", fields, "${fields.len()} elements in sequence", { i, given =>
+        match fields[i].name {
+            "instructions" => { spec.instructions = if fields[i].required { .Some(text_in(given)?) } else { opt_text_in(given)? } }
+            "yes" => { spec.yes = opt_text_in(given)? }
+            "no" => { spec.no = opt_text_in(given)? }
+            "threshold" => { spec.threshold = if given is .Null { .None } else { .Some(number_in(given)?) } }
+            "min" => { spec.min = number_in(given)? }
+            "max" => { spec.max = number_in(given)? }
+            "levels" => { spec.levels = if given is .Null { .None } else { .Some(texts_in(given)?) } }
+            _ => { spec.options = options_in(given)? }
+        }
+    })?
+    spec
+}
+
+priv fn texts_in(value: std.json.Value) -> Vec<str> fails { Failed } {
+    let .List { items } = value else { fail mistyped(value, "a sequence") }
+    let out: Vec<str> = []
+    for i in 0..items.len() { out.push(text_in(items[i])?) }
+    out
+}
+
+priv fn options_in(value: std.json.Value) -> Vec<Described> fails { Failed } {
+    let .List { items } = value else { fail mistyped(value, "a sequence") }
+    let out: Vec<Described> = []
+    for i in 0..items.len() {
+        let option = Described { name: "" }
+        record_in(items[i], "struct OptionSpec", [wire.required("name"), wire.optional("description")], "2 elements in sequence", { field, given =>
+            if field == 0 { option.name = text_in(given)? } else { option.description = opt_text_in(given)? }
+        })?
+        out.push(move option)
+    }
+    out
+}
+
+/// `(answers, details)`: each question's typed value, and what the model said
+/// about it (probabilities, confidence).
+priv fn typed_answers(questions: Vec<Question>, got: Map<str, DecisionAnswer>) -> (std.json.Value, std.json.Value) fails { Failed } {
+    let (answers, details) = (std.json.object(), std.json.object())
+    for question in questions {
+        let (value, detail) = typed_answer(question, got)?
+        answers.push(question.id, value)
+        details.push(question.id, detail)
+    }
+    (answers.finish(), details.finish())
+}
+
+priv fn typed_answer(question: Question, got: Map<str, DecisionAnswer>) -> (std.json.Value, std.json.Value) fails { Failed } {
+    let id = question.id.clone()
+    match question.read {
+        .YesNo { threshold } => {
+            let .YesNo { probability } = answer_to(got, id)? else { fail not_expected(id, "a yes/no probability") }
+            let p = chance(probability, id)?
+            (.Bool(p >= threshold), object_of([("probability", number_value(p))]))
+        }
+        .Choice { options } => {
+            let .Choice { choice, probabilities, confidence } = answer_to(got, id)? else { fail not_expected(id, "a choice") }
+            if !options.contains(choice) { fail Failed { message: "the decision model chose '${choice}' for '${id}', which is not one of its options" } }
+            let by_option = std.json.object()
+            for option in options { by_option.push(option, number_value(probabilities.lookup(option) ?? 0.0)) }
+            (wire.text_value(choice), object_of([("probabilities", by_option.finish()), ("confidence", number_value(confidence))]))
+        }
+        .Number { min, max } => {
+            let .Score { score, probabilities, confidence } = answer_to(got, id)? else { fail not_expected(id, "a score") }
+            let last = max - min
+            let top = last.to_f64()
+            if !score.is_finite() || score < -SLACK || score > top + SLACK {
+                fail Failed { message: "the decision model scored '${id}' ${expr.plain_float(score)}, outside its range" }
+            }
+            let by_value = std.json.object()
+            // The likeliest level, the lowest of those that are as likely.
+            let (likeliest, most) = (min, 0.0f64)
+            for level in 0..last.to_u64() + 1 {
+                let p = probabilities.lookup(level) ?? 0.0
+                let value = min + level.to_i64()
+                if level == 0 || p > most {
+                    likeliest = value
+                    most = p
+                }
+                by_value.push("${value}", number_value(p))
+            }
+            (
+                number_value(min.to_f64() + clamped(score, top)),
+                object_of([("probabilities", by_value.finish()), ("likeliest", std.json.Value.from_i64(likeliest)), ("confidence", number_value(confidence))]),
+            )
+        }
+        .List { options, threshold } => {
+            let chosen: Vec<str> = []
+            let by_option = std.json.object()
+            for i in 0..options.len() {
+                let .YesNo { probability } = answer_to(got, question.asked[i].0)? else { fail not_expected(id, "yes/no probabilities") }
+                let p = chance(probability, id)?
+                if p >= threshold { chosen.push(options[i].clone()) }
+                by_option.push(options[i], number_value(p))
+            }
+            (wire.list_value(chosen), object_of([("probabilities", by_option.finish())]))
+        }
+    }
+}
+
+priv fn answer_to(got: Map<str, DecisionAnswer>, id: str) -> DecisionAnswer fails { Failed } {
+    let .Some(answer) = got.lookup(id) else { fail Failed { message: "the decision model did not answer '${id}'" } }
+    if answer is .Refused { fail Failed { message: "the decision model declined to answer '${id}'" } }
+    answer
+}
+
+priv fn not_expected(id: str, expected: str) -> Failed {
+    Failed { message: "the decision model answered '${id}' with something other than ${expected}" }
+}
+
+priv fn clamped(x: f64, top: f64) -> f64 { if x < 0.0 { 0.0 } else if x > top { top } else { x } }
+
+priv fn chance(p: f64, id: str) -> f64 fails { Failed } {
+    if !(p >= -SLACK && p <= 1.0 + SLACK) { fail Failed { message: "the decision model gave '${id}' a probability of ${expr.plain_float(p)}" } }
+    clamped(p, 1.0)
+}

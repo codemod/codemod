@@ -1,0 +1,89 @@
+namespace behavior
+
+/// `codemod workflow validate`: a package, or a workflow file outside one.
+pub fn validate(target: str) needs { std.sys.Fs, std.sys.Stdio, Workflows } fails { console.Failure } {
+    if package_root(target) is .Some(root) { validate_package(root)? } else { validate_workflow(workflow_at(target)?)? }
+}
+
+priv fn package_root(target: str) -> Option<str> needs { std.sys.Fs } {
+    let is_dir = layout.is_dir(target)
+    if is_dir && layout.is_file(layout.join(target, manifest.FILE)) { return .Some(target.clone()) }
+    let start = if is_dir { target.clone() } else { layout.directory_of(target) ?? target.clone() }
+    if layout.find_above(start, manifest.FILE) is .Some(found) { layout.directory_of(found) } else { .None }
+}
+
+priv fn workflow_at(target: str) -> str needs { std.sys.Fs, Workflows } fails { console.Failure } {
+    if layout.is_dir(target) {
+        return try { Workflows.locate(target)? } catch { manifest.Problem { message } => fail console.failure(message) }
+    }
+    if layout.file_name(target) == .Some(layout.SKILL_FILE) {
+        fail console.failure("❌ Skill file path provided without package context. Run `codemod workflow validate -w <package-root>` where `codemod.yaml` is present.")
+    }
+    target.clone()
+}
+
+priv fn validate_package(root: str) needs { std.sys.Fs, std.sys.Stdio, Workflows } fails { console.Failure } {
+    let m = read_manifest(root)?
+    check_structure(root, m)?
+    let installs = false
+    for file in workflow_files(root, m) {
+        console.say("─── Workflow `${file.name}` (${file.path}) ───")
+        validate_workflow(file.path)?
+        installs = installs || behavior_of(file.path)?.installs_skill
+    }
+    // The structure is right: there is a skill just when one is installed.
+    if installs {
+        let skill = check_skill(root, m)?
+        console.say("✅ Skill structure: Valid (${skill.directory})")
+        console.say("✅ Skill references: Valid (${skill.links} links checked)")
+    }
+    console.say("✅ Package validation successful")
+}
+
+priv fn read_manifest(root: str) -> manifest.Manifest needs { std.sys.Fs } fails { console.Failure } {
+    let path = layout.join(root, manifest.FILE)
+    if !layout.is_file(path) { fail console.failure("❌ codemod.yaml not found in ${root}.") }
+    let text = try { layout.read_text(path)? } catch {
+        layout.Unreadable { why } => fail console.failure("❌ Failed to read manifest ${path}: ${why}")
+    }
+    try { manifest.parse(text)? } catch { why => fail console.failure("❌ Failed to parse manifest ${path}: ${why.text()}") }
+}
+
+priv fn validate_workflow(path: str) needs { std.sys.Stdio, Workflows } fails { console.Failure } {
+    if is_typescript(path) {
+        let callbacks = try { Workflows.load(path)? } catch { manifest.Problem { message } => fail console.failure("❌ ${message}") }
+        console.say("✅ Workflow builds")
+        console.say("✅ forEachFile callbacks: Valid (${callbacks} extracted)")
+        return
+    }
+    let workflow = try { Workflows.parse(path)? } catch { why => fail caused("❌ Failed to parse workflow file: ${path}", why) }
+    let .Some(directory) = layout.directory_of(path) else { fail console.failure("❌ Cannot get parent directory for path: ${path}") }
+    try { Workflows.check(workflow, directory)? } catch { why => fail caused("❌ Workflow validation failed", why) }
+    let (dependencies, references, matrices) = (0u64, 0u64, 0u64)
+    for node in workflow.nodes {
+        dependencies += node.depends_on.len()
+        for step in node.steps { if step.action is .UseTemplate(_) { references += 1 } }
+        if node.matrix.is_some() { matrices += 1 }
+    }
+    console.say("✅ Workflow definition is valid")
+    console.say("✅ Schema validation: Passed")
+    console.say("✅ Node dependencies: Valid (${workflow.nodes.len()} nodes, ${dependencies} dependency relationships)")
+    console.say("✅ Template references: Valid (${workflow.templates.len()} templates, ${references} references)")
+    console.say("✅ Matrix strategies: Valid (${matrices} matrix nodes)")
+
+    let translated = try { Workflows.translate(path)? } catch { manifest.Problem { message } => fail console.failure("❌ ${message}") }
+    try { Workflows.build(path, translated.source)? } catch {
+        manifest.Problem { message } => fail console.failure("❌ The TypeScript translation does not build: ${message}")
+    }
+    console.say("✅ Runs on the TypeScript engine")
+    for warning in translated.warnings { console.say("⚠️  ${warning}") }
+    let kind = layout.extension(path) ?? ""
+    if kind == "yaml" || kind == "yml" { console.say("💡 Convert it with: codemod workflow upgrade") }
+}
+
+/// An error of a file carries the system's own message as a second cause.
+priv fn caused(message: str, why: models.Error) -> console.Failure {
+    let causes: Vec<str> = [why.message()]
+    if why is .Io(system) { causes.push(system.clone()) }
+    console.Failure { message: message.clone(), causes }
+}

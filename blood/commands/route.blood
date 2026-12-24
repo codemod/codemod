@@ -1,0 +1,106 @@
+/// Which package of a search a program can use as it is, by what the registry
+/// knows of it.
+namespace commands
+
+priv const DIRECT: u64 = 95
+priv const ADAPT: u64 = 80
+
+/// What has to be known of a package to give it a score, and whether it is.
+fn Listing.known(p: Listing) -> Vec<(str, bool)> {
+    [
+        ("frameworks", has_any(p.frameworks)), ("languages", has_any(p.languages)), ("version_ranges", has_any(p.version_ranges))
+        ("confidence_hints", has_any(p.confidence_hints)), ("known_limits", has_any(p.known_limits))
+        ("quality_score", p.quality.is_some()), ("maintenance_score", p.maintenance.is_some()), ("adoption_score", p.adoption.is_some())
+        ("pro_required", p.pro_required.is_some()), ("login_required", p.login_required.is_some())
+    ]
+}
+
+priv fn has_any(list: Option<Vec<str>>) -> bool { if list is .Some(all) { !all.is_empty() } else { false } }
+
+fn Listing.is_ready(p: Listing) -> bool { p.known().all({ field => field.1 }) }
+
+priv fn coverage_json(p: Listing) -> std.json.Value {
+    let known = p.known()
+    let present = [field.0.clone() for field in known if field.1]
+    let out = std.json.object()
+    out.push("required_fields", wire.list_value([field.0.clone() for field in known]))
+    out.push("present_fields", wire.list_value(present))
+    out.push("missing_fields", wire.list_value([field.0.clone() for field in known if !field.1]))
+    out.push("completeness_ratio", std.json.Value.from_f64(present.len().to_f64() / known.len().to_f64()))
+    out.push("ready_for_threshold_routing", std.json.Value.Bool(p.is_ready()))
+    out.finish()
+}
+
+/// How often each field is missing.
+priv fn coverage_summary(packages: Vec<Listing>) -> std.json.Value {
+    let fields = [field.0.clone() for field in (Listing {}).known()]
+    let ready: u64 = 0
+    let missing: Vec<u64> = [0 for _ in fields]
+    for p in packages {
+        if p.is_ready() { ready += 1 }
+        let known = p.known()
+        for i in 0..known.len() { if !known[i].1 { missing[i] += 1 } }
+    }
+    let sorted = fields.clone()
+    sorted.sort()
+    let missing_counts = std.json.object()
+    for field in sorted { missing_counts.push(field, std.json.Value.from_u64(missing[fields.find_index({ f => f == field }) ?? 0])) }
+    let out = std.json.object()
+    out.push("total_packages", std.json.Value.from_u64(packages.len()))
+    out.push("required_fields", wire.list_value(fields))
+    out.push("packages_ready_for_threshold_routing", std.json.Value.from_u64(ready))
+    out.push("packages_missing_contract_fields", std.json.Value.from_u64(packages.len() - ready))
+    out.push("missing_field_counts", missing_counts.finish())
+    out.finish()
+}
+
+/// From 0 to 100; `.None` when too little is known.
+fn Listing.score(p: Listing) -> Option<u64> {
+    if !p.is_ready() { return .None }
+    let average = (((p.quality ?? 0.0) + (p.maintenance ?? 0.0) + (p.adoption ?? 0.0)) / 3.0) * 100.0
+    let nearest = (average.to_f64() + 0.5).floor()
+    .Some(if nearest <= 0.0 { 0 } else if nearest >= 100.0 { 100 } else { nearest.to_u64() })
+}
+
+/// What to do with the best package: use it, adapt it or build another.
+struct Route {
+    band: str
+    score: Option<u64> = .None
+    reason: str
+    package: Option<str> = .None
+}
+
+priv fn route_for(packages: Vec<Listing>) -> Route {
+    if packages.is_empty() { return Route { band: "degraded", reason: "no_candidates" } }
+    let best: Option<(u64, u64)> = .None
+    for i in 0..packages.len() {
+        let .Some(score) = packages[i].score() else { continue }
+        if best is .Some((so_far, at)) && !(score > so_far || (score == so_far && packages[i].is_before(packages[at]))) { continue }
+        best = .Some((score, i))
+    }
+    let .Some((score, at)) = best else { return Route { band: "degraded", reason: "insufficient_metadata" } }
+    let id = packages[at].id.clone()
+    Route {
+        band: if score >= DIRECT { "direct" } else if score >= ADAPT { "adapt" } else { "build" }
+        score: .Some(score)
+        reason: "best_candidate:${id} score:${score} thresholds:direct>=${DIRECT} adapt>=${ADAPT}"
+        package: .Some(id)
+    }
+}
+
+/// Which of two with the same score is better: the more used one, then the
+/// more liked one.
+fn Listing.is_before(p: Listing, other: Listing) -> bool {
+    if p.downloads != other.downloads { return p.downloads > other.downloads }
+    if p.stars != other.stars { return p.stars > other.stars }
+    p.id < other.id
+}
+
+fn Route.to_json(route: Route) -> std.json.Value {
+    let out = std.json.object()
+    out.push("band", wire.text_value(route.band))
+    out.push("score", if route.score is .Some(score) { std.json.Value.from_u64(score) } else { std.json.Value.Null })
+    out.push("reason", wire.text_value(route.reason))
+    out.push("packageId", wire.opt_value(route.package))
+    out.finish()
+}

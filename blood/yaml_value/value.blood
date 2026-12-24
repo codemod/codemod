@@ -1,0 +1,102 @@
+/// YAML documents of any shape: read, changed and written again. What is
+/// written looks exactly as the CLI has always written it (serde_yaml's
+/// layout and choice of quotes).
+namespace yaml_value
+
+pub enum Value {
+    Null
+    Bool(bool)
+    /// As YAML writes the number: `12`, `1.0`, `.inf`.
+    Number(str)
+    Text(str)
+    List(Vec<Value>)
+    /// In the order of the document.
+    Map(Vec<Entry>)
+    /// `!name value`; the tag is without its `!`.
+    Tagged { tag: str, value: Box<Value> }
+}
+
+pub struct Entry {
+    pub key: Value
+    pub value: Value
+}
+
+pub fn text(value: str) -> Value { Value.Text(value.clone()) }
+
+pub fn entry(key: str, value: Value) -> Entry { Entry { key: text(key), value: value.clone() } }
+
+/// Whether two values say the same; the order of a map's keys says nothing.
+pub fn Value.same(a: Value, b: Value) -> bool {
+    match (a, b) {
+        (.Null, .Null) => true
+        (.Bool(x), .Bool(y)) => x == y
+        (.Number(x), .Number(y)) => x == y
+        (.Text(x), .Text(y)) => x == y
+        (.List(x), .List(y)) => {
+            if x.len() != y.len() { return false }
+            for i in 0..x.len() { if !x[i].same(y[i]) { return false } }
+            true
+        }
+        (.Map(x), .Map(y)) => {
+            if x.len() != y.len() { return false }
+            for item in x {
+                let .Some(at) = place_of(y, item.key) else { return false }
+                if !item.value.same(y[at].value) { return false }
+            }
+            true
+        }
+        (.Tagged { tag: x, value: inner }, .Tagged { tag: y, value: other }) => x == y && inner.view().same(other.view())
+        _ => false
+    }
+}
+
+priv fn place_of(entries: Vec<Entry>, key: Value) -> Option<u64> { entries.find_index({ item => item.key.same(key) }) }
+
+/// The value of a key that is text.
+pub fn Value.get(value: Value, key: str) -> Option<Value> {
+    let .Map(entries) = value else { return .None }
+    let .Some(at) = place_of(entries, text(key)) else { return .None }
+    .Some(entries[at].value.clone())
+}
+
+/// `entries` with `key` set, where it was or at the end.
+pub fn with_key(entries: Vec<Entry>, key: str, value: Value) -> Vec<Entry> {
+    let out = entries.clone()
+    let place = place_of(out, text(key))
+    if place is .Some(at) { out[at].value = value.clone() } else { out.push(entry(key, value)) }
+    out
+}
+
+/// As JSON has it. Keys that are not text become it, a number that JSON has
+/// not is null, and a tag is the only key of an object.
+pub fn Value.to_json(value: Value) -> std.json.Value {
+    match value {
+        .Null => std.json.Value.Null
+        .Bool(on) => std.json.Value.Bool(on)
+        .Number(number) => std.json.Value.parse(number) ?? std.json.Value.Null
+        .Text(text) => std.json.Value.Str(text.clone())
+        .List(items) => {
+            let Vec { items: found } = [item.to_json() for item in items]
+            std.json.Value.List(found)
+        }
+        .Map(entries) => {
+            let out = std.json.object()
+            for one in entries { out.push(key_text(one.key), one.value.to_json()) }
+            out.finish()
+        }
+        .Tagged { tag, value: inner } => {
+            let out = std.json.object()
+            out.push(tag, inner.view().to_json())
+            out.finish()
+        }
+    }
+}
+
+priv fn key_text(key: Value) -> str {
+    match key {
+        .Text(text) => text.clone()
+        .Number(number) => number.clone()
+        .Bool(on) => if on { "true" } else { "false" }
+        _ => "null"
+    }
+}

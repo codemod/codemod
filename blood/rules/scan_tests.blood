@@ -1,0 +1,47 @@
+namespace rules
+
+/// What a scan with these rules makes of a file.
+priv fn scanned(written: Vec<str>, file: str, text: str, passes: u64, findings: u64) -> Scanned needs { engines.Rules } fails { engines.RulesError, Failed } {
+    let given = [std.json.Value.parse(one) ?? std.json.Value.Null for one in written]
+    let set = engines.Rules.open(given)?
+    defer engines.Rules.close(set.id)
+    Scan { rules: set.id, passes, findings }.on(covering(groups(set.languages), file), file, text)?
+}
+
+priv fn told(findings: Vec<Finding>) -> str {
+    std.text.join(["${one.pass} ${one.language} ${one.start}-${one.end} ${one.rule} ${one.outcome}${if one.reason is .Some(why) { " ${why}" } else { "" }}" for one in findings], "\n")
+}
+
+priv const FOO: str = r#"{"id":"r","language":"javascript","rule":{"pattern":"foo($A)"},"fix":"baz($A)"}"#
+
+test "rules scan a file and say what they fixed" {
+    provide { std.sys.Host, engines.C, engines.Rules.Live } {
+        let a = scanned([FOO], "a.js", "foo(foo(1));", 5, 10)?
+        assert a.content == .Some("baz(baz(1));")
+        assert a.counts.get_cloned("r") == .Some(Counts { matched: 2, fixed: 2 })
+        assert told(a.findings) == "1 javascript 0-11 r fixed\n1 javascript 4-10 r skipped overlapping-edit\n2 javascript 4-10 r fixed"
+        let once = scanned([FOO], "a.js", "foo(foo(1));", 1, 1)?
+        assert once.content == .Some("baz(foo(1));") && once.matches == 2 && once.found == 2 && once.findings.len() == 1
+        let none = scanned([FOO], "c.js", "bar();", 5, 10)?
+        assert none.matches == 0 && none.content is .None && none.counts.is_empty()
+    }
+}
+
+test "only the rules of a file's language are for it" {
+    let all = groups(["TypeScript", "Python", "TypeScript"])
+    assert all.len() == 2
+    assert covering(all, "/a/b.py").len() == 1 && covering(all, "/a/B.TS").len() == 1
+    assert covering(all, "/a/b.js")[0].language == "TypeScript"
+    assert covering(all, "/a/b.go").is_empty()
+}
+
+test "a rule that never settles leaves its file alone" {
+    provide { std.sys.Host, engines.C, engines.Rules.Live } {
+        let rule = r#"{"id":"r","language":"javascript","rule":{"pattern":"f($A)"},"fix":"f(g($A))"}"#
+        let why = try { scanned([rule], "a.js", "f(1)", 3, 0)?.content ?? "" } catch {
+            Failed { why } => why.clone()
+            engines.RulesError { message } => message.clone()
+        }
+        assert why.starts_with("the rules still change this file after 3 passes")
+    }
+}

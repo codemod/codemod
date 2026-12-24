@@ -1,0 +1,311 @@
+/// A workflow as JSON, with every field, `null` for the ones left out.
+namespace models
+
+pub fn Workflow.to_json(x: Workflow) -> std.json.Value {
+    let out = std.json.object()
+    out.push("version", std.json.Value.Str(x.version.clone()))
+    out.push("state", if x.state is .Some(v) { state_schema_json(v) } else { std.json.Value.Null })
+    out.push("params", if x.params is .Some(v) { params_schema_json(v) } else { std.json.Value.Null })
+    out.push("templates", list_json([one.to_json() for one in x.templates]))
+    out.push("nodes", list_json([one.to_json() for one in x.nodes]))
+    out.finish()
+}
+
+pub fn Node.to_json(x: Node) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id", std.json.Value.Str(x.id.clone()))
+    out.push("name", std.json.Value.Str(x.name.clone()))
+    out.push("description", if x.description is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("type", std.json.Value.Str(x.start.name()))
+    out.push("depends_on", list_json([std.json.Value.Str(one.clone()) for one in x.depends_on]))
+    out.push("trigger", if x.trigger is .Some(v) { trigger_json(v) } else { std.json.Value.Null })
+    out.push("strategy", if x.matrix is .Some(v) { v.to_json() } else { std.json.Value.Null })
+    out.push("runtime", if x.runtime is .Some(v) { v.to_json() } else { std.json.Value.Null })
+    out.push("steps", list_json([one.to_json() for one in x.steps]))
+    out.push("env", env_json(x.env))
+    out.push("branch_name", if x.branch_name is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("pull_request", if x.pull_request is .Some(v) { v.to_json() } else { std.json.Value.Null })
+    out.finish()
+}
+
+pub fn Runtime.to_json(x: Runtime) -> std.json.Value {
+    let out = std.json.object()
+    out.push("type", std.json.Value.Str(x.kind.name()))
+    out.push("image", if x.image is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("working_dir", if x.working_dir is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("user", if x.user is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("network", if x.network is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("options", if x.options is .Some(v) { list_json([std.json.Value.Str(one.clone()) for one in v]) } else { std.json.Value.Null })
+    out.finish()
+}
+
+pub fn Template.to_json(x: Template) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id", std.json.Value.Str(x.id.clone()))
+    out.push("name", std.json.Value.Str(x.name.clone()))
+    out.push("description", if x.description is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("runtime", if x.runtime is .Some(v) { v.to_json() } else { std.json.Value.Null })
+    out.push("inputs", list_json([one.to_json() for one in x.inputs]))
+    out.push("steps", list_json([one.to_json() for one in x.steps]))
+    out.push("outputs", list_json([one.to_json() for one in x.outputs]))
+    out.push("env", env_json(x.env))
+    out.finish()
+}
+
+pub fn TemplateInput.to_json(x: TemplateInput) -> std.json.Value {
+    let out = std.json.object()
+    out.push("name", std.json.Value.Str(x.name.clone()))
+    out.push("type", std.json.Value.Str(x.kind.clone()))
+    out.push("required", std.json.Value.Bool(x.required))
+    out.push("description", if x.description is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("default", if x.default is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.finish()
+}
+
+pub fn TemplateOutput.to_json(x: TemplateOutput) -> std.json.Value {
+    let out = std.json.object()
+    out.push("name", std.json.Value.Str(x.name.clone()))
+    out.push("value", std.json.Value.Str(x.value.clone()))
+    out.push("description", if x.description is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.finish()
+}
+
+pub fn TemplateUse.to_json(x: TemplateUse) -> std.json.Value {
+    let out = std.json.object()
+    out.push("template", std.json.Value.Str(x.template.clone()))
+    out.push("inputs", map_json(x.inputs))
+    out.finish()
+}
+
+pub fn AstGrep.to_json(x: AstGrep) -> std.json.Value {
+    let out = std.json.object()
+    out.push("include", if x.include is .Some(v) { list_json([std.json.Value.Str(one.clone()) for one in v]) } else { std.json.Value.Null })
+    out.push("exclude", if x.exclude is .Some(v) { list_json([std.json.Value.Str(one.clone()) for one in v]) } else { std.json.Value.Null })
+    out.push("base_path", if x.base_path is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("max_threads", if x.max_threads is .Some(v) { std.json.Value.from_u64(v) } else { std.json.Value.Null })
+    out.push("config_file", std.json.Value.Str(x.config_file.clone()))
+    out.push("allow_dirty", if x.allow_dirty is .Some(v) { std.json.Value.Bool(v) } else { std.json.Value.Null })
+    out.finish()
+}
+
+pub fn JsAstGrep.to_json(x: JsAstGrep) -> std.json.Value {
+    let out = std.json.object()
+    out.push("js_file", std.json.Value.Str(x.js_file.clone()))
+    out.push("include", if x.include is .Some(v) { list_json([std.json.Value.Str(one.clone()) for one in v]) } else { std.json.Value.Null })
+    out.push("exclude", if x.exclude is .Some(v) { list_json([std.json.Value.Str(one.clone()) for one in v]) } else { std.json.Value.Null })
+    out.push("base_path", if x.base_path is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("max_threads", if x.max_threads is .Some(v) { std.json.Value.from_u64(v) } else { std.json.Value.Null })
+    out.push("dry_run", if x.dry_run is .Some(v) { std.json.Value.Bool(v) } else { std.json.Value.Null })
+    out.push("language", if x.language is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("capabilities", if x.capabilities is .Some(v) { list_json([std.json.Value.Str(one.clone()) for one in v]) } else { std.json.Value.Null })
+    out.push("semantic_analysis", if x.semantic_analysis is .Some(v) { v.to_json() } else { std.json.Value.Null })
+    out.finish()
+}
+
+pub fn Codemod.to_json(x: Codemod) -> std.json.Value {
+    let out = std.json.object()
+    out.push("source", std.json.Value.Str(x.source.clone()))
+    out.push("args", if x.args is .Some(v) { list_json([std.json.Value.Str(one.clone()) for one in v]) } else { std.json.Value.Null })
+    out.push("env", if x.env is .Some(v) { env_json(v) } else { std.json.Value.Null })
+    out.push("working_dir", if x.working_dir is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.finish()
+}
+
+pub fn Ai.to_json(x: Ai) -> std.json.Value {
+    let out = std.json.object()
+    out.push("prompt", std.json.Value.Str(x.prompt.clone()))
+    out.push("working_dir", if x.working_dir is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("env", if x.env is .Some(v) { env_json(v) } else { std.json.Value.Null })
+    out.push("dry_run", if x.dry_run is .Some(v) { std.json.Value.Bool(v) } else { std.json.Value.Null })
+    out.push("model", if x.model is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("system_prompt", if x.system_prompt is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("max_steps", if x.max_steps is .Some(v) { std.json.Value.from_u64(v) } else { std.json.Value.Null })
+    out.push("timeout_ms", if x.timeout_ms is .Some(v) { std.json.Value.from_u64(v) } else { std.json.Value.Null })
+    out.push("tools", if x.tools is .Some(v) { list_json([std.json.Value.Str(one.clone()) for one in v]) } else { std.json.Value.Null })
+    out.push("endpoint", if x.endpoint is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("api_key", if x.api_key is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("enable_lakeview", if x.enable_lakeview is .Some(v) { std.json.Value.Bool(v) } else { std.json.Value.Null })
+    out.push("llm_protocol", if x.llm_protocol is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.finish()
+}
+
+pub fn InstallSkill.to_json(x: InstallSkill) -> std.json.Value {
+    let out = std.json.object()
+    out.push("package", std.json.Value.Str(x.package.clone()))
+    out.push("path", if x.path is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("harness", if x.harness is .Some(v) { std.json.Value.Str(v.name()) } else { std.json.Value.Null })
+    out.push("scope", if x.scope is .Some(v) { std.json.Value.Str(v.name()) } else { std.json.Value.Null })
+    out.push("force", if x.force is .Some(v) { std.json.Value.Bool(v) } else { std.json.Value.Null })
+    out.finish()
+}
+
+pub fn Shard.to_json(x: Shard) -> std.json.Value {
+    let out = std.json.object()
+    out.push("method", x.method.to_json())
+    out.push("target", if x.target is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("output_state", std.json.Value.Str(x.output_state.clone()))
+    out.push("file_pattern", if x.file_pattern is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("js-ast-grep", if x.js_ast_grep is .Some(v) { v.to_json() } else { std.json.Value.Null })
+    out.finish()
+}
+
+pub fn BuiltinShard.to_json(x: BuiltinShard) -> std.json.Value {
+    let out = std.json.object()
+    out.push("type", std.json.Value.Str(x.by.name()))
+    out.push("max_files_per_shard", x.max_files_per_shard)
+    out.push("min_shard_size", x.min_shard_size ?? std.json.Value.Null)
+    out.finish()
+}
+
+pub fn Commit.to_json(x: Commit) -> std.json.Value {
+    let out = std.json.object()
+    out.push("message", std.json.Value.Str(x.message.clone()))
+    out.push("add", if x.add is .Some(v) { list_json([std.json.Value.Str(one.clone()) for one in v]) } else { std.json.Value.Null })
+    out.push("allow_empty", std.json.Value.Bool(x.allow_empty))
+    out.finish()
+}
+
+pub fn PullRequest.to_json(x: PullRequest) -> std.json.Value {
+    let out = std.json.object()
+    out.push("title", std.json.Value.Str(x.title.clone()))
+    out.push("body", if x.body is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.push("draft", if x.draft is .Some(v) { std.json.Value.Bool(v) } else { std.json.Value.Null })
+    out.push("base", if x.base is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null })
+    out.finish()
+}
+
+pub fn TextVariant.to_json(x: TextVariant) -> std.json.Value {
+    let out = std.json.object()
+    out.push("type", std.json.Value.Str(x.kind.clone()))
+    out.push("enum", if x.values is .Some(v) { list_json([std.json.Value.Str(one.clone()) for one in v]) } else { std.json.Value.Null })
+    out.finish()
+}
+
+// The parts whose YAML has a shape of its own
+
+fn env_json(values: Map<str, str>) -> std.json.Value {
+    let out = std.json.object()
+    for key in values.keys_view() { out.push(key, std.json.Value.Str(values.lookup(key) ?? "")) }
+    out.finish()
+}
+
+pub fn map_json(values: Map<str, std.json.Value>) -> std.json.Value {
+    let out = std.json.object()
+    for key in values.keys_view() { out.push(key, values.lookup(key) ?? std.json.Value.Null) }
+    out.finish()
+}
+
+fn text_or_null(value: Option<str>) -> std.json.Value {
+    if value is .Some(v) { std.json.Value.Str(v.clone()) } else { std.json.Value.Null }
+}
+
+fn bool_or_null(value: Option<bool>) -> std.json.Value {
+    if value is .Some(v) { std.json.Value.Bool(v) } else { std.json.Value.Null }
+}
+
+fn state_schema_json(s: Schema) -> std.json.Value {
+    let out = std.json.object()
+    out.push("schema", s.to_json())
+    out.finish()
+}
+
+fn params_schema_json(s: Schema) -> std.json.Value { state_schema_json(s) }
+
+fn trigger_json(start: Start) -> std.json.Value {
+    let out = std.json.object()
+    out.push("type", std.json.Value.Str(start.name()))
+    out.finish()
+}
+
+fn properties_json(properties: Map<str, Property>) -> std.json.Value {
+    let out = std.json.object()
+    for key in properties.keys_view() {
+        if properties.get_view(key) is .Some(property) { out.push(key, property.to_json()) }
+    }
+    out.finish()
+}
+
+pub fn Schema.to_json(s: Schema) -> std.json.Value { properties_json(s.properties) }
+
+pub fn Property.to_json(p: Property) -> std.json.Value {
+    let out = std.json.object()
+    if p.name is .Some(name) { out.push("name", std.json.Value.Str(name.clone())) }
+    if p.description is .Some(text) { out.push("description", std.json.Value.Str(text.clone())) }
+    match p.kind {
+        .Text { one_of, default, multi_line, secret } => {
+            out.push("type", std.json.Value.Str("string"))
+            out.push("oneOf", if one_of is .Some(v) { list_json([one.to_json() for one in v]) } else { std.json.Value.Null })
+            out.push("default", text_or_null(default))
+            out.push("multi_line", bool_or_null(multi_line))
+            out.push("secret", bool_or_null(secret))
+        },
+        .Number { default } => {
+            out.push("type", std.json.Value.Str("number"))
+            out.push("default", default.clone() ?? std.json.Value.Null)
+        },
+        .List { items, default } => {
+            out.push("type", std.json.Value.Str("array"))
+            out.push("items", items.view().to_json())
+            out.push("default", text_or_null(default))
+        },
+        .Object { properties, default } => {
+            out.push("type", std.json.Value.Str("object"))
+            out.push("properties", if properties is .Some(v) { properties_json(v) } else { std.json.Value.Null })
+            out.push("default", text_or_null(default))
+        },
+        .Boolean { default } => {
+            out.push("type", std.json.Value.Str("boolean"))
+            out.push("default", bool_or_null(default))
+        },
+    }
+    out.finish()
+}
+
+pub fn Matrix.to_json(m: Matrix) -> std.json.Value {
+    let out = std.json.object()
+    out.push("type", std.json.Value.Str("matrix"))
+    out.push("values", if m.values is .Some(v) { list_json([map_json(one) for one in v]) } else { std.json.Value.Null })
+    out.push("from_state", text_or_null(m.from_state))
+    out.finish()
+}
+
+pub fn Step.to_json(s: Step) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id", text_or_null(s.id))
+    out.push("name", std.json.Value.Str(s.name.clone()))
+    match s.action {
+        .UseTemplate(x) => out.push("use", x.to_json()),
+        .RunScript(script) => out.push("run", std.json.Value.Str(script.clone())),
+        .AstGrep(x) => out.push("ast-grep", x.to_json()),
+        .JsAstGrep(x) => out.push("js-ast-grep", x.to_json()),
+        .Codemod(x) => out.push("codemod", x.to_json()),
+        .Ai(x) => out.push("ai", x.to_json()),
+        .InstallSkill(x) => out.push("install-skill", x.to_json()),
+        .Shard(x) => out.push("shard", x.to_json()),
+    }
+    out.push("env", if s.env is .Some(v) { env_json(v) } else { std.json.Value.Null })
+    out.push("if", text_or_null(s.condition))
+    out.push("commit", if s.commit is .Some(v) { v.to_json() } else { std.json.Value.Null })
+    out.finish()
+}
+
+pub fn SemanticAnalysis.to_json(s: SemanticAnalysis) -> std.json.Value {
+    let mode = std.json.Value.Str(if s.workspace { "workspace" } else { "file" })
+    if s.short { return mode }
+    let out = std.json.object()
+    out.push("mode", mode)
+    out.push("root", text_or_null(s.root))
+    if s.types is .Some(types) { out.push("types", std.json.Value.Str(types.name())) }
+    out.finish()
+}
+
+pub fn ShardMethod.to_json(m: ShardMethod) -> std.json.Value {
+    match m {
+        .Builtin(b) => b.to_json(),
+        .Function(path) => {
+            let out = std.json.object()
+            out.push("function", std.json.Value.Str(path.clone()))
+            out.finish()
+        },
+    }
+}

@@ -1,0 +1,67 @@
+/// What a decision model is asked, and what it answers.
+namespace assess
+
+/// An option of a choice, or a level of a score.
+@derive(Eq)
+pub struct Described {
+    pub name: str
+    pub description: Option<str> = .None
+}
+
+/// A question as decision APIs take it.
+@derive(Eq)
+pub enum DecisionQuestion {
+    /// Answered with the probability of yes.
+    YesNo { instructions: str, yes: Option<str> = .None, no: Option<str> = .None }
+    /// One option of several.
+    Choice { instructions: str, options: Vec<Described> }
+    /// Ordered levels, from index 0.
+    Score { instructions: str, levels: Vec<Described> }
+}
+
+/// Questions about `state`, the file and its context as text.
+pub struct DecisionRequest {
+    /// The provider and model the call names.
+    pub call: ModelPreference = ModelPreference {}
+    /// For a call from a nested codemod: the `decision_model` of its own
+    /// package's `codemod.yaml`, which takes the run's workflow's place.
+    pub workflow: Option<ModelPreference> = .None
+    pub state: str
+    /// In the order they are asked.
+    pub questions: Vec<(str, DecisionQuestion)>
+    /// How long one attempt may take.
+    pub timeout_ms: u64
+}
+
+pub enum DecisionAnswer {
+    YesNo { probability: f64 }
+    Choice { choice: str, probabilities: Map<str, f64>, confidence: f64 }
+    /// `score` is the probability-weighted level index, which may fall
+    /// between levels; `probabilities` is by level index.
+    Score { score: f64, probabilities: Map<u64, f64>, confidence: f64 }
+    /// The model declined to answer (OpenAI's `refusal`).
+    Refused
+}
+
+@derive(Copy, Eq)
+pub struct TokenUsage {
+    pub input: u64 = 0
+    pub output: u64 = 0
+}
+
+pub struct DecisionResponse {
+    /// The provider that answered (`systemone`, `openai`).
+    pub provider: str
+    /// The model that answered, as the provider names it (`jev-1.13.0`).
+    pub model: str
+    pub answers: Map<str, DecisionAnswer>
+    pub usage: TokenUsage = TokenUsage {}
+}
+
+/// Answers questions about a file. Many calls run at once; one whose scope is
+/// canceled stops. [[assess.DecisionModel.Run]] is a run's.
+pub shareable service DecisionModel {
+    /// Fails when the run has no model at all, before any file is read.
+    fn ready() fails { Failed } {}
+    fn decide(request: DecisionRequest) -> DecisionResponse fails { Failed };
+}

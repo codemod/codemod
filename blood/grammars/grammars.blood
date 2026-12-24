@@ -1,0 +1,165 @@
+/// Parsers that are not built in: downloaded once, when a language needs
+/// them, and kept in the user's cache.
+namespace grammars
+
+pub enum LoadError {
+    Download(str)
+    Register(str)
+    NoCacheDir
+    Io(std.sys.IoError)
+    /// Another process has the cached parser loaded, on Windows.
+    LockedCache(std.sys.IoError)
+    UnsupportedPlatform { os: str, arch: str }
+}
+
+pub fn LoadError.message(e: LoadError) -> str {
+    match e {
+        .Download(why) => "Failed to download parser: ${why}",
+        .Register(why) => "Failed to register parser: ${why}",
+        .NoCacheDir => "No cache directory available",
+        .Io(why) => "IO error: ${why}",
+        .LockedCache(why) => "Cached parser is locked: ${why}",
+        .UnsupportedPlatform { os, arch } => "Unsupported platform: os=${os}, arch=${arch}",
+    }
+}
+
+pub struct Grammar {
+    pub name: str
+    /// The parser's entry point in its library.
+    pub symbol: str
+    pub extensions: Vec<str>
+    /// What stands for `$` in patterns, where the language has no `$`.
+    pub expando: str = "_"
+    /// Where the libraries for each platform are.
+    pub base_url: str
+}
+
+priv const PARSERS: str = "https://tree-sitter-parsers.s3.us-east-1.amazonaws.com/tree-sitter/parsers"
+
+pub fn all() -> Vec<Grammar> {
+    [
+        Grammar {
+            name: "less"
+            symbol: "tree_sitter_less"
+            extensions: ["less"]
+            base_url: "${PARSERS}/tree-sitter-less/945f52c94250309073a96bbfbc5bcd57ff2bde49"
+        },
+        Grammar {
+            name: "xml"
+            symbol: "tree_sitter_xml"
+            extensions: ["xml", "csproj", "props", "targets", "config", "resx", "xaml"]
+            base_url: "${PARSERS}/tree-sitter-xml/4b64dd3a03ec002258d6268d712fd93716d6ab57"
+        },
+        Grammar {
+            name: "toml"
+            symbol: "tree_sitter_toml"
+            extensions: ["toml"]
+            base_url: "${PARSERS}/tree-sitter-toml/64b56832c2cffe41758f28e05c756a3a98d16f41"
+        },
+    ]
+}
+
+/// A parser's library for one platform.
+struct Artifact { file: str, extension: str }
+
+fn artifact(os: std.os.Os, arch: str) -> Artifact fails { LoadError } {
+    let (name, short, extension) = match os {
+        .MacOs => ("macos", "darwin", "dylib"),
+        .Linux => ("linux", "linux", "so"),
+        .Windows => ("windows", "win32", "dll"),
+        .Wasm => ("wasm", "", ""),
+    }
+    let published = arch == "x86_64" || (arch == "aarch64" && name != "windows")
+    if short.is_empty() || !published {
+        fail LoadError.UnsupportedPlatform { os: name, arch: arch.clone() }
+    }
+    Artifact { file: "${short}-${if arch == "aarch64" { "arm64" } else { "x64" }}.${extension}", extension }
+}
+
+/// Where parsers are kept.
+pub fn cache_dir(variable: str -> Option<str>) -> str fails { LoadError } {
+    if variable("CODEMOD_PARSER_CACHE_DIR") is .Some(dir) { return dir.clone() }
+    let base = match std.os.target() {
+        .MacOs => in_home(variable("HOME"), "Library/Caches"),
+        .Windows => variable("LOCALAPPDATA"),
+        _ => {
+            let given = variable("XDG_CACHE_HOME") ?? ""
+            if given.starts_with("/") { Option<str>.Some(given) } else { in_home(variable("HOME"), ".cache") }
+        },
+    }
+    let .Some(base) = base else { fail LoadError.NoCacheDir }
+    std.path.join(std.path.join(base, "codemod"), "tree-sitter-parsers")
+}
+
+priv fn in_home(home: Option<str>, path: str) -> Option<str> {
+    let home = home ?? ""
+    if home.is_empty() { .None } else { .Some(std.path.join(home, path)) }
+}
+
+/// Whether a library has a symbol. Its symbol and export tables are text with
+/// a zero byte after each name, and before it, as is the `_` that macOS puts
+/// there. Whatever is not a library, such as an error page, has no such text.
+fn has_symbol(library: Vec<u8>, symbol: str) -> bool {
+    let from: u64 = 0
+    let name = std.bytes.of_str(symbol)
+    loop {
+        let at = std.bytes.find(library.view_of(), from, library.len(), name.view_of())
+        if at == library.len() { return false }
+        let end = at + name.len()
+        let start = if at > 0 && library[at - 1] == '_' { at - 1 } else { at }
+        if start > 0 && library[start - 1] == 0 && end < library.len() && library[end] == 0 { return true }
+        from = at + 1
+    }
+}
+
+/// The path of a parser's library, downloading it when it is not in the cache
+/// or is not that parser.
+fn ensure(g: Grammar, dir: str, a: Artifact) -> str needs { std.sys.Fs, web.Web } fails { LoadError } {
+    let folder = std.path.join(dir, g.name)
+    let path = std.path.join(folder, "${g.name}.${a.extension}")
+    let cached: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(path)?) } catch {
+        why => if why.kind is .NotFound { .None } else { fail LoadError.Io(why) }
+    }
+    if cached is .Some(library) {
+        if has_symbol(library, g.symbol) { return path }
+        std.sys.Fs.remove(path) catch {
+            why => fail if why.kind is .Denied && std.os.target() is .Windows { LoadError.LockedCache(why) } else { LoadError.Io(why) }
+        }
+    }
+    let url = "${g.base_url}/${a.file}"
+    let response = web.Web.send(web.get(url)) catch { why => fail LoadError.Download("HTTP request failed: ${why.reason}") }
+    if !response.ok() { fail LoadError.Download("HTTP ${response.status} for ${url}") }
+    if !has_symbol(response.body, g.symbol) {
+        fail LoadError.Download("Downloaded parser for ${g.name} does not export ${g.symbol}")
+    }
+    // Written whole or not at all: another process may be reading it.
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write_atomic(path, response.body.view_of())?
+    } catch { why => fail LoadError.Io(why) }
+    path
+}
+
+/// A grammar whose library is there to load.
+pub struct Ready { pub grammar: Grammar, pub library: str }
+
+/// Make every parser available to a program for the processor `arch`, as Rust
+/// names it. One that another process has locked is left
+/// out, as long as there are others.
+pub fn prepare(grammars: Vec<Grammar>, dir: str, arch: str) -> Vec<Ready> needs { std.sys.Fs, web.Web } fails { LoadError } {
+    let a = artifact(std.os.target(), arch)?
+    let ready: Vec<Ready> = []
+    let locked: Vec<str> = []
+    for g in grammars {
+        try {
+            ready.push(Ready { grammar: g.clone(), library: ensure(g, dir, a)? })
+        } catch {
+            why => {
+                if !(why is .LockedCache(_)) { fail why }
+                locked.push("${g.name}: ${why.message()}")
+            }
+        }
+    }
+    if ready.is_empty() { fail LoadError.Register("No dynamic parsers are available: ${std.text.join(locked, "; ")}") }
+    ready
+}

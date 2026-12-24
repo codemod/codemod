@@ -1,0 +1,97 @@
+/// What the flow queries ask about Rust.
+namespace semantic_rust
+
+layer Files(projects: Projects): flow.Files needs { engines.Rust, std.sys.Fs } {
+    fn read(path: str) -> Option<flow.Source> { projects.source_of(path) }
+    fn canonical(path: str) -> str { projects.real_path(path) }
+}
+
+layer Host(projects: Projects): flow.Host needs { flow.Files, engines.Rust, std.sys.Fs } {
+    /// The facts have a reference to a function or constant of another file as
+    /// an import of that file with the name `start-end`.
+    fn resolve_import(mut program: flow.Program, _from: flow.File, module: flow.Name, name: flow.Name) -> Option<flow.Place> {
+        let place = program.text(name).to_owned()
+        let ends = place.split("-")
+        if ends.len() != 2 { return .None }
+        let range = language_core.ByteRange { start: (try std.num.parse_u32(ends[0])).ok() ?? return .None, end: (try std.num.parse_u32(ends[1])).ok() ?? return .None }
+        let path = program.text(module).to_owned()
+        .Some(flow.Place { file: program.file(path), range })
+    }
+
+    fn workspace_files() -> Vec<str> {
+        projects.learn_all()
+        projects.files()
+    }
+
+    /// Only the workspace's own files are looked at, wherever that is.
+    fn is_installed(_path: str) -> bool { false }
+
+    fn resolve_call(mut program: flow.Program, call: flow.CallId) -> Option<Vec<flow.CallTarget>> {
+        let index = call_index(program, call) ?? return .None
+        let targets = projects.targets(program.path(call.file).to_owned(), index) ?? return .None
+        let found: Vec<flow.CallTarget> = []
+        for (path, target) in targets {
+            let file = program.file(path)
+            if !program.open(file) { continue }
+            let functions = program.at(file).functions.view_of()
+            for at in 0..functions.len() {
+                if functions[at].range != target.range { continue }
+                found.push(flow.CallTarget { function: flow.FunctionId { file, index: at.to_u32() }, via: target.via })
+                break
+            }
+        }
+        .Some(found)
+    }
+
+    fn typed_declaration(mut program: flow.Program, call: flow.CallId) -> Option<language_core.FunctionRef> {
+        let index = call_index(program, call) ?? return .None
+        projects.declaration(program.path(call.file).to_owned(), index)
+    }
+
+    fn entry_points_of(mut program: flow.Program, function: flow.FunctionId) -> Vec<language_core.EntryPoint> {
+        let path = program.path(function.file).to_owned()
+        let found = projects.entry_points(path, function.index)
+        let rules = projects.rules.with_mutex({ rules => rules.clone() })
+        if !rules.is_empty() {
+            let facts = program.at(function.file)
+            let name: Option<str> = if facts.functions[function.index].name is .Some(name) { .Some(program.text(name).to_owned()) } else { .None }
+            let exports: Vec<str> = []
+            if name is .Some(name) && found.any({ one => one.kind == "export" }) { exports.push(name.clone()) }
+            let decorators = [program.text(decorator).to_owned() for decorator in facts.decorators.of(function.index)]
+            found.append_move(language_core.declared_entry_points(rules, language_core.FunctionEntry { file: projects.relative(path), name, exports, decorators }))
+        }
+        found.sort()
+        found.dedup()
+        found
+    }
+
+    fn relative_path(path: str) -> str { projects.relative(path) }
+}
+
+/// The number that a call's range has among the calls.
+priv fn call_index(program: flow.Program, call: flow.CallId) -> Option<u32> {
+    let facts = program.at(call.file)
+    facts.call_by_node.lookup(facts.exact(facts.calls[call.index].range) ?? return .None)
+}
+
+fn Projects.relative(projects: Projects, path: str) -> str {
+    let shown = if projects.root is .Some(root) { layout.below(path, root) ?? path.clone() } else { path.clone() }
+    std.text.replace(shown, "\\", "/")
+}
+
+/// What a call calls, with the paths of the files.
+priv fn Projects.targets(projects: Projects, file: str, call: u32) -> Option<Vec<(str, rust_facts.Target)>> {
+    projects.learned.with_mutex({ learned =>
+        let resolved = learned.resolved.get_view(file) ?? return .None
+        let targets = resolved.calls[call].clone() ?? return .None
+        .Some([(resolved.files.keys_view()[target.file].clone(), target) for target in targets])
+    })
+}
+
+priv fn Projects.declaration(projects: Projects, file: str, call: u32) -> Option<language_core.FunctionRef> {
+    projects.learned.with_mutex({ learned => if learned.resolved.get_view(file) is .Some(resolved) { resolved.declarations.lookup(call) } else { .None } })
+}
+
+priv fn Projects.entry_points(projects: Projects, file: str, function: u32) -> Vec<language_core.EntryPoint> {
+    projects.learned.with_mutex({ learned => if learned.resolved.get_view(file) is .Some(resolved) { resolved.entry_points.lookup(function) ?? [] } else { [] } })
+}

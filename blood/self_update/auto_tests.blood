@@ -1,0 +1,124 @@
+namespace self_update
+
+priv const DAY: u64 = 24 * 60 * 60
+priv const NOW: u64 = 1_800_000_000
+
+/// A script install of 2.1.0 that has never looked for updates.
+priv fn situation() -> Situation { Situation { owner: .Script, receipt: .Some(Receipt { method: "script" }), now: NOW, current: v("2.1.0") } }
+
+test "there is at most one check a day" {
+    assert check_due(NOW, .None)
+    assert !check_due(NOW, .Some(NOW))
+    assert !check_due(NOW, .Some(NOW - DAY + 1))
+    assert check_due(NOW, .Some(NOW - DAY))
+    assert check_due(NOW, .Some(NOW - 30 * DAY))
+}
+
+test "a check from the future is due" { assert check_due(NOW, .Some(NOW + 60)) }
+
+test "a script install that is due for a check updates in the background" {
+    let s = situation()
+    assert decide(s) == .Background
+    s.state.last_check = .Some(NOW - 60)
+    assert decide(s) == .Nothing
+}
+
+test "opting out, CI and pinned installs never update" {
+    let s = situation()
+    s.ci = .Some("true")
+    assert decide(s) == .Nothing
+    s = situation()
+    s.no_auto_update = .Some("1")
+    assert decide(s) == .Nothing
+    s.no_auto_update = .Some("0")
+    assert decide(s) == .Background
+    s.receipt = .None
+    assert decide(s) == .Nothing
+    s.receipt = .Some(Receipt { method: "script", auto_update: false })
+    assert decide(s) == .Nothing
+}
+
+test "the binaries of package managers never update" {
+    for owner in [Owner.Npx, Owner.NodePackage, Owner.Homebrew, Owner.Cargo, Owner.Unknown] {
+        let s = situation()
+        s.owner = owner
+        assert decide(s) == .Nothing
+    }
+}
+
+test "below the minimum version an attended run updates first" {
+    let s = situation()
+    s.state = State { last_check: .Some(NOW - 60), minimum_version: .Some(v("2.2.0")) }
+    // Hooks and scripts never wait for a download.
+    assert decide(s) == .Nothing
+    s.attended = true
+    assert decide(s) == .Foreground
+    s.state.minimum_version = .Some(v("2.1.0"))
+    assert decide(s) == .Nothing
+}
+
+test "unattended flags rule out an update that goes first" {
+    let unattended: Vec<Vec<str>> = [
+        ["workflow", "run", "--no-interactive"],
+        ["@org/pkg", "--no-interactive"],
+        ["workflow", "run", "--format", "jsonl"],
+        ["workflow", "status", "--format=json"],
+        ["workflow", "run", "--control"],
+    ]
+    for args in unattended { assert is_unattended(args) }
+    let others: Vec<Vec<str>> = [["workflow", "run"], ["search", "react", "--format", "text"]]
+    for args in others { assert !is_unattended(args) }
+}
+
+test "a manual update waits for a running one to finish" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("self-update", { dir =>
+            let .Some(running) = acquire_lock(dir) else { fail failed("no lock") }
+            // Another process ends the running update.
+            let command = std.sys.command("/bin/sh")
+            command.args = ["-c", "sleep 0.3; rm '${running.path}'"]
+            let other = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })?
+            let start = std.sys.Clock.now()
+            let lock = wait_for_lock(dir, 5 * SECOND)
+            let took = std.sys.Clock.now() - start
+            let _ = std.sys.IoChild.wait(move other)?
+            assert lock.is_some()
+            assert took >= 250_000_000
+        })?
+    }
+}
+
+test "a manual update gives up on a lock that stays" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("self-update", { dir =>
+            assert acquire_lock(dir).is_some()
+            assert wait_for_lock(dir, 300_000_000).is_none()
+        })?
+    }
+}
+
+test "only one update holds the lock" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("self-update", { dir =>
+            let .Some(first) = acquire_lock(dir) else { fail failed("no lock") }
+            assert acquire_lock(dir).is_none()
+            first.release()
+            assert acquire_lock(dir).is_some()
+        })?
+    }
+}
+
+test "the state is read back, and a broken one is empty" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("self-update", { dir =>
+            save_state(State { last_check: .Some(7), latest_version: .Some(v("2.2.0")) }, dir)?
+            let path = "${dir}/self-update.json"
+            assert std.sys.Fs.read_text(path)? == "{\n  \"last_check\": 7,\n  \"latest_version\": \"2.2.0\",\n  \"minimum_version\": null\n}"
+            let state = load_state(dir)
+            assert state.last_check == .Some(7)
+            assert state.latest_version is .Some(latest) && latest.to_str() == "2.2.0"
+            std.sys.write_text(path, "{\"last_check\":-1}")?
+            assert load_state(dir).last_check == .None
+        })?
+    }
+}

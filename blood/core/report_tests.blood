@@ -1,0 +1,75 @@
+namespace core
+
+priv fn step(id: str, name: str) -> StepLabel { StepLabel { id: .Some(id.clone()), name: .Some(name.clone()) } }
+
+priv fn report_of(diffs: Vec<FileDiff>, target: str) -> Report needs { std.sys.Host } fails { std.os.Errno } {
+    Report.of(ReportedRun {
+        codemod_name: "demo"
+        duration_ms: 12.0
+        dry_run: true
+        target_path: target.clone()
+        cli_version: "1.0.0"
+        files: FileCounts { modified: 4, unmodified: 2, with_errors: 1 }
+        diffs: diffs.clone()
+    })?
+}
+
+test "paths are shown below the target, or below the worktree that stands in for it" {
+    assert shown_path("/tmp/repo/src/app.ts", "/tmp/repo") == "src/app.ts"
+    assert shown_path("/Users/me/backstage.codemod-worktrees/codemod-123/src/plugins/catalog.ts", "/Users/me/backstage") == "src/plugins/catalog.ts"
+    assert shown_path("/outside/project/generated.txt", "/tmp/repo") == "/outside/project/generated.txt"
+    assert shown_path("rel/a", "./rel") == "rel/a"
+    assert shown_path("/a/b", "") == "/a/b"
+}
+
+test "a file that several steps changed is one entry, and one in each step's group" {
+    provide { std.sys.Host } {
+        let first = FileDiff { path: "/tmp/repo/src/app.ts", text: "@@ first", additions: 1, deletions: 0, step: step("step-1", "First Step") }
+        let second = FileDiff { path: "/tmp/repo/src/app.ts", text: "@@ second", additions: 2, deletions: 1, step: step("step-2", "Second Step") }
+        let r = report_of([first, second], "/tmp/repo")?
+        assert r.diffs.len() == 1
+        assert r.diffs[0].path == "src/app.ts"
+        assert r.diffs[0].additions == 3 && r.diffs[0].deletions == 1
+        assert r.diffs[0].diff_text == Option<str>.Some("Step: First Step\n@@ first\n\nStep: Second Step\n@@ second")
+        assert [group.step_name.clone() for group in r.diff_groups] == ["First Step", "Second Step"]
+    }
+}
+
+test "steps with empty ids are told apart by their names" {
+    let first = FileDiff { path: "/tmp/repo/src/app.ts", text: "@@ first", additions: 1, deletions: 0, step: step("", "First Step") }
+    let second = FileDiff { path: "/tmp/repo/src/app.ts", text: "@@ second", additions: 2, deletions: 1, step: step("", "Second Step") }
+    let groups = by_step([first, second], "/tmp/repo")
+    assert [group.step_name.clone() for group in groups] == ["First Step", "Second Step"]
+    assert groups[0].step_id.is_none() && groups[1].step_id.is_none()
+}
+
+test "what a nested codemod changed is grouped under the step that ran it" {
+    let parent = step("codemod-1", "Outer Codemod")
+    let first = FileDiff { path: "/tmp/repo/src/app.ts", text: "@@ first", additions: 1, deletions: 0, step: step("nested-1", "Nested Step One"), parent: parent.clone() }
+    let second = FileDiff { path: "/tmp/repo/src/other.ts", text: "@@ second", additions: 2, deletions: 1, step: step("nested-2", "Nested Step Two"), parent }
+    let groups = by_step([first, second], "/tmp/repo")
+    assert groups.len() == 1
+    assert groups[0].step_id == Option<str>.Some("codemod-1")
+    assert groups[0].step_name == "Outer Codemod"
+    assert groups[0].diffs.len() == 2
+}
+
+test "a report has the run's file counts and the diffs' line counts" {
+    provide { std.sys.Host } {
+        let r = report_of([FileDiff { path: "src/app.ts", text: "@@", additions: 3, deletions: 1 }], "/tmp/repo")?
+        assert r.stats.files_modified == 4
+        assert r.stats.total_additions == 3
+        assert r.stats.total_deletions == 1
+    }
+}
+
+test "a shared report has no text, steps or path of this machine" {
+    provide { std.sys.Host } {
+        let r = report_of([FileDiff { path: "/tmp/repo/src/app.ts", text: "@@", additions: 3, deletions: 1, step: step("step-1", "First Step") }], "/tmp/repo")?
+        let files = r.shared(.WithFiles)
+        assert files.target_path == "" && files.diff_groups.is_empty()
+        assert std.json.encode(files.diffs[0]) == r#"{"path":"src/app.ts","additions":3,"deletions":1}"#
+        assert r.shared(.MetricsOnly).diffs.is_empty()
+        assert r.shared(.MetricsOnly).stats.total_additions == 3
+    }
+}

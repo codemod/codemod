@@ -1,0 +1,165 @@
+/// The code of one step: a function that the build took out of the workflow,
+/// run once, on every selected file, or to fold what those gave.
+///
+/// Its isolates have every `codemod/*` module, the safe ones of LLRT, and
+/// imports from the workflow's directory. What the code changes is kept until
+/// it ends: whoever runs it commits that. The network, processes, other
+/// writes and timers fail with the declared step to use instead.
+namespace step_code
+
+pub struct Code {
+    /// Names the function's module.
+    pub id: str
+    pub source: str
+    /// The values it captured.
+    pub captures: std.json.Value
+}
+
+pub enum Work {
+    /// Call the function once: as a step, or with these arguments.
+    Call { args: Option<Vec<std.json.Value>>, ask: bool }
+    /// Call it with the dependency graph that `graph.*` calls with the number
+    /// 0 are about.
+    Graph { lockfiles: Vec<str>, skipped: std.json.Value }
+    Files(EachFile)
+    /// Fold these, each with the file it is about, in this order.
+    Fold { entries: Vec<(str, std.json.Value)>, initial: std.json.Value }
+    /// Load a script as the step's code would, to see whether it loads. The
+    /// `planned` files, by path, are there for it in place of the disk's.
+    Load { module: str, planned: Map<str, str> }
+}
+
+pub struct EachFile {
+    pub files: Vec<each_file.File>
+    /// Leaves out files without this text.
+    pub containing: Option<str> = .None
+    pub language: Option<str> = .None
+    /// How many files each isolate has in flight.
+    pub concurrency: u64 = 1
+    /// `semanticAnalysis: "workspace"`, for 2.1 compatibility mode.
+    pub workspace: bool = false
+    /// Whether the callback may call `ask()`.
+    pub ask: bool = false
+    pub reduce: Option<Reduce> = .None
+}
+
+/// A function that folds the callback's outputs, and what it starts from.
+pub struct Reduce { pub code: Code, pub initial: std.json.Value }
+
+pub struct Step {
+    pub work: Work
+    pub code: Code
+    /// The workflow file: `import.meta` is about it.
+    pub workflow: str
+    /// Where relative imports resolve from, and the package they stay in.
+    pub dir: str
+    pub package: str
+    pub target: str
+    /// For a dry run: the files that earlier steps would have changed, from
+    /// the target, with their text; none for one that is gone.
+    pub earlier: Option<Map<str, Option<str>>> = .None
+    /// 2.1 compatibility mode.
+    pub compat: bool = false
+    /// The run is of a workflow.yaml: its code gets the 1.x modules.
+    pub yaml: bool = false
+    /// Transforms may import a read-only `fs` of the target.
+    pub legacy_fs: bool = false
+    /// Lookups see only the file they are asked about, not the whole target.
+    pub file_scope: bool = false
+    /// The person's own ignore file: [[walk.resolve_global_ignore_env]].
+    pub global_ignore: Option<str> = .None
+}
+
+/// What a step's code did, once it is over. What became of each file is in
+/// `each_file.Report`.
+pub struct Done {
+    /// `{ ok, result, error }` of a function that was called once.
+    pub returned: std.json.Value = std.json.Value.Null
+    /// What `failStep` reported.
+    pub failure: Option<str> = .None
+    /// Files changed through 1.x transforms and `codemod/files`.
+    pub changes: Vec<target.UnwrittenFile> = []
+    pub committed: Vec<target.Committed> = []
+    pub reduced: Option<Result<Reduced, str>> = .None
+    /// The state and metrics of 1.x transforms.
+    pub v1: Option<std.json.Value> = .None
+}
+
+pub struct Reduced {
+    pub value: std.json.Value
+    pub changes: Vec<target.UnwrittenFile>
+    pub committed: Vec<target.Committed>
+}
+
+/// The code could not run, or was stopped.
+pub struct Failed { pub why: str }
+
+/// The run that a step belongs to.
+pub shareable service Host {
+    /// Answer the step's code, with text: `ask` with a request; `semver` with
+    /// an operation, an ecosystem and two operands; `deps.*` and `graph.*`;
+    /// and `upgrade.plan` with a path and what the step changed.
+    fn answer(name: str, args: Vec<std.json.Value>) -> Result<str, str>;
+    /// Take a line of the step's log.
+    fn log(line: str);
+    /// The code used an API that is not stable, or one that has a successor.
+    fn experimental(api: str);
+    fn deprecated(api: str);
+}
+
+pub const STOPPED: str = "the step was canceled"
+
+/// What running a step takes.
+pub bundle Engine = {
+    Host, sandbox.Wanted, Library, std.sys.Fs, std.sys.Clock, std.tasks.Tasks,
+}
+
+/// The engine library, for running steps.
+pub bundle Library = { sandbox.Library }
+
+pub layer LibraryLive = { sandbox.LibraryLive }
+
+/// Run the code until it is over.
+pub fn run(step: Step) -> Done needs { Engine, each_file.Report } fails { Failed } {
+    let ground = Ground {
+        resolver: engines.Resolver.open(.None)
+        base: if step.earlier is .Some(files) { staging.earlier(step.target, files) } else { .Disk }
+    }
+    defer engines.Resolver.close(ground.resolver)
+    if step.work is .Graph { .. } | .Load { .. } { return provide { language_core.SemanticProvider.Noop([]) } { once(step, ground)? } }
+    let scope_of = semantics_of(step)?
+    let inside = semantics.Inside.of(step.target)
+    provide { semantics.Languages(scope_of.within(inside)) } { provide { semantics.Confined(inside) } { match step.work {
+        .Fold { entries, initial } => fold_all(step, ground, entries, initial)
+        .Files(work) => for_each(step, ground, work)?
+        _ => once(step, ground)?
+    } } }
+}
+
+/// What the isolates of a step share, besides its files.
+struct Ground {
+    resolver: u64
+    base: staging.Base
+}
+
+/// The step's semantic analysis, before anything is asked.
+priv fn semantics_of(step: Step) -> semantics.Scope needs { std.sys.Fs } fails { Failed } {
+    if step.file_scope { return semantics.Scope { target: step.target.clone(), workspace: .None } }
+    let root = layout.canonical(step.target) catch { bad => fail Failed { why: "cannot resolve the target '${step.target}': ${wire.io_text(bad.kind)}" } }
+    let analyses = workflow_build.analyses_imported(step.code.source)
+    let known: Vec<str> = []
+    let earlier: Vec<(str, str)> = []
+    if step.work is .Files(work) {
+        // In 2.1 compatibility mode, `references()` found uses in files that
+        // were not visited yet.
+        if !analyses.is_empty() || (step.compat && work.workspace) {
+            let names = layout.RealNames.new()
+            for one in work.files { known.push((try names.canonical(one.file)).ok() ?? one.file.clone()) }
+        }
+        // In a dry run, answers describe what earlier steps left, not the disk.
+        if step.earlier is .Some(files) {
+            for (path, text) in files.entries() { earlier.push((target.under(root, path), if text is .Some(text) { text.clone() } else { "" })) }
+        }
+    }
+    semantics.Scope { target: step.target.clone(), workspace: .Some(root), types: analyses.contains("types"), known, texts: earlier }
+}

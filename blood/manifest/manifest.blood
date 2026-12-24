@@ -1,0 +1,303 @@
+/// `codemod.yaml`: what a package says about itself.
+namespace manifest
+
+pub const FILE: str = "codemod.yaml"
+pub const WORKFLOW_FILE: str = "workflow.yaml"
+priv const WORKFLOW_NAME: str = "default"
+
+pub struct Manifest {
+    pub schema_version: str
+    pub name: str
+    pub version: str
+    pub description: str
+    pub author: str
+    pub license: Option<str> = .None
+    pub copyright: Option<str> = .None
+    pub repository: Option<Repository> = .None
+    pub homepage: Option<str> = .None
+    pub bugs: Option<str> = .None
+    pub registry: Option<Registry> = .None
+    /// The one workflow of a package that has no `workflows`.
+    pub workflow: Option<str> = .None
+    pub workflows: Option<Vec<Workflow>> = .None
+    pub targets: Option<Targets> = .None
+    pub dependencies: Option<Vec<str>> = .None
+    pub keywords: Option<Vec<str>> = .None
+    pub category: Option<str> = .None
+    pub readme: Option<str> = .None
+    pub changelog: Option<str> = .None
+    pub documentation: Option<str> = .None
+    pub validation: Option<Validation> = .None
+    pub capabilities: Option<Vec<str>> = .None
+}
+
+@derive(Eq)
+pub enum Repository {
+    Url(str)
+    /// A package in a folder of its repository.
+    Folder { url: str, directory: Option<str> }
+}
+
+pub struct Registry {
+    pub access: Option<str> = .None
+    pub scope: Option<str> = .None
+    pub visibility: Option<str> = .None
+}
+
+pub struct Workflow {
+    pub name: str
+    pub path: str
+    pub description: Option<str> = .None
+    pub default: bool = false
+}
+
+pub struct Targets {
+    pub languages: Option<Vec<str>> = .None
+    pub frameworks: Option<Vec<str>> = .None
+    pub versions: Option<Map<str, str>> = .None
+}
+
+@derive(Copy)
+pub struct Validation {
+    pub strict: Option<bool> = .None
+    pub require_tests: Option<bool> = .None
+    pub min_test_coverage: Option<u64> = .None
+}
+
+/// Something in a manifest that cannot be.
+pub struct Problem { pub message: str }
+
+// Reading
+
+pub fn parse(text: str) -> Manifest fails { models.Bad } {
+    let f = Fields.of(models.from_yaml(text)?, "CodemodManifest", [
+        ("schema_version", .Text), ("name", .Text), ("version", .Text), ("description", .Text), ("author", .Text), ("license", .MaybeText)
+        ("copyright", .MaybeText), ("repository", .Repository), ("homepage", .MaybeText), ("bugs", .MaybeText), ("registry", .Registry)
+        ("workflow", .MaybeText), ("workflows", .Workflows), ("targets", .Targets), ("dependencies", .MaybeTexts), ("keywords", .MaybeTexts)
+        ("category", .MaybeText), ("readme", .MaybeText), ("changelog", .MaybeText), ("documentation", .MaybeText), ("validation", .Validation)
+        ("capabilities", .MaybeTexts)
+    ])?
+    Manifest {
+        schema_version: f.text("schema_version")?
+        name: f.text("name")?
+        version: f.text("version")?
+        description: f.text("description")?
+        author: f.text("author")?
+        license: f.maybe_text("license")?
+        copyright: f.maybe_text("copyright")?
+        repository: read_repository(f.value("repository"))?
+        homepage: f.maybe_text("homepage")?
+        bugs: f.maybe_text("bugs")?
+        registry: read_registry(f.value("registry"))?
+        workflow: f.maybe_text("workflow")?
+        workflows: read_workflows(f.value("workflows"))?
+        targets: read_targets(f.value("targets"))?
+        dependencies: f.maybe_texts("dependencies")?
+        keywords: f.maybe_texts("keywords")?
+        category: f.maybe_text("category")?
+        readme: f.maybe_text("readme")?
+        changelog: f.maybe_text("changelog")?
+        documentation: f.maybe_text("documentation")?
+        validation: read_validation(f.value("validation"))?
+        capabilities: f.maybe_texts("capabilities")?
+    }
+}
+
+/// What a field can be.
+@derive(Copy)
+priv enum Kind { Text, MaybeText, MaybeTexts, Bool, MaybeBool, Count, Env, Repository, Registry, Workflows, Targets, Validation }
+
+/// The fields of a record; unknown ones are nobody's business.
+struct Fields { t: models.Tree }
+
+/// The record in `t`. The first field in the document that is not what it can
+/// be counts, and only then one that is not there.
+fn Fields.of(t: models.Tree, name: str, known: Vec<(str, Kind)>) -> Fields fails { models.Bad } {
+    models.fields(t, name, [field.0.clone() for field in known])?
+    for i in 0..t.keys.len() {
+        for (key, kind) in known { if key == t.keys[i] { check(kind, t.items[i])? } }
+    }
+    Fields { t: t.clone() }
+}
+
+priv fn check(kind: Kind, t: models.Tree) fails { models.Bad } {
+    if t.kind is .Null && !(kind is .Text) && !(kind is .Bool) { return }
+    match kind {
+        .Text | .MaybeText => { let _ = models.text(t)? }
+        .Bool | .MaybeBool => { let _ = models.boolean(t)? }
+        .MaybeTexts => { let _ = models.texts(t)? }
+        .Count => { let _ = coverage(t)? }
+        .Env => { let _ = models.read_env(t)? }
+        .Repository => { let _ = read_repository(.Some(t.clone()))? }
+        .Registry => { let _ = read_registry(.Some(t.clone()))? }
+        .Workflows => { let _ = read_workflows(.Some(t.clone()))? }
+        .Targets => { let _ = read_targets(.Some(t.clone()))? }
+        .Validation => { let _ = read_validation(.Some(t.clone()))? }
+    }
+}
+
+priv fn coverage(t: models.Tree) -> u64 fails { models.Bad } {
+    if t.kind is .Number(n) {
+        if n.as_i64() is .Some(size) { if size < 0 { fail t.bad("invalid type: integer `${size}`, expected u32") } }
+    }
+    let size = models.count(t, "u32")?
+    if size > 4294967295 { fail t.bad("invalid value: integer `${size}`, expected u32") }
+    size
+}
+
+/// A field that says something.
+fn Fields.value(f: Fields, name: str) -> Option<models.Tree> {
+    let .Some(at) = f.t.keys.find_index({ key => key == name }) else { return .None }
+    if f.t.items[at].kind is .Null { .None } else { .Some(f.t.items[at].clone()) }
+}
+
+fn Fields.text(f: Fields, name: str) -> str fails { models.Bad } {
+    let .Some(at) = f.t.keys.find_index({ key => key == name }) else { fail models.missing(f.t, name) }
+    models.text(f.t.items[at])?
+}
+
+fn Fields.maybe_text(f: Fields, name: str) -> Option<str> fails { models.Bad } {
+    if f.value(name) is .Some(t) { .Some(models.text(t)?) } else { .None }
+}
+
+fn Fields.maybe_texts(f: Fields, name: str) -> Option<Vec<str>> fails { models.Bad } {
+    if f.value(name) is .Some(t) { .Some(models.texts(t)?) } else { .None }
+}
+
+fn Fields.maybe_bool(f: Fields, name: str) -> Option<bool> fails { models.Bad } {
+    if f.value(name) is .Some(t) { .Some(models.boolean(t)?) } else { .None }
+}
+
+priv fn read_repository(value: Option<models.Tree>) -> Option<Repository> fails { models.Bad } {
+    let .Some(t) = value else { return .None }
+    if t.kind is .Text { return .Some(Repository.Url(t.raw.clone())) }
+    try {
+        let f = Fields.of(t.buffered(t), "RepositoryConfig", [("url", .Text), ("directory", .MaybeText)])?
+        .Some(Repository.Folder { url: f.text("url")?, directory: f.maybe_text("directory")? })
+    } catch {
+        models.Bad { .. } => fail models.Bad { message: "data did not match any variant of untagged enum RepositoryMetadata" }
+    }
+}
+
+priv fn read_registry(value: Option<models.Tree>) -> Option<Registry> fails { models.Bad } {
+    let .Some(t) = value else { return .None }
+    let f = Fields.of(t, "RegistryConfig", [("access", .MaybeText), ("scope", .MaybeText), ("visibility", .MaybeText)])?
+    .Some(Registry { access: f.maybe_text("access")?, scope: f.maybe_text("scope")?, visibility: f.maybe_text("visibility")? })
+}
+
+priv fn read_workflows(value: Option<models.Tree>) -> Option<Vec<Workflow>> fails { models.Bad } {
+    let .Some(t) = value else { return .None }
+    .Some(models.list(t, { item => read_workflow(item)? })?)
+}
+
+priv fn read_workflow(t: models.Tree) -> Workflow fails { models.Bad } {
+    let f = Fields.of(t, "WorkflowEntry", [("name", .Text), ("path", .Text), ("description", .MaybeText), ("default", .Bool)])?
+    let at = t.keys.find_index({ key => key == "default" })
+    let default = if at is .Some(i) { models.boolean(t.items[i])? } else { false }
+    Workflow { name: f.text("name")?, path: f.text("path")?, description: f.maybe_text("description")?, default }
+}
+
+priv fn read_targets(value: Option<models.Tree>) -> Option<Targets> fails { models.Bad } {
+    let .Some(t) = value else { return .None }
+    let f = Fields.of(t, "TargetConfig", [("languages", .MaybeTexts), ("frameworks", .MaybeTexts), ("versions", .Env)])?
+    let versions: Option<Map<str, str>> = if f.value("versions") is .Some(found) { .Some(models.read_env(found)?) } else { .None }
+    .Some(Targets { languages: f.maybe_texts("languages")?, frameworks: f.maybe_texts("frameworks")?, versions })
+}
+
+priv fn read_validation(value: Option<models.Tree>) -> Option<Validation> fails { models.Bad } {
+    let .Some(t) = value else { return .None }
+    let f = Fields.of(t, "ValidationConfig", [("strict", .MaybeBool), ("require_tests", .MaybeBool), ("min_test_coverage", .Count)])?
+    let least: Option<u64> = if f.value("min_test_coverage") is .Some(found) { .Some(coverage(found)?) } else { .None }
+    .Some(Validation { strict: f.maybe_bool("strict")?, require_tests: f.maybe_bool("require_tests")?, min_test_coverage: least })
+}
+
+// Writing
+
+/// The manifest as the registry wants it: only `capabilities` is there even
+/// when it says nothing.
+pub fn Manifest.json(m: Manifest) -> std.json.Value {
+    let out = Record {}
+    out.put("schema_version", wire.text_value(m.schema_version))
+    out.put("name", wire.text_value(m.name))
+    out.put("version", wire.text_value(m.version))
+    out.put("description", wire.text_value(m.description))
+    out.put("author", wire.text_value(m.author))
+    out.text("license", m.license)
+    out.text("copyright", m.copyright)
+    match m.repository {
+        .None => {}
+        .Some(.Url(url)) => out.put("repository", wire.text_value(url))
+        .Some(.Folder { url, directory }) => {
+            let inner = Record {}
+            inner.put("url", wire.text_value(url))
+            inner.text("directory", directory)
+            out.put("repository", inner.value())
+        }
+    }
+    out.text("homepage", m.homepage)
+    out.text("bugs", m.bugs)
+    if m.registry is .Some(registry) {
+        let inner = Record {}
+        inner.text("access", registry.access)
+        inner.text("scope", registry.scope)
+        inner.text("visibility", registry.visibility)
+        out.put("registry", inner.value())
+    }
+    out.text("workflow", m.workflow)
+    if m.workflows is .Some(workflows) { out.put("workflows", models.list_json([entry.json() for entry in workflows])) }
+    if m.targets is .Some(targets) {
+        let inner = Record {}
+        inner.texts("languages", targets.languages)
+        inner.texts("frameworks", targets.frameworks)
+        if targets.versions is .Some(versions) {
+            let each = Record {}
+            let names = versions.keys()
+            names.sort()
+            for name in names { each.put(name, wire.text_value(versions.lookup(name) ?? "")) }
+            inner.put("versions", each.value())
+        }
+        out.put("targets", inner.value())
+    }
+    out.texts("dependencies", m.dependencies)
+    out.texts("keywords", m.keywords)
+    out.text("category", m.category)
+    out.text("readme", m.readme)
+    out.text("changelog", m.changelog)
+    out.text("documentation", m.documentation)
+    if m.validation is .Some(validation) {
+        let inner = Record {}
+        if validation.strict is .Some(strict) { inner.put("strict", std.json.Value.Bool(strict)) }
+        if validation.require_tests is .Some(tests) { inner.put("require_tests", std.json.Value.Bool(tests)) }
+        if validation.min_test_coverage is .Some(size) { inner.put("min_test_coverage", std.json.Value.from_u64(size)) }
+        out.put("validation", inner.value())
+    }
+    if m.capabilities.is_none() { out.put("capabilities", std.json.Value.Null) }
+    out.texts("capabilities", m.capabilities)
+    out.value()
+}
+
+fn Workflow.json(w: Workflow) -> std.json.Value {
+    let out = Record {}
+    out.put("name", wire.text_value(w.name))
+    out.put("path", wire.text_value(w.path))
+    out.text("description", w.description)
+    if w.default { out.put("default", std.json.Value.Bool(true)) }
+    out.value()
+}
+
+/// An object being written, without the fields that say nothing.
+struct Record { fields: Vec<(str, std.json.Value)> = [] }
+
+fn Record.put(mut r: Record, name: str, value: std.json.Value) { r.fields.push((name.clone(), value.clone())) }
+
+fn Record.text(mut r: Record, name: str, value: Option<str>) { if value is .Some(text) { r.put(name, wire.text_value(text)) } }
+
+fn Record.texts(mut r: Record, name: str, value: Option<Vec<str>>) {
+    if value is .Some(texts) { r.put(name, wire.list_value(texts)) }
+}
+
+fn Record.value(r: Record) -> std.json.Value {
+    let out = std.json.object()
+    for (name, value) in r.fields { out.push(name, value) }
+    out.finish()
+}

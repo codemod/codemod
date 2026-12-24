@@ -1,0 +1,101 @@
+namespace harness
+
+/// A package's skill with this marker, in its own directory.
+priv fn authored(box: Sandbox, id: str, marker: str) -> SkillPackage needs { std.sys.Fs } fails { std.sys.IoError } {
+    let source = "${box.root}/authored-skill/${id.replace("@", "").replace("/", "__")}"
+    put_file("${source}/SKILL.md", "---\nname: \"${id}\"\ndescription: \"Migrate Jest test suites to Vitest.\"\nallowed-tools:\n  - Bash(codemod *)\n---\n${marker}\ncodemod-skill-version: 0.1.0\n")?
+    put_file("${source}/references/index.md", "# References\n\n- [Usage](./usage.md)\n")?
+    put_file("${source}/references/usage.md", "# Usage\n")?
+    SkillPackage { id: id.clone(), version: "0.1.0", description: "Migrate tests: Jest -> Vitest", source }
+}
+
+test "a package's skill is copied with all its files" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let package = authored(box, "jest-to-vitest", PACKAGE_MARKER)?
+        let skill = "${file_text("${package.source}/SKILL.md")}\n# custom-authored\n"
+        put_file("${package.source}/SKILL.md", skill)?
+        put_file("${package.source}/notes.md", "author note\n")?
+        put_file("${package.source}/references/deep/additional.md", "# Extra guidance\n\nCustom guidance.\n")?
+        let installed = install_package_skill(.Claude, package, .Project, false, box.runtime)?
+        assert installed.name == "jest-to-vitest"
+        assert installed.version == .Some("0.1.0")
+        let folder = "${box.runtime.cwd}/.claude/skills/jest-to-vitest"
+        assert installed.path == "${folder}/SKILL.md"
+        assert file_text(installed.path) == skill
+        assert file_text("${folder}/notes.md") == "author note\n"
+        assert file_text("${folder}/references/deep/additional.md") == "# Extra guidance\n\nCustom guidance.\n"
+        // Again is fine.
+        assert install_package_skill(.Claude, package, .Project, false, box.runtime)?.path == installed.path
+    }
+}
+
+test "every agent gets a package's skill, and finds it sound" {
+    provide { std.sys.Host } {
+        for harness in ALL_HARNESSES {
+            let box = sandbox()?
+            defer { drop_folder(box.root) }
+            let package = authored(box, "sample-skill", PACKAGE_MARKER)?
+            let installed = install_package_skill(harness, package, .Project, false, box.runtime)?
+            assert installed.path == "${skills_root(harness, .Project, box.runtime)?}/sample-skill/SKILL.md"
+            assert list_skills(harness, box.runtime)?.any({ skill => skill.name == "sample-skill" })
+            assert problems(harness, box.runtime)? == [("sample-skill", .None)]
+        }
+    }
+}
+
+test "Goose's user skills go into its config directory" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let package = authored(box, "debarrel", PACKAGE_MARKER)?
+        assert install_package_skill(.Goose, package, .User, false, box.runtime)?.path == "${box.home}/.config/goose/skills/debarrel/SKILL.md"
+    }
+}
+
+test "a skill with other content needs force" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let package = authored(box, "jest-to-vitest", PACKAGE_MARKER)?
+        assert !package_requires_force(.Claude, package, .Project, box.runtime)?
+        let _ = install_package_skill(.Claude, package, .Project, false, box.runtime)?
+        assert !package_requires_force(.Claude, package, .Project, box.runtime)?
+        put_file("${package.source}/references/new-notes.md", "# New notes\n")?
+        assert package_requires_force(.Claude, package, .Project, box.runtime)?
+        let refused = try install_package_skill(.Claude, package, .Project, false, box.runtime)
+        assert refused is .Err(.SkillPackageInstallFailed(message)) && message.contains("--force")
+        let _ = install_package_skill(.Claude, package, .Project, true, box.runtime)?
+        assert !package_requires_force(.Claude, package, .Project, box.runtime)?
+    }
+}
+
+test "a scoped package has one directory" {
+    let runtime = Runtime { version: TEST_VERSION, cwd: "/w", home: .Some("/h"), codex_home: .None, executable: .None, path: .None }
+    let package = SkillPackage { id: "@codemod/jest-to-vitest", version: "0.1.0", description: "Migrates", source: "/s" }
+    assert package_target(.Claude, package, .Project, runtime)? == "/w/.claude/skills/codemod__jest-to-vitest"
+}
+
+test "a package's skill has to be complete" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        check_package(authored(box, "@codemod/jest-to-vitest", PACKAGE_MARKER)?)?
+        let wrong = authored(box, "debarrel", CORE_MARKER)?
+        let refused = try check_package(wrong)
+        assert failure(refused) == "Skill package install failed: Authored package SKILL.md has unsupported compatibility marker `codemod-compatibility: mcs-v1`; expected `codemod-compatibility: skill-package-v1`"
+        wrong.id = " "
+        let refused = try install_package_skill(.Claude, wrong, .Project, false, box.runtime)
+        assert refused is .Err(.SkillPackageInstallFailed(message)) && message.contains("cannot be empty")
+    }
+}
+
+test "failures have their codes" {
+    let missing = HarnessError.SkillPackageNotFound("missing-package")
+    assert missing.code() == "E_SKILL_PACKAGE_NOT_FOUND"
+    assert missing.exit_code() == 27
+    let failed = HarnessError.SkillPackageInstallFailed("permission denied")
+    assert failed.code() == "E_SKILL_PACKAGE_INSTALL_FAILED"
+    assert failed.exit_code() == 28
+}

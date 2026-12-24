@@ -1,0 +1,328 @@
+/// The decision APIs over HTTP: TypeSafe's System One (`POST /v1/systemone`)
+/// and OpenAI's Decisions API (`POST /v1/decisions`).
+///
+/// Requests are retried on connection errors, timeouts and HTTP 408, 409, 429
+/// and 5xx, with jittered exponential backoff, or after `retry-after-ms` or
+/// `Retry-After` when the server sends one. At most `DECISION_CONCURRENCY`
+/// requests are in flight at once, and a run sends at most
+/// `DECISION_MAX_CALLS` (retries not counted), when set.
+namespace assess
+
+/// What a run's models are made of.
+pub struct Sources {
+    layers: Layers
+    env: Map<str, str>
+    /// `codemod/<version>`, the user agent.
+    agent: str
+    /// The file that the message about a missing key names.
+    user_config: Option<str>
+    concurrency: u64
+    max_calls: Option<u64>
+    retry: Retry = Retry {}
+}
+
+@derive(Copy)
+priv struct Retry {
+    times: u32 = 3
+    first_ms: u64 = 500
+    longest_ms: u64 = 8_000
+}
+
+/// `version` is the CLI's; `user_config` is [[assess.user_config_path]].
+pub fn Sources.new(layers: Layers, env: Map<str, str>, version: str, user_config: Option<str>) -> Sources fails { Failed } {
+    let concurrency = concurrency(env)?
+    let max_calls = max_calls(env)?
+    Sources { layers: layers.clone(), env: env.clone(), agent: "codemod/${version}", user_config: user_config.clone(), concurrency, max_calls }
+}
+
+/// The settings a call gets. A nested codemod's package chose `workflow`, in
+/// place of the run's.
+priv fn settings_for(sources: Sources, call: ModelPreference, workflow: Option<ModelPreference>) -> Settings fails { Failed } {
+    let layers = Layers { workflow: if workflow is .Some(own) { own.clone() } else { sources.layers.workflow.clone() }, user: sources.layers.user.clone() }
+    resolve(call, layers, sources.env)?
+}
+
+/// The most that is read of an error's body, in characters.
+priv const ERROR_BODY_LIMIT: u64 = 500
+priv const MAX_RETRY_AFTER_NS: f64 = 60_000_000_000.0
+priv const CANCELED: str = "the assessment was canceled"
+/// How often a call that waits for its turn looks whether it was canceled.
+priv const TURN_LOOK_MS: i64 = 50
+
+/// Send `request` to `settings`, whatever the request names.
+priv fn send(sources: Sources, turns: std.sync.Semaphore, sent: std.sync.Atomic<u64>, settings: Settings, request: DecisionRequest) -> DecisionResponse
+    needs { web.Web, std.tasks.Tasks, std.sys.Clock } fails { Failed } {
+    let .Some(key) = settings.api_key else {
+        fail Failed { message: "no API key for ${settings.provider.display_name()} (${settings.host}): set ${settings.key_vars()}" }
+    }
+    let body = wire.compact(encode(settings, request)?)
+    while !turns.acquire_timeout(1, std.time.millis(TURN_LOOK_MS)) {
+        if std.tasks.scope_cancelled() { fail Failed { message: CANCELED } }
+    }
+    defer turns.release(1)
+    if sources.max_calls is .Some(max) && sent.fetch_add(1, .SeqCst) >= max {
+        let requests = if max == 1 { "request" } else { "requests" }
+        fail Failed { message: "ask() from codemod/ai reached the run's limit of ${max} decision model ${requests} (DECISION_MAX_CALLS); nothing was sent" }
+    }
+    let answer = post(sources, settings, key, body, request.timeout_ms)?
+    decode(settings, request, answer)?
+}
+
+/// The request body for the provider.
+priv fn encode(settings: Settings, request: DecisionRequest) -> std.json.Value fails { Failed } {
+    match settings.provider {
+        .SystemOne => {
+            let questions = std.json.object()
+            for (id, question) in request.questions { questions.push(id, systemone_question(question)) }
+            object_of([("model", wire.text_value(settings.model)), ("state", wire.text_value(request.state)), ("questions", questions.finish())])
+        }
+        .OpenAi => {
+            if request.questions.len() > 400 { fail Failed { message: "OpenAI Decisions take at most 400 questions per request" } }
+            let questions = [openai_question(id, question) for (id, question) in request.questions]
+            object_of([("model", wire.text_value(settings.model)), ("input", wire.text_value(request.state)), ("questions", list_of(move questions))])
+        }
+    }
+}
+
+priv fn systemone_question(question: DecisionQuestion) -> std.json.Value {
+    match question {
+        .YesNo { instructions, yes, no } => {
+            let fields = [("type", wire.text_value("noul")), ("instructions", wire.text_value(instructions))].to_vec()
+            if yes.is_some() || no.is_some() {
+                fields.push(("criteria", object_of([("true", wire.opt_value(yes)), ("false", wire.opt_value(no))])))
+            }
+            object_of(fields)
+        }
+        .Choice { instructions, options } => {
+            let criteria = std.json.object()
+            for option in options { criteria.push(option.name, wire.opt_value(option.description)) }
+            object_of([("type", wire.text_value("choice")), ("instructions", wire.text_value(instructions)), ("criteria", criteria.finish())])
+        }
+        .Score { instructions, levels } => {
+            let criteria = [if level.description is .Some(text) { "${level.name}: ${text}" } else { level.name.clone() } for level in levels]
+            object_of([("type", wire.text_value("score")), ("instructions", wire.text_value(instructions)), ("criteria", wire.list_value(criteria))])
+        }
+    }
+}
+
+priv fn openai_question(name: str, question: DecisionQuestion) -> std.json.Value {
+    let (kind, instructions) = match question {
+        .YesNo { instructions, yes, no } => {
+            let text = instructions.clone()
+            if yes is .Some(when) { text.push("\n\nAnswer yes when: ${when}") }
+            if no is .Some(when) { text.push("\n\nAnswer no when: ${when}") }
+            ("predicate", text)
+        }
+        .Choice { instructions, .. } => ("choice", instructions.clone())
+        .Score { instructions, .. } => ("score", instructions.clone())
+    }
+    let fields = [("type", wire.text_value(kind)), ("name", wire.text_value(name)), ("instructions", wire.text_value(instructions))].to_vec()
+    match question {
+        .YesNo { .. } => {}
+        .Choice { options, .. } => fields.push(("choices", described_as("value", options)))
+        .Score { levels, .. } => fields.push(("levels", described_as("label", levels)))
+    }
+    object_of(fields)
+}
+
+/// Options or levels, each with a description: its own name for want of one.
+priv fn described_as(name_key: str, entries: Vec<Described>) -> std.json.Value {
+    let out = [
+        object_of([(name_key.clone(), wire.text_value(entry.name)), ("description", wire.text_value(entry.description ?? entry.name.clone()))]) for entry in entries
+    ]
+    list_of(move out)
+}
+
+/// The response in the engine's shapes. Answer values are checked when the
+/// typed answers are made.
+priv fn decode(settings: Settings, request: DecisionRequest, body: std.json.Value) -> DecisionResponse fails { Failed } {
+    let answers: Map<str, DecisionAnswer> = Map.new()
+    let got = body.get_view("answers") ?? std.json.Value.Null
+    match settings.provider {
+        .SystemOne => {
+            let .Object { keys, values } = got else { fail unreadable(settings, "answers must be an object") }
+            for i in 0..keys.len() {
+                let .Some(answer) = systemone_answer(values[i]) else { fail unreadable(settings, "answer '${keys[i]}'") }
+                answers.insert(keys[i].clone(), answer)
+            }
+        }
+        .OpenAi => {
+            let .List { items } = got else { fail unreadable(settings, "answers must be an array") }
+            for i in 0..items.len() {
+                // Answers come in question order; the name says whose.
+                let given = text_at(items[i], "name")
+                if given.is_none() && i < request.questions.len() { given = .Some(request.questions[i].0.clone()) }
+                let .Some(name) = given else { fail unreadable(settings, "an answer has no name") }
+                let .Some(answer) = openai_answer(items[i]) else { fail unreadable(settings, "answer '${name}'") }
+                answers.insert(name, answer)
+            }
+        }
+    }
+    let usage = body.get_view("usage") ?? std.json.Value.Null
+    DecisionResponse {
+        provider: settings.provider.id()
+        model: text_at(body, "model") ?? settings.model.clone()
+        answers
+        usage: TokenUsage { input: count_at(usage, "input_tokens") ?? 0, output: count_at(usage, "output_tokens") ?? 0 }
+    }
+}
+
+priv fn unreadable(settings: Settings, what: str) -> Failed {
+    Failed { message: "${settings.provider.display_name()} returned a response the engine cannot read: ${what}" }
+}
+
+priv fn text_at(value: std.json.Value, key: str) -> Option<str> { value.get_view(key)?.as_str() }
+
+/// A number that is not negative and is written without a point.
+priv fn count_at(value: std.json.Value, key: str) -> Option<u64> {
+    let .Number(n) = value.get_view(key)? else { return .None }
+    whole_number(n.text)
+}
+
+priv fn number_at(value: std.json.Value, key: str) -> Option<f64> { as_number(value.get_view(key)?) }
+
+priv fn as_number(value: std.json.Value) -> Option<f64> {
+    if value is .Number(n) { (try std.num.parse_f64(n.text)).ok() } else { .None }
+}
+
+priv fn probabilities_of(answer: std.json.Value) -> Option<Map<str, f64>> {
+    let .Object { keys, values } = answer.get_view("probabilities")? else { return .None }
+    let probabilities: Map<str, f64> = Map.new()
+    for i in 0..keys.len() { probabilities.insert(keys[i].clone(), as_number(values[i])?) }
+    .Some(probabilities)
+}
+
+priv fn systemone_answer(answer: std.json.Value) -> Option<DecisionAnswer> {
+    match text_at(answer, "type")? {
+        "noul" => .Some(.YesNo(number_at(answer, "noul")?))
+        "choice" => {
+            let choice = text_at(answer, "choice")?
+            .Some(.Choice { choice, probabilities: probabilities_of(answer)?, confidence: number_at(answer, "confidence")? })
+        }
+        "score" => {
+            let score = number_at(answer, "score")?
+            let by_level = probabilities_of(answer)?
+            let levels = by_level.keys()
+            levels.sort()
+            let probabilities: Map<u64, f64> = Map.new()
+            for level in levels { probabilities.insert(whole_number(level)?, by_level.lookup(level)?) }
+            .Some(.Score { score, probabilities, confidence: number_at(answer, "confidence")? })
+        }
+        _ => .None
+    }
+}
+
+priv fn openai_answer(answer: std.json.Value) -> Option<DecisionAnswer> {
+    match text_at(answer, "type")? {
+        "refusal" => .Some(.Refused)
+        "predicate" => .Some(.YesNo(number_at(answer, "probability")?))
+        "choice" => {
+            let choice = text_at(answer, "choice")?
+            let .List { items } = answer.get_view("probabilities")? else { return .None }
+            let probabilities: Map<str, f64> = Map.new()
+            for i in 0..items.len() { probabilities.insert(text_at(items[i], "value")?, number_at(items[i], "probability")?) }
+            .Some(.Choice { choice, probabilities, confidence: number_at(answer, "confidence")? })
+        }
+        "score" => {
+            let score = number_at(answer, "score")?
+            let .List { items } = answer.get_view("probabilities")? else { return .None }
+            let probabilities: Map<u64, f64> = Map.new()
+            for i in 0..items.len() { probabilities.insert(count_at(items[i], "value")?, number_at(items[i], "probability")?) }
+            .Some(.Score { score, probabilities, confidence: number_at(answer, "confidence")? })
+        }
+        _ => .None
+    }
+}
+
+/// POST `body` and return the parsed 2xx response.
+priv fn post(sources: Sources, settings: Settings, key: str, body: str, timeout_ms: u64) -> std.json.Value
+    needs { web.Web, std.tasks.Tasks, std.sys.Clock } fails { Failed } {
+    let longest = 18446744073709u64
+    let request = web.Request {
+        method: "POST"
+        url: settings.url.clone()
+        headers: [
+            (settings.auth_header.clone(), if settings.auth_header == "authorization" { "Bearer ${key}" } else { key.clone() }),
+            ("content-type", "application/json"), ("accept", "application/json"), ("user-agent", sources.agent.clone()),
+        ]
+        body: std.bytes.of_str(body)
+        timeout_ns: (if timeout_ms > longest { longest } else { timeout_ms }) * 1_000_000
+    }
+    let attempt = 0u32
+    loop {
+        let (failure, again, wait) = match (try web.Web.send(request)) {
+            .Ok(response) => {
+                let answer = read_response(settings, response)
+                if answer is .Answer(value) { return value.clone() }
+                let .Refused { why, again } = answer else { fail Failed { message: "${settings.provider.display_name()} returned a body that is not JSON" } }
+                (why.clone(), again, retry_after(response))
+            }
+            .Err(error) => (unreached(settings, error, timeout_ms), true, Option<u64>.None)
+        }
+        if std.tasks.scope_cancelled() { fail Failed { message: CANCELED } }
+        if !again || attempt >= sources.retry.times { fail Failed { message: failure } }
+        let pause = wait ?? backoff(sources.retry, attempt)
+        std.tasks.sleep(std.time.Duration { ns: pause.to_i64() }) catch { std.tasks.Cancelled => fail Failed { message: CANCELED } }
+        attempt += 1
+    }
+}
+
+priv enum Read {
+    Answer(std.json.Value)
+    NotJson
+    Refused { why: str, again: bool }
+}
+
+priv fn read_response(settings: Settings, response: web.Response) -> Read {
+    let text = response.text()
+    let code = response.status
+    if response.ok() {
+        let read: Option<std.json.Value> = try wire.parse(std.bytes.of_str(text), { mut r => r.value()? })
+        return if read is .Some(value) { .Answer(value.clone()) } else { .NotJson }
+    }
+    let name = settings.provider.display_name()
+    let again = code == 408 || code == 409 || code == 429 || (code >= 500 && code < 600)
+    if code == 401 || code == 403 { return .Refused { why: "${name} refused the key (${code}): check ${settings.key_vars()}", again } }
+    let detail = trimmed(first_characters(text, ERROR_BODY_LIMIT))
+    .Refused { why: if detail.is_empty() { "${name} responded ${code}" } else { "${name} responded ${code}: ${detail}" }, again }
+}
+
+priv fn first_characters(text: str, limit: u64) -> str {
+    let taken = 0u64
+    for (at, _c) in text.char_indices() {
+        if taken == limit { return text[..at].clone() }
+        taken += 1
+    }
+    text.clone()
+}
+
+/// Without the URL's query or the request: never the key.
+priv fn unreached(settings: Settings, error: web.Unreachable, timeout_ms: u64) -> str {
+    let name = settings.provider.display_name()
+    if error.timed_out {
+        let seconds = (timeout_ms / 1000).to_f64() + ((timeout_ms % 1000) * 1_000_000).to_f64() / 1000000000.0
+        return "${name} did not answer within ${expr.plain_float(seconds)}s"
+    }
+    let reason = error.reason.clone()
+    let at = reason.find(" for url (") ?? reason.len()
+    "could not reach ${name} at ${settings.host}: ${reason[..at]}"
+}
+
+/// How long the server asks to wait, in nanoseconds, if that is not too long.
+priv fn retry_after(response: web.Response) -> Option<u64> {
+    let millis = number_in_header(response, "retry-after-ms")
+    let ns = if millis is .Some(ms) { ms / 1000.0 * 1000000000.0 } else { number_in_header(response, "retry-after")? * 1000000000.0 }
+    if ns >= 0.0 && ns <= MAX_RETRY_AFTER_NS { .Some(ns.round().to_u64()) } else { .None }
+}
+
+priv fn number_in_header(response: web.Response, name: str) -> Option<f64> { expr.parse_float(trimmed(response.header(name)?)) }
+
+/// How long to wait before another attempt, in nanoseconds: up to a quarter
+/// less than it could be, so workers that failed together retry apart.
+priv fn backoff(retry: Retry, attempt: u32) -> u64 needs { std.sys.Clock } {
+    let delay = retry.first_ms
+    for _ in 0..attempt { if delay < retry.longest_ms { delay *= 2 } }
+    if delay > retry.longest_ms { delay = retry.longest_ms }
+    let part = std.sys.Clock.wall().ns.to_u64() % 1000
+    delay * 1_000_000 - delay * 250 * part
+}

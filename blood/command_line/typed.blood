@@ -1,0 +1,32 @@
+namespace command_line
+
+/// The command line that `words` stand for when they begin with a package
+/// instead of a command: `codemod @org/pkg --dry-run` runs that package.
+pub fn implicit_run(words: [str]) -> Option<Vec<str>> {
+    if words.is_empty() || !is_package_name(words[0]) { return .None }
+    let run: Vec<str> = ["run"]
+    for word in words { run.push(word.clone()) }
+    .Some(run)
+}
+
+priv fn is_package_name(word: str) -> bool {
+    if word.starts_with("-") { return false }
+    if word.starts_with("@") { if word.contains("/") { return true } } else if word.contains("@") { return true }
+    !program("").commands.any({ command => !command.hidden && command.name == word })
+}
+
+/// Whether this invocation sends no telemetry. The flag of an implicit run is
+/// still among the words that come after the package.
+pub fn opts_out(typed: args.Typed) -> bool needs { std.sys.Env } {
+    typed.has("disable-analytics") || typed.all("trailing-args").contains("--disable-analytics") || do_not_track(std.sys.Env.var("DO_NOT_TRACK"))
+}
+
+/// The `DO_NOT_TRACK` convention (consoledonottrack.com): anything but empty,
+/// `0` or `false` opts out.
+priv fn do_not_track(value: Option<str>) -> bool {
+    let said = std.text.ascii_lower_str(std.text.trim(value ?? ""))
+    !(said.is_empty() || said == "0" || said == "false")
+}
+
+/// The kinds that `--approve=<kinds>` names, or all.
+pub const EVERY_KIND: str = "*"

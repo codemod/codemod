@@ -1,0 +1,233 @@
+/// The facts of a file while they are collected. A node of the syntax tree is
+/// a number of type u64 here, and a node of the value flow one of type u32.
+/// The latter are known by their range: two nodes of the tree with the same
+/// range (`{ x }`, `a?.b`) are one.
+namespace javascript_facts
+
+struct Builder {
+    script: engines.script.Detailed
+    source: str
+    facts: flow.Facts = flow.Facts {}
+    graph: flow.Graph = flow.Graph.new()
+    lists: Tables = Tables {}
+    /// Names that are not among the texts of the tree. Their numbers go on
+    /// after those.
+    names: Map<str, ()> = Map.new()
+    /// The flow node of each node of the tree, as far as one was asked for.
+    placed: Vec<u32>
+    by_range: Map<u64, u32> = Map.new()
+    /// The function that each node of the tree is.
+    function_at: Vec<u32>
+    /// The node of the tree of each function.
+    function_nodes: Vec<u64> = []
+    /// The innermost function around each node of the tree.
+    enclosing: Vec<u32>
+    /// The flow node of each symbol.
+    bindings: Vec<u32>
+    /// Edges that are found now come from what a builtin method does.
+    is_modelling: bool = false
+    /// Where to pass on what callbacks return, once that is known.
+    awaiting: Vec<Returned> = []
+    /// The type declarations of each interface, alias and class, by symbol.
+    declared: Map<u64, Vec<Declaration>> = Map.new()
+}
+
+/// Lists of the facts, which are put together at the end.
+struct Tables {
+    object_copies: Map<u32, Vec<flow.ObjectPart>> = Map.new()
+    object_members: Map<u32, Vec<flow.Named>> = Map.new()
+    binding_stores: Map<u32, Vec<flow.Named>> = Map.new()
+    class_methods: Map<u32, Vec<flow.Named>> = Map.new()
+    class_fields: Map<u32, Vec<flow.Named>> = Map.new()
+    descriptor_values: Map<u32, Vec<flow.Named>> = Map.new()
+    members: Map<u32, Vec<flow.MemberDeclaration>> = Map.new()
+    array_elements: Map<u32, Vec<Option<u32>>> = Map.new()
+    container_sites: Map<u32, Vec<flow.ContainerSite>> = Map.new()
+}
+
+/// What the callback `function` returns flows to `target`.
+@derive(Copy)
+struct Returned { function: u32, target: u32, via: language_core.FlowEdgeKind }
+
+/// A declaration of a type: where it starts and its place in the facts.
+@derive(Copy)
+struct Declaration { start: u64, id: u32 }
+
+/// No entry, in the tables of a builder.
+const NONE: u32 = 4294967295
+
+fn some(entry: u32) -> Option<u32> { if entry == NONE { .None } else { .Some(entry) } }
+
+fn Builder.new(move script: engines.script.Detailed, move source: str) -> Builder {
+    let nodes = script.tree.nodes.len()
+    let symbols = script.tree.symbols.len()
+    Builder {
+        script, source
+        placed: Vec.filled(nodes, NONE)
+        function_at: Vec.filled(nodes, NONE)
+        enclosing: Vec.filled(nodes, NONE)
+        bindings: Vec.filled(symbols, NONE)
+    }
+}
+
+fn Builder.finish(move b: Builder) -> flow.Source {
+    let (out, into) = b.graph.edges()
+    let Builder { script, source, facts, lists, names, .. } = move b
+    let texts = script.tree.texts
+    texts.append_move(names.keys())
+    facts.out_edges = out
+    facts.in_edges = into
+    facts.object_copies = flow.Lists.from_map(move lists.object_copies)
+    facts.object_members = flow.Lists.from_map(move lists.object_members)
+    facts.binding_stores = flow.Lists.from_map(move lists.binding_stores)
+    facts.class_methods = flow.Lists.from_map(move lists.class_methods)
+    facts.class_fields = flow.Lists.from_map(move lists.class_fields)
+    facts.descriptor_values = flow.Lists.from_map(move lists.descriptor_values)
+    facts.member_declarations = flow.Lists.from_map(move lists.members)
+    facts.array_elements = flow.Lists.from_map(move lists.array_elements)
+    facts.container_sites = flow.Lists.from_map(move lists.container_sites)
+    flow.Source { facts, names: texts, text: source, traces_copies: true }
+}
+
+fn range_of(span: engines.script.Span) -> language_core.ByteRange {
+    language_core.ByteRange { start: span.start.to_u32(), end: span.end.to_u32() }
+}
+
+fn Builder.count(b: Builder) -> u64 { b.script.tree.nodes.len() }
+
+fn Builder.kind(b: Builder, at: u64) -> engines.script.Kind { b.script.tree.nodes[at].kind }
+
+fn Builder.span(b: Builder, at: u64) -> engines.script.Span { b.script.tree.nodes[at].span }
+
+fn Builder.range(b: Builder, at: u64) -> language_core.ByteRange { range_of(b.span(at)) }
+
+/// The module is its own parent.
+fn Builder.parent(b: Builder, at: u64) -> u64 { b.script.tree.nodes[at].parent ?? at }
+
+fn Builder.parent_kind(b: Builder, at: u64) -> engines.script.Kind { b.kind(b.parent(at)) }
+
+fn Builder.inner(b: Builder, expression: u64) -> u64 { b.script.tree.inner(expression) }
+
+/// A name by the number of its text in the tree.
+fn named(text: u64) -> flow.Name { flow.Name { id: text.to_u32() } }
+
+fn maybe_named(text: Option<u64>) -> Option<flow.Name> { if text is .Some(text) { .Some(named(text)) } else { .None } }
+
+/// The name of an identifier.
+fn Builder.name_at(b: Builder, identifier: u64) -> flow.Name { named(b.script.tree.nodes[identifier].text ?? 0) }
+
+/// What stands after the dot of `object.name`.
+fn Builder.member_name(b: Builder, member: u64) -> flow.Name { b.name_at(b.script.tree.after(member) - 1) }
+
+fn Builder.static_name(b: Builder, key: u64) -> Option<flow.Name> { maybe_named(b.script.tree.static_name(key)) }
+
+/// A name that the tree does not have.
+fn Builder.name(mut b: Builder, text: str) -> flow.Name { named(b.script.tree.texts.len() + b.names.ensure_str(text, ())) }
+
+fn Builder.text(b: Builder, name: flow.Name) -> view str from { b } {
+    let own = b.script.tree.texts.len()
+    let at = name.id.to_u64()
+    if at < own { b.script.tree.texts[at] } else { b.names.keys_view()[at - own] }
+}
+
+/// The name of a private member: `#name`.
+fn Builder.private_name(mut b: Builder, identifier: u64) -> flow.Name {
+    let name = "#${b.text(b.name_at(identifier))}"
+    b.name(name)
+}
+
+/// The name of a member of a class.
+fn Builder.class_key(mut b: Builder, key: u64) -> Option<flow.Name> {
+    if b.kind(key) is .PrivateIdentifier { .Some(b.private_name(key)) } else { b.static_name(key) }
+}
+
+priv const LONGEST_EXCERPT: u64 = 80
+
+/// The beginning of what is written at a place.
+fn Builder.excerpt(b: Builder, at: u64) -> str {
+    let span = b.span(at)
+    let text: view str = b.source[span.start..span.end]
+    if text.len() <= LONGEST_EXCERPT { return text.to_owned() }
+    let characters: u64 = 0
+    for at in 0..text.len() {
+        if !text.is_char_boundary(at) { continue }
+        if characters == LONGEST_EXCERPT { return "${text[..at]}…" }
+        characters += 1
+    }
+    text.to_owned()
+}
+
+/// The flow node of a range.
+fn Builder.place(mut b: Builder, span: engines.script.Span) -> u32 {
+    let new = b.facts.nodes.len()
+    let found = b.by_range.ensure(span.start << 32 | span.end, new.to_u32())
+    if found < new { return found.to_u32() }
+    b.facts.nodes.push(flow.Node { range: range_of(span), kind: .Expression, name: .None, index: .None, function: .None, binding: false })
+    b.graph.add_node()
+    new.to_u32()
+}
+
+/// The flow node of a node of the tree.
+fn Builder.node(mut b: Builder, at: u64) -> u32 {
+    let known = b.placed[at]
+    if known != NONE { return known }
+    let node = b.place(b.span(at))
+    b.placed[at] = node
+    node
+}
+
+/// Say what a flow node is. The first who knows better than `Expression` is
+/// right.
+fn Builder.describe(mut b: Builder, node: u32, kind: language_core.FlowNodeKind, name: Option<flow.Name>, function: Option<u32>) {
+    let found = b.facts.nodes[node]
+    if found.name.is_none() { found.name = name }
+    if found.kind is .Expression { found.kind = kind }
+    if found.function.is_none() { found.function = function }
+    b.facts.nodes[node] = found
+}
+
+fn Builder.edge(mut b: Builder, from: u32, to: u32, kind: language_core.FlowEdgeKind) {
+    if b.graph.add(from, to, kind) && b.is_modelling { let _ = b.facts.model_edges.insert(flow.Pair { from, to }) }
+}
+
+fn Builder.enclosing(b: Builder, at: u64) -> Option<u32> { some(b.enclosing[at]) }
+
+/// The value at `from` is what the function around it returns.
+fn Builder.link_return(mut b: Builder, from: u64, value: u32) {
+    if b.enclosing(from) is .Some(function) { b.edge(value, b.facts.functions[function].node, .Return) }
+}
+
+/// The flow node of a symbol, by an identifier that declares or uses it.
+fn Builder.binding(b: Builder, identifier: u64) -> Option<u32> {
+    if b.script.tree.nodes[identifier].symbol is .Some(symbol) { some(b.bindings[symbol]) } else { .None }
+}
+
+/// Whether an expression is a name that nothing in the file declares.
+fn Builder.is_global(b: Builder, expression: u64, name: str) -> bool {
+    let at = b.inner(expression)
+    b.kind(at) is .IdentifierReference && b.text(b.name_at(at)) == name && b.binding(at).is_none()
+}
+
+/// The binding that `x`, `x.a.b`, `x[i]` and `(x)` begin with.
+fn Builder.root_binding(b: Builder, expression: u64) -> Option<u32> {
+    let at = expression
+    while b.kind(at) is .StaticMemberExpression | .ComputedMemberExpression | .PrivateFieldExpression | .ParenthesizedExpression | .TSNonNullExpression | .TSAsExpression { at += 1 }
+    if b.kind(at) is .IdentifierReference { b.binding(at) } else { .None }
+}
+
+/// The class around a member.
+fn Builder.member_class(mut b: Builder, member: u64) -> Option<u32> {
+    let at = b.script.tree.nodes[member].parent ?? return .None
+    while !(b.kind(at) is .Class) { at = b.script.tree.nodes[at].parent ?? return .None }
+    .Some(b.node(at))
+}
+
+/// Note a change of a binding, if it is one that the file declares.
+fn Builder.mutation(mut b: Builder, binding: Option<u32>, at: u64, kind: language_core.MutationKind, confidence: language_core.MutationConfidence, name: Option<flow.Name>) {
+    b.mutation_in(binding, b.range(at), at, kind, confidence, name)
+}
+
+fn Builder.mutation_in(mut b: Builder, binding: Option<u32>, range: language_core.ByteRange, at: u64, kind: language_core.MutationKind, confidence: language_core.MutationConfidence, name: Option<flow.Name>) {
+    let binding = binding ?? return
+    b.facts.mutations.push(flow.MutationSite { binding, range, kind, confidence, name, function: b.enclosing(at) })
+}

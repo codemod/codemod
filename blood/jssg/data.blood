@@ -1,0 +1,119 @@
+/// `data.json`: what the transform of a case's files returned as data.
+namespace jssg
+
+/// The data of a case's files.
+struct CaseData {
+    path: str
+    /// Each with the file's path from the target.
+    entries: Vec<(str, std.json.Value)> = []
+    /// Files that have not run to their end: the data is not whole.
+    unfinished: u64 = 0
+}
+
+/// A file's name in `data.json`: its path from the target.
+fn data_file_name(file: str, target: str) -> str { (layout.below(file, target) ?? file.clone()).replace("\\", "/") }
+
+/// The check of a case's data once the case ends. There is none for a case
+/// that was cut short, or without data and a `data.json`.
+fn CaseData.check(d: CaseData, case: testing_utils.CaseEnd, update: bool) -> Option<testing_utils.Assertion> needs { std.sys.Fs } {
+    if case.stopped_early || d.unfinished > 0 { return .None }
+    if d.entries.is_empty() && !layout.exists(d.path) { return .None }
+    .Some(testing_utils.Assertion {
+        name: "${case.name}: data.json"
+        error: match (try d.compare(update)) { .Ok(_) => .None, .Err(why) => .Some(why.message.clone()) }
+    })
+}
+
+/// Compare the data with its snapshot, which is written when there is none.
+priv fn CaseData.compare(d: CaseData, update: bool) needs { std.sys.Fs } fails { console.Failure } {
+    let there = layout.exists(d.path)
+    if d.entries.is_empty() {
+        if !there { return }
+        if !update {
+            fail console.failure("Data snapshot exists at ${d.path} but the codemod returned no data. Run with --update-snapshots to remove the stale snapshot.")
+        }
+        return std.sys.Fs.remove(d.path) catch { why => fail console.failure(wire.io_text(why.kind)) }
+    }
+    let actual = snapshot_of(d.entries)
+    if there {
+        let expected = unix_lines(layout.read_text(d.path) catch { layout.Unreadable { why } => fail console.failure(why) })
+        let made = unix_lines(actual)
+        if made == expected { return }
+        if !update { fail console.failure("Data mismatch:\n--- expected\n+++ actual\n${changed_lines(expected, made)}") }
+    }
+    layout.write_text(d.path, actual) catch { why => fail console.failure(wire.io_text(why.kind)) }
+}
+
+fn unix_lines(text: str) -> str { text.replace("\r\n", "\n").replace("\r", "\n") }
+
+/// A step's data as a workflow has it, `[{ file, data }]` by file, in a form
+/// that does not change with the order of keys: canonical JSON (RFC 8785),
+/// printed readably.
+fn snapshot_of(entries: Vec<(str, std.json.Value)>) -> str {
+    let sorted = entries.clone()
+    sorted.sort_by { a, b => a.0.cmp(b.0) }
+    let items: Vec<std.json.Value> = []
+    for (file, data) in sorted {
+        let item = std.json.object()
+        item.push("data", canonical(data))
+        item.push("file", wire.text_value(file))
+        items.push(item.finish())
+    }
+    wire.pretty(models.list_json(items))
+}
+
+priv fn canonical(value: std.json.Value) -> std.json.Value {
+    match value {
+        .List(items) => {
+            let out: Vec<std.json.Value> = []
+            for i in 0..items.len() { out.push(canonical(items[i])) }
+            models.list_json(out)
+        }
+        .Object { keys, values } => {
+            let order: Vec<u64> = [i for i in 0..keys.len()]
+            order.sort_by { a, b => std.utf16.utf8_to_utf16(keys[a]).cmp(std.utf16.utf8_to_utf16(keys[b])) }
+            let out = std.json.object()
+            for i in order { out.push(keys[i], canonical(values[i])) }
+            out.finish()
+        }
+        .Number(_) => canonical_number(value.as_f64() ?? 0.0)
+        _ => value.clone()
+    }
+}
+
+/// A number as Rust has it after writing it with JavaScript's digits and
+/// reading that back: whole ones have no fraction, up to the largest that fits
+/// an integer, and only the digits that tell them from their neighbours.
+priv fn canonical_number(x: f64) -> std.json.Value {
+    if x == 0.0 { return std.json.Value.from_u64(0) }
+    let text = wire.float_text(if x < 0.0 { -x } else { x })
+    let parts = text.split("e")
+    let around = parts[0].split(".")
+    // The number is `digits` times ten to the `exponent`.
+    let fraction = if around.len() > 1 && around[1] != "0" { around[1].clone() } else { "" }
+    let digits = "${around[0]}${fraction}"
+    let exponent = (if parts.len() > 1 { std.num.parse_i64(parts[1]) ?? 0 } else { 0 }) - fraction.len().to_i64()
+    let sign = if x < 0.0 { "-" } else { "" }
+    if exponent >= 0 && exponent <= 20 {
+        let whole = "${sign}${digits}${std.text.repeat("0", exponent.to_u64())}"
+        if (try std.num.parse_u64(whole)).ok() is .Some(value) { return std.json.Value.from_u64(value) }
+        if x < 0.0 && (try std.num.parse_i64(whole)).ok() is .Some(value) { return std.json.Value.from_i64(value) }
+    }
+    .Number(std.json.Number { text: "${sign}${text}" })
+}
+
+/// The lines that differ with their sign, and some around them.
+fn changed_lines(expected: str, actual: str) -> str {
+    let (old, new) = (line_diff.split_lines(expected), line_diff.split_lines(actual))
+    let out = ""
+    for hunk in line_diff.hunks(line_diff.diff_lines(old, new), 3) {
+        for op in hunk {
+            for i in op.old_at..op.old_end() { put_line(mut out, if op.tag == .Equal { " " } else { "-" }, old[i]) }
+            if op.tag == .Equal { continue }
+            for i in op.new_at..op.new_end() { put_line(mut out, "+", new[i]) }
+        }
+    }
+    out
+}
+
+priv fn put_line(mut out: str, sign: str, line: str) { out.push(if line.ends_with("\n") { "${sign}${line}" } else { "${sign}${line}\n" }) }

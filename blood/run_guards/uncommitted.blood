@@ -1,0 +1,60 @@
+/// What stands between a person and a run: changes that git could not bring
+/// back, and what a Pro codemod may do.
+namespace run_guards
+
+/// Whether to change files that git could not bring back: the person at the
+/// terminal, or the program that drives the run.
+pub service DirtyApproval {
+    fn allow(request: core.DirtyGitApproval) -> bool fails { console.Failure };
+}
+
+/// Asks at the terminal, and says no where nobody can answer.
+pub layer DirtyApproval.Terminal(no_interactive: bool): DirtyApproval needs { console.Prompts, std.sys.Stdio, std.sys.Env } {
+    fn allow(request: core.DirtyGitApproval) -> bool fails { console.Failure } {
+        if !console.is_interactive(no_interactive) { return false }
+        let state = match request.kind {
+            .UncommittedChanges => "You have uncommitted changes in ${request.path}"
+            .NotTracked => "The target path '${request.path}' is not tracked by Git"
+        }
+        console.Prompts.confirm(console.YesNo { message: "${state}. Do you want to proceed anyway?" }) catch {
+            why => fail console.failure("Failed to get user input: ${why.text()}")
+        }
+    }
+}
+
+/// The check of the directories that a command is about to change. One that
+/// passed is not checked again.
+pub struct TreeCheck { priv passed: Vec<str> = [] }
+
+pub fn TreeCheck.new() -> TreeCheck { TreeCheck {} }
+
+pub fn TreeCheck.check(mut c: TreeCheck, path: str, allow_dirty: bool) needs { DirtyApproval, std.sys.Process } fails { console.Failure } {
+    if allow_dirty || c.passed.contains(path) { return }
+    // Without git there is nothing to check with.
+    if git("", ["--version"]) is .None { return }
+    if problem_of(path)? is .Some(kind) {
+        if !DirtyApproval.allow(core.DirtyGitApproval { path: path.clone(), kind })? {
+            let state = match kind {
+                .UncommittedChanges => "You have uncommitted changes in ${path}"
+                .NotTracked => "The target path '${path}' is not tracked by Git"
+            }
+            fail console.failure("${state}. Use --allow-dirty to proceed anyway.")
+        }
+    }
+    c.passed.push(path.clone())
+}
+
+priv fn problem_of(path: str) -> Option<core.DirtyGit> needs { std.sys.Process } fails { console.Failure } {
+    let inside = git(path, ["rev-parse", "--is-inside-work-tree"])
+    if !(inside is .Some(ran) && ran.status is .Code { code: 0 } && ran.stdout == std.bytes.of_str("true\n")) { return .Some(.NotTracked) }
+    let .Some(status) = git(path, ["status", "--porcelain"]) else { fail console.failure("Failed to run git status") }
+    if status.stdout.is_empty() { .None } else { .Some(.UncommittedChanges) }
+}
+
+/// None when it cannot be started.
+priv fn git(directory: str, args: [str]) -> Option<std.sys.BytesOutput> needs { std.sys.Process } {
+    let command = std.sys.command("git")
+    command.cwd = directory.clone()
+    for arg in args { command.args.push(arg.clone()) }
+    if (try std.sys.run_bytes(command, 0)) is .Ok(ran) && ran.spawn is .None { .Some(ran) } else { .None }
+}

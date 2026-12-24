@@ -1,0 +1,239 @@
+/// Node-API, as far as the add-on needs it. A JavaScript value is a number that
+/// is good for as long as the call from Node.js it belongs to, and so is `env`.
+namespace node_addon
+
+shareable extern service Napi {
+    fn callback(env: u64, info: u64, @ptr mut count: [u64], @ptr mut args: [u64], @ptr mut this: [u64], @ptr mut data: [u64]) -> i32 = "napi_get_cb_info";
+    fn instance_data(env: u64, @ptr mut data: [u64]) -> i32 = "napi_get_instance_data";
+    fn set_instance_data(env: u64, data: u64, free: u64, hint: u64) -> i32 = "napi_set_instance_data";
+    fn reference(env: u64, value: u64, count: u32, @ptr mut out: [u64]) -> i32 = "napi_create_reference";
+    fn referenced(env: u64, reference: u64, @ptr mut out: [u64]) -> i32 = "napi_get_reference_value";
+
+    fn undefined(env: u64, @ptr mut out: [u64]) -> i32 = "napi_get_undefined";
+    fn null(env: u64, @ptr mut out: [u64]) -> i32 = "napi_get_null";
+    fn boolean(env: u64, value: bool, @ptr mut out: [u64]) -> i32 = "napi_get_boolean";
+    fn number(env: u64, value: f64, @ptr mut out: [u64]) -> i32 = "napi_create_double";
+    fn text(env: u64, text: [u8], @ptr mut out: [u64]) -> i32 = "napi_create_string_utf8";
+    fn text_at(env: u64, at: u64, size: u64, @ptr mut out: [u64]) -> i32 = "napi_create_string_utf8";
+    fn object(env: u64, @ptr mut out: [u64]) -> i32 = "napi_create_object";
+    fn array(env: u64, size: u64, @ptr mut out: [u64]) -> i32 = "napi_create_array_with_length";
+    fn error(env: u64, code: u64, message: u64, @ptr mut out: [u64]) -> i32 = "napi_create_error";
+    fn throw(env: u64, error: u64) -> i32 = "napi_throw";
+
+    fn type_of(env: u64, value: u64, @ptr mut out: [u32]) -> i32 = "napi_typeof";
+    fn read_number(env: u64, value: u64, @ptr mut out: [f64]) -> i32 = "napi_get_value_double";
+    fn text_size(env: u64, value: u64, out: u64, room: u64, @ptr mut size: [u64]) -> i32 = "napi_get_value_string_utf8";
+    fn read_text(env: u64, value: u64, mut out: [u8], @ptr mut size: [u64]) -> i32 = "napi_get_value_string_utf8";
+    fn array_size(env: u64, array: u64, @ptr mut out: [u32]) -> i32 = "napi_get_array_length";
+    fn element(env: u64, array: u64, at: u32, @ptr mut out: [u64]) -> i32 = "napi_get_element";
+    fn set_element(env: u64, array: u64, at: u32, value: u64) -> i32 = "napi_set_element";
+    fn member(env: u64, object: u64, name: std.ffi.CStr, @ptr mut out: [u64]) -> i32 = "napi_get_named_property";
+    fn set_member(env: u64, object: u64, name: std.ffi.CStr, value: u64) -> i32 = "napi_set_named_property";
+    fn property(env: u64, object: u64, key: u64, @ptr mut out: [u64]) -> i32 = "napi_get_property";
+    fn set_property(env: u64, object: u64, key: u64, value: u64) -> i32 = "napi_set_property";
+    fn names(env: u64, object: u64, @ptr mut out: [u64]) -> i32 = "napi_get_property_names";
+    fn global(env: u64, @ptr mut out: [u64]) -> i32 = "napi_get_global";
+    fn call(env: u64, this: u64, function: u64, count: u64, @ptr args: [u64], @ptr mut out: [u64]) -> i32 = "napi_call_function";
+
+    fn define_class(env: u64, name: [u8], constructor: u64, data: u64, count: u64, @ptr members: [u64], @ptr mut out: [u64]) -> i32 = "napi_define_class";
+    fn function(env: u64, name: [u8], callback: u64, data: u64, @ptr mut out: [u64]) -> i32 = "napi_create_function";
+    fn new(env: u64, class: u64, count: u64, @ptr args: [u64], @ptr mut out: [u64]) -> i32 = "napi_new_instance";
+    fn is_a(env: u64, object: u64, class: u64, @ptr mut out: [bool]) -> i32 = "napi_instanceof";
+    fn wrap(env: u64, object: u64, native: u64, free: u64, hint: u64, reference: u64) -> i32 = "napi_wrap";
+    fn unwrap(env: u64, object: u64, @ptr mut out: [u64]) -> i32 = "napi_unwrap";
+
+    fn promise(env: u64, @ptr mut deferred: [u64], @ptr mut out: [u64]) -> i32 = "napi_create_promise";
+    fn resolve(env: u64, deferred: u64, value: u64) -> i32 = "napi_resolve_deferred";
+    fn reject(env: u64, deferred: u64, error: u64) -> i32 = "napi_reject_deferred";
+    fn open_caller(env: u64, function: u64, resource: u64, name: u64, room: u64, threads: u64, closed_with: u64, closed: u64, context: u64, callback: u64, @ptr mut out: [u64]) -> i32 = "napi_create_threadsafe_function";
+    fn call_from_thread(caller: u64, data: u64, blocking: u32) -> i32 = "napi_call_threadsafe_function";
+    fn close_caller(caller: u64, abort: u32) -> i32 = "napi_release_threadsafe_function";
+    fn let_exit(env: u64, caller: u64) -> i32 = "napi_unref_threadsafe_function";
+    fn keep_running(env: u64, caller: u64) -> i32 = "napi_ref_threadsafe_function";
+}
+
+/// The add-on's functions, for Node.js to call.
+shareable extern service Addresses {
+    fn call() -> u64 = "codemod_addon_call_address";
+    fn deliver() -> u64 = "codemod_addon_deliver_address";
+    fn engine() -> u64 = "codemod_addon_engine_address";
+    fn free_node() -> u64 = "codemod_addon_free_node_address";
+    fn free_run() -> u64 = "codemod_addon_free_run_address";
+    fn free_call() -> u64 = "codemod_addon_free_call_address";
+}
+
+/// What a call throws. Nothing is said when JavaScript has thrown already.
+struct Thrown {
+    why: str
+    /// The error's `code`.
+    code: str = "GenericFailure"
+}
+
+fn refused(why: str) -> Thrown { Thrown { why: why.clone(), code: "InvalidArg" } }
+
+/// `status` of a call that runs JavaScript.
+priv fn ran(status: i32) fails { Thrown } { if status != 0 { fail Thrown { why: "" } } }
+
+/// The error a call or a promise ends with.
+fn error_of(env: u64, thrown: Thrown) -> u64 needs { Napi } {
+    let out = [0u64]
+    let _ = Napi.error(env, text_value(env, thrown.code), text_value(env, thrown.why), mut out)
+    out[0]
+}
+
+fn undefined(env: u64) -> u64 needs { Napi } {
+    let out = [0u64]
+    let _ = Napi.undefined(env, mut out)
+    out[0]
+}
+
+fn null(env: u64) -> u64 needs { Napi } {
+    let out = [0u64]
+    let _ = Napi.null(env, mut out)
+    out[0]
+}
+
+fn flag(env: u64, value: bool) -> u64 needs { Napi } {
+    let out = [0u64]
+    let _ = Napi.boolean(env, value, mut out)
+    out[0]
+}
+
+fn number(env: u64, value: u64) -> u64 needs { Napi } {
+    let out = [0u64]
+    let _ = Napi.number(env, value.to_f64(), mut out)
+    out[0]
+}
+
+fn text_value(env: u64, text: str) -> u64 needs { Napi } {
+    let out = [0u64]
+    let _ = Napi.text(env, std.bytes.of_str(text), mut out)
+    out[0]
+}
+
+fn optional_text(env: u64, text: Option<str>) -> u64 needs { Napi } { if text is .Some(found) { text_value(env, found) } else { null(env) } }
+
+/// The text that is at an address.
+fn text_at(env: u64, at: u64, size: u64) -> u64 needs { Napi } {
+    let out = [0u64]
+    let _ = Napi.text_at(env, at, size, mut out)
+    out[0]
+}
+
+fn object(env: u64) -> u64 needs { Napi } {
+    let out = [0u64]
+    let _ = Napi.object(env, mut out)
+    out[0]
+}
+
+fn array(env: u64, items: Vec<u64>) -> u64 needs { Napi } {
+    let out = [0u64]
+    let _ = Napi.array(env, items.len(), mut out)
+    for i in 0..items.len() { let _ = Napi.set_element(env, out[0], i.to_u32(), items[i]) }
+    out[0]
+}
+
+fn member(env: u64, object: u64, name: std.ffi.CStr) -> u64 needs { Napi } fails { Thrown } {
+    let out = [0u64]
+    ran(Napi.member(env, object, name, mut out))?
+    out[0]
+}
+
+/// The member with a name that is data.
+fn entry(env: u64, object: u64, name: str) -> u64 needs { Napi } fails { Thrown } {
+    let out = [0u64]
+    ran(Napi.property(env, object, text_value(env, name), mut out))?
+    out[0]
+}
+
+fn names(env: u64, object: u64) -> Vec<str> needs { Napi } fails { Thrown } {
+    let list = [0u64]
+    ran(Napi.names(env, object, mut list))?
+    let size = [0u32]
+    let _ = Napi.array_size(env, list[0], mut size)
+    let found: Vec<str> = []
+    for i in 0..size[0] {
+        let one = [0u64]
+        let _ = Napi.element(env, list[0], i, mut one)
+        found.push(read_text(env, one[0])?)
+    }
+    found
+}
+
+@derive(Eq, Copy)
+enum Kind { Nothing, Text, Object, Other }
+
+/// `Nothing` is undefined or null.
+fn kind_of(env: u64, value: u64) -> Kind needs { Napi } {
+    let out = [0u32]
+    let _ = Napi.type_of(env, value, mut out)
+    match out[0] { 0 | 1 => .Nothing, 4 => .Text, 6 | 7 => .Object, _ => .Other }
+}
+
+fn is_null(env: u64, value: u64) -> bool needs { Napi } {
+    let out = [0u32]
+    Napi.type_of(env, value, mut out) == 0 && out[0] == 1
+}
+
+fn read_text(env: u64, value: u64) -> str needs { Napi } fails { Thrown } {
+    let size = [0u64]
+    if Napi.text_size(env, value, 0, 0, mut size) != 0 { fail refused("expected a string") }
+    // Node.js puts a zero at the end.
+    let bytes = std.bytes.Bytes.zeroed(size[0] + 1)
+    let _ = Napi.read_text(env, value, mut bytes.slice_mut(0, size[0] + 1), mut size)
+    std.text.from_utf8_lossy(bytes.view_of()[..size[0]])
+}
+
+fn read_number(env: u64, value: u64) -> f64 needs { Napi } fails { Thrown } {
+    let out = [0f64]
+    if Napi.read_number(env, value, mut out) != 0 { fail refused("expected a number") }
+    out[0]
+}
+
+/// Call `JSON.parse` or `JSON.stringify`.
+priv fn json(env: u64, name: std.ffi.CStr, value: u64) -> u64 needs { Napi } fails { Thrown } {
+    let global = [0u64]
+    let _ = Napi.global(env, mut global)
+    let json = member(env, global[0], c"JSON")?
+    let out = [0u64]
+    ran(Napi.call(env, json, member(env, json, name)?, 1, [value], mut out))?
+    out[0]
+}
+
+fn parse_json(env: u64, text: u64) -> u64 needs { Napi } fails { Thrown } { json(env, c"parse", text)? }
+
+/// A value as JSON; none for what JSON has nothing for.
+fn json_text(env: u64, value: u64) -> Option<str> needs { Napi } fails { Thrown } {
+    let text = json(env, c"stringify", value)?
+    if kind_of(env, text) == .Nothing { .None } else { .Some(read_text(env, text)?) }
+}
+
+/// One call of Node.js's.
+struct Call { env: u64, this: u64, data: u64, count: u64, args: [u64; 8] }
+
+fn Call.read(env: u64, info: u64) -> Call needs { Napi } {
+    let call = Call { env, this: 0, data: 0, count: 0, args: [0u64, 0, 0, 0, 0, 0, 0, 0] }
+    let count = [8u64]
+    let this = [0u64]
+    let data = [0u64]
+    let _ = Napi.callback(env, info, mut count, mut call.args, mut this, mut data)
+    call.this = this[0]
+    call.data = data[0]
+    call.count = count[0]
+    call
+}
+
+/// The argument at `at`: undefined when it was not given.
+fn Call.arg(call: Call, at: u64) -> u64 { call.args[at] }
+
+fn Call.text(call: Call, at: u64) -> str needs { Napi } fails { Thrown } { read_text(call.env, call.args[at])? }
+
+fn Call.has(call: Call, at: u64) -> bool needs { Napi } { kind_of(call.env, call.args[at]) != .Nothing }
+
+fn Call.maybe_text(call: Call, at: u64) -> Option<str> needs { Napi } fails { Thrown } { if call.has(at) { .Some(call.text(at)?) } else { .None } }
+
+/// A whole number, as `ToUint32` has it for those that fit.
+fn Call.whole(call: Call, at: u64) -> u64 needs { Napi } fails { Thrown } {
+    let value = read_number(call.env, call.args[at])?
+    if value > 0.0 { value.to_u64() } else { 0 }
+}

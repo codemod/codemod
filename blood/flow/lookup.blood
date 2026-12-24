@@ -1,0 +1,174 @@
+/// Lookups in the facts of one file.
+namespace flow
+
+fn Facts.call(facts: Facts, index: u32) -> view Call from { facts } { facts.calls[index] }
+
+fn Facts.type_declaration(facts: Facts, index: u32) -> view TypeDeclaration from { facts } { facts.type_declarations[index] }
+
+/// Whether a range is a name that is not a value.
+pub fn Facts.is_not_value(facts: Facts, range: language_core.ByteRange) -> bool { facts.not_values.contains(range) }
+
+/// The node with exactly this range.
+pub fn Facts.exact(facts: Facts, range: language_core.ByteRange) -> Option<u32> {
+    let low: u64 = 0
+    let high = facts.by_span.len()
+    while low < high {
+        let middle = low + (high - low) / 2
+        let node = facts.by_span[middle]
+        let found = facts.nodes[node].range
+        if found == range { return .Some(node) }
+        if found < range { low = middle + 1 } else { high = middle }
+    }
+    .None
+}
+
+/// The node for a syntax range: the exact one, else the tightest node
+/// around it, else the widest node inside it.
+pub fn Facts.locate(facts: Facts, range: language_core.ByteRange) -> Option<u32> {
+    if facts.is_not_value(range) { return .None }
+    if facts.exact(range) is .Some(found) { return .Some(found) }
+    let around: Option<u32> = .None
+    let length: u32 = 0
+    for at in 0..facts.nodes.len() {
+        let found = facts.nodes[at].range
+        if range.is_within(found) && (around is .None || found.len() < length) {
+            around = .Some(at.to_u32())
+            length = found.len()
+        }
+    }
+    if around.is_some() { around } else { facts.widest_inside(range) }
+}
+
+/// The last of the longest nodes inside a range.
+fn Facts.widest_inside(facts: Facts, range: language_core.ByteRange) -> Option<u32> {
+    let widest: Option<u32> = .None
+    let length: u32 = 0
+    for at in 0..facts.nodes.len() {
+        let found = facts.nodes[at].range
+        if found.is_within(range) && found.len() >= length {
+            widest = .Some(at.to_u32())
+            length = found.len()
+        }
+    }
+    widest
+}
+
+/// The innermost function around a range.
+pub fn Facts.function_at(facts: Facts, range: language_core.ByteRange) -> Option<u32> {
+    let best: Option<u32> = .None
+    let length: u32 = 0
+    for at in 0..facts.functions.len() {
+        let found = facts.functions[at].range
+        if range.is_within(found) && (best is .None || found.len() < length) {
+            best = .Some(at.to_u32())
+            length = found.len()
+        }
+    }
+    best
+}
+
+/// The class a function is a method of. A function inside of a method still
+/// sees the method's `this`.
+pub fn Facts.class_of(facts: Facts, function: Option<u32>) -> Option<u32> {
+    let current = function
+    while current is .Some(index) {
+        let fact = facts.functions[index]
+        if fact.class_node.is_some() { return fact.class_node }
+        current = fact.parent
+    }
+    .None
+}
+
+/// The value of a property of an object literal.
+fn Facts.object_entry(facts: Facts, object: u32, property: Name) -> Option<u32> {
+    let found: Option<u32> = .None
+    for member in facts.object_members.of(object) { if member.name == property { found = .Some(member.at) } }
+    found
+}
+
+/// The method that a class itself has.
+fn Facts.method_of(facts: Facts, class_node: u32, name: Name) -> Option<u32> {
+    for method in facts.class_methods.of(class_node) { if method.name == name { return .Some(method.at) } }
+    .None
+}
+
+/// Whether something is written to a member at this node.
+fn Facts.is_store_target(facts: Facts, node: u32) -> bool {
+    for edge in facts.in_edges.of(node) { if edge.kind is .Store { return true } }
+    false
+}
+
+/// The binding that the object of a member expression reads: `JWT` in
+/// `JWT.sign`, through `(JWT)` and `JWT!`.
+fn binding_of_member_object(facts: Facts, object: u32) -> Option<u32> {
+    let current = object
+    let seen: Set<u32> = Set.new()
+    while seen.insert(current) {
+        let alias: Option<u32> = .None
+        for edge in facts.in_edges.of(current) {
+            if edge.kind is .Read && facts.nodes[edge.node].binding { return .Some(edge.node) }
+            if edge.kind is .Alias && alias is .None { alias = .Some(edge.node) }
+        }
+        let .Some(next) = alias else { return .None }
+        current = next
+    }
+    .None
+}
+
+/// Bindings this value was assigned to in its file (`const JWT = obj`,
+/// `const J = JWT`). A property stored on one of them is a property of the
+/// value.
+fn bindings_holding(facts: Facts, start: u32) -> Vec<u32> {
+    let found: Vec<u32> = []
+    let seen: Set<u32> = Set.new()
+    let stack = [start for _ in 0..1u64]
+    while stack.try_pop() is .Some(current) {
+        if !seen.insert(current) { continue }
+        if facts.nodes[current].binding { found.push(current) }
+        for edge in facts.out_edges.of(current) { if is_copy(edge.kind) { stack.push(edge.node) } }
+    }
+    found
+}
+
+fn first_source(edges: [Edge], kind: language_core.FlowEdgeKind) -> Option<u32> {
+    for edge in edges { if edge.kind == kind { return .Some(edge.node) } }
+    .None
+}
+
+/// Whether reading a member runs code.
+fn is_accessor(facts: Facts, node: u32) -> bool {
+    if facts.function_by_node.lookup(node) is .Some(index) { facts.functions[index].accessor.is_some() } else { false }
+}
+
+/// Whether code of the function `at` is in the function `outer`.
+fn Facts.is_inside(facts: Facts, at: Option<u32>, outer: u32) -> bool {
+    let current = at
+    while current is .Some(function) {
+        if function == outer { return true }
+        current = facts.functions[function].parent
+    }
+    false
+}
+
+/// The uses of `this` that mean what a function is called on.
+fn Facts.receiver_nodes(facts: Facts, function: u32) -> Vec<u32> {
+    let nodes = [node for node in facts.explicit_this.keys_view() if facts.explicit_this.lookup(node) == .Some(function)]
+    nodes.sort()
+    nodes
+}
+
+/// The parameter bindings of a function at a position: several for one with
+/// a pattern.
+fn Facts.parameters_at(facts: Facts, function: u32, position: u32) -> Vec<u32> {
+    [node for node in facts.parameters.of(function) if facts.nodes[node].index == .Some(position)]
+}
+
+/// Where the elements that a container slot holds are stored, or read.
+fn Facts.container_hops(facts: Facts, node: u32, backward: bool) -> Vec<u32> {
+    let found: Vec<u32> = []
+    for site in facts.container_sites.of(node) {
+        if site.store == backward { continue }
+        found.append_copy(if backward { facts.container_slots[site.slot].stores } else { facts.container_slots[site.slot].reads })
+    }
+    found
+}

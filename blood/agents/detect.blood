@@ -1,0 +1,133 @@
+/// Whether this program runs inside a coding agent: in a command the agent
+/// started, directly or through a shell.
+///
+/// Two kinds of evidence, either of which is enough: an environment variable
+/// the agent sets for the processes it starts, or the agent's executable
+/// among this process's ancestors.
+namespace agents
+
+pub enum Evidence {
+    /// The agent's session variable is set.
+    Environment { name: str }
+    /// An ancestor process is the agent (its process id).
+    Process { pid: u32 }
+}
+
+/// The agent this program runs inside, and how that was found.
+pub struct ParentAgent {
+    pub agent: Agent
+    pub evidence: Evidence
+}
+
+/// A process in this one's ancestry.
+pub struct Ancestor {
+    pub pid: u32
+    /// The executable's name or path.
+    pub command: str
+    /// The full command line.
+    pub args: str
+}
+
+priv const MAX_DEPTH: u64 = 12
+
+/// The coding agent this program runs inside, if any.
+///
+/// The nearest agent among this process's ancestors wins, since agents can
+/// run inside each other (and pass their variables down); the variables
+/// decide only when no ancestor is recognized.
+pub fn parent_agent() -> Option<ParentAgent> needs { std.sys.Process, std.sys.Env } {
+    let found = from_processes(ancestors())
+    if found.is_some() { return found }
+    from_env { key => std.sys.Env.var_non_empty(key).is_some() }
+}
+
+pub fn from_env(is_set: str -> bool) -> Option<ParentAgent> {
+    for agent in all() {
+        for key in agent.env_markers {
+            if is_set(key) {
+                return .Some(ParentAgent { agent: agent.clone(), evidence: Evidence.Environment { name: key.clone() } })
+            }
+        }
+    }
+    .None
+}
+
+/// The agents the environment points at, the surest first: those whose own
+/// variable is set, then those whose editor's variable is, which says only
+/// that this runs in that editor's terminal. For callers that ask which agent
+/// a person works with, not whether one runs this program.
+pub fn agents_in_env(is_set: str -> bool) -> Vec<Agent> {
+    let found: Vec<Agent> = []
+    for editor in [false, true] {
+        for agent in all() {
+            let hit = false
+            for key in if editor { agent.editor_env_markers.clone() } else { agent.env_markers.clone() } {
+                if is_set(key) { hit = true }
+            }
+            if hit && !found.any({ seen => seen.id == agent.id }) { found.push(agent.clone()) }
+        }
+    }
+    found
+}
+
+pub fn from_processes(chain: Vec<Ancestor>) -> Option<ParentAgent> {
+    for process in chain {
+        if agent_of(process) is .Some(agent) {
+            return .Some(ParentAgent { agent: agent.clone(), evidence: Evidence.Process { pid: process.pid } })
+        }
+    }
+    .None
+}
+
+/// The agent a process is: its executable, or the script a runtime runs
+/// (`node /usr/local/bin/codex`), named like one of the agent's executables.
+priv fn agent_of(process: Ancestor) -> Option<Agent> {
+    let names: Vec<str> = [base_name(process.command)]
+    for word in process.args.split_whitespace() {
+        if names.len() < 3 { names.push(base_name(word)) }
+    }
+    for agent in all() {
+        for name in names {
+            if has(agent.executables, name) { return .Some(agent.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn base_name(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() {
+        // A slash, forward or backward.
+        if path.byte(i) == 47 || path.byte(i) == 92 { from = i + 1 }
+    }
+    let name = path[from..]
+    std.text.ascii_lower_str(name.strip_suffix(".exe") ?? name.clone())
+}
+
+/// This process's ancestors, the nearest first.
+priv fn ancestors() -> Vec<Ancestor> needs { std.sys.Process } {
+    let chain: Vec<Ancestor> = []
+    if std.os.target() is .Windows { return chain }
+    let pid = parent_of(std.sys.Process.pid()) ?? 0
+    while chain.len() < MAX_DEPTH && pid > 1 {
+        let .Some(command) = process_field(pid, "comm") else { break }
+        let .Some(args) = process_field(pid, "args") else { break }
+        chain.push(Ancestor { pid, command, args })
+        let parent = parent_of(pid) ?? 0
+        if parent == pid { break }
+        pid = parent
+    }
+    chain
+}
+
+priv fn parent_of(pid: u32) -> Option<u32> needs { std.sys.Process } {
+    let .Some(text) = process_field(pid, "ppid") else { return .None }
+    (try std.num.parse_u32(text)).ok()
+}
+
+priv fn process_field(pid: u32, column: str) -> Option<str> needs { std.sys.Process } {
+    let ps = std.sys.command("ps")
+    ps.args = ["-ww", "-o", "${column}=", "-p", "${pid}"]
+    let .Some(output) = (try std.sys.Process.run_status(ps)).ok() else { return .None }
+    if output.status is .Code(0) { .Some(output.stdout.trim()) } else { .None }
+}

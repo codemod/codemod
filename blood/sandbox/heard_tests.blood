@@ -1,0 +1,50 @@
+namespace sandbox
+
+/// Language questions have no answers in these tests.
+layer Machinery = { std.sys.Host, engines.C, engines.Isolates.Live, engines.Resolver.Live, engines.Assets.Live, engines.Syntax.Live, Grammars, NeverCanceled }
+
+layer NeverCanceled: Wanted { fn is_canceled() -> bool { false } }
+
+/// `Machinery`, but for what a folder's files need.
+bundle Given = { Wanted, engines.Isolates, engines.Resolver, engines.Assets, edits.Parser, std.sys.Env, std.sys.Fs, std.sys.Clock, std.r#test.Asserts }
+
+/// What code said, and how it ended.
+struct Heardout { said: Vec<str>, over: str }
+
+fn Heardout.told(h: Heardout) -> str { "${std.text.join(h.said, "\n")}${if h.over.is_empty() { "" } else { "\n! ${h.over}" }}" }
+
+/// Run a module `/dir/main.ts` that has the program's functions as `host`.
+fn heard(dir: str, code: str, change: |mut Setting| -> ()) -> Heardout needs { Machine, std.sys.Clock } {
+    let resolver = engines.Resolver.open(.None)
+    defer engines.Resolver.close(resolver)
+    let imports = Imports { dir: dir.clone(), resolver }
+    let _ = imports.modules.insert("codemod-internal:test", .Text("import \"codemod-internal:nodes\"; import \"codemod-internal:console\"; export { wake } from \"codemod-internal:later\"; export const run = () => import(\"${dir}/main.ts\");"))
+    let _ = imports.modules.insert("${dir}/main.ts", .Planned(code.replace("DIR", dir)))
+    let setting = Setting { imports, target: dir.clone() }
+    change(mut setting)
+    let out = Heardout { said: [], over: "not opened" }
+    let sandbox = Sandbox.open(engines.Opening { main: "codemod-internal:test" }, setting, staging.new_worker(), target_fs.Curated.on_disk(dir, false)) ?? return out
+    loop {
+        match sandbox.next() {
+            .Over(why) => {
+                out.over = why ?? ""
+                break
+            }
+            .Idle => { let _ = engines.Isolates.wait(sandbox.isolate.id, std.time.seconds(1)) }
+            .Call { name, .. } => sandbox.throw("no ${name}")
+            .Event(event) => match event {
+                .Progress { message, .. } => out.said.push(message)
+                .Warn { message, .. } => out.said.push("warn ${message}")
+                .Unit { message, .. } => out.said.push("unit ${message}")
+                .Experimental(api) => out.said.push("experimental ${api}")
+                .Deprecated(api) => out.said.push("deprecated ${api}")
+            }
+        }
+    }
+    let done = sandbox.effects()
+    if done.failure is .Some(failure) { out.said.push(failure.told()) }
+    for one in done.transformed { out.said.push("transformed ${layout.file_name(one.path) ?? ""} ${one.changed}") }
+    for one in done.committed { out.said.push("committed ${one.path()}") }
+    sandbox.close()
+    out
+}

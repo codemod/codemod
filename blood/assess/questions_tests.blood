@@ -1,0 +1,78 @@
+namespace assess
+
+priv fn json_of(text: str) -> std.json.Value fails { wire.BadJson } { wire.parse(std.bytes.of_str(text), { mut r => r.value()? })? }
+
+test "each kind becomes the questions decision APIs take" {
+    let questions = read_questions(json_of(r#"{
+        "ok": { "type": "yesNo", "instructions": "Handles errors?" },
+        "smell": { "type": "choice", "options": [{ "name": "swallowed" }, { "name": "none", "description": "No smell" }] },
+        "risk": { "type": "number", "instructions": "Risk?", "min": 1, "max": 3 },
+        "uses": { "type": "list", "instructions": "Which does it use?", "options": [{ "name": "fetch" }, { "name": "fs" }] }
+    }"#)?)?
+    let asked: Vec<(str, DecisionQuestion)> = []
+    for question in questions { for one in question.asked { asked.push(one.clone()) } }
+    assert [id.clone() for (id, _) in asked] == ["ok", "smell", "risk", "__codemod_list_3_0", "__codemod_list_3_1"]
+    assert asked[2].1 == DecisionQuestion.Score {
+        instructions: "Risk?"
+        levels: [Described { name: "1" }, Described { name: "2" }, Described { name: "3" }]
+    }
+    let .Choice { instructions, .. } = asked[1].1 else { assert false; return }
+    assert instructions == "Which option fits best for 'smell'?"
+}
+
+/// The chances of some options or levels.
+priv fn chances<K: std.Eq + std.Hash + std.Clone>(pairs: [(K, f64)]) -> Map<K, f64> {
+    let out: Map<K, f64> = Map.new()
+    for (key, p) in pairs { out.insert(key.clone(), p) }
+    out
+}
+
+test "answers are typed values with their probabilities as details" {
+    let questions = read_questions(json_of(r#"{
+        "ok": { "type": "yesNo", "instructions": "Handles errors?" },
+        "smell": { "type": "choice", "options": [{ "name": "swallowed" }, { "name": "none" }] },
+        "risk": { "type": "number", "instructions": "Risk?", "min": 1, "max": 3 },
+        "uses": { "type": "list", "instructions": "Which?", "options": [{ "name": "fetch" }, { "name": "fs" }], "threshold": 0.7 }
+    }"#)?)?
+    let got: Map<str, DecisionAnswer> = Map.new()
+    got.insert("ok", .YesNo(0.2))
+    got.insert("smell", .Choice { choice: "swallowed", probabilities: chances<str>([("swallowed", 0.9), ("none", 0.1)]), confidence: 0.8 })
+    got.insert("risk", .Score { score: 1.5, probabilities: chances<u64>([(0, 0.1), (1, 0.3), (2, 0.6)]), confidence: 0.5 })
+    got.insert("__codemod_list_3_0", .YesNo(0.9))
+    got.insert("__codemod_list_3_1", .YesNo(0.6))
+    let (answers, details) = typed_answers(questions, got)?
+    assert wire.compact(answers) == r#"{"ok":false,"smell":"swallowed","risk":2.5,"uses":["fetch"]}"#
+    assert wire.compact(details) == r#"{"ok":{"probability":0.2},"smell":{"probabilities":{"swallowed":0.9,"none":0.1},"confidence":0.8},"risk":{"probabilities":{"1":0.1,"2":0.3,"3":0.6},"likeliest":3,"confidence":0.5},"uses":{"probabilities":{"fetch":0.9,"fs":0.6}}}"#
+}
+
+/// Why these answers to a choice between `a` and `b` are none.
+priv fn unanswered(got: Map<str, DecisionAnswer>) -> str fails { wire.BadJson, Failed } {
+    let questions = read_questions(json_of(r#"{ "smell": { "type": "choice", "options": [{ "name": "a" }, { "name": "b" }] } }"#)?)?
+    try { let _ = typed_answers(questions, got)?; "" } catch { Failed { message } => message.clone() }
+}
+
+test "a choice outside the options or a refusal is an error" {
+    let got: Map<str, DecisionAnswer> = Map.new()
+    assert unanswered(got)?.contains("did not answer")
+    got.insert("smell", .Choice { choice: "c", probabilities: Map.new(), confidence: 1.0 })
+    assert unanswered(got)?.contains("not one of its options")
+    got.insert("smell", .Refused)
+    assert unanswered(got)?.contains("declined")
+}
+
+priv fn refused_questions(text: str) -> str fails { wire.BadJson } {
+    let value = json_of(text)?
+    try { let _ = read_questions(value)?; "" } catch { Failed { message } => message.clone() }
+}
+
+test "bad questions say what is wrong" {
+    assert refused_questions("{}")?.contains("at least one question")
+    assert refused_questions("[]")?.contains("object of questions")
+    assert refused_questions(r#"{ "__codemod_x": { "type": "yesNo", "instructions": "x" } }"#)?.contains("cannot be a question id")
+    assert refused_questions(r#"{ "a": { "type": "choice", "options": [{ "name": "only" }] } }"#)?.contains("at least 2 options")
+    assert refused_questions(r#"{ "a": { "type": "number", "instructions": "x", "min": 0, "max": 10 } }"#)?.contains("2 to 10 whole numbers")
+    assert refused_questions(r#"{ "a": { "type": "yesNo", "instructions": "x", "threshold": 1.5 } }"#)?.contains("threshold")
+    assert refused_questions(r#"{ "a": "is it?" }"#)?.contains("yesNo, choice, number or list")
+    assert refused_questions(r#"{ "a": { "type": "text", "instructions": "x" } }"#)?.contains("yesNo, choice, number or list")
+    assert refused_questions(r#"{ "a": { "type": "choice", "options": [["x", null, 1], { "name": "y" }] } }"#)?.contains("invalid length 3, expected 2 elements in sequence")
+}

@@ -1,0 +1,115 @@
+/// Which packages run in Codemod 2.1 compatibility mode: those written before
+/// 2.2. A package says it is written for 2.2 with `engine: "2.2"` in its
+/// codemod.yaml (`codemod init` writes it; `codemod workflow upgrade` writes it
+/// once nothing is left to do by hand). Anything else that a run, `jssg run`
+/// or `jssg test` is given keeps 2.1's behavior.
+namespace workflow
+
+/// The engine API that a package declares with `engine:` in its codemod.yaml
+/// to run without compatibility mode.
+pub const ENGINE: str = "2.2"
+
+/// What a package's codemod.yaml says, as far as compatibility goes.
+priv struct Manifest {
+    name: Option<str> = .None
+    engine: Option<str> = .None
+    /// `workflow:`, or the default (or first) of `workflows:`.
+    workflow: Option<str> = .None
+}
+
+priv fn manifest(package: str) -> Option<Manifest> needs { std.sys.Fs } {
+    let .Some(text) = (try std.sys.Fs.read_text(std.path.join(package, "codemod.yaml"))).ok() else { return .None }
+    let .Some(tree) = (try models.from_yaml(text)).ok() else { return .Some(Manifest {}) }
+    let yaml = tree.json()
+    let listed: Option<str> = if yaml.get_view("workflows") is .Some(.List { items }) && items.len() > 0 {
+        let picked = 0u64
+        for i in 0..items.len() {
+            if items[i].get_view("default") is .Some(.Bool(true)) {
+                picked = i
+                break
+            }
+        }
+        if items[picked].get_view("path") is .Some(path) { path.as_str() } else { Option.None }
+    } else { .None }
+    .Some(Manifest { name: field(yaml, "name"), engine: field(yaml, "engine"), workflow: if field(yaml, "workflow") is .Some(named) { .Some(named) } else { listed } })
+}
+
+priv fn field(yaml: std.json.Value, key: str) -> Option<str> {
+    match yaml.get_view(key) {
+        .Some(.Str { value }) => .Some(value.clone())
+        .Some(.Number(n)) => .Some(n.text.clone())
+        _ => .None
+    }
+}
+
+priv fn Manifest.is_current(m: Manifest) -> bool { if m.engine is .Some(engine) { is_current(engine) } else { false } }
+
+/// `engine` names 2.2 or later (`"2.2"`, `"2.2.0"`, `"3"`).
+pub fn is_current(engine: str) -> bool {
+    let text = engine.trim()
+    let from = 0u64
+    while from < text.len() && "^~>=v".contains(text[from..from + 1]) { from += 1 }
+    let version = text[from..].clone()
+    let parts = version.split(".")
+    let .Some(major) = number_at(parts, 0) else { return false }
+    major > 2 || (major == 2 && (number_at(parts, 1) ?? 0) >= 2)
+}
+
+priv fn number_at(parts: Vec<str>, i: u64) -> Option<u64> { if i < parts.len() { (try std.text.parse_u64(parts[i].trim())).ok() } else { .None } }
+
+/// Whether the package at `package` runs `workflow` in 2.1 compatibility mode:
+/// a workflow.yaml always does; a workflow.ts does when its codemod.yaml has no
+/// `engine`, or one below 2.2, or when it has no codemod.yaml to say so (2.1's
+/// tutorials wrote none).
+pub fn package_wants_compat(workflow: str, package: str) -> bool needs { std.sys.Fs } {
+    if !params.is_typescript(workflow) { return true }
+    if manifest(package) is .Some(m) { !m.is_current() } else { true }
+}
+
+/// The manifest that `script` belongs to and where it is: the nearest above it,
+/// within its repository.
+priv fn manifest_above(script: str) -> Option<(str, Manifest)> needs { std.sys.Fs } {
+    for dir in ancestors(workflow_dir(absolute(script))) {
+        if manifest(dir) is .Some(m) { return .Some((dir.clone(), m)) }
+        if is_there(std.path.join(dir, ".git")) { break }
+    }
+    .None
+}
+
+/// Whether `codemod jssg run` or `jssg test` runs the transform at `script` in
+/// 2.1 compatibility mode: when it is in no package, when its package's
+/// workflow is a workflow.yaml, or when that doesn't declare `engine: "2.2"`.
+pub fn script_wants_compat(script: str) -> bool needs { std.sys.Fs } {
+    let .Some((dir, m)) = manifest_above(script) else { return true }
+    let yaml = if m.workflow is .Some(workflow) { !params.is_typescript(workflow) } else {
+        !is_file(std.path.join(dir, "workflow.ts")) && !is_file(std.path.join(dir, "src/workflow.ts"))
+    }
+    yaml || !m.is_current()
+}
+
+/// How the compatibility notice names the transform at `script`: its package's
+/// name, or the script.
+pub fn script_package_name(script: str) -> str needs { std.sys.Fs } {
+    let .Some((dir, m)) = manifest_above(script) else { return script.clone() }
+    m.name ?? dir
+}
+
+/// How the compatibility notice names the package: its name, or its directory.
+pub fn package_name(package: str) -> str needs { std.sys.Fs } {
+    if manifest(package) is .Some(m) && m.name is .Some(name) { name.clone() } else { package.clone() }
+}
+
+/// Whether the package of a run (or of a nested codemod) runs in compatibility
+/// mode: as the flags say, or the package. Says so, once per package.
+fn wants_compat(forced: Option<bool>, workflow: str, package: str) -> bool needs { std.sys.Fs, Events, Halt } {
+    let compat = forced ?? package_wants_compat(workflow, package)
+    if compat {
+        let name = package_name(package)
+        if Halt.first("compat:${name}") { Events.emit(.Compat { package: name }) }
+    }
+    compat
+}
+
+/// Whether the transforms of a workflow may import `fs`: those of a
+/// workflow.yaml, and of one that `codemod workflow upgrade` wrote, may.
+fn gets_legacy_fs(workflow: str) -> bool needs { std.sys.Fs } { !params.is_typescript(workflow) || compat.is_upgraded(workflow) }

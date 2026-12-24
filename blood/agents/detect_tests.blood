@@ -1,0 +1,43 @@
+namespace agents
+
+priv fn process(command: str, args: str) -> Ancestor { Ancestor { pid: 42, command: command.clone(), args: args.clone() } }
+
+test "a session variable names the agent" {
+    let .Some(found) = from_env({ key => key == "CODEX_SANDBOX" }) else { assert false; return }
+    assert found.agent.id == "codex"
+    assert found.evidence is .Environment("CODEX_SANDBOX")
+    assert from_env({ _ => false }).is_none()
+}
+
+test "an editor's variable counts after any agent's own" {
+    let both = agents_in_env { key => key == "CURSOR_TRACE_ID" || key == "GEMINI_CLI" }
+    assert both.len() == 2
+    assert both[0].id == "gemini"
+    assert both[1].id == "cursor"
+    let once = agents_in_env { key => key == "CURSOR_TRACE_ID" || key == "CURSOR_AGENT" }
+    assert once.len() == 1
+    assert once[0].id == "cursor"
+    assert agents_in_env({ _ => false }).is_empty()
+    // A terminal in the editor is not a session of its agent.
+    assert from_env({ key => key == "CURSOR_TRACE_ID" }).is_none()
+}
+
+test "an ancestor running the agent names it" {
+    let chain: Vec<Ancestor> = [process("/bin/zsh", "/bin/zsh -c codemod run"), process("/opt/homebrew/bin/node", "node /opt/homebrew/bin/codex exec")]
+    let .Some(found) = from_processes(chain) else { assert false; return }
+    assert found.agent.id == "codex"
+    assert found.evidence is .Process(42)
+    let .Some(direct) = from_processes([process("/Users/me/.local/bin/claude", "claude")]) else { assert false; return }
+    assert direct.agent.id == "claude-code"
+}
+
+test "similar names are not agents" {
+    let chain: Vec<Ancestor> = [process("codec-service", "codec-service --codex"), process("/usr/bin/vim", "vim notes-about-claude.md")]
+    assert from_processes(chain).is_none()
+}
+
+test "colors and titles are stripped" {
+    assert strip_ansi("\u{1b}[1;32mok\u{1b}[0m done") == "ok done"
+    assert strip_ansi("\u{1b}]0;title\u{7}text") == "text"
+    assert strip_ansi("plain") == "plain"
+}

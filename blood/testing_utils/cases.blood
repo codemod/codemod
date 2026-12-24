@@ -1,0 +1,107 @@
+/// Finds the test cases in a directory.
+namespace testing_utils
+
+pub enum TestSource {
+    /// Each directory in it is a case: with a file `input` and a file
+    /// `expected`, or with directories of these names. When the case's name
+    /// ends in `_should_error`, the codemod has to throw.
+    Directory(str)
+    Cases(Vec<TransformationTestCase>)
+}
+
+pub struct TransformationTestCase {
+    pub name: str
+    pub input_code: str
+    pub expected_output_code: str
+}
+
+enum Case {
+    File(FileCase)
+    Directory(DirectoryCase)
+}
+
+struct FileCase {
+    name: str
+    input: str
+    /// Empty when there is no such file yet.
+    expected: str
+    /// None for a case that is not from files.
+    input_path: Option<str> = .None
+    expected_path: Option<str> = .None
+    should_error: bool = false
+}
+
+struct DirectoryCase {
+    name: str
+    path: str
+    should_error: bool
+    /// The files in `input/` and `expected/` that hold text, by their path
+    /// from there.
+    input: Map<str, str>
+    expected: Map<str, str>
+    /// The files in `input/` that the codemod runs on.
+    entrypoints: Vec<str>
+}
+
+/// The cases by name. Directories that are not one are passed over.
+/// Extensions are with their dot.
+fn find_cases(source: TestSource, extensions: Vec<str>, expected_extension: Option<str>) -> Vec<Case> needs { std.sys.Fs } fails { std.sys.IoError } {
+    match source {
+        .Cases(given) => [Case.File(FileCase { name: one.name.clone(), input: one.input_code.clone(), expected: one.expected_output_code.clone() }) for one in given]
+        .Directory(root) => {
+            let names = [entry.name.clone() for entry in std.sys.Fs.list(root)?]
+            names.sort()
+            let out: Vec<Case> = []
+            for name in names {
+                let path = below(root, name)
+                if is_directory(path) && find_case(name, path, extensions, expected_extension) is .Some(case) { out.push(case) }
+            }
+            out
+        }
+    }
+}
+
+priv fn find_case(name: str, path: str, extensions: Vec<str>, expected_extension: Option<str>) -> Option<Case> needs { std.sys.Fs } {
+    let should_error = name.ends_with("_should_error")
+    let inputs: Vec<str> = []
+    for extension in extensions {
+        let input = below(path, "input$extension")
+        if is_there(input) { inputs.push(input) }
+    }
+    // Several input files would need directories to be told apart.
+    if inputs.len() == 1 {
+        let input = (try std.sys.Fs.read_text(inputs[0])).ok()?
+        let expected_path = expected_path(inputs[0], expected_extension)?
+        return .Some(Case.File(FileCase {
+            name: name.clone()
+            input
+            expected: std.sys.Fs.read_text(expected_path) ?? ""
+            input_path: .Some(inputs[0].clone())
+            expected_path: .Some(expected_path)
+            should_error
+        }))
+    }
+    let (input, expected) = (below(path, "input"), below(path, "expected"))
+    if !is_there(input) || !is_there(expected) { return .None }
+    let input = (try texts_below(input)).ok()?
+    let expected = (try texts_below(expected)).ok()?
+    let entrypoints = input.keys().filter({ file => name_parts(file).1 is .Some(e) && extensions.contains(".$e") })
+    sort_paths(mut entrypoints)
+    .Some(Case.Directory(DirectoryCase { name: name.clone(), path: path.clone(), should_error, input, expected, entrypoints }))
+}
+
+/// `expected.js` next to `input.js`.
+priv fn expected_path(input: str, extension: Option<str>) -> Option<str> {
+    let (stem, own) = name_parts(input)
+    // An extension with two dots: the file is its own expectation.
+    if stem != "input" { return .Some(input.clone()) }
+    let ending = match extension {
+        .Some(given) => {
+            let dots: u64 = 0
+            while dots < given.len() && given.byte(dots) == '.' { dots += 1 }
+            given[dots..].clone()
+        }
+        .None => own?
+    }
+    .Some(below(directory_of(input), "expected.$ending"))
+}

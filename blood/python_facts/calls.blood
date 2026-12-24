@@ -1,0 +1,106 @@
+/// Calls, and what they may do to what they are given.
+namespace python_facts
+
+/// Methods that change their receiver (list, dict, set and friends).
+priv fn is_mutating(method: view str) -> bool {
+    match method {
+        "append" | "extend" | "insert" | "remove" | "pop" | "popitem" | "clear" | "sort" | "reverse" | "update" | "setdefault" | "add" | "discard" => true
+        "difference_update" | "intersection_update" | "symmetric_difference_update" | "__setitem__" | "__delitem__" | "appendleft" | "extendleft" | "popleft" => true
+        _ => false
+    }
+}
+
+/// Methods that leave their receiver alone.
+priv fn is_pure(method: view str) -> bool {
+    match method {
+        "get" | "keys" | "values" | "items" | "copy" | "index" | "count" | "__getitem__" => true
+        "join" | "split" | "rsplit" | "splitlines" | "strip" | "lstrip" | "rstrip" | "format" | "format_map" | "startswith" | "endswith" => true
+        "lower" | "upper" | "title" | "capitalize" | "replace" | "encode" | "decode" | "find" | "rfind" | "isdigit" | "isalpha" | "isalnum" => true
+        // Django querysets return new querysets.
+        "filter" | "exclude" | "all" | "order_by" | "values_list" | "select_related" | "prefetch_related" | "annotate" | "first" | "last" | "exists" | "distinct" => true
+        // Of pydantic 1.
+        "dict" | "json" => true
+        _ => false
+    }
+}
+
+/// Methods of a Celery task that run the task: `task.delay(x)` calls task.
+priv fn runs_task(method: view str) -> bool {
+    match method {
+        "delay" | "apply_async" | "apply" => true
+        _ => false
+    }
+}
+
+fn Builder.call(mut b: Builder, c: Code, node: u32) -> u32 {
+    let range = c.range(node)
+    let whole = b.node(range)
+    let called = node + 1
+    let given = c.arguments(c.after(called))
+    let callee: flow.Callee = if c.kind(called) is .ExprAttribute { b.method(c, called, whole) } else { .Node(b.expr(c, called)) }
+    b.attribute_function(c, called, given, range)
+
+    // `x` of `f(x=1)` names a parameter; it is not a value.
+    for keyword in given.keywords { b.not_a_value(c, keyword) }
+    let arg_names = b.argument_names(c, given)
+    let args: Vec<u32> = []
+    for argument in given.positional { args.push(b.argument(c, argument, whole)) }
+    for keyword in given.keywords { args.push(b.argument(c, c.keyword_value(keyword), whole)) }
+
+    let callee_text = b.names.written(c.source(called))
+    let _ = b.describe(range, .Call, .Some(callee_text))
+    b.add_call(whole, flow.Call { range, function: b.function(), callee, callee_text, args, arg_names, is_new: false, is_jsx: false })
+    whole
+}
+
+fn Builder.add_call(mut b: Builder, node: u32, move call: flow.Call) {
+    b.facts.call_by_node.insert(node, b.facts.calls.len().to_u32())
+    b.facts.calls.push(call)
+}
+
+/// The callee `object.method` of the call `whole`.
+priv fn Builder.method(mut b: Builder, c: Code, node: u32, whole: u32) -> flow.Callee {
+    let value = node + 1
+    let object = b.expr(c, value)
+    let _ = b.member(c, node, object)
+    b.edge(object, whole, .Receiver)
+    let attribute = c.after(value)
+    let name = c.name(attribute)
+    let property = c.flow_name(attribute)
+    let is_task = runs_task(name)
+    if !is_task && !is_pure(name) {
+        let confidence: language_core.MutationConfidence = if is_mutating(name) { .Likely } else { .Maybe }
+        b.mutation(b.root_binding(c, value), b.facts.nodes[whole].range, Change { kind: .MethodCall, confidence, name: .Some(property) })
+    }
+    // `super().m()`: m of the parent classes.
+    if c.kind(value) is .ExprCall && c.is_name(value + 1, "super") { b.facts.super_nodes.insert(object) }
+    if is_task { .Node(object) } else { .Member { object, property } }
+}
+
+/// `setattr(obj, "name", v)` and `delattr(obj, "name")` write `obj`.
+priv fn Builder.attribute_function(mut b: Builder, c: Code, called: u32, given: Arguments, range: language_core.ByteRange) {
+    let kind: language_core.MutationKind = if c.is_name(called, "setattr") { .PropertyWrite } else if c.is_name(called, "delattr") { .Delete } else { return }
+    if given.positional.is_empty() || b.resolve(c.flow_name(called)).is_some() { return }
+    let name: Option<flow.Name> = if given.positional.len() > 1 { c.string_key(given.positional[1]) } else { .None }
+    b.mutation(b.root_binding(c, given.positional[0]), range, Change { kind, name })
+}
+
+fn Builder.not_a_value(mut b: Builder, c: Code, keyword: u32) { if c.keyword_name(keyword) is .Some(name) { let _ = b.facts.not_values.insert(c.range(name)) } }
+
+/// How each argument is passed, if not all are plain ones.
+priv fn Builder.argument_names(mut b: Builder, c: Code, given: Arguments) -> Vec<Option<flow.Name>> {
+    if given.keywords.is_empty() && !given.positional.any({ argument => c.kind(argument) is .ExprStarred }) { return [] }
+    let names: Vec<Option<flow.Name>> = []
+    for argument in given.positional { names.push(if c.kind(argument) is .ExprStarred { .Some(b.names.written("*")) } else { .None }) }
+    for keyword in given.keywords { names.push(.Some(if c.keyword_name(keyword) is .Some(name) { c.flow_name(name) } else { b.names.written("**") })) }
+    names
+}
+
+priv fn Builder.argument(mut b: Builder, c: Code, argument: u32, call: u32) -> u32 {
+    let value = b.expr(c, argument)
+    b.edge(value, call, .Argument)
+    // What is called may change any object it is handed.
+    let inner = if c.kind(argument) is .ExprStarred { argument + 1 } else { argument }
+    if c.kind(inner) is .ExprName { b.mutation(b.resolve(c.flow_name(inner)), b.facts.nodes[call].range, Change { kind: .Escape, confidence: .Maybe }) }
+    value
+}

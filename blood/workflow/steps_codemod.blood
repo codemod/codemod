@@ -1,0 +1,168 @@
+/// `codemod(source, { params })`: runs another codemod package, from the
+/// registry or a local directory, as part of a step. The nested workflow has
+/// step records of its own, so resuming the run resumes it too.
+namespace workflow
+
+/// Where the packages of nested codemods come from.
+pub shareable service Packages {
+    /// A package of the registry.
+    fn resolve(source: str) -> core.ResolvedPackage fails { NoPackage };
+    /// The package in a directory.
+    fn local(dir: str) -> core.ResolvedPackage fails { NoPackage };
+}
+
+/// Why there is no such package, for people.
+pub struct NoPackage { pub message: str }
+
+/// Without a registry, for hosts that have none.
+pub layer Packages.Local: Packages {
+    fn resolve(_source: str) -> core.ResolvedPackage fails { NoPackage } {
+        fail NoPackage { message: "running registry codemods is not available here" }
+    }
+    fn local(dir: str) -> core.ResolvedPackage {
+        core.ResolvedPackage { spec: core.PackageSpec { name: "local-package" }, version: "local", dir: dir.clone() }
+    }
+}
+
+pub layer Packages.Registry(move registry: core.Registry): Packages needs { std.sys.Fs, std.sys.Random, std.Log, web.Web, core.Credentials } {
+    let shared: Shared<Mutex<core.Registry>> = Shared.new_mutex(registry)
+
+    fn resolve(source: str) -> core.ResolvedPackage fails { NoPackage } {
+        // Steps run side by side, and downloads take long: each works on a
+        // copy, and only what it learned is shared.
+        let own = shared.with_mutex({ mut registry => registry.clone() })
+        let package = own.resolve(source, .None, false, { _done, _total => () }) catch { why => fail NoPackage { message: "cannot resolve '${source}': ${why.message()}" } }
+        shared.with_mutex({ mut registry => registry.learn(own.known) })
+        package
+    }
+    fn local(dir: str) -> core.ResolvedPackage fails { NoPackage } {
+        core.local_package(dir) catch { why => fail NoPackage { message: why.message() } }
+    }
+}
+
+struct Nested {
+    package: core.ResolvedPackage
+    /// What it is called in the chain of packages being run.
+    identity: str
+    is_local: bool
+}
+
+fn run_codemod(run: Run, step: Step, options: Options) -> Outcome
+    needs { workflow_build.Builder, engines.TypeScript, state.RunStore, Events, Interaction, Secrets, Halt, Tally, target.Target, target.WriteGate, target.Syntax, System, std.sys.ProcSys, std.tasks.Tasks } fails { StepError } {
+    let source = options.required("source")?
+    let nested = nested_package(run, source)?
+    let workflow = core.locate_workflow(nested.package.dir, .None) catch { core.Problem { message } => fail StepError.Failed("cannot load '${source}': ${message}") }
+    let loaded = load(workflow) catch { why => fail StepError.Failed("cannot load '${source}': ${why.message()}") }
+    step.log("running ${source}")
+    let given = options.value.get("params") ?? .Null
+    let child = nested_run(run, step, nested, loaded, if given is .Null { run.params } else { given })
+    // Its secret parameters are kept out before anything of it is recorded.
+    // They are the child's: named by this step, not as the run's own.
+    Secrets.add_nested_params(std.text.join(child.id.split("~")[1..].to_vec(), "-"), params.secret_params(workflow), child.params)
+    let told = told_as(run, source, nested.package)
+    if told is .Some(told) { core.NestedRuns.started(told) }
+    let began = std.sys.Clock.now()
+    let ending = (provide { Body.Engine } { execute(loaded.built, child)? }) catch {
+        BadHistory { why } => fail StepError.Failed(why)
+        why => fail StepError.Failed(why.message())
+    }
+    let steps = (try state.RunStore.load_steps(child.id)).ok() ?? []
+    if told is .Some(told) {
+        let outcome = if ending is .Succeeded(_) | .Stopped(_) { core.NestedOutcome.Succeeded } else {
+            let failure = Failure.of(shown_ending(ending), steps)
+            core.NestedOutcome.Failed { error_message: failure.message, failed_step_kind: failure.step_kind, failed_step_position: failure.step_position }
+        }
+        core.NestedRuns.completed(told, outcome, (std.sys.Clock.now() - began) / 1_000_000)
+    }
+    match ending {
+        .Succeeded(output) => {
+            // Files that failed in it are failed files of this step.
+            let failed: u64 = 0
+            let total: u64 = 0
+            for done in steps {
+                if !(done.status is .Partial) { continue }
+                failed += done.failed_files()
+                total += std.num.max(if done.files is .Some(files) { files.total } else { 0 }, done.failed_files())
+            }
+            Outcome { result: record([("output", output.clone())]), files: .Some(state.FileCount { failed, total }) }
+        }
+        .Failed(error) | .FailedWithOutput { error, .. } => fail StepError.Failed("codemod '${source}' failed: ${error}")
+        .Canceled | .Paused => fail StepError.Canceled
+        .Rejected(message) => fail StepError.Rejected(message.clone())
+        .AwaitingApproval(message) => fail StepError.AwaitingApproval(message.clone())
+        // Nested runs have no test plan.
+        .Stopped(_) => Outcome { result: record([("output", .Null)]) }
+    }
+}
+
+/// Find the package, unless it is one of those that led to this step.
+priv fn nested_package(run: Run, source: str) -> Nested needs { std.sys.Fs, Packages } fails { StepError } {
+    let is_local = core.is_local_source(source)
+    let dir = paths.join(run.dir, source)
+    let identity = if is_local { absolute(dir) } else { source.clone() }
+    if run.chain.contains(identity) {
+        let cycle = run.chain.clone()
+        cycle.push(identity)
+        fail StepError.Failed("codemod dependency cycle: ${std.text.join(cycle, " -> ")}")
+    }
+    let package = if is_local {
+        Packages.local(dir) catch { why => fail StepError.Failed("cannot load '${source}': ${why.message}") }
+    } else {
+        Packages.resolve(source) catch { why => fail StepError.Failed(why.message) }
+    }
+    check_preview(package, source, run.dry_run)?
+    Nested { package, identity, is_local }
+}
+
+priv fn check_preview(package: core.ResolvedPackage, source: str, dry_run: bool) fails { StepError } {
+    if package.dry_run_only && !dry_run { fail StepError.Failed("codemod '${source}' is preview-only; rerun the workflow with --dry-run") }
+}
+
+/// Whether a nested codemod's steps are the person's own: only those of a
+/// local one in a workflow that is. A package from the registry never is,
+/// wherever it is nested, nor what it nests.
+priv fn is_trusted(parent: bool, is_local: bool) -> bool { parent && is_local }
+
+priv fn nested_run(run: Run, step: Step, nested: Nested, loaded: Loaded, given: std.json.Value) -> Run needs { std.sys.Fs, Events, Halt } {
+    let child = run.clone()
+    child.id = "${run.id}~${step.position}"
+    child.workflow = loaded.path.clone()
+    child.dir = workflow_dir(loaded.path)
+    child.package = nested.package.dir.clone()
+    child.params = given.clone()
+    child.callbacks = loaded.built.callbacks.clone()
+    child.chain.push(nested.identity.clone())
+    child.plan = .None
+    child.key_prefix = .Some(step.at.step.clone())
+    child.trusted = is_trusted(run.trusted, nested.is_local)
+    child.compat = wants_compat(run.allowed.compat, loaded.path, nested.package.dir)
+    child.legacy_fs = gets_legacy_fs(loaded.path)
+    child.alongside = run.alongside || step.alongside
+    child
+}
+
+/// How telemetry names a codemod of the registry.
+priv fn told_as(run: Run, source: str, package: core.ResolvedPackage) -> Option<core.NestedRun> needs { std.sys.Random } {
+    let .Some(origin) = package.origin else { return .None }
+    // The first of the chain is the run's own workflow, not a dependency.
+    let path: Vec<str> = [if identity.starts_with("/") { "<local>" } else { identity.clone() } for identity in run.chain[1..]]
+    path.push(source.clone())
+    let id = (try core.new_execution_id()).ok() ?? return .None
+    .Some(core.NestedRun { codemod_name: origin.path.clone(), package_version: package.version.clone(), execution_id: id, dependency_path: path })
+}
+
+test "only a local codemod in one's own workflow is trusted" {
+    assert is_trusted(true, true)
+    assert !is_trusted(true, false)
+    assert !is_trusted(false, true)
+    assert !is_trusted(false, false)
+}
+
+test "a preview only package runs in a dry run alone" {
+    let package = core.ResolvedPackage { spec: core.PackageSpec { name: "child" }, version: "1.0.0", dir: "unused", dry_run_only: true }
+    let refused = (try check_preview(package, "child", false)).err()
+    assert refused is .Some(.Failed(why)) && why.contains("child") && why.contains("--dry-run")
+    assert (try check_preview(package, "child", true)).is_ok()
+    package.dry_run_only = false
+    assert (try check_preview(package, "child", false)).is_ok()
+}

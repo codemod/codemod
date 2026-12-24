@@ -1,0 +1,60 @@
+/// The provider's own rules, and files on their own.
+namespace semantic_js
+
+test "the languages and the scope that a provider says" {
+    provide { Machine } {
+        try_out([], .Files, { t =>
+            for language in ["javascript", "typescript", "tsx", "jsx", "JavaScript", "mjs", "cjs"] { assert t.provider.supports_language(language) }
+            for language in ["python", "rust"] { assert !t.provider.supports_language(language) }
+            assert t.provider.mode() == .FileScope
+        })?
+        in_workspace([], { t => assert t.provider.mode() == .WorkspaceScope })?
+    }
+}
+
+test "names and uses in a file on its own" {
+    provide { Machine } {
+        let text = "\nfunction add(a, b) {\n    return a + b;\n}\n\nconst result = add(1, 2);\n"
+        let uses = "\nconst x = 1;\nconst y = x + 2;\nconsole.log(x);\n"
+        try_out([("test.js", text.clone()), ("uses.js", uses.clone())], .Files, { t =>
+            t.provider.notify_file_processed(t.path("test.js"), text)?
+            let found = t.definition("test.js", range_of(text, "add"))?
+            assert landed(found) == "test.js:add"
+            if found is .Some(found) {
+                assert found.kind == .Local
+                assert found.location.kind == .Function
+                assert found.content == text
+            }
+            let references = t.references("uses.js", range_of(uses, "x"))?
+            assert references.total_count() >= 2
+            for file in references.files { assert file.content == uses }
+        })?
+    }
+}
+
+test "a file on its own has no types, modules or entry points" {
+    provide { Machine } {
+        let text = "export const x = 1;"
+        try_out([("test.ts", text.clone())], .Files, { t =>
+            assert t.provider.get_type(t.path("test.ts"), range_of(text, "x"))?.is_none()
+            assert (try t.provider.resolve_module(t.path("test.ts"), "./other")) is .Err(.Unsupported { operation: "resolveModule", .. })
+            assert (try t.provider.list_entry_points("typescript")) is .Err(.Unsupported { operation: "entryPoints", .. })
+        })?
+    }
+}
+
+// A step's answers are about the texts from when it started.
+test "a text that is told stays, whatever the disk says later" {
+    provide { Machine } {
+        let old = "export const old = 1;\n"
+        in_workspace([("a.ts", old.clone())], { t =>
+            assert t.provider.snapshot_content(t.path("a.ts")) == .Some(old.clone())
+            layout.write_text(t.path("a.ts"), "export const changed = 1;\n")?
+            assert t.provider.snapshot_content(t.path("a.ts")) == .Some(old.clone())
+            assert landed(t.definition("a.ts", range_of(old, "old"))?) == "a.ts:old"
+            t.change("a.ts", "export const told = 1;\n")?
+            assert landed(t.definition("a.ts", range_at(13, 4))?) == "a.ts:told"
+            assert t.provider.snapshot_content(t.path("missing.ts")).is_none()
+        })?
+    }
+}

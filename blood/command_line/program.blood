@@ -1,0 +1,122 @@
+/// The commands of `codemod` and what they accept.
+namespace command_line
+
+fn names(all: [str]) -> Vec<args.Choice> { [args.Choice { name: name.clone() } for name in all] }
+
+/// All of its commands and options.
+pub fn program(version: str) -> args.Command {
+    args.Command {
+        name: "codemod",
+        about: "A self-hostable workflow engine for code transformations",
+        long_about: "${banner()}\n\nA self-hostable workflow engine for code transformations",
+        after_help: "Set CODEMOD_LAUNCHER=1 for the full-screen workflow launcher (experimental).",
+        version: version.clone(),
+        args: [
+            args.Arg { short: "v", global: true, ..args.flag("verbose", "Verbose output") },
+            args.Arg { takes: .Many, rest: true, hidden: true, ..args.place("trailing-args", "TRAILING_ARGS", "") },
+            args.Arg { global: true, ..args.flag("disable-analytics", "Disable telemetry") },
+        ],
+        commands: [workflow_command(), jssg_command(), init_command(), login_command(), logout_command(), whoami_command(), telemetry_command(), publish_command(), manifest_command(), search_command(), run_command(), unpublish_command(), cache_command(), ai_command(), mcp_command(), self_update_command(), proxy_command()],
+    }
+}
+
+fn login_command() -> args.Command {
+    args.Command {
+        name: "login",
+        about: "Login to a registry",
+        args: [
+            args.option("registry", "REGISTRY", "Registry URL"),
+            args.option("scope", "SCOPE", "Organization or user scope for publishing"),
+            args.option("api-key", "API_KEY", "API key for authentication (alternative to OAuth flow)"),
+            args.Arg { default: .Some("text"), choices: names(["text", "json"]), ..args.option("format", "FORMAT", "Output format") },
+        ],
+    }
+}
+
+fn logout_command() -> args.Command {
+    args.Command {
+        name: "logout",
+        about: "Logout from a registry",
+        args: [
+            args.option("registry", "REGISTRY", "Registry URL to logout from"),
+            args.flag("all", "Logout from all registries"),
+        ],
+    }
+}
+
+fn whoami_command() -> args.Command {
+    args.Command {
+        name: "whoami",
+        about: "Show current authentication status",
+        args: [
+            args.option("registry", "REGISTRY", "Registry URL to check"),
+            args.flag("detailed", "Show detailed information including token scopes"),
+            args.Arg { default: .Some("text"), choices: names(["text", "json"]), ..args.option("format", "FORMAT", "Output format") },
+        ],
+    }
+}
+
+fn telemetry_command() -> args.Command {
+    args.Command {
+        name: "telemetry",
+        about: "Manage CLI telemetry preferences",
+        needs_command: true,
+        commands: [telemetry_on_command(), telemetry_off_command(), telemetry_status_command()],
+    }
+}
+
+priv fn telemetry_on_command() -> args.Command {
+    args.Command {
+        name: "on",
+        about: "Enable telemetry for this installation",
+    }
+}
+
+priv fn telemetry_off_command() -> args.Command {
+    args.Command {
+        name: "off",
+        about: "Disable telemetry for this installation",
+    }
+}
+
+priv fn telemetry_status_command() -> args.Command {
+    args.Command {
+        name: "status",
+        about: "Show whether telemetry is enabled",
+    }
+}
+
+fn mcp_command() -> args.Command {
+    args.Command {
+        name: "mcp",
+        about: "Start MCP (Model Context Protocol) server",
+        args: [
+            args.Arg { check: args.PATH, ..args.option("usage-log", "USAGE_LOG", "Write MCP usage events to a file for debugging") },
+            args.flag("allow-feedback", "Opt in to anonymous Codemod AI and MCP feedback for this OS user"),
+        ],
+    }
+}
+
+fn self_update_command() -> args.Command {
+    args.Command {
+        name: "self-update",
+        about: "Update a codemod installed by the install script",
+        args: [
+            args.Arg { check: "version", not_with: ["rollback"], ..args.option("version", "VERSION", "Install this exact version and stop updating automatically (a plain `self-update` resumes)") },
+            args.flag("rollback", "Switch back to the binary the last update replaced"),
+            args.Arg { hidden: true, ..args.flag("background", "Run quietly, as started by the daily update check") },
+        ],
+    }
+}
+
+fn proxy_command() -> args.Command {
+    args.Command {
+        name: "proxy",
+        about: "Run a search tool on repositories indexed by Codemod Grep (experimental)",
+        hidden: true,
+        args: [
+            args.Arg { choices: [args.Choice { name: "claude", help: "Claude Code and Codex `PreToolUse`, which share one format", alias: "codex" }, args.Choice { name: "cursor", help: "Cursor `beforeShellExecution`, `beforeReadFile` and `preToolUse`" }, args.Choice { name: "gemini", help: "Gemini CLI `BeforeTool`" }, args.Choice { name: "opencode", help: "The Codemod OpenCode plugin's `tool.execute.before`" }], ..args.option("hook", "HARNESS", "Answer a coding agent's tool hook instead of running a tool: read the tool call on stdin, fetch what it reads below the mirror, and refuse writes to the mirror") },
+            args.Arg { takes: .Many, rest: true, unless: "hook", ..args.place("command", "COMMAND", "The tool to run with its own arguments, e.g. `rg -n TODO ~/cgcode/github.com/acme/web`") },
+        ],
+    }
+}

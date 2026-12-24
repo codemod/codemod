@@ -1,0 +1,207 @@
+/// The report of a run, which the CLI shows in a browser and can share.
+namespace core
+
+priv const FORMAT: u64 = 2
+
+@std.Json(rename_all: "camelCase")
+@derive(std.Json)
+pub struct Report {
+    /// Of the format.
+    pub version: u64 = FORMAT
+    pub id: str
+    pub codemod_name: str
+    /// Known for a codemod from the registry.
+    @std.Json(omit_empty: true)
+    pub codemod_version: Option<str> = .None
+    pub executed_at: str
+    pub duration_ms: f64
+    pub dry_run: bool
+    pub target_path: str
+    pub cli_version: str
+    pub os: str
+    pub arch: str
+    pub stats: ReportStats
+    /// Always empty: transforms give their data to the workflow. It stays
+    /// because shared reports are read in this shape.
+    pub metrics: NoMetrics = NoMetrics {}
+    pub diffs: Vec<ReportDiff> = []
+    pub diff_groups: Vec<ReportGroup> = []
+    /// Where the registry button leads.
+    @std.Json(omit_empty: true)
+    pub registry_link_url: Option<str> = .None
+}
+
+@derive(Copy, std.Json)
+pub struct NoMetrics {}
+
+@std.Json(rename_all: "camelCase")
+@derive(Copy, std.Json)
+pub struct ReportStats {
+    pub files_modified: u64
+    pub files_unmodified: u64
+    pub files_with_errors: u64
+    pub total_additions: u64 = 0
+    pub total_deletions: u64 = 0
+}
+
+@std.Json(rename_all: "camelCase")
+@derive(std.Json)
+pub struct ReportDiff {
+    pub path: str
+    @std.Json(omit_empty: true)
+    pub diff_text: Option<str> = .None
+    pub additions: u64
+    pub deletions: u64
+    @std.Json(omit_empty: true)
+    pub step_id: Option<str> = .None
+    @std.Json(omit_empty: true)
+    pub step_name: Option<str> = .None
+}
+
+/// The diffs of one step.
+@std.Json(rename_all: "camelCase")
+@derive(std.Json)
+pub struct ReportGroup {
+    @std.Json(omit_empty: true)
+    pub step_id: Option<str> = .None
+    pub step_name: str
+    pub additions: u64
+    pub deletions: u64
+    pub diffs: Vec<ReportDiff>
+}
+
+/// A run, as its report shows it.
+pub struct ReportedRun {
+    pub codemod_name: str
+    pub codemod_version: Option<str> = .None
+    pub duration_ms: f64
+    pub dry_run: bool
+    pub target_path: str
+    pub cli_version: str
+    pub files: FileCounts
+    pub diffs: Vec<FileDiff> = []
+    pub registry_link_url: Option<str> = .None
+}
+
+/// Fails when the system gives no random bytes for the id.
+pub fn Report.of(run: ReportedRun) -> Report needs { std.sys.Clock, std.sys.Env, std.sys.Random } fails { std.os.Errno } {
+    let diffs = by_file(run.diffs, run.target_path)
+    let stats = ReportStats { files_modified: run.files.modified, files_unmodified: run.files.unmodified, files_with_errors: run.files.with_errors }
+    for diff in diffs {
+        stats.total_additions += diff.additions
+        stats.total_deletions += diff.deletions
+    }
+    Report {
+        id: std.Uuid.v4()?.text()
+        codemod_name: run.codemod_name.clone()
+        codemod_version: run.codemod_version.clone()
+        executed_at: wire.time_text(std.sys.Clock.wall()).replace("Z", "+00:00")
+        duration_ms: run.duration_ms
+        dry_run: run.dry_run
+        target_path: run.target_path.clone()
+        cli_version: run.cli_version.clone()
+        os: match std.os.target() { .MacOs => "macos", .Windows => "windows", .Wasm => "wasm", .Linux => "linux" }
+        arch: if std.os.host_arch() is .Some(.Aarch64) { "aarch64" } else { "x86_64" }
+        stats
+        diffs
+        diff_groups: by_step(run.diffs, run.target_path)
+        registry_link_url: run.registry_link_url.clone()
+    }
+}
+
+pub fn Report.json(r: Report) -> str { std.json.encode(r) }
+
+/// How much of a report is shared.
+@derive(Copy, Eq)
+pub enum ShareLevel {
+    /// Only the numbers.
+    MetricsOnly
+    /// The changed files too, with how many lines changed in each.
+    WithFiles
+}
+
+/// The level with this name in a request to share.
+pub fn ShareLevel.named(name: str) -> Option<ShareLevel> {
+    match name { "metricsOnly" => .Some(.MetricsOnly), "withFiles" => .Some(.WithFiles), _ => .None }
+}
+
+/// The report as others may see it: never the text of a diff, the steps of the
+/// workflow or a path of this machine.
+pub fn Report.shared(r: Report, level: ShareLevel) -> Report {
+    let files: Vec<ReportDiff> = []
+    if level == .WithFiles {
+        for diff in r.diffs { files.push(ReportDiff { path: diff.path.clone(), additions: diff.additions, deletions: diff.deletions }) }
+    }
+    Report { target_path: "", diffs: files, diff_groups: [], ..r.clone() }
+}
+
+/// The diffs with one entry for each file. When several steps changed a file,
+/// their diffs follow each other under the steps' names.
+priv fn by_file(diffs: Vec<FileDiff>, target: str) -> Vec<ReportDiff> {
+    let out: Vec<ReportDiff> = []
+    let places: Map<str, u64> = Map.new()
+    for diff in diffs {
+        let path = shown_path(diff.path, target)
+        let label = if diff.step.name is .Some(_) { diff.step.name.clone() } else { diff.step.id.clone() }
+        let text = if label is .Some(step) { "Step: ${step}\n${diff.text}" } else { diff.text.clone() }
+        if places.lookup(path) is .Some(at) {
+            let before = out[at].diff_text ?? ""
+            out[at].diff_text = .Some(if before.is_empty() { text } else { "${before}\n\n${text}" })
+            out[at].additions += diff.additions
+            out[at].deletions += diff.deletions
+        } else {
+            places.insert(path.clone(), out.len())
+            out.push(ReportDiff { path, diff_text: .Some(text), additions: diff.additions, deletions: diff.deletions })
+        }
+    }
+    out
+}
+
+/// The diffs by the step they are from. What nested codemods changed belongs
+/// to the step that ran them.
+priv fn by_step(diffs: Vec<FileDiff>, target: str) -> Vec<ReportGroup> {
+    let out: Vec<ReportGroup> = []
+    let places: Map<str, u64> = Map.new()
+    for diff in diffs {
+        let id = given(diff.parent.id, diff.step.id)
+        let name = given(diff.parent.name, diff.step.name)
+        let key = given(id, name) ?? "ungrouped"
+        if !places.contains(key) {
+            places.insert(key.clone(), out.len())
+            out.push(ReportGroup { step_name: given(name, id) ?? "Ungrouped", step_id: id, additions: 0, deletions: 0, diffs: [] })
+        }
+        let at = places.lookup(key) ?? 0
+        out[at].additions += diff.additions
+        out[at].deletions += diff.deletions
+        out[at].diffs.push(ReportDiff {
+            path: shown_path(diff.path, target)
+            diff_text: .Some(diff.text.clone())
+            additions: diff.additions
+            deletions: diff.deletions
+            step_id: diff.step.id.clone()
+            step_name: diff.step.name.clone()
+        })
+    }
+    out
+}
+
+/// The first of the two that is not blank.
+priv fn given(first: Option<str>, second: Option<str>) -> Option<str> {
+    for text in [first.clone(), second.clone()] {
+        let shown = layout.trimmed(text ?? "")
+        if !shown.is_empty() { return .Some(shown) }
+    }
+    .None
+}
+
+/// A changed file's path below the target, or below the worktree that stands
+/// in for it: `<target>.codemod-worktrees/<task>/`.
+priv fn shown_path(path: str, target: str) -> str {
+    if paths.below(path, target) is .Some(rest) { return rest }
+    let parts = paths.components(path)
+    for i in 0..parts.len() {
+        if !parts[i].ends_with(".codemod-worktrees") { continue }
+        return if i + 2 < parts.len() { std.text.join(parts.slice(i + 2, parts.len()), "/") } else { path.clone() }
+    }
+    path.clone()
+}

@@ -1,0 +1,9 @@
+namespace hosted
+
+/// The connection to the other host.
+pub shareable service Line {
+    fn send(message: std.json.Value);
+    /// What came in, waiting at most this long; none once the other side is
+    /// gone.
+    fn receive(wait_ms: u64) -> Option<Vec<std.json.Value>>;
+}

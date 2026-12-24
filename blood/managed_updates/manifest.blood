@@ -1,0 +1,167 @@
+/// Keeping what `codemod ai` installed up to date: a manifest lists the newest
+/// versions, `decide` compares them with what is installed, and `apply` gets
+/// and writes the newer ones.
+namespace managed_updates
+
+/// Why something about updates did not work, in words that go in a warning.
+pub struct Problem { pub why: str }
+
+/// What is published for coding agents.
+pub struct Manifest {
+    pub schema_version: str = "1"
+    pub generated_at: Option<str> = .None
+    pub components: Vec<Published>
+}
+
+pub struct Published {
+    pub id: str
+    /// As `harness.ComponentKind.as_str` has it.
+    pub kind: str
+    pub version: str
+    pub checksum_sha256: str
+    pub source_url: str
+    pub min_cli_version: Option<str> = .None
+    pub max_cli_version: Option<str> = .None
+    /// The agents it is for; None is all of them.
+    pub harnesses: Option<Vec<str>> = .None
+}
+
+priv fn read_manifest(mut r: wire.Reader) -> Manifest fails { wire.BadJson } {
+    let manifest = Manifest { components: [] }
+    r.fields("ManagedUpdateManifest", [wire.required("schemaVersion"), wire.optional("generatedAt"), wire.required("components")], { mut r, field =>
+        match field {
+            0 => manifest.schema_version = r.text()?
+            1 => manifest.generated_at = r.opt_text()?
+            _ => r.items({ mut r => manifest.components.push(read_published(mut r)?) })?
+        }
+    })?
+    manifest
+}
+
+priv fn read_published(mut r: wire.Reader) -> Published fails { wire.BadJson } {
+    let item = Published { id: "", kind: "", version: "", checksum_sha256: "", source_url: "" }
+    let keys = [
+        wire.required("id"), wire.required("kind"), wire.required("version"), wire.required("checksumSha256"), wire.required("sourceUrl")
+        wire.optional("minCliVersion"), wire.optional("maxCliVersion"), wire.optional("harnesses")
+    ]
+    r.fields("ManagedUpdateManifestComponent", keys, { mut r, field =>
+        match field {
+            0 => item.id = r.text()?
+            1 => item.kind = r.text()?
+            2 => item.version = r.text()?
+            3 => item.checksum_sha256 = r.text()?
+            4 => item.source_url = r.text()?
+            5 => item.min_cli_version = r.opt_text()?
+            6 => item.max_cli_version = r.opt_text()?
+            _ => item.harnesses = if r.null()? { .None } else { .Some(r.texts()?) }
+        }
+    })?
+    item
+}
+
+fn Manifest.to_json(m: Manifest) -> std.json.Value {
+    let components: Vec<std.json.Value> = []
+    for item in m.components {
+        let out = std.json.object()
+        out.push("id", wire.text_value(item.id))
+        out.push("kind", wire.text_value(item.kind))
+        out.push("version", wire.text_value(item.version))
+        out.push("checksumSha256", wire.text_value(item.checksum_sha256))
+        out.push("sourceUrl", wire.text_value(item.source_url))
+        out.push("minCliVersion", wire.opt_value(item.min_cli_version))
+        out.push("maxCliVersion", wire.opt_value(item.max_cli_version))
+        out.push("harnesses", if item.harnesses is .Some(names) { wire.list_value(names) } else { .Null })
+        components.push(out.finish())
+    }
+    let Vec { items } = components
+    let out = std.json.object()
+    out.push("schemaVersion", wire.text_value(m.schema_version))
+    out.push("generatedAt", wire.opt_value(m.generated_at))
+    out.push("components", std.json.Value.List(items))
+    out.finish()
+}
+
+/// Whether the manifest makes sense.
+pub fn Manifest.check(m: Manifest) fails { Problem } {
+    if is_blank(m.schema_version) { fail Problem { why: "schema_version is required" } }
+    if m.generated_at is .Some(at) { if is_blank(at) { fail Problem { why: "generated_at cannot be empty when present" } } }
+    if m.components.is_empty() { fail Problem { why: "components must contain at least one entry" } }
+    let ids: Set<str> = Set.new()
+    for item in m.components {
+        if is_blank(item.id) { fail Problem { why: "component id is required" } }
+        if !ids.insert(item.id.clone()) { fail Problem { why: "duplicate component id `${item.id}`" } }
+        if item.fault() is .Some(fault) { fail Problem { why: "component `${item.id}` has ${fault}" } }
+    }
+}
+
+priv fn Published.fault(item: Published) -> Option<str> {
+    if is_blank(item.kind) { return .Some("empty kind") }
+    if is_blank(item.version) { return .Some("empty version") }
+    if !is_sha256(item.checksum_sha256) { return .Some("invalid checksum_sha256") }
+    if (try std.url.parse(layout.trimmed(item.source_url))).is_err() { return .Some("invalid source_url") }
+    if item.min_cli_version is .Some(version) { if is_blank(version) { return .Some("empty min_cli_version") } }
+    if item.max_cli_version is .Some(version) { if is_blank(version) { return .Some("empty max_cli_version") } }
+    if item.harnesses is .Some(names) {
+        if names.is_empty() { return .Some("empty harnesses list") }
+        if names.any({ name => is_blank(name) }) { return .Some("blank harness entry") }
+    }
+    .None
+}
+
+priv fn is_blank(text: str) -> bool { layout.trimmed(text).is_empty() }
+
+priv fn is_sha256(text: str) -> bool {
+    if text.len() != 64 { return false }
+    for at in 0..64 {
+        let c = text.byte(at)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return false }
+    }
+    true
+}
+
+/// The parts before and after the first `mark`.
+priv fn cut(text: str, mark: str) -> Option<(str, str)> {
+    let at = text.find(mark) catch { std.NotFound => return .None }
+    .Some((text[..at].clone(), text[at + mark.len()..].clone()))
+}
+
+priv fn sha256_text(bytes: [u8]) -> str { std.enc.hex_32(std.crypto.sha256(bytes)) }
+
+/// A whole number, as Rust reads one.
+priv fn whole_number(text: str) -> Option<u64> {
+    let digits = if text.starts_with("+") { text[1..].clone() } else { text.clone() }
+    if digits.is_empty() { return .None }
+    let value: u64 = 0
+    for at in 0..digits.len() {
+        let c = digits.byte(at)
+        if c < '0' || c > '9' { return .None }
+        let digit = (c - '0').to_u64()
+        if value > (std.u64.MAX - digit) / 10 { return .None }
+        value = value * 10 + digit
+    }
+    .Some(value)
+}
+
+/// Where the CLI keeps what it can get again.
+priv fn cache_folder() -> str needs { std.sys.Env } fails { Problem } {
+    let .Some(data) = layout.data_folder() else { fail Problem { why: "failed to resolve cache directory: Other error: Could not find home directory" } }
+    paths.join(data, "codemod/cache/packages")
+}
+
+/// Makes a directory and those above it. `make_dir_all` says that something
+/// exists when a parent is a file.
+priv fn make_folders(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.sys.Fs.make_dir_all(path)? } catch {
+        std.sys.IoError { kind, path: at } => fail std.sys.IoError { kind: if kind is .Exists && !paths.is_there(path) { std.sys.IoKind.NotDir } else { kind }, path: at }
+    }
+}
+
+priv fn remove_if_there(path: str) needs { std.sys.Fs } fails { std.sys.IoError } { if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? } }
+
+priv fn now_seconds() -> u64 needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    if ns < 0 { 0 } else { (ns / 1_000_000_000).to_u64() }
+}
+
+/// The seconds from `then` to `now`, none when `then` is ahead.
+priv fn seconds_between(then: u64, now: u64) -> u64 { if now > then { now - then } else { 0 } }

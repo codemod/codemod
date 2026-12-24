@@ -1,0 +1,220 @@
+/// The context an assessment shows the model, assembled before it is asked so
+/// it does not spend tokens finding it:
+///
+/// - **imports**: the files the file imports, followed through re-exports to
+///   the file that defines each imported name. With a depth above 1, their
+///   imports too;
+/// - **dependents**: the files of the target that import the file, directly or
+///   through re-exports;
+/// - **extra** files the call names.
+///
+/// Imports are read from JavaScript and TypeScript files; other languages get
+/// only the file and its extra files. Everything is in a fixed order, so the
+/// same files give the same context.
+namespace assess
+
+/// Bytes of context shown besides the file itself, unless the call says
+/// otherwise.
+priv const DEFAULT_LIMIT: u64 = 100_000
+/// Dependents shown for `dependents: true`.
+priv const DEFAULT_DEPENDENTS: u64 = 10
+priv const MAX_DEPENDENTS: u64 = 1_000
+/// Deepest `imports` depth.
+priv const MAX_DEPTH: u64 = 5
+/// Files the model may choose from when it asks for more context.
+priv const MAX_CANDIDATES: u64 = 20
+
+priv struct ContextOptions {
+    /// `true` (the default: depth 1), `false`, or a depth.
+    imports: Option<std.json.Value> = .None
+    /// `false` (the default), `true` (up to 10), or how many.
+    dependents: Option<std.json.Value> = .None
+    /// Paths relative to the target.
+    extra: Vec<str> = []
+    limit: Option<u64> = .None
+}
+
+/// `when_true` stands for `true`.
+priv fn count_of(option: Option<std.json.Value>, name: str, default: u64, when_true: u64, max: u64) -> u64 fails { Failed } {
+    let .Some(value) = option else { return default }
+    match value {
+        .Bool(on) => if on { when_true } else { 0 }
+        .Number(n) => {
+            let count = whole_number(n.text)
+            if count is .Some(n) && n <= max { return n }
+            fail Failed { message: "ask(): context.${name} must be true, false or a whole number up to ${max}" }
+        }
+        _ => fail Failed { message: "ask(): context.${name} must be true, false or a whole number" }
+    }
+}
+
+/// Why a file is shown, in the order the model sees them.
+@derive(Copy, Eq)
+priv enum Section { Imports, Dependents, Extra, Requested }
+
+priv const SECTIONS: [Section; 4] = [Section.Imports, Section.Dependents, Section.Extra, Section.Requested]
+
+priv fn heading(section: Section, file: str) -> str {
+    match section {
+        .Imports => "Files ${file} imports"
+        .Dependents => "Files that import ${file}"
+        .Extra => "Other files"
+        .Requested => "Files asked for"
+    }
+}
+
+priv struct Shown {
+    path: str
+    text: str
+    section: Section
+    /// How the file relates to the assessed one.
+    note: str = ""
+}
+
+/// The file, the context chosen for it, and what could be added.
+priv struct Assembled {
+    path: str
+    text: str
+    limit: u64
+    /// Bytes of context shown.
+    used: u64 = 0
+    shown: Vec<Shown> = []
+    /// Left out for the limit.
+    omitted: Vec<str> = []
+    /// The files looked at so far.
+    seen: Set<str> = Set.new()
+    /// Files the model may ask to see: imports one level deeper than shown,
+    /// and dependents not shown.
+    pool: Set<str> = Set.new()
+}
+
+/// The state the model is asked about.
+priv fn state_of(a: Assembled) -> str {
+    let state = "The file being assessed is ${a.path}. Answer about this file; the files after it are context.\n\n"
+    push_file(mut state, a.path, "", a.text)
+    for section in SECTIONS {
+        let begun = false
+        for file in a.shown {
+            if file.section != section { continue }
+            if !begun { state.push("\n## ${heading(section, a.path)}\n\n") }
+            begun = true
+            push_file(mut state, file.path, file.note, file.text)
+        }
+    }
+    if !a.omitted.is_empty() { state.push("\nNot shown, to keep the context small: ${std.text.join(a.omitted, ", ")}\n") }
+    state
+}
+
+priv fn push_file(mut state: str, path: str, note: str, text: str) {
+    state.push(if note.is_empty() { "----- ${path} -----\n" } else { "----- ${path} (${note}) -----\n" })
+    state.push(text)
+    if !text.ends_with("\n") { state.push("\n") }
+    state.push("----- end of ${path} -----\n")
+}
+
+/// The assessed file and every file shown with it.
+priv fn files_of(a: Assembled) -> Vec<str> {
+    let files: Vec<str> = [a.path.clone()]
+    for file in a.shown { files.push(file.path.clone()) }
+    files
+}
+
+/// Files the model may ask for, in the order of their names.
+priv fn candidates_of(a: Assembled) -> Vec<str> {
+    let files: Vec<str> = []
+    a.pool.for_each({ path => files.push(path.clone()) })
+    files.sort()
+    if files.len() > MAX_CANDIDATES { files.truncate(MAX_CANDIDATES) }
+    files
+}
+
+/// Show one more file, which the model asked for.
+priv fn show_requested(mut a: Assembled, path: str) needs { TargetFiles } {
+    a.pool.remove(path)
+    if TargetFiles.read(path) is .Some(text) { a.shown.push(Shown { path: path.clone(), text: text.clone(), section: .Requested }) }
+}
+
+/// Show a file unless it was looked at, cannot be read or is too large.
+priv fn show(mut a: Assembled, path: str, section: Section, note: str) needs { TargetFiles } {
+    if path.is_empty() || a.seen.contains(path) { return }
+    a.seen.insert(path.clone())
+    let .Some(text) = TargetFiles.read(path) else { return }
+    if text.len() > a.limit || a.used > a.limit - text.len() {
+        a.omitted.push(path.clone())
+        return
+    }
+    a.used += text.len()
+    a.shown.push(Shown { path: path.clone(), text, section, note: note.clone() })
+}
+
+/// Which step of which run asks.
+priv struct Call {
+    /// The target, with links resolved.
+    root: str
+    /// The package of a nested codemod.
+    package: Option<str> = .None
+    position: u64 = 0
+    /// The person's own git ignore file.
+    global_ignore: Option<str> = .None
+}
+
+/// The context of the file at `path`, whose text may be `known`. With `more`,
+/// what the model may ask for is found too.
+priv fn assemble(call: Call, importers: std.sync.Mutex<Importers>, path: str, known: Option<str>, options: ContextOptions, more: bool) -> Assembled
+    needs { TargetFiles, Modules, std.sys.Fs } fails { Failed } {
+    let root = call.root.clone()
+    let depth = count_of(options.imports, "imports", 1, 1, MAX_DEPTH)?
+    let dependents = count_of(options.dependents, "dependents", 0, DEFAULT_DEPENDENTS, MAX_DEPENDENTS)?
+    let file = inside(root, path)?
+    let read = if known.is_some() { known.clone() } else if file.is_empty() { Option<str>.None } else { TargetFiles.read(file) }
+    let .Some(text) = read else { fail Failed { message: "ask(): cannot read '${path}' in the target" } }
+    let a = Assembled { path: path.clone(), text: text.clone(), limit: options.limit ?? DEFAULT_LIMIT }
+    a.seen.insert(file.clone())
+
+    // Imports, breadth first: each level in path order.
+    let g = Graph { root: root.clone() }
+    load(mut g, [(file.clone(), .Some(text.clone()))])
+    let level: Vec<str> = [file.clone()]
+    for current in 0..depth + 1 {
+        let next: Map<str, Vec<str>> = Map.new()
+        for from in level {
+            for (target, names) in imported(mut g, from).entries() {
+                if a.seen.contains(target) { continue }
+                let all = next.lookup(target) ?? []
+                all.append_cloned(names)
+                next.insert(target.clone(), all)
+            }
+        }
+        if current == depth {
+            // One level further than shown: what the model may ask for.
+            if more { for target in next.keys() { a.pool.insert(target.clone()) } }
+            break
+        }
+        level = next.keys()
+        level.sort_by({ a, b => path_order(a, b) })
+        for target in level {
+            let names = next.lookup(target) ?? []
+            names.sort()
+            names.dedup()
+            show(mut a, target, .Imports, if names.is_empty() { "" } else { "defines ${std.text.join(names, ", ")}" })
+        }
+    }
+
+    if dependents > 0 || more {
+        let found = importers.with({ mut known => importers_of(mut known, call, file) })
+        for i in 0..found.len() {
+            if i < dependents { show(mut a, found[i], .Dependents, "") } else if more && !a.seen.contains(found[i]) { a.pool.insert(found[i].clone()) }
+        }
+    }
+
+    for extra in options.extra {
+        let target = inside(root, extra)?
+        let is_file = if stat_of(on_disk(root, target)) is .Some(stat) { stat.kind is .File } else { false }
+        if !is_file && (target.is_empty() || TargetFiles.read(target).is_none()) {
+            fail Failed { message: "ask(): context.extra names '${extra}', which is not a file in the target" }
+        }
+        show(mut a, target, .Extra, "")
+    }
+    for file in files_of(a) { a.pool.remove(file) }
+    a
+}

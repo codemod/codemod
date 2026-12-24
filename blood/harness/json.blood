@@ -1,0 +1,82 @@
+/// JSON values, as serde_json reads and prints them.
+namespace harness
+
+/// The value `text` holds.
+priv fn parse_json(text: str) -> std.json.Value fails { wire.BadJson } {
+    wire.parse(std.bytes.of_str(text), { mut r => r.value()? })?
+}
+
+/// Two spaces per level, a newline at the end.
+priv fn pretty_json(value: std.json.Value) -> str { "${wire.pretty(value)}\n" }
+
+priv fn json_list(move values: Vec<std.json.Value>) -> std.json.Value {
+    let Vec { items } = values
+    std.json.Value.List(items)
+}
+
+/// The member `key` of an object.
+priv fn member(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    let .Some(found) = value.get_view(key) else { return .None }
+    .Some(found.to_owned())
+}
+
+/// The member `key` of an object, when it is a string.
+priv fn member_text(value: std.json.Value, key: str) -> Option<str> { (member(value, key) ?? .Null).as_str() }
+
+/// The object with `key` set, in its place when it was there, else at the end.
+priv fn with_member(object: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let set = false
+    if object is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == key {
+                out.push(key, value)
+                set = true
+            } else {
+                out.push(keys[i], values[i])
+            }
+        }
+    }
+    if !set { out.push(key, value) }
+    out.finish()
+}
+
+/// The items of a list.
+priv fn list_items(value: std.json.Value) -> Option<Vec<std.json.Value>> {
+    let .List(items) = value else { return .None }
+    let out: Vec<std.json.Value> = []
+    for i in 0..items.len() { out.push(items[i].clone()) }
+    .Some(out)
+}
+
+/// A list that holds only strings.
+priv fn string_list(value: std.json.Value) -> Option<Vec<str>> {
+    let .Some(items) = list_items(value) else { return .None }
+    let out: Vec<str> = []
+    for item in items {
+        let .Some(text) = item.as_str() else { return .None }
+        out.push(text)
+    }
+    .Some(out)
+}
+
+/// Whether two values are equal, whatever the order of their keys.
+priv fn same_json(a: std.json.Value, b: std.json.Value) -> bool {
+    match a {
+        .List(_) => {
+            let (.Some(left), .Some(right)) = (list_items(a), list_items(b)) else { return false }
+            if left.len() != right.len() { return false }
+            for i in 0..left.len() { if !same_json(left[i], right[i]) { return false } }
+            true
+        },
+        .Object { keys, values } => {
+            if !b.is_object() || a.len() != b.len() { return false }
+            for i in 0..keys.len() {
+                let .Some(other) = member(b, keys[i]) else { return false }
+                if !same_json(values[i], other) { return false }
+            }
+            true
+        },
+        _ => a.encode() == b.encode(),
+    }
+}

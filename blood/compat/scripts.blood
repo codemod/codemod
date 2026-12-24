@@ -1,0 +1,99 @@
+/// What the translation reads from a package's JavaScript and TypeScript,
+/// which only a parser can tell.
+namespace compat
+
+/// Each question names the file, because its extension says which language it
+/// is in, and gives its text, because an upgrade may not have written it yet.
+pub service Scripts {
+    /// Every module the file imports: `import`, `export ... from`, and
+    /// `import()` and `require()` with a literal. `None` when it does not
+    /// parse.
+    fn imports(file: str, source: str) -> Option<Vec<Import>>;
+    /// What each `object.method(...)` call is on: the object's name, empty
+    /// when it is not a plain name. `None` when the file does not parse.
+    fn callers(file: str, source: str, method: str) -> Option<Vec<str>>;
+    /// How to call a jssg transform module's default export.
+    fn transform(file: str, source: str) -> DefaultExport;
+    /// The file with its `fs` reads (`existsSync`, and `readFile` and
+    /// `readFileSync` of text) through `codemod/files`; `None` when it uses
+    /// `fs` in any other way, or does not parse.
+    fn files_for_fs(file: str, source: str) -> Option<str>;
+}
+
+pub enum Import {
+    Module(str)
+    /// A string that has `import(` in it, which may be code that is
+    /// evaluated (`eval("import('node:fs/promises')")`).
+    Evaluated(str)
+}
+
+@derive(Copy)
+pub enum DefaultExport {
+    /// The file does not parse.
+    Unparsed
+    /// It is not a function, or a variable holding one.
+    Unreadable
+    Transform(TransformModule)
+}
+
+/// How to call a transform module's default export.
+@derive(Copy, Eq)
+pub struct TransformModule {
+    /// It takes the jssg options (`params`, `language`, `targetDir`, ...): it
+    /// declares a second parameter, or its type (`Transform<T>`) does.
+    pub takes_options: bool = false
+    /// Its result may be a promise.
+    pub is_async: bool = false
+    /// It says that it returns `{ edit, data }` rather than the new text.
+    pub returns_result: bool = false
+    /// It exports `getSelector`: files without a match are skipped, and the
+    /// matches are `options.matches`.
+    pub get_selector: bool = false
+}
+
+pub layer Scripts.Live: Scripts needs { engines.script.Oxc } {
+    fn imports(file: str, source: str) -> Option<Vec<Import>> { .Some(imports_of(tree_of(file, source)?)) }
+    fn callers(file: str, source: str, method: str) -> Option<Vec<str>> { .Some(callers_of(tree_of(file, source)?, method)) }
+    fn transform(file: str, source: str) -> DefaultExport {
+        let tree = tree_of(file, source) ?? return .Unparsed
+        if transform_module(move tree, source) is .Some(module) { .Transform(module) } else { .Unreadable }
+    }
+    fn files_for_fs(file: str, source: str) -> Option<str> { reads_through_files(tree_of(file, source)?, source) }
+}
+
+/// The tree of a file that parses. TypeScript, unless its name says something
+/// else.
+priv fn tree_of(file: str, source: str) -> Option<engines.script.Tree> needs { engines.script.Oxc } {
+    let parsed = engines.script.Oxc.parse(.Of { path: file.clone(), otherwise: "ts" }, source)
+    if parsed.broken.is_some() { .None } else { .Some(parsed.tree) }
+}
+
+/// In the order of the source.
+priv fn imports_of(tree: engines.script.Tree) -> Vec<Import> {
+    let found: Vec<Import> = []
+    for node in 0..tree.nodes.len() {
+        match tree.kind(node) {
+            .ImportDeclaration | .ExportNamedDeclaration | .ExportAllDeclaration => if tree.module(node) is .Some(module) { found.push(.Module(tree.name(module))) }
+            .ImportExpression => if tree.kind(node + 1) is .StringLiteral { found.push(.Module(tree.name(node + 1))) }
+            .CallExpression => {
+                let given = tree.arguments(node)
+                let is_require = tree.reference(tree.without_parentheses(node + 1)) == .Some("require")
+                if is_require && !given.is_empty() && tree.kind(given[0]) is .StringLiteral { found.push(.Module(tree.name(given[0]))) }
+            }
+            .StringLiteral => if tree.name(node).contains("import(") { found.push(.Evaluated(tree.name(node))) }
+            _ => ()
+        }
+    }
+    found
+}
+
+priv fn callers_of(tree: engines.script.Tree, method: str) -> Vec<str> {
+    let found: Vec<str> = []
+    for node in 0..tree.nodes.len() {
+        if !(tree.kind(node) is .CallExpression) { continue }
+        let member = tree.without_parentheses(node + 1)
+        if !(tree.kind(member) is .StaticMemberExpression) || tree.member_name(member) != method { continue }
+        found.push(tree.reference(tree.without_parentheses(member + 1)) ?? "")
+    }
+    found
+}

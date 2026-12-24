@@ -1,0 +1,718 @@
+/// `codemod/semantic` over TypeScript, in steps of a workflow.
+namespace workflow
+/// The texts that the first of `outputs` with this member lists there.
+priv fn given_member(outputs: Vec<std.json.Value>, name: str) -> Vec<str> fails { std.NotFound } {
+    for output in outputs { if given(output, name) { return found(models.strings_of(at(output, name)))? } }
+    fail std.NotFound {}
+}
+
+/// `src/lib.ts` with `helper`, which `run` in `src/a.ts` calls.
+priv fn write_helper(h: Harness) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.write("src/lib.ts", "export function helper() {}\n")?
+    h.write("src/a.ts", "import { helper } from \"./lib\";\nexport function run() {\n  helper();\n}\n")?
+}
+
+test "importing an analysis turns on workspace analysis" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/lib.ts" }, (file) => {
+    const { callers } = callGraph("typescript");
+    const helper = parse(file).root().find("function helper() {}");
+    return callers.get(helper).map((edge) => edge.site.text());
+  }));
+  return found.outputs.flat();
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["helper()"]"#)
+        })?
+    }
+}
+
+test "symbols see the workspace and a root narrows them" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            h.write("other/b.ts", "import { helper } from \"../src/lib\";\nhelper();\n")?
+            let code = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/lib.ts" }, (file) => {
+    const { references } = symbols("typescript", OPTIONS);
+    const name = parse(file).root().find("function helper() {}").field("name");
+    return [...new Set((references.get(name) ?? []).map((edge) => edge.node.getRoot().filename().split("/").pop()))].sort();
+  }));
+  return found.outputs.flat();
+}
+"#
+            let all = h.start(code.replace("OPTIONS", "undefined"), .Null)?
+            assert output(all)? == json(r#"["a.ts", "b.ts"]"#)
+            let src = h.start(code.replace("OPTIONS", r#"{ root: "src" }"#), .Null)?
+            assert output(src)? == json(r#"["a.ts"]"#)
+        })?
+    }
+}
+
+test "references follow class members on this and known instances" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/base.ts", "export class Base {\nstatic value = 0;\nvalue: number = 1;\nmethod() { this.value++; }\ncaller() { return () => this.method(); }\nstatic other() { return this.value; }\n}\n")?
+            h.write("src/use.ts", "import { Base } from './base';\nclass Child extends Base { read() { return this.value + this.method(); } }\nclass Override extends Base { value = 2; read() { return this.value; } }\nfunction plain(obj: Base, unknown: any) { obj.value; obj.method(); unknown.value; }\nnew Child().value;\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const result = await step(forEachFile({ include: "src/base.ts" }, (file) => {
+    const { references } = symbols("typescript");
+    const root = parse(file).root();
+    return [
+      root.find({ rule: { kind: "public_field_definition", regex: "^value:" } }).field("name"),
+      root.find({ rule: { kind: "method_definition", regex: "^method\\(" } }).field("name"),
+    ].map((name) => (references.get(name) ?? []).map((edge) => edge.node.parent().text()).sort());
+  }));
+  return result.outputs[0];
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[ ["new Child().value", "obj.value", "this.value", "this.value"], ["obj.method", "this.method", "this.method"] ]"#)
+        })?
+    }
+}
+
+test "references follow private overloaded and parameter property members" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/counter.ts", "export class Counter {\n#secret = 1;\nconstructor(private start: number) { this.start; }\nget total() { return this.#secret + this.start; }\nset total(v: number) { this.#secret = v; }\nlog(a: string): void;\nlog(a: unknown) { this.total = 3; }\nrun() { return () => this.log('x') + this.total; }\n}\nfunction other(o: any) { o.total; o.log(1); o.start; }\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const result = await step(forEachFile({ include: "src/counter.ts" }, (file) => {
+    const { references } = symbols("typescript");
+    const root = parse(file).root();
+    const names = [
+      root.find({ rule: { kind: "private_property_identifier", regex: "^#secret$" } }),
+      root.find({ rule: { kind: "identifier", regex: "^start$" } }),
+      ...root.findAll({ rule: { kind: "method_definition", regex: "^(get|set) total" } }).map((m) => m.field("name")),
+      root.find({ rule: { kind: "method_signature", regex: "^log" } })?.field("name")
+        ?? root.find({ rule: { kind: "property_identifier", regex: "^log$" } }),
+    ];
+    return names.map((name) => [
+      name.text(),
+      (references.get(name) ?? []).map((edge) => edge.node.parent().text()).sort(),
+    ]);
+  }));
+  return result.outputs[0];
+}
+"#, .Null)?
+            assert output(report)? == json(r##"[ ["#secret", ["this.#secret", "this.#secret"]], ["start", ["this.start", "this.start"]], ["total", ["this.total", "this.total"]], ["total", ["this.total", "this.total"]], ["log", ["this.log"]] ]"##)
+        })?
+    }
+}
+
+test "definition follows member access with a known receiver" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/query.ts", "class Query { value = 0; whereRaw() { return this.value; } }\nexport function knex() { return new Query(); }\nexport function x() { return { m() {} }; }\nexport function typed(): Query { throw new Error(); }\n")?
+            h.write("src/use.ts", "import { knex, typed, x } from './query';\nconst q = knex(); q.whereRaw(); x().m(); typed().whereRaw();\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const result = await step(forEachFile({ include: "src/*.ts" }, (file) => {
+    const { definition } = symbols("typescript");
+    return parse(file).root().findAll({ rule: { kind: "member_expression" } }).map((member) => {
+      // Both a property token and the full member expression are valid inputs.
+      const input = member.text().includes("whereRaw") ? member.field("property") : member;
+      const [edge] = definition.get(input) ?? [];
+      return [member.text(), edge?.nameNode?.text(), edge?.nameNode?.parent().kind(), edge?.kind];
+    });
+  }));
+  return result.outputs.flat().sort((a, b) => a[0].localeCompare(b[0]));
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[ ["q.whereRaw", "whereRaw", "method_definition", "external"], ["this.value", "value", "public_field_definition", "local"], [ "typed().whereRaw", "whereRaw", "method_definition", "external" ], ["x().m", "m", "method_definition", "external"] ]"#)
+        })?
+    }
+}
+
+test "a crawl follows a property from its stores to its reads" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/store.ts", "export class Store {\nlabel: string;\nconstructor(name: string) { this.label = name; }\nrename(next: string) { this.label = next; }\nread() { return this.label; }\n}\nexport class Other { label = 'other'; }\n")?
+            h.write("src/use.ts", "import { Store, Other } from './store';\nconst s = new Store('initial');\ns.rename('renamed');\nexport function show(store: Store, other: Other, any: any) {\nreturn [store.label, other.label, any.label];\n}\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { crawl, dataflow } from "codemod/semantic";
+export default async function main() {
+  const result = await step(forEachFile({ include: "src/*.ts" }, async (file) => {
+    const { sources, uses, calls, returns } = dataflow("typescript");
+    const root = parse(file).root();
+    const texts = (reached, keep) =>
+      [...reached.keys()].filter(keep).map((n) => n.text()).sort();
+    if (root.getRoot().filename().endsWith("store.ts")) {
+      // Where is label set? One crawl back from the read, through calls.
+      const read = root.find("return this.label").find("this.label");
+      const origins = await crawl([sources, returns], read);
+      return { from: texts(origins, (n) => n.kind() === "string") };
+    }
+    // Where does a stored value end up? Forward to every read of the member.
+    const initial = root.find("'initial'");
+    const reached = await crawl([uses, calls], initial);
+    return { to: texts(reached, (n) => n.kind() === "member_expression") };
+  }));
+  return result.outputs;
+}
+"#, .Null)?
+            let outputs = items(output(report)?)
+            assert outputs.contains(json(r#"{ "from": ["'initial'", "'renamed'"] }"#))
+            let to = given_member(outputs, "to")?
+            // The read in another file, through the typed parameter...
+            assert to.contains("store.label")
+            // ...not Other's `label`, not an `any`'s.
+            assert !to.contains("other.label")
+            assert !to.contains("any.label")
+        })?
+    }
+}
+
+test "a plain step can join and crawl the workspace" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { callGraph, crawl, join } from "codemod/semantic";
+export default async function main() {
+  return await step(async () => {
+    const exported = join({
+      language: "typescript",
+      from: { find: "export function $F() { $$$ }", on: "$F" },
+      to: { find: "function $F() { $$$ }", on: "$F" },
+    });
+    const { callees } = callGraph("typescript");
+    const starts = [...exported.values()].flat().map((edge) => edge.node);
+    const reached = await crawl(callees, starts);
+    return [...reached.keys()].map((node) => node.text().match(/function (\w+)/)[1]).sort();
+  });
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["helper", "run"]"#)
+        })?
+    }
+}
+
+test "crawling from the entry points leaves out dead code" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("packages/ui/package.json", r#"{ "name": "@acme/ui", "exports": { ".": "./src/index.ts" } }"#)?
+            h.write("packages/ui/src/index.ts", "export { Button } from \"./button\";\n")?
+            h.write("packages/ui/src/button.ts", "export function Button() { return helper(); }\nfunction helper() { return 1; }\nfunction unused() { return helper(); }\n")?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { callGraph, crawl, entryPoints } from "codemod/semantic";
+export default async function main() {
+  return await step(async () => {
+    const live = await crawl(callGraph("typescript").callees, entryPoints("typescript"));
+    return [...live.keys()].map((node) => node.text().match(/function (\w+)/)[1]);
+  });
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["Button", "helper"]"#)
+        })?
+    }
+}
+
+test "entry points say why each function is called from outside" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("packages/ui/package.json", r#"{ "name": "@acme/ui", "exports": { ".": "./src/index.ts" } }"#)?
+            h.write("packages/ui/src/index.ts", "export function Button() { return 1; }\nfunction helper() { return 2; }\n")?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { entryPoints } from "codemod/semantic";
+export default async function main() {
+  return await step(() => {
+    const outside = entryPoints("typescript");
+    return [...outside].map(([fn, why]) => [fn.field("name").text(), why]);
+  });
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[["Button", [{ "kind": "export", "label": "@acme/ui#Button" }]]]"#)
+        })?
+    }
+}
+
+test "join links python routes to their views" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("shop/urls.py", "from django.urls import path\nfrom . import views\n\nurlpatterns = [\n    path(\"orders/\", views.order_list),\n]\n")?
+            h.write("shop/views.py", "def order_list(request):\n    return load_orders()\n\n\ndef load_orders():\n    return []\n\n\ndef unrouted(request):\n    return None\n")?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { join } from "codemod/semantic";
+export default async function main() {
+  return await step(() => {
+    const routes = join({
+      language: "python",
+      from: { find: "path($ROUTE, views.$VIEW)", on: "$VIEW" },
+      to: { find: { rule: { kind: "function_definition", has: { field: "name", pattern: "$VIEW" } } }, on: "$VIEW" },
+      meta: { via: "django-url" },
+    });
+    return [...routes].map(([route, [edge]]) => `${route.text()} -> ${edge.name} (${edge.via})`);
+  });
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["path(\"orders/\", views.order_list) -> order_list (django-url)"]"#)
+        })?
+    }
+}
+
+test "a node a step returns is its key and a later step asks about it" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/a.ts" }, (file) =>
+    parse(file).root().find("function run() { $$$ }"),
+  ));
+  const run = found.outputs[0];
+  return await step(() => ({
+    isKey: typeof run === "string" && run.endsWith(":function_declaration"),
+    callees: callGraph("typescript").callees.get(run).map((edge) => edge.site.text()),
+  }));
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "isKey": true, "callees": ["helper()"] }"#)
+        })?
+    }
+}
+
+test "a lookup a step returns is a lookup again in a later step" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { join, lookup } from "codemod/semantic";
+export default async function main() {
+  const exports = await step(() =>
+    join({
+      language: "typescript",
+      from: { find: "export function $F() { $$$ }", on: "$F" },
+      to: { find: "function $F() { $$$ }", on: "$F" },
+      meta: { via: "export" },
+    }),
+  );
+  return await step(() =>
+    [...lookup(exports)].map(([from, [edge]]) =>
+      [from.kind(), edge.node.kind(), edge.site.kind(), edge.name, edge.via].join(" "),
+    ).sort(),
+  );
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[ "export_statement function_declaration export_statement helper export", "export_statement function_declaration export_statement run export" ]"#)
+        })?
+    }
+}
+
+test "a crawl result a step returns keeps where each node came from" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph, crawl, lookup } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/a.ts" }, (file) =>
+    parse(file).root().find("function run() { $$$ }"),
+  ));
+  const reached = await step(() => crawl(callGraph("typescript").callees, found.outputs[0]));
+  return await step(() => {
+    const name = (node) => node.text().match(/function (\w+)/)[1];
+    return [...lookup(reached)].map(([node, edge]) =>
+      edge ? `${name(edge.from)} -> ${name(node)} at ${edge.site.text()}` : `start ${name(node)}`,
+    );
+  });
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["start run", "run -> helper at helper()"]"#)
+        })?
+    }
+}
+
+test "a key from before its file changed fails and says so" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { lookup } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/a.ts" }, (file) =>
+    parse(file).root().find("function run() { $$$ }"),
+  ));
+  await step(forEachFile({ include: "src/a.ts" }, (file) => {
+    file.write(`// moved\n${file.text}`);
+  }));
+  const run = found.outputs[0];
+  return await step(() => lookup([[run, run]]).size);
+}
+"#, .Null)?
+            let error = error_of(report)
+            assert error.contains("no node for")
+                    && error.contains("the file changed after the step that made the key")
+        })?
+    }
+}
+
+test "in a dry run keys name nodes as earlier steps left the files" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            let report = h.dry_run(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { lookup } from "codemod/semantic";
+export default async function main() {
+  await step(forEachFile({ include: "src/a.ts" }, (file) => {
+    file.write(`// moved\n${file.text}`);
+  }));
+  const found = await step(forEachFile({ include: "src/a.ts" }, (file) =>
+    parse(file).root().find("function run() { $$$ }"),
+  ));
+  const run = found.outputs[0];
+  return await step(() => [...lookup([[run, run]]).keys()].map((node) => node.text().split("\n")[0]));
+}
+"#)?
+            assert output(report)? == json(r#"["function run() {"]"#)
+            assert h.read("src/a.ts")?.starts_with("import")
+        })?
+    }
+}
+
+/// In a dry run, join() answers for the files as earlier steps left them (a
+/// file a step created is joined), and an entry point in a file a step
+/// edited is the function itself, parsed from the text its range came from.
+test "in a dry run join and entry points see files as earlier steps left them" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("packages/ui/package.json", r#"{ "name": "@acme/ui", "exports": { ".": "./src/index.ts" } }"#)?
+            h.write("packages/ui/src/index.ts", "export function Button() { return 1; }\n")?
+            let report = h.dry_run(r#"
+import { commitChanges, step, forEachFile } from "codemod/workflow";
+import { createFile } from "codemod/files";
+import { entryPoints, join } from "codemod/semantic";
+export default async function main() {
+  await step(forEachFile({ include: "packages/ui/src/index.ts" }, (file) => {
+    file.write(`// a comment that moves every range\n${file.text}`);
+  }));
+  await step(() => commitChanges([createFile("packages/ui/src/extra.ts", "export function Extra() { return 2; }\n")]));
+  return await step(() => {
+    const exported = join({
+      language: "typescript",
+      from: { find: "export function $F() { $$$ }", on: "$F" },
+      to: { find: "function $F() { $$$ }", on: "$F" },
+      by: "text",
+    });
+    const joined = [...exported.keys()].map((node) => node.text().match(/function (\w+)/)[1]).sort();
+    const entries = [...entryPoints("typescript").keys()].map((node) => node.text().split("{")[0].trim());
+    return { joined, entries };
+  });
+}
+"#)?
+            assert output(report)? == json(r#"{ "joined": ["Button", "Extra"], "entries": ["function Button()"] }"#)
+        })?
+    }
+}
+
+test "crawling importers finds every file that depends on a module" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            h.write("src/b.ts", "import { run } from \"./a\";\nrun();\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols, crawl } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/lib.ts" }, async (file) => {
+    const reached = await crawl(symbols("typescript").importers, [parse(file).root()]);
+    return [...reached.keys()].map((root) => root.getRoot().filename().split("/").pop()).sort();
+  }));
+  return found.outputs.flat();
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["a.ts", "b.ts", "lib.ts"]"#)
+        })?
+    }
+}
+
+test "imports land on the modules a file names with the statement as site" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/a.ts" }, (file) => {
+    const edges = symbols("typescript").imports.get(parse(file).root()) ?? [];
+    return edges.map((e) => `${e.site.text()} -> ${e.node.getRoot().filename().split("/").pop()}`);
+  }));
+  return found.outputs.flat();
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["import { helper } from \"./lib\"; -> lib.ts"]"#)
+        })?
+    }
+}
+
+test "references follow an import alias" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            h.write("src/c.ts", "import { helper as assist } from \"./lib\";\nassist();\nexport const f = assist;\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+function where(n) {
+  return `${n.getRoot().filename().split("/").pop()}:${n.range().start.line}:${n.text()}`;
+}
+export default async function main() {
+  const fromDef = await step(forEachFile({ include: "src/lib.ts" }, (file) => {
+    const { references } = symbols("typescript");
+    const name = parse(file).root().find("function helper() {}").field("name");
+    return (references.get(name) ?? []).map((e) => where(e.node)).sort();
+  }));
+  const fromAlias = await step(forEachFile({ include: "src/c.ts" }, (file) => {
+    const { references, definition } = symbols("typescript");
+    const use = parse(file).root().find("assist()").field("function");
+    return {
+      def: (definition.get(use) ?? []).map((e) => where(e.nameNode ?? e.node)),
+      refs: (references.get(use) ?? []).map((e) => where(e.node)).sort(),
+    };
+  }));
+  return { fromDef: fromDef.outputs.flat(), fromAlias: fromAlias.outputs[0] };
+}
+"#, .Null)?
+            let out = output(report)?
+            let from_def = models.strings_of(at(out, "fromDef")) ?? []
+            for want in ["c.ts:1:assist", "c.ts:2:assist", "a.ts:2:helper"] {
+                assert from_def.contains(want)
+            }
+            assert at(out, "fromAlias.def") == json(r#"["lib.ts:0:helper"]"#)
+            let refs = models.strings_of(at(out, "fromAlias.refs")) ?? []
+            assert refs.contains("a.ts:2:helper")
+        })?
+    }
+}
+
+/// `knex(t).whereRaw(sql)` and `new Model(d).save()`: the method on what a
+/// call or `new` returns, in workspace code, without types.
+test "callees follow a member of a calls result" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/db.ts", "class Query {\n  whereRaw(sql: string) { return this; }\n}\nexport default function knex(table: string) {\n  return new Query();\n}\nexport class Model {\n  constructor(d: object) {}\n  save() { return 1; }\n}\nexport function model(name: string) {\n  return Model;\n}\n")?
+            h.write("src/use.ts", "import knex, { Model, model } from \"./db\";\nexport function run(sql: string) {\n  knex(\"t\").whereRaw(sql);\n  new Model({}).save();\n  const User = model(\"User\");\n  new User({}).save();\n  const q = knex(\"u\");\n  q.whereRaw(sql);\n}\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/use.ts" }, (file) => {
+    const { callees } = callGraph("typescript");
+    const fn = parse(file).root().find({ rule: { kind: "function_declaration" } });
+    return (callees.get(fn) ?? [])
+      .filter((e) => e.via === "method")
+      .map((e) => `${e.site?.text()} -> ${e.node.text().split("(")[0]}`);
+  }));
+  return found.outputs.flat();
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[ "knex(\"t\").whereRaw(sql) -> whereRaw", "new Model({}).save() -> save", "new User({}).save() -> save", "q.whereRaw(sql) -> whereRaw" ]"#)
+        })?
+    }
+}
+
+test "crawling imports walks past a css module without failing" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            h.write("src/a.module.css", ".box { color: red; }\n")?
+            h.write("src/data.json", "{}\n")?
+            h.write("src/page.tsx", "import styles from \"./a.module.css\";\nimport data from \"./data.json\";\nimport { run } from \"./a\";\nexport const P = () => <div className={styles.box}>{run()}{data}</div>;\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols, crawl } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/page.tsx" }, async (file) => {
+    const { imports } = symbols("typescript");
+    const reached = await crawl(imports, [parse(file).root()]);
+    return [...reached.keys()].map((root) => root.getRoot().filename().split("/").pop()).sort();
+  }));
+  return found.outputs.flat();
+}
+"#, .Null)?
+            let names = models.strings_of(output(report)?) ?? []
+            for want in ["page.tsx", "a.ts", "lib.ts"] {
+                assert names.contains(want)
+            }
+        })?
+    }
+}
+
+test "a css module imports nothing and its importers are found" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            h.write("src/a.module.css", ".box { color: red; }\n")?
+            h.write("src/page.ts", "import styles from \"./a.module.css\";\nexport const box = styles.box;\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/a.module.css" }, (file) => {
+    const { imports, importers } = symbols("typescript");
+    const root = parse(file).root();
+    return [(imports.get(root) ?? []).length, (importers.get(root) ?? []).length];
+  }));
+  return found.outputs.flat();
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[0, 1]"#)
+        })?
+    }
+}
+
+test "an analysis imported by a helper file counts for the step" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            h.bundle_file("lib/callers.ts", r#"import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
+export function callersOf(file: string): string[] {
+  const { callers } = callGraph("typescript");
+  const helper = parse(file).root().find("function helper() {}");
+  return callers.get(helper).map((edge) => edge.site.text());
+}
+"#)?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { callersOf } from "./lib/callers.ts";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/lib.ts" }, (file) => callersOf(file)));
+  return found.outputs.flat();
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["helper()"]"#)
+        })?
+    }
+}
+
+test "a lookup a callback captures arrives as edges and is a lookup again" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { join, lookup } from "codemod/semantic";
+export default async function main() {
+  const exports = lookup(await step(() =>
+    join({
+      language: "typescript",
+      from: { find: "export function $F() { $$$ }", on: "$F" },
+      to: { find: "function $F() { $$$ }", on: "$F" },
+    }),
+  ));
+  const found = await step(forEachFile({ include: "src/a.ts" }, (file) => {
+    const run = parse(file).root().find("export function run() { $$$ }");
+    return lookup(exports).has(run);
+  }));
+  return found.outputs;
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[true]"#)
+        })?
+    }
+}
+
+test "capturing a built in lookup fails and says to ask for it in the callback" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_helper(h)?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
+export default async function main() {
+  const { callers } = callGraph("typescript");
+  await step(forEachFile({ include: "src/lib.ts" }, (file) => callers.get(parse(file).root())));
+}
+"#, .Null)?
+            let error = error_of(report)
+            assert error.contains("captures.callers: callers: a built-in lookup answers node by node")
+                    && error.contains("`callGraph(lang)` in the later step or inside the callback")
+        })?
+    }
+}
+
+/// Crawl `callees` from `f1` in a chain f1 → f2 → f3 → f4, with `options`.
+priv fn crawl_chain(h: Harness, options: str) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError } {
+    h.write("src/chain.ts", "function f1() { f2(); }\nfunction f2() { f3(); }\nfunction f3() { f4(); }\nfunction f4() {}\n")?
+    h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph, crawl } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/chain.ts" }, async (file) => {
+    const f1 = parse(file).root().find("function f1() { $$$ }");
+    const reached = await crawl(callGraph("typescript").callees, [f1], OPTIONS);
+    return [...reached.keys()].map((node) => node.text().slice(9, 11));
+  }));
+  if (found.failures.length) throw new Error(found.failures[0].error);
+  return found.outputs.flat();
+}
+"#.replace("OPTIONS", options), .Null)?
+}
+
+test "a crawl that passes its step limit fails naming the limit and the start" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let error = error_of(crawl_chain(h, "{ maxSteps: 2 }")?)
+            assert error.contains("limit of 2 steps")
+                    && error.contains("`function f1() { f2(); }` at src/chain.ts:1:1")
+            assert output(crawl_chain(h, "{ maxSteps: 4 }")?)? == json(r#"["f1", "f2", "f3", "f4"]"#)
+        })?
+    }
+}
+
+test "max depth stops a crawl early and returns what it reached" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            assert output(crawl_chain(h, "{ maxDepth: 1 }")?)? == json(r#"["f1", "f2"]"#)
+        })?
+    }
+}

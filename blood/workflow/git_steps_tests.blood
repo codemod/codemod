@@ -1,0 +1,206 @@
+namespace workflow
+
+priv struct GitFailed { args: Vec<str>, said: str }
+
+/// What git printed.
+fn Harness.git(h: Harness, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, GitFailed } {
+    let command = std.sys.command("git")
+    command.args = args.clone()
+    command.cwd = h.target.clone()
+    let ran = std.sys.Process.run_status(command)?
+    if !(ran.status is .Code(0)) { fail GitFailed { args: args.clone(), said: ran.stderr.clone() } }
+    ran.stdout.trim()
+}
+
+/// Make the target a repository with one commit on `main`.
+fn Harness.init_git(h: Harness) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, GitFailed } {
+    h.write("README.md", "base\n")?
+    for line in ["init -q -b main", "config user.email test@example.com", "config user.name Test", "config commit.gpgsign false", "add .", "commit -q -m base"] {
+        let _ = h.git(line.split(" "))?
+    }
+}
+
+/// Start with managed git on.
+priv fn Harness.start_managed(h: Harness, source: str) -> Report
+    needs { workflow_build.Builder, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError } {
+    start(Start { workflow: h.workflow(source)?, target: h.target.clone(), allowed: Allowed { managed_git: true } })?
+}
+
+test "git steps are skipped unless managed git is on" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { branch, commit, pullRequest } from "codemod/git";
+export default async function main() {
+  return [
+    await step(branch("codemod/test")),
+    await step(commit("chore: test")),
+    await step(pullRequest({ title: "test" })),
+  ];
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[{ "skipped": true }, { "skipped": true }, { "skipped": true }]"#)
+        })?
+    }
+}
+
+/// Nothing is written, so a dirty target is no question.
+test "a git step without managed git is not a write" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.SaysNo } {
+        in_harness({ h =>
+            h.init_git()?
+            h.write("README.md", "changed\n")?
+            let workflow = h.workflow(r#"
+import { step } from "codemod/workflow";
+import { branch, commit } from "codemod/git";
+export default async function main() {
+  await step(branch("codemod/x"));
+  await step(commit("nothing"));
+  return "read only";
+}
+"#)?
+            let report = start(Start { workflow, target: h.target.clone(), check_uncommitted: true })?
+            assert output(report)? == json("\"read only\"")
+            assert Questions.asked().is_empty()
+        })?
+    }
+}
+
+priv const PARALLEL_SHARDS: str = r#"
+import { step, approval, forEachFile } from "codemod/workflow";
+import { branch, commit } from "codemod/git";
+export default async function main() {
+  await Promise.all(["a", "b"].map(async (name) => {
+    await step(approval(`Migrate ${name}?`));
+    await step(branch(`codemod-${name}`));
+    await step(forEachFile("README.md", (file) => { file.write(file.text + name + "\n"); }));
+    await step(commit(`migrate ${name}`));
+  }));
+}
+"#
+
+test "managed git steps refuse to run in parallel" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        let starts_with_branch = PARALLEL_SHARDS.replace("    await step(approval(`Migrate $${name}?`));\n", "")
+        assert starts_with_branch != PARALLEL_SHARDS
+        for source in [PARALLEL_SHARDS, starts_with_branch] {
+            in_harness({ h =>
+                h.init_git()?
+                assert error_of(h.start_managed(source)?).contains("managed git steps can't run in parallel")
+                // No commit landed anywhere, on any shard's branch.
+                assert h.git(["rev-list", "--all", "--count"])? == "1"
+            })?
+        }
+    }
+}
+
+test "parallel git steps are refused even with managed git off" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h => { assert error_of(h.start(PARALLEL_SHARDS, .Null)?).contains("managed git steps can't run in parallel") } })?
+    }
+}
+
+test "each git step is refused alongside other steps" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        for task in ["branch(\"codemod-x\")", "commit(\"x\")", "pullRequest({ title: \"x\" })"] {
+            in_harness({ h =>
+                let source = r#"
+import { step, shell } from "codemod/workflow";
+import { branch, commit, pullRequest } from "codemod/git";
+export default async function main() {
+  await Promise.all([step(shell("echo hi")), step(TASK)]);
+}
+"#.replace("TASK", task)
+                assert error_of(h.start(source, .Null)?).contains("managed git steps can't run in parallel")
+            })?
+        }
+    }
+}
+
+test "managed git steps work on the target's repository" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            h.init_git()?
+            let report = h.start_managed(r#"
+import { step, shell } from "codemod/workflow";
+import { branch, commit } from "codemod/git";
+export default async function main() {
+  const made = await step(branch("codemod/a"));
+  await step(shell("echo one > one.txt; echo two > two.txt"));
+  const one = await step(commit("only one", { add: ["one.txt"] }));
+  const nothing = await step(commit("nothing", { add: ["one.txt"], allowEmpty: true }));
+  return [made, one, nothing];
+}
+"#)?
+            assert output(report)? == json(r#"[{ "branch": "codemod/a" }, { "committed": true }, { "committed": false }]"#)
+            assert h.git(["log", "-1", "--format=%s", "codemod/a"])? == "only one"
+            assert h.git(["show", "codemod/a:one.txt"])? == "one"
+            assert h.git(["status", "--porcelain"])? == "?? two.txt"
+        })?
+    }
+}
+
+test "managed git steps run one shard after another" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            h.init_git()?
+            let report = h.start_managed(r#"
+import { step, shell, forEachFile } from "codemod/workflow";
+import { branch, commit } from "codemod/git";
+export default async function main() {
+  // Steps without git still run together.
+  await Promise.all([
+    step(shell("echo one > one.txt")),
+    step(shell("echo two > two.txt")),
+  ]);
+  for (const name of ["a", "b"]) {
+    await step(branch(`codemod-${name}`));
+    await step(forEachFile("README.md", (file) => { file.write(file.text + name + "\n"); }));
+    await step(commit(`migrate ${name}`));
+  }
+}
+"#)?
+            let _ = output(report)?
+            assert h.git(["log", "-1", "--format=%s", "codemod-a"])? == "migrate a"
+            assert h.git(["show", "codemod-a:README.md"])? == "base\na"
+            assert h.git(["log", "-1", "--format=%s", "codemod-b"])? == "migrate b"
+            assert h.git(["show", "codemod-b:README.md"])? == "base\na\nb"
+            assert h.git(["show", "codemod-a:one.txt"])? == "one"
+        })?
+    }
+}
+
+test "a nested codemod run alongside other steps refuses managed git" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            h.init_git()?
+            std.sys.Fs.make_dir_all(std.path.join(h.bundle, "child"))?
+            h.bundle_file("child/workflow.ts", r#"
+import { step } from "codemod/workflow";
+import { branch } from "codemod/git";
+export default async function main() {
+  await step(branch("codemod-child"));
+}
+"#)?
+            let together = h.start_managed(r#"
+import { step, codemod, shell } from "codemod/workflow";
+export default async function main() {
+  await Promise.all([step(shell("echo hi")), step(codemod("./child"))]);
+}
+"#)?
+            assert error_of(together).contains("in a codemod step that ran alongside other steps")
+            assert h.git(["branch", "--list", "codemod-child"])? == ""
+
+            // Alone, the same codemod checks out its branch.
+            let alone = h.start_managed(r#"
+import { step, codemod } from "codemod/workflow";
+export default async function main() {
+  await step(codemod("./child"));
+}
+"#)?
+            let _ = output(alone)?
+            assert h.git(["rev-parse", "--abbrev-ref", "HEAD"])? == "codemod-child"
+        })?
+    }
+}

@@ -1,0 +1,140 @@
+/// The interface of the semantic analysis providers.
+namespace language_core
+
+/// How far a provider looks.
+@derive(Copy, Eq)
+pub enum ProviderMode {
+    /// One file at a time, without following imports: no indexing, symbols
+    /// cached as files are processed. For quick dry runs.
+    FileScope
+    /// The whole workspace, indexed lazily by the first query.
+    WorkspaceScope
+}
+
+/// Symbol lookup, data flow and module resolution for some languages.
+/// Paths are files, ranges are bytes of the file's text.
+///
+/// A service, so the providers that wrap others (confined to a directory,
+/// or chosen by language on first use) are layers over it, and one that
+/// lacks an analysis inherits the answer for it.
+pub shareable service SemanticProvider {
+    /// The definition of the symbol at `range`, with the text of its file;
+    /// `None` when there is none (a builtin, say).
+    fn get_definition(file_path: str, range: ByteRange, options: DefinitionOptions) -> Option<DefinitionResult> fails { SemanticError };
+
+    /// All references to the symbol at `range`. In file scope these can be
+    /// limited to the files already processed.
+    fn find_references(file_path: str, range: ByteRange) -> ReferencesResult fails { SemanticError };
+
+    /// The type of the symbol at `range`, `None` when it is not known.
+    fn get_type(file_path: str, range: ByteRange) -> Option<str> fails { SemanticError };
+
+    /// Follow the value at `range` through the value-flow graph: backward to
+    /// what it depends on, or forward to where it goes.
+    fn get_data_flow(_file_path: str, _range: ByteRange, _options: FlowOptions) -> FlowResult fails { SemanticError } { FlowResult {} }
+
+    /// Walk the call graph from the function (or call) at `range`.
+    fn get_call_graph(_file_path: str, _range: ByteRange, _options: CallGraphOptions) -> CallGraphResult fails { SemanticError } { CallGraphResult {} }
+
+    /// A hint that call-graph questions about these files come next (a
+    /// crawl's next level), so a provider can get ready for them together.
+    /// Answers must not depend on it.
+    fn prepare(_files: Vec<str>) { }
+
+    /// The places that change the binding at `range`, or the value it holds.
+    fn get_mutations(_file_path: str, _range: ByteRange, _options: MutationOptions) -> MutationsResult fails { SemanticError } { MutationsResult {} }
+
+    /// Resolve `specifier` the way an import in `from_file` would: tsconfig
+    /// `paths` (with `extends`), workspace packages, `node_modules`, index
+    /// files and extensions. `None` when it does not resolve.
+    fn resolve_module(_from_file: str, _specifier: str) -> Option<str> fails { SemanticError } { fail no_modules("resolveModule") }
+
+    /// What `export_name` (`"default"` for the default export) of the module
+    /// at `module_path` lands on, following re-exports. `None` when the
+    /// module does not export the name.
+    fn resolve_export(_module_path: str, _export_name: str) -> Option<DefinitionResult> fails { SemanticError } { fail no_modules("resolveExport") }
+
+    /// A specifier that an import in `from_file` can use to reach `target`,
+    /// checked by resolving it.
+    fn specifier_for(_from_file: str, _target: str, _options: SpecifierOptions) -> Option<str> fails { SemanticError } { fail no_modules("specifierFor") }
+
+    /// Every place in the workspace that refers to the module at `target`:
+    /// static imports and re-exports, `require`, `import()`, and test mocks
+    /// (`jest.mock`, `vi.importActual`, ...), each resolved to check it
+    /// reaches `target`.
+    fn importers(_target: str) -> ImportersResult fails { SemanticError } { fail no_modules("importers") }
+
+    /// The workspace modules `file` refers to, the same references
+    /// `importers` finds from the other end: one per statement or call and
+    /// module, in source order. Modules outside the workspace (installed
+    /// packages) are left out.
+    fn imports(_file: str) -> Vec<Import> fails { SemanticError } { fail no_modules("imports") }
+
+    /// The specifiers other packages can import `file` with: its package's
+    /// name and `exports` subpaths that resolve to it. Empty when the file
+    /// is not part of its package's public API (or not in a named package).
+    fn public_specifiers(_file: str) -> Vec<str> fails { SemanticError } { fail no_modules("publicSpecifiers") }
+
+    /// Rules from `entryPoints(lang, { rules })`: functions they match count
+    /// as entry points, besides the package's exports. Ignored by providers
+    /// without entry points.
+    fn set_entry_point_rules(_rules: Vec<EntryPointRule>) { }
+
+    /// The rules last set.
+    fn entry_point_rules() -> Vec<EntryPointRule> { [] }
+
+    /// Why the function at `range` is called from outside the workspace's
+    /// code: its package exports it, or a rule declares it. Empty when
+    /// neither applies.
+    fn get_entry_points(_file_path: str, _range: ByteRange) -> Vec<EntryPoint> fails { SemanticError } { fail no_call_graph("entryPoints") }
+
+    /// Every function in the workspace that is called from outside its
+    /// code, for files of `language`, in file and range order.
+    fn list_entry_points(_language: str) -> Vec<FunctionEntryPoints> fails { SemanticError } { fail no_call_graph("entryPoints") }
+
+    /// Called with each file a codemod has processed and its text, from
+    /// which a provider in file scope builds up its symbols.
+    fn notify_file_processed(file_path: str, content: str) fails { SemanticError };
+
+    /// The text of `file_path` this provider answers about: the file as it
+    /// was when the step started, pinned on first read or by
+    /// `notify_file_processed`. A root whose text differs was edited in this
+    /// step, and queries on it throw instead of mapping offsets into the
+    /// wrong text. `None`: the provider keeps no snapshot, and nothing is
+    /// checked.
+    fn snapshot_content(_file_path: str) -> Option<str> { .None }
+
+    /// The text of a declaration file that is part of the type checker
+    /// (TypeScript's `lib.es5.d.ts`), at a path that is not on the disk.
+    fn library_text(_path: str) -> Option<str> { .None }
+
+    /// `language` is a name such as `typescript` or `css`.
+    fn supports_language(language: str) -> bool;
+
+    fn mode() -> ProviderMode;
+}
+
+/// For a language whose modules are not resolved.
+pub fn no_modules(operation: str) -> SemanticError {
+    .Unsupported { operation: operation.clone(), reason: "this language's semantic provider does not resolve modules" }
+}
+
+priv fn no_call_graph(operation: str) -> SemanticError {
+    .Unsupported { operation: operation.clone(), reason: "this provider has no workspace call graph" }
+}
+
+/// The languages without symbols to index.
+pub const NOOP_LANGUAGES: [str; 5] = ["css", "html", "json", "yaml", "markdown"]
+
+/// Answers every query about `languages` with nothing.
+pub layer SemanticProvider.Noop(move languages: Vec<str>): SemanticProvider {
+    fn get_definition(_file_path: str, _range: ByteRange, _options: DefinitionOptions) -> Option<DefinitionResult> fails { SemanticError } { .None }
+    fn find_references(_file_path: str, _range: ByteRange) -> ReferencesResult fails { SemanticError } { ReferencesResult {} }
+    fn get_type(_file_path: str, _range: ByteRange) -> Option<str> fails { SemanticError } { .None }
+    fn notify_file_processed(_file_path: str, _content: str) fails { SemanticError } { }
+    fn supports_language(language: str) -> bool {
+        for known in languages { if std.text.eq_ignore_ascii_case(known, language) { return true } }
+        false
+    }
+    fn mode() -> ProviderMode { .FileScope }
+}

@@ -1,0 +1,52 @@
+/// What modules import and export, read with the parser and resolved as the
+/// TypeScript compiler would resolve it for a project: relative paths,
+/// `tsconfig.json` paths, package `exports`.
+namespace engines
+
+pub shareable service Modules {
+    /// The absolute path of what is at `path`, with links resolved and in the
+    /// letter case the disk has; none when nothing is there.
+    fn real_path(path: str) -> Option<str>;
+    /// The facts of each module (its absolute path, and text) of the project at
+    /// `root`, in order. Each is an object: `imports` has `[local, file, name]`,
+    /// `reexports` `[exported, file, name]`, `aliases` `[exported, local]`,
+    /// `declared` names and `stars` files. A file is null when its specifier
+    /// leads to none, and a name for the whole module.
+    fn read(root: str, modules: Vec<(str, str)>) -> Vec<std.json.Value>;
+}
+
+pub layer Modules.Live: Modules needs { C } {
+    fn real_path(path: str) -> Option<str> {
+        let head = std.json.object()
+        head.push("what", string("real_path"))
+        head.push("path", string(path))
+        maybe_text(answer(C.modules(message(head.finish(), []))).head, "value")
+    }
+
+    fn read(root: str, modules: Vec<(str, str)>) -> Vec<std.json.Value> {
+        let named: Vec<std.json.Value> = []
+        let texts: Vec<u8> = []
+        for (path, text) in modules {
+            named.push(list([string(path), std.json.Value.from_u64(text.len())]))
+            texts.append_move(std.bytes.of_str(text))
+        }
+        let head = std.json.object()
+        head.push("what", string("read"))
+        head.push("root", string(root))
+        head.push("modules", list(move named))
+        elements(answer(C.modules(message(head.finish(), texts.view_of()))).head, "value")
+    }
+}
+
+test "modules are read with the files that their imports lead to" {
+    provide { std.sys.Host, C, Modules.Live } {
+        std.r#test.with_temp_dir("modules", { dir =>
+            std.sys.Fs.write(std.path.join(dir, "a.ts"), std.bytes.of_str("export const a = 1;\n"))?
+            let root = Modules.real_path(dir) ?? ""
+            assert Modules.real_path("${dir}/none.ts") is .None
+            let facts = Modules.read(root, [("${root}/b.ts", "import { a as b } from \"./a\";\nimport type { T } from \"./a\";\nexport * from \"./none\";\nexport { b };\n"), ("${root}/é.ts", "export default function f() {}\n")])
+            assert facts[0].encode() == "{\"imports\":[[\"b\",\"${root}/a.ts\",\"a\"]],\"reexports\":[],\"aliases\":[[\"b\",\"b\"]],\"declared\":[],\"stars\":[null]}"
+            assert facts[1].encode().contains("\"declared\":[\"default\"]")
+        })?
+    }
+}

@@ -1,0 +1,173 @@
+namespace core
+
+test "no user names, passwords or tokens are told" {
+    assert without_credentials("https://token@example.com/org/repo.git") == "https://<redacted>@example.com/org/repo.git"
+    assert without_credentials("fatal: could not read from https://user:secret@example.com/org/repo.git")
+        == "fatal: could not read from https://<redacted>@example.com/org/repo.git"
+    assert without_credentials("git@github.com:org/repo.git") == "git@github.com:org/repo.git"
+    assert without_credentials("'https://a@b' and <ssh://c:d@e/f>, https://g/h") == "'https://<redacted>@b' and <ssh://<redacted>@e/f>, https://g/h"
+}
+
+test "a question for a login becomes advice" {
+    let push = push_problem("Username for 'https://github.com': ")
+    assert push.contains("GitHub authentication is required to push the branch") && push.contains("gh auth login")
+    let gh = gh_problem("To get started with GitHub CLI, please run:  gh auth login", "")
+    assert gh.contains("GitHub authentication is required to create the pull request") && gh.contains("gh auth login")
+    assert push_problem("error: one\nerror: two\n\n") == "error: two"
+    assert push_problem("") == "git push failed"
+    assert gh_problem(" ", " a pull request already exists\n") == "a pull request already exists"
+}
+
+/// What `body` gives in a new repository whose origin is a new bare one.
+priv fn in_repository<R>(body: str -> R fails E) -> R
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, E } {
+    let temp = std.r#test.TempDir.with_prefix("git")?
+    defer { (move temp).close_quiet() }
+    let work = temp.join("work")?
+    std.sys.Fs.make_dir_all(work)?
+    let _ = run_tool("git", ["init", "--quiet", "--bare", "../origin.git"], work)?
+    for args in ["init --quiet --initial-branch main", "config user.name Test", "config user.email test@example.com", "config commit.gpgsign false", "remote add origin ../origin.git"] {
+        let _ = run_tool("git", [arg.clone() for arg in args.split(" ")], work)?
+    }
+    body(work)?
+}
+
+test "a branch is made, committed to and pushed" {
+    provide { std.sys.Host, std.Log.Null } {
+        let said = in_repository({ dir =>
+            checkout_branch("codemod-1", dir)?
+            std.sys.write_text(paths.join(dir, "a.txt"), "a")?
+            std.sys.write_text(paths.join(dir, "b.txt"), "b")?
+            let only_a = commit("Add \"a\"", ["a.txt"], false, dir)?
+            let rest = commit("Add the rest", [], false, dir)?
+            let nothing = commit("Nothing", [], true, dir)?
+            let refused = try { commit("Nothing", [], false, dir)?; "" } catch { e => e.message() }
+            push_branch("codemod-1", dir)?
+            // Pushing again, and checking out again, does the same.
+            checkout_branch("codemod-1", dir)?
+            push_branch("codemod-1", dir)?
+            let there = run_tool("git", ["--git-dir", "../origin.git", "log", "--format=%s", "codemod-1"], dir)?
+            "${only_a} ${rest} ${nothing} | ${refused} | ${there.stdout}"
+        })?
+        assert said == "true true false | Runtime error: No changes staged for commit | Add the rest\nAdd \"a\"\n"
+    }
+}
+
+test "what git says is why a step failed" {
+    provide { std.sys.Host, std.Log.Null } {
+        let (branch, missing) = in_repository({ dir =>
+            let branch = try { checkout_branch("a..b", dir)?; "" } catch { e => e.message() }
+            let missing = try { commit("m", ["none.txt"], false, dir)?; "" } catch { e => e.message() }
+            (branch, missing)
+        })?
+        assert branch.starts_with("Runtime error: git checkout -B a..b failed: fatal: 'a..b' is not a valid branch name")
+        assert missing == "Runtime error: git add failed: fatal: pathspec 'none.txt' did not match any files\n"
+        let nowhere = try { checkout_branch("b", "/nonexistent/dir")?; "" } catch { e => e.message() }
+        assert nowhere == "Runtime error: git checkout -B failed: No such file or directory (os error 2)"
+    }
+}
+
+test "a push that fails is tried again, then asked about" {
+    provide { std.sys.Host, std.Log.Null } {
+        provide { std.sys.Clock.Test } {
+            let (why, slept) = in_repository({ dir =>
+                let _ = run_tool("git", ["remote", "set-url", "origin", "file://me:secret@localhost/nonexistent.git"], dir)?
+                checkout_branch("b", dir)?
+                let from = std.sys.Clock.now()
+                let why = try { push_branch("b", dir)?; "" } catch { e => e.message() }
+                (why, std.sys.Clock.now() - from)
+            })?
+            assert why.starts_with("Runtime error: Failed to push branch 'b' to file://<redacted>@localhost/nonexistent.git: ")
+            assert slept >= 6_000_000_000
+        }
+    }
+}
+
+test "the main branch is asked for, then looked up at origin" {
+    provide { std.sys.Host, std.Log.Null } {
+        let found = in_repository({ dir =>
+            let none = main_branch(dir)
+            std.sys.write_text(paths.join(dir, "a.txt"), "a")?
+            checkout_branch("master", dir)?
+            let _ = commit("a", [], false, dir)?
+            push_branch("master", dir)?
+            let candidate = main_branch(dir)
+            checkout_branch("trunk", dir)?
+            push_branch("trunk", dir)?
+            let _ = run_tool("git", ["remote", "set-head", "origin", "trunk"], dir)?
+            "${none} ${candidate} ${main_branch(dir)}"
+        })?
+        assert found == "main master trunk"
+    }
+}
+
+/// The environment of a cloud run.
+priv fn cloud(base: str) -> std.sys.EnvMap fails { std.Malformed } {
+    std.sys.EnvMap.from([("BUTTERFLOW_API_ENDPOINT", "https://api.example"), ("BUTTERFLOW_API_AUTH_TOKEN", "secret"), ("CODEMOD_BASE_BRANCH", base.clone())])?
+}
+
+/// Answers with the method, headers and body of the request, as the address of
+/// the pull request.
+layer Echo: web.Web {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        let headers = std.text.join([" ${name}=${value}" for (name, value) in request.headers], "")
+        let said = "${request.method} ${request.url}${headers} ${std.text.from_utf8_lossy(request.body.view_of())}"
+        web.Response { status: 200, body: std.bytes.of_str("{\"url\": ${std.json.Value.Str(said).encode()}}") }
+    }
+}
+
+test "in a cloud run, Codemod's API creates the pull request" {
+    provide { std.sys.Host, std.Log.Null } {
+        provide { std.sys.Env.Fixed(cloud("trunk")?), Echo } {
+            let request = PullRequest { title: "Title", head: "b", task_id: "run:1" }
+            let start = "POST https://api.example/api/butterflow/v1/tasks/run:1/pull-request authorization=Bearer secret content-type=application/json "
+            let url = create_pull_request(request, ".")?
+            assert url == .Some("${start}{\"title\":\"Title\",\"head\":\"b\",\"base\":\"trunk\",\"body\":\"\"}")
+            let drafted = create_pull_request(PullRequest { body: .Some("Text"), draft: true, base: .Some("dev"), ..request }, ".")?
+            assert drafted == .Some("${start}{\"title\":\"Title\",\"head\":\"b\",\"base\":\"dev\",\"body\":\"Text\",\"draft\":true}")
+        }
+    }
+}
+
+test "what the API answers decides" {
+    let answers: Vec<web.Response> = [
+        web.Response { status: 200, body: std.bytes.of_str("{}") }, web.Response { status: 201, body: std.bytes.of_str("created") },
+        web.Response { status: 422, body: std.bytes.of_str("no commits") },
+    ]
+    provide { std.sys.Host, std.Log.Null } {
+        provide { std.sys.Env.Fixed(cloud("main")?), web.Web.Script(answers) } {
+            let request = PullRequest { title: "Title", head: "b", task_id: "1" }
+            assert create_pull_request(request, ".")?.is_none()
+            assert create_pull_request(request, ".")?.is_none()
+            let refused = try { create_pull_request(request, ".")?; "" } catch { e => e.message() }
+            assert refused == "Runtime error: Failed to create pull request: HTTP 422 Unprocessable Entity - no commits"
+            let unreachable = try { create_pull_request(request, ".")?; "" } catch { e => e.message() }
+            assert unreachable == "Runtime error: Failed to create pull request: no answer is left"
+        }
+    }
+    let half = std.sys.EnvMap.from([("BUTTERFLOW_API_ENDPOINT", "https://api.example"), ("CODEMOD_BASE_BRANCH", "main")])?
+    provide { std.sys.Host, std.Log.Null } {
+        provide { std.sys.Env.Fixed(half), Echo } {
+            let refused = try { create_pull_request(PullRequest { title: "Title", head: "b", task_id: "1" }, ".")?; "" } catch { e => e.message() }
+            assert refused == "Runtime error: BUTTERFLOW_API_ENDPOINT and BUTTERFLOW_API_AUTH_TOKEN must either both be set or both be unset"
+        }
+    }
+}
+
+test "elsewhere, GitHub's CLI creates the pull request" {
+    provide { std.sys.Host, std.Log.Null, web.Web = Echo } {
+        let (url, args) = std.r#test.with_temp_dir("gh", { dir =>
+            // A `gh` of our own, first on the PATH.
+            let gh = paths.join(dir, "gh")
+            std.sys.write_text(gh, "#!/bin/sh\nfor a in \"$$@\"; do echo \"[$$a]\"; done > \"$${0%/*}/args\"\necho $$GIT_TERMINAL_PROMPT$$GH_PROMPT_DISABLED$$GH_NO_UPDATE_NOTIFIER >> \"$${0%/*}/args\"\necho http://first\necho ' https://github.com/o/r/pull/1 '\necho done\n")?
+            let _ = run_tool("chmod", ["+x", gh.clone()], dir)?
+            let env = std.sys.EnvMap.from([("PATH", "${dir}:/usr/bin:/bin"), ("CODEMOD_BASE_BRANCH", "main")]) ?? std.sys.EnvMap.empty()
+            provide { std.sys.Env = std.sys.Env.Fixed(env) } {
+                let url = create_pull_request(PullRequest { title: "Title", draft: true, head: "b", task_id: "1" }, dir)?
+                (url ?? "", std.sys.Fs.read_text(paths.join(dir, "args"))?)
+            }
+        })?
+        assert url == "https://github.com/o/r/pull/1"
+        assert args == "[pr]\n[create]\n[--head]\n[b]\n[--base]\n[main]\n[--title]\n[Title]\n[--body]\n[]\n[--draft]\n011\n"
+    }
+}

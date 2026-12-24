@@ -1,0 +1,97 @@
+/// Where the translator reads a package from.
+namespace compat
+
+/// Every read that the translator makes. `workflow run`, `validate` and
+/// `inspect` read the disk; an upgrade that runs as a workflow reads through
+/// the run's view of its target.
+pub service PackageFiles {
+    /// The file's text; `None` when it is not a readable file.
+    fn read(path: str) -> Option<str>;
+    fn is_file(path: str) -> bool;
+    /// Whether a file or a directory is there.
+    fn exists(path: str) -> bool;
+    /// Whether the path stays inside the directory. One that is not there
+    /// yet stays inside.
+    fn contains(dir: str, path: str) -> bool;
+    /// Whether there is something at the path that must not be read (a link,
+    /// for the target view), so that it is not mistaken for nothing.
+    fn refuses(path: str) -> bool { false }
+}
+
+/// The disk, links followed.
+pub layer PackageFiles.Disk: PackageFiles needs { std.sys.Fs } {
+    fn read(path: str) -> Option<str> { (try std.sys.Fs.read_text(path)).ok() }
+
+    fn is_file(path: str) -> bool { kind_at(path) is .Some(.File) }
+
+    fn exists(path: str) -> bool { kind_at(path).is_some() }
+
+    fn contains(dir: str, path: str) -> bool {
+        if kind_at(path).is_none() { return true }
+        let .Some(root) = (try std.sys.Fs.resolve(if dir.is_empty() { "." } else { dir })).ok() else { return false }
+        let .Some(real) = (try std.sys.Fs.resolve(path)).ok() else { return false }
+        below(real, root).is_some()
+    }
+}
+
+/// What a path leads to, links followed.
+priv fn kind_at(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() is .Some(stat) { .Some(stat.kind) } else { .None }
+}
+
+/// The run's view of its target, which `codemod/files` reads through too:
+/// what earlier steps of the run changed, by its path, with `None` for a file
+/// they deleted. It refuses links and paths outside of the target, so a path
+/// stays inside a directory exactly when it does so written out. `root` is
+/// the target, links resolved.
+pub layer PackageFiles.Target(move root: str, move changed: Map<str, Option<str>>): PackageFiles needs { std.sys.Fs } {
+    fn read(path: str) -> Option<str> {
+        let .Some(full) = target_path(root, path) else { return .None }
+        if changed.lookup(full) is .Some(text) { return text }
+        (try std.sys.Fs.read_text(full)).ok()
+    }
+
+    fn is_file(path: str) -> bool {
+        let .Some(full) = target_path(root, path) else { return false }
+        if changed.get_view(full) is .Some(text) { return text.is_some() }
+        kind_at(full) is .Some(.File)
+    }
+
+    fn exists(path: str) -> bool {
+        let .Some(full) = target_path(root, path) else { return false }
+        if changed.get_view(full) is .Some(text) { return text.is_some() }
+        if kind_at(full).is_some() { return true }
+        // The directory of a file that is still to be written.
+        for (file, text) in changed.entries() {
+            if text.is_some() && below(file, full).is_some() { return true }
+        }
+        false
+    }
+
+    fn contains(dir: str, path: str) -> bool {
+        target_path(root, path).is_some() && below(normalize(path), normalize(dir)).is_some()
+    }
+
+    fn refuses(path: str) -> bool { target_path(root, path).is_none() }
+}
+
+/// Where a path of the target is; `None` when it leaves the target or has a
+/// link on the way.
+priv fn target_path(root: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    let written = path.replace("\\", "/")
+    let inner = if written.starts_with("/") { below(written, root)? } else { written }
+    let full = root.clone()
+    for part in components(inner) {
+        if part == ".." {
+            if full == root { return .None }
+            full = parent_of(full)
+            continue
+        }
+        full = join_path(full, part)
+        match (try std.sys.Fs.stat(full)) {
+            .Ok(stat) => { if stat.kind is .Symlink { return .None } },
+            .Err(e) => { if !(e.kind is .NotFound | .NotDir) { return .None } },
+        }
+    }
+    .Some(full)
+}

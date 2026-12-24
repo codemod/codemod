@@ -1,0 +1,61 @@
+namespace init
+
+priv const HEADING: console.Look = console.Look { color: .Cyan, bold: true }
+priv const COMMAND: console.Look = console.Look { dim: true }
+priv const LINK: console.Look = console.Look { dim: true, underlined: true }
+
+priv fn done(what: str) needs { std.sys.Stdio, std.sys.Env } { console.say("${console.emoji("✓ ")} ${what}") }
+
+priv fn indented(text: str, look: console.Look) needs { std.sys.Stdio, std.sys.Env } { console.say("  ${console.paint(text, look)}") }
+
+priv fn heading(text: str) needs { std.sys.Stdio, std.sys.Env } {
+    console.say("")
+    indented(text, HEADING)
+}
+
+/// What was made in the directory `root`, and what to do with it.
+priv fn print_next_steps(p: Project, root: str) needs { std.sys.Stdio, std.sys.Env } {
+    let folder = p.folder()
+    let name = console.paint(p.name, console.Look { color: .Green, bold: true })
+    console.say("")
+    if p.workspace {
+        done("Created ${name} workspace")
+        done("Created workspace structure with codemods/ folder")
+        done("Created initial codemod in codemods/${folder}/")
+        if p.github_action { done("Created GitHub Actions workflow (triggers on ${folder}@v* tags)") }
+    } else {
+        done("Created ${name} project")
+        done("Generated codemod.yaml manifest")
+        done(if p.kind == .Skill { "Generated skill assets under ${layout.SKILL_FOLDER}/${folder}/" } else { "Generated workflow.ts definition" })
+        done("Created project structure")
+        if p.github_action { done("Created GitHub Actions workflow (.github/workflows/publish.yml)") }
+    }
+    console.say("")
+    console.say(console.paint("Next steps:", console.Look { bold: true }))
+    if p.kind == .Skill {
+        heading("Run the package to install skill behavior")
+        indented("${published_command(p.manager(), p.cli_version)} ${p.name}", COMMAND)
+        heading("Run with harness after install")
+        indented("Use your harness to execute the installed skill instructions.", COMMAND)
+    } else {
+        let command = "${installed_command(p.manager())} workflow"
+        let workflow = layout.join(p.package_path(root), p.workflow_file())
+        heading("Validate your workflow")
+        indented("${command} validate -w ${workflow}", COMMAND)
+        heading("Run your codemod locally")
+        indented("Warning: Target path is where you are and please run it on git tracked path", console.Look { color: .Yellow, bold: true })
+        indented("${command} run -w ${workflow} --target ./some/target/path", COMMAND)
+    }
+    if p.github_action {
+        heading("Set up trusted publisher for GitHub Actions")
+        indented("Configure your repository at codemod.com to enable OIDC publishing:", COMMAND)
+        indented("https://go.codemod.com/trusted-publishers", LINK)
+        if p.workspace {
+            console.say("")
+            indented("To publish a codemod, create a tag like:", COMMAND)
+            indented("git tag ${folder}@v1.0.0 && git push origin ${folder}@v1.0.0", console.Look { color: .Cyan })
+        }
+    }
+    heading("👉 Check out the docs to learn how to publish your codemod!")
+    indented("https://go.codemod.com/docs", LINK)
+}

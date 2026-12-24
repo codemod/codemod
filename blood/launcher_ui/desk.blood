@@ -1,0 +1,113 @@
+namespace launcher_ui
+
+/// How the run ended, for the screen.
+struct Ended {
+    /// Why there is no report of the run.
+    error: Option<str> = .None
+    /// What the run changed.
+    diffs: Vec<core.FileDiff> = []
+}
+
+/// What the run tells the screen.
+enum News {
+    Event(workflow.Event)
+    Asked { number: u64, question: Question }
+    /// Nobody waits for the answer to this question any more: its step was
+    /// stopped from elsewhere (`workflow cancel` in another terminal).
+    Withdrawn(u64)
+    Ended(Ended)
+}
+
+/// Between a run and the screen that shows it, which are different tasks.
+pub shareable service Desk {
+    fn tell(news: News);
+    /// Everything told since the last call.
+    fn news() -> Vec<News>;
+    /// Put a question on the screen and wait for its answer. Steps that run
+    /// at the same time ask one at a time. Once the step that asks is stopped
+    /// the question is withdrawn, unanswered, unless it is a `lasting` one.
+    fn ask(question: Question, lasting: bool) -> Answer;
+    fn answer(number: u64, answer: Answer);
+}
+
+/// How often a question looks for its answer.
+priv const ANSWER_LOOK_MS: i64 = 20
+
+priv struct Board {
+    news: Vec<News> = []
+    /// How many questions were asked.
+    asked: u64 = 0
+    answers: Map<u64, Answer> = Map.new()
+}
+
+pub layer Desk.Live: Desk needs { std.sys.Clock } {
+    let board: Shared<Mutex<Board>> = Shared.new_mutex(Board {})
+    let turn: Shared<Mutex<bool>> = Shared.new_mutex(false)
+
+    fn tell(news: News) { board.with_mutex({ mut b => b.news.push(news.clone()) }) }
+
+    fn news() -> Vec<News> { board.with_mutex({ mut b => std.mem.replace(mut b.news, []) }) }
+
+    fn answer(number: u64, answer: Answer) { board.with_mutex({ mut b => { b.answers.insert(number, answer.clone()) } }) }
+
+    fn ask(question: Question, lasting: bool) -> Answer { turn.with_mutex({ _asking => await_answer(board, question, lasting) }) }
+}
+
+priv fn await_answer(board: Shared<Mutex<Board>>, question: Question, lasting: bool) -> Answer needs { std.sys.Clock } {
+    if !lasting && std.tasks.scope_cancelled() { return question.unanswered() }
+    let number = board.with_mutex({ mut b => {
+        b.asked += 1
+        b.news.push(.Asked { number: b.asked, question: question.clone() })
+        b.asked
+    } })
+    loop {
+        // First, as an answer that has come counts.
+        let stopped = !lasting && std.tasks.scope_cancelled()
+        let answer = board.with_mutex({ mut b => b.answers.remove(number) })
+        if answer is .Some(given) { return given.clone() }
+        if stopped {
+            board.with_mutex({ mut b => b.news.push(.Withdrawn(number)) })
+            return question.unanswered()
+        }
+        std.sys.Clock.sleep(std.time.millis(ANSWER_LOOK_MS))
+    }
+}
+
+/// Shows a run's events on the screen.
+pub layer EventsOnScreen: run_events.Stamped needs { Desk } {
+    fn emit(event: workflow.Event, _record: std.json.Value) { Desk.tell(.Event(event.clone())) }
+}
+
+/// Asks on the screen what the run needs to know, except for the approvals
+/// that are given already (`--approve`).
+pub layer AskOnScreen(move approvals: run_control.Approvals): workflow.Interaction needs { Desk } {
+    fn is_interactive() -> bool { true }
+
+    fn ask(ask: workflow.Ask, approval: workflow.Approval) -> workflow.Decision {
+        if approvals.gives(ask.id, approval) { return .Approved }
+        if Desk.ask(.Approval(approval.clone()), false) is .Decision(decision) { decision } else { approval.unanswered() }
+    }
+
+    fn pick_agent(_ask: workflow.Ask, choices: Vec<workflow.AgentChoice>) -> Option<str> {
+        if !choices.any({ choice => choice.available }) { return .None }
+        if Desk.ask(Question.agent(choices), true) is .Picked(name) { name.clone() } else { .None }
+    }
+
+    fn choose(_ask: workflow.Ask, message: str, options: Vec<str>) -> Option<str> {
+        if Desk.ask(.Choice(message.clone(), options.clone()), false) is .Picked(option) { option.clone() } else { .None }
+    }
+}
+
+/// Asks on the screen whether `ask()` of `codemod/ai` may send files where it
+/// would: once per destination, as the terminal does. Only `y` allows it;
+/// `--approve` never does (that takes `--allow-ai`). A key cannot be typed on
+/// the screen: a provider without one in the environment fails the call,
+/// naming the variable.
+pub layer ConsentOnScreen: assess.ConsentPrompts needs { Desk } {
+    fn allow(settings: assess.Settings) -> bool {
+        let message = "${assess.consent_question(settings)} Allow it for this run? (--allow-ai allows it without asking)"
+        Desk.ask(.Approval(.Manual { message }), true) == .Decision(.Approved)
+    }
+
+    fn key(_settings: assess.Settings) -> Option<str> { .None }
+}

@@ -1,0 +1,159 @@
+/// The upgrade as the workflow that it is.
+namespace upgrade
+
+layer Machine = {
+    std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks, std.Log.Null, engines.C, workflow_build.Builder.Live, step_code.LibraryLive, engines.Syntax.Live, engines.TypeScript.Live,
+    engines.Modules.Live, compat.Scripts.Live, workflow.Packages.Local, workflow.Skills.Unavailable, workflow.NoRegistry, workflow.Stop.Live,
+    core.NestedRuns.Untold, assess.DecisionModel.Missing, Offline,
+}
+
+layer Offline: web.Web {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } { fail web.Unreachable { url: request.url.clone(), reason: "offline" } }
+}
+
+priv struct Shown { code: str, text: str }
+
+/// The upgrade of a package: its exit code, and everything it printed without
+/// the package's path.
+priv fn upgraded(root: str, dry_run: bool) -> Shown
+    needs { std.sys.Host, workflow.System, workflow_build.Builder, engines.Syntax, engines.TypeScript, workflow.Stop, std.sys.ProcSys, std.tasks.Tasks }
+    fails { std.Malformed, console.Failure, workflow.EngineError } {
+    let request = provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "${root}/.home")
+        std.sys.Env.Test.set("XDG_DATA_HOME", "")
+        Upgrade { path: .Some(root.clone()), dry_run }.request()?
+    }
+    let ending = provide { state.RunStore.At(.Memory), workflow.Events.None, workflow.Interaction.Unattended(true) } {
+        workflow.start(workflow.Start {
+            workflow: workflow.load(request.workflow)?, target: request.target.clone(), params: request.params.clone()
+            name: .Some(request.name.clone()), dry_run, trusted: true
+        })?.ending
+    }
+    let code = match ending { .Succeeded(_) => "0", .FailedWithOutput { exit_code, .. } => "${exit_code}", _ => ending.status() }
+    provide { std.sys.Stdio.Capture } {
+        request.report(ending)
+        let text = "${std.sys.Stdio.Capture.stdout_text()?}${std.sys.Stdio.Capture.stderr_text()?}"
+        Shown { code, text: text.replace(root, "ROOT") }
+    }
+}
+
+priv const BODY: str = "export default function transform(root: any) {\n  const text = root.root().text();\n  return text.includes(\"var \") ? text.replaceAll(\"var \", \"let \") : null;\n}\n"
+priv const COUNTS: str = "import { useMetricAtom } from \"codemod:metrics\";\nconst hits = useMetricAtom(\"hits\");\nexport default function transform(root: any) {\n  hits.increment();\n  return null;\n}\n"
+
+test "a package is upgraded as the legacy upgrade does it, and moves to the 2.2 API" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [("codemod.yaml", manifest_of("workflow: workflow.yaml\n")), ("workflow.yaml", rewrites("scripts/codemod.ts")), ("scripts/codemod.ts", BODY.clone())]
+        in_package(files, { root => in_package(files, { other =>
+            let before = files_in(root)?
+            let shown = upgraded(root, true)?
+            assert shown.code == "0" && shown.text.starts_with("✓ workflow.yaml -> workflow.ts\n")
+            std.sys.Fs.remove_tree("${root}/.home")?
+            assert files_in(root)? == before
+
+            let shown = upgraded(root, false)?
+            assert shown.code == "0"
+            assert shown.text == "✓ workflow.yaml -> workflow.ts\n✓ updated codemod.yaml\n✓ .: engine \"2.2\" in codemod.yaml, so it runs on the 2.2 API\n\nCheck the result with: codemod workflow validate -w ROOT\n"
+            assert text_at("${root}/.home/Library/Application Support/codemod/cache/upgrade/${auth.VERSION}/workflow.ts") == WORKFLOW || !std.os.macos()
+            std.sys.Fs.remove_tree("${root}/.home")?
+            provide { std.sys.Stdio.Capture } { Upgrade { path: .Some(other.clone()) }.run_legacy()? }
+            assert files_in(root)?.replace("engine: \"2.2\"\n", "").replace(root, "") == files_in(other)?.replace(other, "")
+            assert (try workflow.load("${root}/workflow.ts")).is_ok()
+
+            let again = upgraded(root, false)?
+            assert again.text == "Nothing to upgrade: no workflow.yaml, and no imports of codemod modules that moved, in ROOT\n"
+        })? })?
+    }
+}
+
+test "imports move to where this version has them, and a TODO keeps the package in compatibility mode" {
+    provide { Machine } {
+        in_package([("workflow.ts", "import { step, forEachFile } from \"codemod/workflow\";\nimport { parse } from \"codemod/main\";\n\nexport default async function workflow() {\n  await step(\"Go\", forEachFile({ include: \"src/*.ts\", semanticAnalysis: \"file\" }, (file) => {\n    void parse(file);\n  }));\n}\n"), ("codemod.yaml", manifest_of("workflow: workflow.ts\n"))], { root =>
+            let shown = upgraded(root, false)?
+            assert shown.code == "0"
+            assert text_at("${root}/workflow.ts").contains("import { parse } from \"codemod/ast-grep\";")
+            assert shown.text.contains("✓ workflow.ts: ") && shown.text.contains("  ! TODO: ")
+            assert shown.text.contains("semanticAnalysis: \"file\" was removed")
+            assert shown.text.contains("  ! . stays in 2.1 compatibility mode until its 1 TODO are done")
+            assert !text_at("${root}/codemod.yaml").contains("engine:")
+        })?
+    }
+}
+
+/// What the upgrade says of a package that it has to leave as it is.
+priv fn refused(files: Vec<(str, str)>) -> str
+    needs { std.sys.Host, workflow.System, workflow_build.Builder, engines.Syntax, engines.TypeScript, workflow.Stop, std.sys.ProcSys, std.tasks.Tasks }
+    fails { std.sys.IoError, std.Malformed, console.Failure, workflow.EngineError } {
+    let out = ""
+    in_package(files, { root =>
+        let before = files_in(root)?
+        let shown = upgraded(root, false)?
+        assert shown.code == "2"
+        std.sys.Fs.remove_tree("${root}/.home")?
+        assert files_in(root)? == before
+        out = shown.text
+    })?
+    out
+}
+
+test "what blocks an upgrade is named, and nothing is written" {
+    provide { Machine } {
+        assert refused([("workflow.yaml", "version: \"1\"\nnodes: [")])?.starts_with("✗ . cannot be upgraded:\n  - workflow.yaml: ")
+        let yaml = rewrites("scripts/codemod.ts")
+        assert refused([("workflow.yaml", yaml.clone()), ("scripts/codemod.ts", "import net from \"node:net\";\n${BODY}")])?.contains("scripts/codemod.ts does not load in 2.0: it imports 'node:net'")
+        assert refused([("workflow.yaml", yaml.clone()), ("scripts/codemod.ts", "import { execSync } from \"node:child_process\";\n${BODY}")])?.contains("scripts/codemod.ts imports child_process")
+        // The steps of the upgrade would pass over an ignored file.
+        assert refused([("codemod.yaml", manifest_of("workflow: workflow.yaml\n")), (".gitignore", "generated/\n"), ("workflow.yaml", rewrites("generated/codemod.ts")), ("generated/codemod.ts", COUNTS.clone())])?
+            == "✗ generated/codemod.ts cannot be changed: the upgrade does not select it (it is ignored by a .gitignore, or is a link)\n"
+    }
+}
+
+test "a transform that could not be checked is noted, and the package upgraded" {
+    provide { Machine } {
+        in_package([("workflow.yaml", rewrites("scripts/codemod.ts")), ("scripts/codemod.ts", "import pad from \"not-installed\";\n${BODY}")], { root =>
+            let shown = upgraded(root, false)?
+            assert shown.code == "0" && shown.text.contains(" scripts/codemod.ts was not checked: it imports 'not-installed'")
+            assert layout.is_file("${root}/workflow.ts")
+        })?
+    }
+}
+
+test "paths may have the characters of globs" {
+    provide { Machine } {
+        in_package([("pkg[ab]/codemod.yaml", manifest_of("workflow: workflow.yaml\n")), ("pkg[ab]/workflow.yaml", rewrites("scripts/codemod[v1].ts")), ("pkg[ab]/scripts/codemod[v1].ts", COUNTS.clone())], { root =>
+            let shown = upgraded(root, false)?
+            assert shown.code == "0" && shown.text.contains("Check the result with: codemod workflow validate -w ROOT/pkg[ab]\n")
+            assert text_at("${root}/pkg[ab]/scripts/codemod[v1].ts").contains("__codemod_v1/metrics.ts")
+            assert layout.is_file("${root}/pkg[ab]/workflow.ts") && !layout.exists("${root}/pkg[ab]/workflow.yaml")
+        })?
+    }
+}
+
+test "the run gets the package, and for a file its path in it" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        in_package([("codemod.yaml", ""), ("flows/a.yaml", "")], { root =>
+            std.sys.Env.Test.set("HOME", "${root}/.home")
+            for (path, keep_yaml, params) in [
+                ("flows/a.yaml", true, r#"{"keepYaml":true,"file":"flows/a.yaml"}"#)
+                ("flows/../flows/a.yaml", false, r#"{"keepYaml":false,"file":"flows/a.yaml"}"#)
+                ("flows", false, r#"{"keepYaml":false}"#)
+            ] {
+                let request = Upgrade { path: .Some("${root}/${path}"), keep_yaml }.request()?
+                assert wire.compact(request.params) == params
+                assert request.target == if path == "flows" { "${root}/flows" } else { "${root}" }
+            }
+            std.sys.Fs.symlink("a.yaml", "${root}/flows/link.yaml")?
+            let request = Upgrade { path: .Some("${root}/flows/link.yaml") }.request()?
+            assert wire.compact(request.params).contains("\"file\":\"flows/link.yaml\"")
+            let why = match (try Upgrade { path: .Some("${root}/none") }.request()) { .Ok(_) => "", .Err(why) => why.text() }
+            assert why == "${root}/none does not exist"
+        })?
+    } }
+}
+
+test "each package, file and engine of the output is told" {
+    provide { std.sys.Host } { provide { std.sys.Stdio.Capture } {
+        let output = std.json.Value.parse(r#"{"upgraded":[{"package":"a","converted":[{"from":"a/w.yaml","to":"a/w.ts"}],"notes":["n"],"warnings":["w"],"manifest":true},{"package":"b"}],"modules":[{"path":"x.ts","changes":["one","two"],"todos":["t"]}],"engine":[{"package":"a","engine":"2.2","created":true},{"package":"b","compat":2},{"package":"c","compat":0}]}"#)?
+        Request { workflow: "", target: "/none", params: .Null, dry_run: false }.report(.Succeeded(output))
+        assert std.sys.Stdio.Capture.stdout_text()? == "a\n✓ a/w.yaml -> a/w.ts\n  ↻ n\n  ! w\n✓ updated codemod.yaml\nb\n✓ x.ts: one; two\n  ! TODO: t\n✓ a: engine \"2.2\" in a new codemod.yaml, so it runs on the 2.2 API\n  ! b stays in 2.1 compatibility mode until its 2 TODOs are done; then add engine: \"2.2\" to its codemod.yaml\n\nCheck the result with: codemod workflow validate -w <package>\n"
+    } }
+}

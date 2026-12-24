@@ -1,0 +1,41 @@
+/// Bundling a script with what it imports, through rolldown.
+namespace engines
+
+pub struct Entry {
+    /// The script, by its absolute path.
+    pub file: str
+    /// The directory it is resolved from.
+    pub base_dir: str
+    /// Imports of the entry (not of what it imports) to leave as written,
+    /// besides the modules the runtime provides.
+    pub externals: Vec<str> = []
+    pub source_maps: bool = false
+    /// Whether an import that leads nowhere is an error.
+    pub strict: bool = false
+}
+
+pub struct NotBundled {
+    pub why: str
+    /// What is behind it, from the outside in.
+    pub causes: Vec<str> = []
+}
+
+pub shareable service Bundler {
+    /// The entry and what it imports, as one JavaScript module.
+    fn bundle(entry: Entry) -> str fails { NotBundled };
+}
+
+pub layer Bundler.Live: Bundler needs { C, std.sys.Clock } {
+    fn bundle(entry: Entry) -> str fails { NotBundled } {
+        let head = std.json.object()
+        head.push("entry", string(entry.file))
+        head.push("base_dir", string(entry.base_dir))
+        head.push("provided", list([string(name) for name in capabilities.provided()]))
+        head.push("externals", list([string(name) for name in entry.externals]))
+        head.push("source_maps", .Bool(entry.source_maps))
+        head.push("strict", .Bool(entry.strict))
+        let .Some(answer) = awaited(C.bundle(message(head.finish(), []))) else { fail NotBundled { why: "canceled" } }
+        if maybe_text(answer.head, "error") is .Some(why) { fail NotBundled { why, causes: texts(answer.head, "causes") } }
+        std.text.from_utf8_lossy(answer.body.view_of())
+    }
+}

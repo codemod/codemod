@@ -1,0 +1,90 @@
+/// Where a value comes from or goes to.
+namespace flow
+
+/// Follow a value. With `one_hop` or `interprocedural`, across calls.
+pub fn data_flow(mut p: Program, at: Place, options: language_core.FlowOptions) -> language_core.FlowResult needs { Files, Host } {
+    let before = p.enter_from(at, options.from)
+    let result = if options.one_hop { one_hop(mut p, at, options) } else if options.interprocedural { across_calls(mut p, at, options) } else { inside_file(mut p, at, options) }
+    p.walk.receiver = before
+    result
+}
+
+/// What makes steps the same: the node, how it is reached, and at which
+/// argument.
+@derive(Copy, Eq, Hash)
+struct StepKey { node: u32, via: language_core.FlowEdgeKind, index: Option<u32> }
+
+fn step_at(p: Program, file: File, key: StepKey, depth: u32) -> language_core.FlowStep {
+    let node = p.at(file).nodes[key.node]
+    language_core.FlowStep { range: node.range, kind: node.kind, via: key.via, name: p.name_text(node.name), index: key.index, depth, boundary: false }
+}
+
+/// Whether a value ends here for a walk that does not leave the function.
+fn is_boundary(kind: language_core.FlowNodeKind) -> bool { kind is .Parameter | .Import | .Global | .This | .Call }
+
+fn is_call_edge(via: language_core.FlowEdgeKind) -> bool { via is .Argument | .Receiver }
+
+/// The ends of an edge that a walk takes from `current`, as the value goes.
+fn edge_ends(current: u32, other: u32, backward: bool) -> Pair { if backward { Pair { from: other, to: current } } else { Pair { from: current, to: other } } }
+
+/// Whether a walk takes an edge.
+fn takes_edge(facts: Facts, current: u32, edge: Edge, options: language_core.FlowOptions) -> bool {
+    let backward = options.direction is .Backward
+    if backward && edge.kind is .Return { return false }
+    if options.through_calls { return true }
+    // A builtin's edge goes through a call: `p.then(cb)`.
+    !(backward && is_call_edge(edge.kind)) && !facts.model_edges.contains(edge_ends(current, edge.node, backward))
+}
+
+/// The first position of an argument in its call.
+fn argument_position(facts: Facts, ends: Pair) -> Option<u32> {
+    let .Some(index) = facts.call_by_node.lookup(ends.to) else { return .None }
+    facts.calls[index].args.find_index({ node => node == ends.from }).map({ move position => position.to_u32() })
+}
+
+@derive(Copy)
+priv struct Reached { node: u32, depth: u32, by: Option<u32> }
+
+priv fn inside_file(mut p: Program, at: Place, options: language_core.FlowOptions) -> language_core.FlowResult needs { Files } {
+    if !p.open(at.file) { return language_core.FlowResult {} }
+    let facts = p.at(at.file)
+    let .Some(start) = facts.locate(at.range) else { return language_core.FlowResult {} }
+    let backward = options.direction is .Backward
+    let steps: Vec<language_core.FlowStep> = []
+    let truncated = false
+    let seen: Set<u32> = Set.new()
+    seen.insert(start)
+    let known: Map<StepKey, u32> = Map.new()
+    let queue: std.VecDeque<Reached> = std.VecDeque.new()
+    queue.push_back(Reached { node: start, depth: 0, by: .None })
+    while queue.pop_front() is .Some(Reached { node: current, depth, by }) {
+        if options.max_depth is .Some(max) && depth >= max { continue }
+        for edge in if backward { facts.in_edges.of(current) } else { facts.out_edges.of(current) } {
+            if !takes_edge(facts, current, edge, options) { continue }
+            let kind = facts.nodes[edge.node].kind
+            // A call is one step per argument position the value gets to.
+            let index = if edge.kind is .Argument { argument_position(facts, edge_ends(current, edge.node, backward)) } else { facts.nodes[edge.node].index }
+            let key = StepKey { node: edge.node, via: edge.kind, index }
+            if !known.contains(key) {
+                if steps.len() >= RESULT_LIMIT {
+                    truncated = true
+                    break
+                }
+                known.insert(key, steps.len().to_u32())
+                let step = step_at(p, at.file, key, depth + 1)
+                step.boundary = backward && is_boundary(kind)
+                step.from = by
+                steps.push(step)
+            }
+            // A returned or stored value leaves the function or goes into
+            // the heap: reported, not followed.
+            let leaves = !backward && (edge.kind is .Return | .Store || is_call_edge(edge.kind) && !options.through_calls)
+            if !leaves && !options.stop_at.contains(edge.kind) && seen.insert(edge.node) { queue.push_back(Reached { node: edge.node, depth: depth + 1, by: known.lookup(key) }) }
+        }
+    }
+    language_core.FlowResult { files: [file_steps(p, at.file, steps)], truncated }
+}
+
+fn file_steps(p: Program, file: File, steps: Vec<language_core.FlowStep>) -> language_core.FileFlowSteps {
+    language_core.FileFlowSteps { file_path: p.path(file).to_owned(), content: p.source(file).to_owned(), steps: steps.clone() }
+}

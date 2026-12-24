@@ -1,0 +1,68 @@
+/// Running a program for its output.
+namespace core
+
+/// What a program printed, decoded lossily, and how it ended.
+struct Ran {
+    stdout: str = ""
+    stderr: str = ""
+    exit: std.sys.Exit = .Unknown
+}
+
+fn Ran.ok(r: Ran) -> bool { r.exit is .Code(0) }
+
+fn Ran.exit_text(r: Ran) -> str {
+    match r.exit {
+        .Code(code) => "exit code ${code}"
+        .Signal(number) => "signal ${number}"
+        .Unknown => "no exit code"
+    }
+}
+
+/// Run `program` in `dir`. It shares this program's terminal, so it can ask.
+priv fn run_tool(program: str, args: Vec<str>, dir: str) -> Ran needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let command = command_in(program, args, dir)
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Inherit
+    options.own_group = false
+    collected(command, options)?
+}
+
+/// The same with more environment and without a terminal: git and gh fail
+/// where they would wait for a user name or a password.
+priv fn run_alone(program: str, args: Vec<str>, dir: str, env: Vec<(str, str)>) -> Ran needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let command = command_in(program, args, dir)
+    let all: Map<str, str> = Map.new()
+    for (name, value) in std.sys.Env.vars() { all.insert(name.clone(), value.clone()) }
+    all.insert("GIT_TERMINAL_PROMPT", "0")
+    for (name, value) in env { all.insert(name.clone(), value.clone()) }
+    command.env = .Some(["${name}=${all.lookup(name) ?? ""}" for name in all.keys_view()])
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.detached = true
+    collected(command, options)?
+}
+
+/// `program` as the environment's PATH finds it.
+priv fn command_in(program: str, args: Vec<str>, dir: str) -> std.sys.Command needs { std.sys.Env, std.sys.Fs } {
+    let command = std.sys.command(std.sys.which(program, .AllowScripts) ?? program)
+    command.args = args.clone()
+    command.cwd = dir.clone()
+    command
+}
+
+priv fn collected(command: std.sys.Command, options: std.sys.SpawnOptions) -> Ran needs { std.sys.Process } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(command, options)?
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    try {
+        while child.read_stdout_some(mut out)? > 0 {}
+        while child.read_stderr_some(mut err)? > 0 {}
+    } catch {
+        e => {
+            child.abort()
+            fail e
+        }
+    }
+    let exit = child.close_exit()?
+    Ran { stdout: out.into_str_lossy(), stderr: err.into_str_lossy(), exit }
+}

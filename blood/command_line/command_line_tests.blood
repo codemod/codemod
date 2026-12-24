@@ -1,0 +1,87 @@
+namespace command_line
+
+priv layer Machine = { Checked, std.sys.Host }
+
+/// What `line` is read as; words are separated by one space.
+priv fn read(line: str) -> args.Typed needs { args.Checks } fails { args.Printed } {
+    let words: Vec<str> = [word.clone() for word in line.split(" ")]
+    args.read(program("2.2.0"), words.view_of())?
+}
+
+/// What is printed instead, without colors.
+priv fn printed(line: str) -> str needs { args.Checks } {
+    let _typed = read(line) catch { args.Printed { text, .. } => return args.plain(text) }
+    ""
+}
+
+test "command lines that people use are accepted" {
+    provide { Machine } {
+        for line in [
+            "ai", "ai --allow-feedback", "ai feedback --category jssg --message More", "ai list", "mcp --allow-feedback", "run @codemod/sample --no-interactive --install-skill",
+            "workflow run --workflow workflow.yaml --no-interactive --install-skill",
+            "workflow resume --workflow workflow.yaml --id 00000000-0000-0000-0000-000000000001 --trigger-all --no-interactive --install-skill", "ai --harness opencode", "ai --harness cursor",
+            "ai --harness codex", "ai --harness antigravity", "ai --no-interactive", "ai --update-policy manual",
+            "ai --update-policy notify --update-source registry --require-signed-manifest", "ai --format logs", "ai update --format logs", "ai list --format logs",
+            "init my-skill --no-interactive --skill --language typescript --description Package --author Jane --license MIT",
+        ] { assert printed(line) == "" }
+        assert printed("init my-codemod --with-skill").starts_with("error: unexpected argument '--with-skill' found")
+    }
+}
+
+test "help lists the commands and what they take" {
+    let help = args.plain(args.help(program("2.2.0"), [], true))
+    assert help.contains("\n  ai           Install") && help.contains("\n  mcp          Start") && !help.contains("proxy")
+    let ai = args.plain(args.help(program("2.2.0"), ["ai"], true))
+    for name in ["--harness", "update", "list", "opencode", "cursor", "codex", "--no-interactive", "--update-policy", "--update-source", "--require-signed-manifest", "auto-safe", "logs"] {
+        assert ai.contains(name)
+    }
+    assert !ai.contains("antigravity")
+}
+
+/// `npx codemod run pkg@ver --approve` failed with "unexpected argument".
+test "a registry run takes the unattended flags that a workflow run takes" {
+    provide { Machine } {
+        let flags = "--approve --managed-git --dry-run --no-interactive --param a=b --allow-fs --allow-fetch --allow-child-process --allow-dirty"
+        assert printed("workflow run -w workflow.ts ${flags}") == ""
+        let implicit = std.text.join(implicit_run("@org/pkg@1.0.0 ${flags}".split(" ").view_of()) ?? [], " ")
+        for line in ["run @org/pkg@1.0.0 ${flags}", implicit] {
+            let run = read(line)?
+            for flag in ["managed-git", "dry-run", "no-interactive", "allow-fs", "allow-fetch", "allow-child-process", "allow-dirty"] { assert run.has(flag) }
+            assert run.all("approve") == [EVERY_KIND]
+        }
+        assert read("run --approve=shell,http @org/pkg")?.all("approve") == ["shell", "http"]
+        // Written with `=`, so a package after `--approve` is still the package.
+        let before = read("run --approve @org/pkg")?
+        assert before.text("package") == "@org/pkg" && before.all("approve") == [EVERY_KIND]
+    }
+}
+
+test "a first word that is neither a command nor a flag is a package" {
+    assert implicit_run(["workflow", "install", "jest-to-vitest"]) is .None
+    assert implicit_run([]) is .None
+    for flag in ["--flag", "--dry-run", "self-update"] { assert implicit_run([flag.clone()]) is .None }
+    assert implicit_run(["jest-to-vitest", "--dry-run"]) == .Some(["run", "jest-to-vitest", "--dry-run"])
+}
+
+test "telemetry is off after an implicit package and by DO_NOT_TRACK" {
+    provide { Machine } {
+        let typed = read("@codemod/sample --dry-run --disable-analytics")?
+        assert !typed.has("disable-analytics") && opts_out(typed)
+    }
+    for value in ["1", "true", "yes"] { assert do_not_track(.Some(value.clone())) }
+    for value in ["", "0", "false", "FALSE"] { assert !do_not_track(.Some(value.clone())) }
+    assert !do_not_track(.None)
+}
+
+test "values are checked as numbers, versions, formats and models" {
+    provide { Machine } {
+        for (line, why) in [
+            ("workflow attach -i x --from-seq x", "error: invalid value 'x' for '--from-seq <SEQ>': invalid digit found in string"),
+            ("search --size 4294967296", "error: invalid value '4294967296' for '--size <SIZE>': 4294967296 is not in 0..=4294967295"),
+            ("self-update --version 1.2", "error: invalid value '1.2' for '--version <VERSION>': unexpected end of input while parsing minor version number"),
+            ("self-update --version 1.2.3-rc.01", "error: invalid value '1.2.3-rc.01' for '--version <VERSION>': invalid leading zero in pre-release identifier"),
+            ("workflow run -w x --format yaml", "error: invalid value 'yaml' for '--format <FORMAT>': unknown output format: yaml"),
+        ] { assert printed(line).starts_with("${why}\n") }
+        assert printed("self-update --version 1.2.3-rc.1+build.5") == ""
+    }
+}

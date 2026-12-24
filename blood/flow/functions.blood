@@ -1,0 +1,111 @@
+/// The functions that a piece of code stands for.
+namespace flow
+
+/// A function, or the top-level code of a module.
+@derive(Copy, Eq, Hash)
+struct Scope { file: File, function: Option<u32> }
+
+fn scope_of(id: FunctionId) -> Scope { Scope { file: id.file, function: .Some(id.index) } }
+
+/// The functions at a range: the function or its name, what a call calls,
+/// what a reference may be. With `outermost`, also the ones declared inside.
+fn functions_at(mut p: Program, at: Place, outermost: bool) -> Vec<Scope> needs { Files, Host } {
+    let Place { file, range } = at
+    if !p.open(file) { return [] }
+    let facts = p.at(file)
+    let named: Vec<Scope> = []
+    for index in 0..facts.functions.len() {
+        if facts.functions[index].range == range || facts.functions[index].name_range == .Some(range) { named.push(Scope { file, function: .Some(index.to_u32()) }) }
+    }
+    if !named.is_empty() { return named }
+    if facts.exact(range) is .Some(node) {
+        let functions: Vec<FunctionId> = []
+        if facts.call_by_node.lookup(node) is .Some(index) {
+            for target in call_targets(mut p, CallId { file, index }) { functions.push(target.function) }
+        } else {
+            for origin in origins_of(mut p, NodeId { file, node }) { functions_of(mut p, origin, mut functions) }
+        }
+        if !functions.is_empty() { return [scope_of(function) for function in functions] }
+    }
+    if !outermost { return [] }
+    [scope_of(function) for function in outermost_functions(p, at)]
+}
+
+/// The functions inside a range that are in no other one there.
+fn outermost_functions(p: Program, at: Place) -> Vec<FunctionId> {
+    let facts = p.at(at.file)
+    let inside: Vec<u32> = []
+    for index in 0..facts.functions.len() { if facts.functions[index].range.is_within(at.range) { inside.push(index.to_u32()) } }
+    [FunctionId { file: at.file, index } for index in inside if !inside.any({ other => other != index && facts.functions[index].range.is_within(facts.functions[other].range) })]
+}
+
+/// The workspace functions that a declaration the type checker pointed at
+/// stands for: the outermost functions written in it (a method, an arrow
+/// function in a field or property), else the functions its value may be.
+pub fn declaration_functions(mut p: Program, at: Place) -> Vec<FunctionId> needs { Files, Host } {
+    let Place { file, range } = at
+    if !p.open(file) { return [] }
+    let written = outermost_functions(p, at)
+    if !written.is_empty() { return written }
+    let functions: Vec<FunctionId> = []
+    let seen: Set<NodeId> = Set.new()
+    for node in values_inside(p.at(file), range) {
+        let found: Vec<Origin> = []
+        origins(mut p, NodeId { file, node }, mut seen, mut found)
+        for origin in found { functions_of(mut p, origin, mut functions) }
+    }
+    functions.sort_by({ a, b => p.compare_functions(a, b) })
+    functions.dedup()
+    functions
+}
+
+/// The values written to members inside a range, else the widest node there.
+priv fn values_inside(facts: Facts, range: language_core.ByteRange) -> Vec<u32> {
+    let values: Vec<u32> = []
+    for member in facts.object_members.items() { if facts.nodes[member.at].range.is_within(range) { values.push(member.at) } }
+    for field in facts.class_fields.items() { if facts.nodes[field.at].range.is_within(range) { values.push(field.at) } }
+    if values.is_empty() && facts.widest_inside(range) is .Some(node) { values.push(node) }
+    values
+}
+
+/// The functions a question about callers is about: the one that the range
+/// names or is, else the one around it.
+fn target_functions(mut p: Program, at: Place) -> Vec<Scope> needs { Files, Host } {
+    let start = functions_at(mut p, at, true)
+    if !start.is_empty() || !p.open(at.file) { return start }
+    let .Some(index) = p.at(at.file).function_at(at.range) else { return [] }
+    [Scope { file: at.file, function: .Some(index) }]
+}
+
+/// Why the functions at a range are called from outside of the workspace's
+/// code. An entry point is not a call, so `callers` never has these.
+pub fn entry_points(mut p: Program, at: Place) -> Vec<language_core.EntryPoint> needs { Files, Host } {
+    let found: Vec<language_core.EntryPoint> = []
+    for scope in target_functions(mut p, at) {
+        let .Some(index) = scope.function else { continue }
+        if p.open(scope.file) { found.append_move(Host.entry_points_of(mut p, FunctionId { file: scope.file, index })) }
+    }
+    found.sort()
+    found.dedup()
+    found
+}
+
+/// A function that is called from outside of the workspace's code, and why.
+pub struct Entered { pub function: Place, pub entry_points: Vec<language_core.EntryPoint> }
+
+/// All of them, in the order of files and ranges.
+pub fn all_entry_points(mut p: Program) -> Vec<Entered> needs { Files, Host } {
+    let found: Vec<Entered> = []
+    for file in p.workspace_files() {
+        if !p.open(file) { continue }
+        for index in 0..p.at(file).functions.len().to_u32() {
+            let entry_points = Host.entry_points_of(mut p, FunctionId { file, index })
+            if entry_points.is_empty() { continue }
+            entry_points.sort()
+            entry_points.dedup()
+            found.push(Entered { function: Place { file, range: p.at(file).functions[index].range }, entry_points })
+        }
+    }
+    found.sort_by({ a, b => p.compare_places(a.function, b.function) })
+    found
+}

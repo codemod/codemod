@@ -1,0 +1,192 @@
+/// `pnpm-lock.yaml`, v5 to v9. Importers are the workspaces; v9 keeps
+/// resolved edges in `snapshots` (keys carry a `(peer)` suffix) and declared
+/// ranges and peers in `packages`; v5 and v6 keep both in `packages`. Peer
+/// and patch suffixes (`(react@18.2.0)`, `(patch_hash=...)`, nested
+/// `(a@1(b@2))`, or v5's `_react@18.2.0`) are dropped, so every copy of a
+/// package is one `name@version` node.
+namespace deps.lock
+
+priv fn pnpm_sections() -> Vec<(str, deps.Kind)> {
+    [("dependencies", .Prod), ("devDependencies", .Dev), ("optionalDependencies", .Optional)]
+}
+
+pub fn pnpm(text: str, read: |str| -> Option<str>) -> deps.Graph fails { deps.Failed } {
+    let doc = deps.yml.documents(text)?
+    let root = project_document(doc)?
+    let graph = deps.Graph.from_lockfile("pnpm-lock.yaml")
+    let importers = named_entries(doc, root, "importers")
+    // A project that is not a workspace (pnpm 8, lockfile 6.0) keeps its
+    // dependencies at the top level instead of under `importers`.
+    if importers.is_empty() {
+        for field in ["dependencies", "devDependencies", "optionalDependencies", "specifiers"] {
+            if deps.yml.field(doc, root, field).is_some() { importers = [(".", root)] }
+        }
+    }
+    let snapshots = named_entries(doc, root, "snapshots")
+    let packages = named_entries(doc, root, "packages")
+
+    // Workspaces first, so `link:` versions resolve to them.
+    let workspaces: Map<str, u64> = Map.new()
+    let peers_of: Vec<Vec<deps.Declared>> = []
+    for (path, _) in importers {
+        let manifest = deps.json.lenient(read(deps.join(path, "package.json")) ?? "")
+        // pnpm-lock.yaml keeps no workspace versions; package.json does.
+        let version = deps.json.str_at(manifest, "version") ?? UNVERSIONED
+        workspaces.insert(path.clone(), graph.workspace(.Npm, deps.json.str_at(manifest, "name") ?? "<${path}>", version, path))
+        let peers = deps.npm_sections(manifest)
+        peers.retain({ declared => declared.kind == .Peer })
+        peers_of.push(move peers)
+    }
+    for list in [snapshots.clone(), packages.clone()] {
+        for (key, _) in list {
+            if package_key(key) is .Some(package) { let _ = graph.node(.Npm, package.0, package.1) }
+        }
+    }
+
+    for i in 0..importers.len() {
+        let (path, sections) = importers[i].clone()
+        let from = workspaces.lookup(path) ?? 0
+        let ranges = deps.yml.field(doc, sections, "specifiers")
+        for (field, kind) in pnpm_sections() {
+            let .Some(section) = deps.yml.field(doc, sections, field) else { continue }
+            for (key, spec) in deps.yml.entries(doc, section) {
+                let name = deps.yml.text(doc, key) ?? ""
+                // `{ specifier, version }`, or (lockfile 5) the version alone,
+                // with its range under `specifiers`.
+                let range: Option<str> = yaml_text(doc, spec, "specifier")
+                if range.is_none() { if ranges is .Some(ranges) { range = yaml_text(doc, ranges, name) } }
+                let version = yaml_text(doc, spec, "version") ?? deps.yml.text(doc, spec) ?? ""
+                graph.edge(from, pnpm_target(graph, workspaces, path, name, version), name, move range, kind)
+            }
+        }
+        // Importers do not record peer ranges; the workspace's package.json does.
+        for peer in peers_of[i] { graph.edge(from, .None, peer.name, .Some(peer.range.clone()), .Peer) }
+    }
+
+    // v9: resolved edges in snapshots, declared ranges in packages.
+    // v6: `packages` holds resolved versions only, so the range stays unknown.
+    // Both list the peers a copy was installed with among its dependencies:
+    // those become resolved peer edges, with the peer's declared range. An
+    // optional dependency stays optional, even when also declared as a peer.
+    let by_key: Map<str, yaml.NodeId> = Map.new()
+    for (key, entry) in packages { by_key.insert(key.clone(), entry) }
+    let resolved_peers: Set<(u64, str)> = Set.new()
+    let has_snapshots = !snapshots.is_empty()
+    for (key, entry) in if has_snapshots { snapshots.clone() } else { packages.clone() } {
+        let .Some((name, version)) = package_key(key) else { continue }
+        let .Some(from) = graph.find(.Npm, name, version) else { continue }
+        let package: Option<yaml.NodeId> = .Some(entry)
+        let declared: Map<str, str> = Map.new()
+        if has_snapshots {
+            package = by_key.lookup("${name}@${version}")
+            if package.is_none() { package = by_key.lookup(key) }
+            for field in ["dependencies", "optionalDependencies"] {
+                for (name, range) in package_pairs(doc, package, field) { declared.insert(name.clone(), range.clone()) }
+            }
+        }
+        let peers: Map<str, str> = Map.new()
+        for (name, range) in package_pairs(doc, package, "peerDependencies") { peers.insert(name.clone(), range.clone()) }
+        for (dependency, version) in package_pairs(doc, .Some(entry), "dependencies") {
+            let to = pnpm_target(graph, workspaces, ".", dependency, version)
+            let range = declared.lookup(dependency)
+            let peer = peers.lookup(dependency)
+            if range.is_none() && peer.is_some() {
+                graph.edge(from, to, dependency, move peer, .Peer)
+                let _ = resolved_peers.insert((from, dependency.clone()))
+            } else {
+                graph.edge(from, to, dependency, move range, .Prod)
+            }
+        }
+        for (dependency, version) in package_pairs(doc, .Some(entry), "optionalDependencies") {
+            let to = pnpm_target(graph, workspaces, ".", dependency, version)
+            graph.edge(from, to, dependency, declared.lookup(dependency), .Optional)
+        }
+    }
+    for (key, entry) in packages {
+        let .Some((name, version)) = package_key(key) else { continue }
+        let .Some(from) = graph.find(.Npm, name, version) else { continue }
+        for (peer, range) in package_pairs(doc, .Some(entry), "peerDependencies") {
+            if !resolved_peers.contains((from, peer.clone())) { graph.edge(from, .None, peer, .Some(range.clone()), .Peer) }
+        }
+    }
+    graph
+}
+
+/// A top-level mapping's entries by key.
+priv fn named_entries(doc: yaml.Doc, root: yaml.NodeId, field: str) -> Vec<(str, yaml.NodeId)> {
+    let out: Vec<(str, yaml.NodeId)> = []
+    let .Some(section) = deps.yml.field(doc, root, field) else { return out }
+    for (key, value) in deps.yml.entries(doc, section) {
+        if deps.yml.text(doc, key) is .Some(name) { out.push((name.clone(), value)) }
+    }
+    out
+}
+
+priv fn package_pairs(doc: yaml.Doc, package: Option<yaml.NodeId>, field: str) -> Vec<(str, str)> {
+    let .Some(entry) = package else { return [] }
+    deps.yml.pairs(doc, deps.yml.field(doc, entry, field))
+}
+
+/// What the dependency `name` of a package in `from_dir`, locked at
+/// `version`, is.
+priv fn pnpm_target(graph: deps.Graph, workspaces: Map<str, u64>, from_dir: str, name: str, version: str) -> Option<u64> {
+    if version.starts_with("link:") { return workspaces.lookup(deps.join(from_dir, version[5..])) }
+    // A v5 alias is the package's key: "/realname/1.0.0_peer@1.0.0".
+    if version.starts_with("/") {
+        let (real, locked) = package_key(version)?
+        return graph.find(.Npm, real, locked)
+    }
+    let locked = strip_peers(version)
+    // An alias resolves to "realname@version".
+    if split_name_version(locked) is .Some(alias) {
+        if starts_with_digit(alias.1) { return graph.find(.Npm, alias.0, alias.1) }
+    }
+    graph.find(.Npm, name, locked)
+}
+
+/// A `packages` or `snapshots` key as name and version, without peer or
+/// patch suffixes: `name@1.0.0(peer@1.0.0)` (v9), `/name@1.0.0(peer@1.0.0)`
+/// (v6) or `/name/1.0.0_peer@1.0.0` (v5); scoped names keep their scope.
+priv fn package_key(key: str) -> Option<(str, str)> {
+    let path: str = if key.starts_with("/") { key[1..].clone() } else { key.clone() }
+    // In a v6+ key the name holds at most the scope's `/`; v5 puts one
+    // between the name and the version.
+    let after_scope: u64 = if path.starts_with("@") { (try path.find("/")).ok()? + 1 } else { 0 }
+    let end = path.find_byte_from(after_scope, { b => b == '/' || b == '@' })?
+    if path.byte(end) == '@' {
+        let (name, version) = split_name_version(key)?
+        return .Some((move name, strip_peers(version)))
+    }
+    // A v5 registry version starts with a digit; a key such as
+    // `github.com/user/repo/sha` names no registry package.
+    let version = strip_peers(path[end + 1..])
+    if end == 0 || !starts_with_digit(version) { return .None }
+    .Some((path[..end].clone(), move version))
+}
+
+/// A resolved version without its peer or patch suffix: `(...)` from v6
+/// on, and v5's `_...` after a semver version (which never holds `_`).
+priv fn strip_peers(version: str) -> str {
+    let bare = until(version, "(")
+    if starts_with_digit(bare) { until(bare, "_") } else { bare }
+}
+
+priv fn starts_with_digit(text: str) -> bool { !text.is_empty() && std.text.is_ascii_digit(text.byte(0)) }
+
+/// pnpm 10 can prepend a document for its own package-manager dependencies;
+/// the project lock is the last document whose importers declare
+/// dependencies (Grepkon's rule), or the last document.
+priv fn project_document(doc: yaml.Doc) -> yaml.NodeId fails { deps.Failed } {
+    let last: Option<yaml.NodeId> = .None
+    let declaring: Option<yaml.NodeId> = .None
+    for i in 0..doc.doc_count() {
+        let .Some(root) = doc.doc_root(i) else { continue }
+        last = .Some(root)
+        for (_, importer) in named_entries(doc, root, "importers") {
+            if pnpm_sections().any({ section => deps.yml.field(doc, importer, section.0).is_some() }) { declaring = .Some(root) }
+        }
+    }
+    if declaring is .Some(root) { return root }
+    let .Some(root) = last else { fail deps.Failed { message: "the file is empty" } }
+    root
+}

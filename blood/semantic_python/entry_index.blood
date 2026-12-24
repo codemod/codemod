@@ -1,0 +1,47 @@
+/// Entry points: functions that packaging metadata, a `__main__` guard or a
+/// framework calls from outside of the workspace's code.
+///
+/// All files are looked at once, until one changes. After that a function is
+/// found by its file and where its name starts.
+namespace semantic_python
+
+struct EntryPoints {
+    index: Option<Map<(str, u32), Vec<language_core.EntryPoint>>> = .None
+    /// By path. A file that did not change is not read again.
+    summaries: Map<str, Summarized> = Map.new()
+    /// The texts of `pyproject.toml` and `setup.cfg` as they were first read.
+    manifests: Map<str, str> = Map.new()
+}
+
+/// A text at some revision. A summary of one that does not parse is empty.
+struct Summarized { revision: u64 = MISSING, parses: bool = false, summary: python_facts.Summary = python_facts.Summary {} }
+
+/// Look at all files again for the next question.
+fn Tree.forget_entry_points(tree: Tree) { tree.entries.with_mutex({ mut entries => entries.index = .None }) }
+
+/// The entry points of a function, and then those that the rules of the run
+/// declare. For these a function at the top level is exported by its name.
+fn Tree.entry_points_of(tree: Tree, program: flow.Program, id: flow.FunctionId) -> Vec<language_core.EntryPoint> needs { std.sys.Fs, engines.Python } {
+    let facts = program.at(id.file)
+    let function = facts.functions[id.index]
+    let found: Vec<language_core.EntryPoint> = []
+    if function.name_range is .Some(range) { found = tree.known_entry_points(program.path(id.file).to_owned(), range.start) }
+    let rules = tree.rules.with_mutex({ rules => rules.clone() })
+    if rules.is_empty() { return found }
+    let name: Option<str> = if function.name is .Some(name) { .Some(program.text(name).to_owned()) } else { .None }
+    let is_top_level = function.parent.is_none() && function.class_node.is_none()
+    for declared in language_core.declared_entry_points(rules, language_core.FunctionEntry {
+        file: tree.relative(program.path(id.file).to_owned())
+        exports: if is_top_level && name is .Some(name) { [name.clone()] } else { [] }
+        decorators: [program.text(decorator).to_owned() for decorator in facts.decorators.of(id.index)]
+        name
+    }) { found.push(declared.clone()) }
+    found
+}
+
+priv fn Tree.known_entry_points(tree: Tree, file: str, name_start: u32) -> Vec<language_core.EntryPoint> needs { std.sys.Fs, engines.Python } {
+    tree.entries.with_mutex({ mut entries =>
+        if entries.index.is_none() { entries.index = .Some(find_entry_points(tree, mut entries.summaries, mut entries.manifests)) }
+        if entries.index is .Some(index) { index.lookup((file.clone(), name_start)) ?? [] } else { [] }
+    })
+}

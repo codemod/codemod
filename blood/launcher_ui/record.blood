@@ -1,0 +1,32 @@
+namespace launcher_ui
+
+/// What the run did, printed after the screen closes so that it stays in the
+/// terminal's scrollback.
+pub fn RunView.record(v: RunView) -> str needs { std.sys.Stdio, std.sys.Env } {
+    let title = console.paint(if v.resumed { "Resumed run" } else { "Run" }, console.Look { bold: true })
+    let id = console.paint(v.run_id ?? "-", console.Look { dim: true })
+    let lines: Vec<str> = ["${title} ${id}${if v.dry_run { console.paint(" (dry run)", console.Look { color: .Yellow }) } else { "" }}"]
+    for step in v.steps {
+        let (mark, color) = step.state.mark()
+        let look = match color {
+            .Green => console.Look { color: .Green }
+            .Red => console.Look { color: .Red }
+            .Yellow if step.state != .Waiting => console.Look { color: .Yellow }
+            _ => console.Look { dim: true }
+        }
+        let line = "${console.paint(mark, look)} ${step.label}"
+        if step.error is .Some(error) && (step.state == .Failed || step.state == .Partial) { line.push(": ${error}") }
+        lines.push(line)
+    }
+    if !v.diffs.is_empty() {
+        let (additions, deletions) = (0u64, 0u64)
+        for diff in v.diffs {
+            additions += diff.additions
+            deletions += diff.deletions
+        }
+        let (added, removed) = (console.paint("+${additions}", console.Look { color: .Green }), console.paint("-${deletions}", console.Look { color: .Red }))
+        lines.push("${counted(v.diffs.len(), "file")} ${if v.dry_run { "would change" } else { "changed" }} (${added}, ${removed})")
+    }
+    if v.phase is .Finished { status: .Succeeded, .. } { lines.push(console.paint("Done", console.Look { color: .Green, bold: true })) }
+    std.text.join(lines, "\n")
+}

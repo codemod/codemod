@@ -1,0 +1,9 @@
+Package {
+    name: "settings"
+    deps: [
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "auth", source: .Path { path: "../auth" } }
+        Dep { name: "web", source: .Path { path: "../web" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+    ]
+}

@@ -1,0 +1,68 @@
+/// The Codemod skills an agent has, and whether they are sound.
+namespace harness
+
+pub struct SkillCheck {
+    pub skill: str
+    pub scope: Scope
+    /// What is wrong with it, if anything.
+    pub problem: Option<str>
+}
+
+/// The installed skills that are ours: named `codemod…`, or with our markers.
+pub fn list_skills(harness: Harness, runtime: Runtime) -> Vec<InstalledSkill> needs { std.sys.Fs } fails { HarnessError } {
+    let found: Vec<InstalledSkill> = []
+    for (scope, root) in listed_roots(harness, runtime)? {
+        if !paths.is_there(root) { continue }
+        let entries = try { std.sys.Fs.list(root)? } catch {
+            std.sys.IoError { kind, .. } => fail io_failed("Failed to read skills directory ${root}", kind),
+        }
+        for entry in entries {
+            let folder = std.path.join(root, entry.name)
+            let path = std.path.join(folder, SKILL_FILE)
+            if !paths.is_directory(folder) || !paths.is_there(path) { continue }
+            let content = (try std.sys.Fs.read_text(path)).ok() ?? ""
+            if !entry.name.starts_with("codemod") && !content.contains(COMPATIBILITY) && !content.contains(VERSION) { continue }
+            found.push(InstalledSkill { name: entry.name.clone(), path, version: skill_version(content), scope })
+        }
+    }
+    found.sort_by_key({ skill => (skill.name.clone(), path_parts(skill.path)) })
+    found
+}
+
+/// Where to look for skills. In the home directory the project's skills are
+/// the user's, and count once.
+priv fn listed_roots(harness: Harness, runtime: Runtime) -> Vec<(Scope, str)> needs { std.sys.Fs } fails { HarnessError } {
+    let project = skills_root(harness, .Project, runtime)?
+    if runtime.home.is_none() { return [(.Project, project)] }
+    let user = skills_root(harness, .User, runtime)?
+    if same_place(project, user) { return [(.User, user)] }
+    [(.Project, project), (.User, user)]
+}
+
+/// Checks every installed skill.
+pub fn verify_skills(harness: Harness, runtime: Runtime) -> Vec<SkillCheck> needs { std.sys.Fs } fails { HarnessError } {
+    let checks: Vec<SkillCheck> = []
+    for skill in list_skills(harness, runtime)? {
+        checks.push(SkillCheck { skill: skill.name.clone(), scope: skill.scope, problem: skill_problem(skill.path) })
+    }
+    checks
+}
+
+priv fn skill_problem(path: str) -> Option<str> needs { std.sys.Fs } {
+    let content = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => return .Some("failed to read SKILL.md: ${wire.io_text(kind)}"),
+        std.Malformed { .. } => return .Some("failed to read SKILL.md: stream did not contain valid UTF-8"),
+    }
+    let .Some(front) = frontmatter(content) else { return .Some("missing YAML frontmatter") }
+    if missing_key(front) is .Some(key) { return .Some("missing required frontmatter key: ${key}") }
+    let marker = marker_line(content, COMPATIBILITY)
+    if marker != .Some(CORE_MARKER) && marker != .Some(PACKAGE_MARKER) { return .Some("missing compatibility marker") }
+    if !content.contains(VERSION) { return .Some("missing skill version marker") }
+    let tools = allowed_tools(front)
+    if tools.is_empty() { return .Some("allowed-tools must contain at least one entry") }
+    if marker == .Some(PACKAGE_MARKER) { return .None }
+    for tool in tools {
+        if !tool.starts_with("Bash(codemod ") && !tool.starts_with("Bash(npx codemod ") { return .Some("unknown or unsafe allowed-tools entry: ${tool}") }
+    }
+    .None
+}

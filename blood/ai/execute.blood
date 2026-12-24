@@ -1,0 +1,196 @@
+/// The built-in AI step: a model works on a task with tools until it is done.
+namespace ai
+
+pub struct Step {
+    pub endpoint: str
+    pub api_key: str
+    pub model: str
+    /// Instead of the default system prompt.
+    pub system_prompt: Option<str> = .None
+    /// How many answers with tool calls the model may give; 30 unless given.
+    pub max_steps: Option<u64> = .None
+    /// The tools by name; `default_tools` unless given.
+    pub tools: Option<Vec<str>> = .None
+    pub prompt: str
+    pub working_dir: str
+    /// `openai`, `anthropic`, `google_ai` or `azure_openai`.
+    pub llm_protocol: str
+}
+
+pub struct StepResult {
+    /// The model's last answer, or what it passed to `task_done`.
+    pub data: str
+    /// Each time the conversation was shortened.
+    pub compactions: Vec<CompactionStats>
+}
+
+pub enum StepError {
+    Execution(str)
+    /// The conversation does not fit the model, however short it was made.
+    /// `last` is the last attempt.
+    MemoryExhaustion { attempts: u64, last: Option<CompactionStats> }
+    Canceled
+}
+
+pub fn StepError.message(e: StepError) -> str {
+    match e {
+        .Execution(reason) => "AI execution failed: $reason"
+        .MemoryExhaustion { attempts, last } => {
+            let details = if last is .Some(s) {
+                ", trigger=${s.trigger.name()}, before_chars=${s.before_chars}, after_chars=${s.after_chars}, archived_docs=${s.archived_docs}, retrieved_docs=${s.retrieved_docs}"
+            } else { "" }
+            "AI execution failed: Memory exhaustion: unable to compact context within limit. attempts=$attempts$details, soft_char_budget=$SOFT_CHAR_BUDGET, soft_token_budget=$SOFT_TOKEN_BUDGET"
+        }
+        .Canceled => "AI execution canceled"
+    }
+}
+
+/// The provider that speaks `protocol`; none for an unknown one.
+pub fn provider_for(protocol: str) -> Option<Provider> {
+    match std.text.ascii_lower_str(trimmed(protocol)) {
+        "openai" => .Some(Provider.OpenAi)
+        "anthropic" => .Some(Provider.Anthropic)
+        "google_ai" => .Some(Provider.Gemini)
+        "azure_openai" => .Some(Provider.Azure)
+        _ => .None
+    }
+}
+
+/// Run the step to its end. `canceled` is asked before every request and tool,
+/// and about ten times a second while a tool runs; what the tools started is
+/// stopped in any case.
+pub fn execute_ai_step(step: Step, canceled: () -> bool) -> StepResult needs { web.Web, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, Syntax } fails { StepError } {
+    let .Some(provider) = provider_for(step.llm_protocol) else { fail StepError.Execution("Unsupported llm_protocol: ${trimmed(step.llm_protocol)}") }
+    let names = step.tools ?? default_tools()
+    let conversation = Conversation {
+        client: Client { provider, endpoint: step.endpoint.clone(), api_key: step.api_key.clone() }
+        model: step.model.clone()
+        preamble: preamble(step.system_prompt, step.working_dir, names)
+        tools: tool_specs(names)
+        max_turns: step.max_steps ?? 30
+        prompt: step.prompt.clone()
+    }
+    let toolbox = Toolbox.new()
+    defer Toolbox.close(move toolbox)
+    let data = conversation.run(mut toolbox, canceled)?
+    StepResult { data, compactions: conversation.compactions }
+}
+
+/// How often the conversation may be answered with tool calls, and what it
+/// knows.
+struct Conversation {
+    client: Client
+    model: str
+    preamble: str
+    tools: Vec<ToolSpec>
+    max_turns: u64
+    /// The task, as the step gives it.
+    prompt: str
+    history: Vec<Message> = []
+    /// Archived messages that can be looked up again.
+    documents: Vec<SemanticDocument> = []
+    compactions: Vec<CompactionStats> = []
+}
+
+/// How a stretch of the conversation ended.
+priv enum Stretch {
+    Done(str)
+    /// It has to be made shorter to go on.
+    TooLong(MemoryTrigger)
+}
+
+priv fn Conversation.run(mut c: Conversation, mut toolbox: Toolbox, canceled: () -> bool) -> str needs { web.Web, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, Syntax } fails { StepError } {
+    let task = user_message("[Task]: ${c.prompt}")
+    loop {
+        match c.talk(task, mut toolbox, canceled)? {
+            .Done(answer) => return answer.clone()
+            .TooLong(trigger) => {
+                let attempts = c.compactions.len()
+                if attempts >= MAX_COMPACTION_ATTEMPTS { fail c.exhausted() }
+                let compaction = try { c.client.compact(c.model, c.prompt, task, c.history, attempts, trigger)? } catch {
+                    error => fail StepError.Execution("Failed to compact memory for retry: ${error.message()}")
+                }
+                c.apply(compaction)
+            }
+        }
+    }
+}
+
+fn Conversation.exhausted(c: Conversation) -> StepError {
+    let attempts = c.compactions.len()
+    StepError.MemoryExhaustion { attempts, last: if attempts > 0 { .Some(c.compactions[attempts - 1]) } else { .None } }
+}
+
+fn Conversation.apply(mut c: Conversation, compaction: Compaction) {
+    c.history = compaction.history.clone()
+    c.documents = compaction.documents.clone()
+    c.compactions.push(compaction.stats)
+}
+
+/// Ask, and use the tools the model asks for, until it answers without any or
+/// the conversation is too long.
+priv fn Conversation.talk(mut c: Conversation, task: Message, mut toolbox: Toolbox, canceled: () -> bool) -> Stretch needs { web.Web, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, Syntax } fails { StepError } {
+    // Without an index the run goes on: the model just cannot look back.
+    let index = c.client.index(c.documents) ?? .None
+    c.history.push(task.clone())
+    for turn in 0..c.max_turns + 2 {
+        if canceled() { fail StepError.Canceled }
+        let last = c.history.len() - 1
+        if over_budget(c.history[last], c.history[..last].to_vec(), .None) { return Stretch.TooLong(.Proactive) }
+        let completion = try { c.ask(index)? } catch {
+            error => {
+                let reason = "CompletionError: ${error.message()}"
+                if is_context_limit_error(reason) { return Stretch.TooLong(.ReactiveProviderError) }
+                fail StepError.Execution(reason)
+            }
+        }
+        c.history.push(Message.Assistant { id: completion.message_id.clone(), content: completion.content.clone() })
+
+        let results: Vec<UserContent> = []
+        for part in completion.content {
+            if !(part is .ToolCall(_)) { continue }
+            let call = if part is .ToolCall(made) { made.clone() } else { continue }
+            if canceled() { fail StepError.Canceled }
+            let output = c.use_tool(mut toolbox, call, canceled)
+            if canceled() { fail StepError.Canceled }
+            if call.name == "task_done" { return Stretch.Done(output) }
+            results.push(UserContent.ToolResult(ToolResultPart { id: call.id.clone(), call_id: call.call_id.clone(), content: result_content(output) }))
+        }
+        if results.is_empty() { return Stretch.Done(answer_text(completion.content)) }
+        c.history.push(Message.User { content: results })
+    }
+    let reason = "MaxTurnError: (reached max turn limit: ${c.max_turns})"
+    if is_context_limit_error(reason) { Stretch.TooLong(.ReactiveProviderError) } else { fail StepError.Execution(reason) }
+}
+
+priv fn Conversation.ask(c: Conversation, index: Option<SemanticIndex>) -> Completion needs { web.Web } fails { CompletionError } {
+    let documents: Vec<ContextDocument> = []
+    if index is .Some(known) && c.query() is .Some(query) { documents = known.nearest(c.client, query)? }
+    c.client.complete(CompletionRequest {
+        model: c.model.clone()
+        preamble: .Some(c.preamble.clone())
+        history: c.history.clone()
+        documents
+        tools: c.tools.clone()
+    })?
+}
+
+/// What to look for in the archive: the last text that is not the model's.
+priv fn Conversation.query(c: Conversation) -> Option<str> {
+    let at = c.history.len()
+    while at > 0 {
+        at -= 1
+        if c.history[at] is .User { content } { for part in content { if part is .Text(text) { return .Some(text.clone()) } } }
+    }
+    .None
+}
+
+/// Use a tool; what the model is told about it.
+priv fn Conversation.use_tool(c: Conversation, mut toolbox: Toolbox, call: ToolCallPart, canceled: () -> bool) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, Syntax } {
+    let known = false
+    for tool in c.tools { if tool.name == call.name { known = true } }
+    if !known { return "Toolset error: ToolCallError: ToolCallError: ToolNotFoundError: ${call.name}" }
+    try { toolbox.call(call.name, call.arguments, canceled)? } catch {
+        ToolFailure { message } => "Toolset error: ToolCallError: ToolCallError: ToolCallError: $message"
+    }
+}

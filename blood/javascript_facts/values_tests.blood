@@ -1,0 +1,164 @@
+/// Where the values of a file go, on small files.
+namespace javascript_facts
+
+priv fn flow_in(path: str, text: str) -> flow.Source needs { engines.JavaScript } fails { engines.Unparsed } {
+    read(path, text, .Flow)?.flow ?? fail engines.Unparsed { message: "there is no flow" }
+}
+
+priv fn name_in(source: flow.Source, name: Option<flow.Name>) -> str { if name is .Some(name) { source.names[name.id].clone() } else { "" } }
+
+/// The node of these words, where they stand first.
+priv fn node_of(source: flow.Source, words: str) -> u32 {
+    let range = place_of(source.text, words)
+    (source.facts.nodes.find_index({ node => node.range == range }) ?? 9999).to_u32()
+}
+
+priv fn binding_of(source: flow.Source, name: str) -> u32 {
+    (source.facts.nodes.find_index({ node => node.binding && name_in(source, node.name) == name }) ?? 9999).to_u32()
+}
+
+/// What flows into a node, as `edge name`, or the kind of what has no name.
+priv fn sources_of(source: flow.Source, node: u32) -> Vec<str> {
+    let found: Vec<str> = []
+    for edge in source.facts.in_edges.of(node) {
+        let from = source.facts.nodes[edge.node]
+        found.push("${edge.kind.as_str()} ${if from.name.is_some() { name_in(source, from.name) } else { from.kind.as_str() }}")
+    }
+    found
+}
+
+priv fn names_in(source: flow.Source, named: [flow.Named]) -> Vec<str> { [source.names[item.name.id].clone() for item in named] }
+
+test "a first value goes to its name and from there to each read" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let found = flow_in("test.jsx", "const a = input.value;\nsend(a);")?
+        let binding = found.facts.out_edges.of(node_of(found, "input.value"))[0]
+        assert binding.kind is .Assign && found.facts.nodes[binding.node].binding
+        let read = found.facts.out_edges.of(binding.node)[0]
+        assert read.kind is .Read
+        let call = found.facts.out_edges.of(read.node)[0]
+        assert call.kind is .Argument && found.facts.nodes[call.node].kind is .Call
+    }
+}
+
+test "parameters have positions and functions what they return" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let found = flow_in("test.jsx", "function pick(first, second) { return second; }")?
+        let second = found.facts.nodes[binding_of(found, "second")]
+        assert second.kind is .Parameter && second.index == .Some(1)
+        assert name_in(found, found.facts.functions[0].name) == "pick"
+        assert sources_of(found, found.facts.functions[0].node) == ["return second"]
+    }
+}
+
+test "changes are told apart" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let found = flow_in("test.jsx", "let list = [];\nlist.push(1);\nlist = [];\nlist.length = 0;\nlist.map(x => x);\nsave(list);")?
+        let kinds = ["${site.kind.as_str()} ${site.confidence.as_str()}" for site in found.facts.mutations]
+        assert kinds == ["method-call likely", "reassign definite", "property-write definite", "escape maybe"]
+    }
+}
+
+test "overloads are the function that has a body" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let found = flow_in("test.ts", "export function pick(a: string): string;\nexport function pick(a: number): number;\nexport function pick(a: any) { return a; }\ndeclare function ambient(): void;")?
+        assert found.facts.functions.len() == 1
+        let into = found.facts.in_edges.of(binding_of(found, "pick"))
+        assert into.len == 1 && into[0].kind is .Assign && into[0].node == found.facts.functions[0].node
+    }
+}
+
+test "assignments take values apart" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let found = flow_in("test.jsx", "let a, b, c, d, rest;\n[a, [b] = fallback] = pair();\n({ c, x: d = 5, ...rest } = obj);\n[o.p, this.q] = vals;\nfor ([a] of entries) {}")?
+        let a = sources_of(found, binding_of(found, "a"))
+        assert a.contains("element pair") && a.contains("element entries")
+        let b = sources_of(found, binding_of(found, "b"))
+        assert b.contains("element pair") && b.contains("element fallback")
+        assert sources_of(found, binding_of(found, "c")) == ["property obj"]
+        let d = sources_of(found, binding_of(found, "d"))
+        assert d.contains("property obj") && d.contains("assign literal")
+        assert sources_of(found, binding_of(found, "rest")) == ["capture obj"]
+        let stores = [name_in(found, found.facts.nodes[edge.node].name) for edge in found.facts.out_edges.of(node_of(found, "vals")) if edge.kind is .Store]
+        assert stores == ["p", "q"]
+        // a, b, c, d, rest, and a again in the loop.
+        assert [site.kind.as_str() for site in found.facts.mutations if site.kind is .Reassign].len() == 6
+    }
+}
+
+test "what a pattern leaves out counts" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let found = flow_in("test.jsx", "const [, second, , fourth] = list;")?
+        let from = node_of(found, "list")
+        assert found.facts.element_index.lookup(flow.Pair { from, to: binding_of(found, "second") }) == .Some(1)
+        assert found.facts.element_index.lookup(flow.Pair { from, to: binding_of(found, "fourth") }) == .Some(3)
+    }
+}
+
+test "a name knows the properties that are stored on it" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let found = flow_in("test.jsx", "const JWT = {};\nconst a = { b: {} };\nJWT.sign = function (payload, key) { return key; };\nJWT[\"verify\"] = verify;\na.b.sign = other;\n")?
+        assert names_in(found, found.facts.binding_stores.of(binding_of(found, "JWT"))) == ["sign", "verify"]
+        // `a.b.sign` is a store into b, not a method of a.
+        assert !found.facts.binding_stores.has(binding_of(found, "a"))
+    }
+}
+
+test "class fields have the value they start with" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let text = "class Store {\n  items = [];\n  #count = start;\n  static shared = make();\n  onClick = () => this.items.push(1);\n}"
+        let found = flow_in("test.jsx", text)?
+        let class_node = node_of(found, text)
+        let fields = found.facts.class_fields.of(class_node)
+        assert names_in(found, fields) == ["items", "#count", "shared", "onClick"]
+        assert sources_of(found, fields[0].at) == ["store array"]
+        // An arrow function in a field is a method.
+        assert names_in(found, found.facts.class_methods.of(class_node)) == ["onClick"]
+    }
+}
+
+test "a component is called with its attributes" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let found = flow_in("test.jsx", "const App = ({ user }) => <Card title={user.name} />;")?
+        let container = found.facts.out_edges.of(node_of(found, "user.name"))[0].node
+        let attribute = found.facts.out_edges.of(container)[0]
+        assert attribute.kind is .JsxAttribute && name_in(found, found.facts.nodes[attribute.node].name) == "title"
+        assert found.facts.calls.any({ call => call.is_jsx && found.names[call.callee_text.id] == "Card" })
+    }
+}
+
+/// What each read of a table of functions finds, by name.
+priv fn table_reads(text: str) -> Vec<str> needs { engines.JavaScript } fails { engines.Unparsed } {
+    let found = flow_in("test.js", text)?
+    let values: Vec<str> = []
+    for (_, value) in found.facts.registry_reads.entries() { values.push(if value is .Some(node) { name_in(found, found.facts.nodes[node].name) } else { "unknown" }) }
+    values
+}
+
+test "a table of functions gives the last value before the read" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let writes = "const table = { a: one };\ntable.a();\ntable.a = two;\ntable.a();\n"
+        let reads = table_reads(writes)?
+        assert reads.len() == 2 && reads.contains("one") && reads.contains("two")
+        // A write that may not happen makes every read unknown.
+        assert table_reads("${writes}if (x) { table.a = three; }\ntable.a();\n")? == ["unknown", "unknown", "unknown"]
+    }
+}
+
+test "what a container gets comes out at its reads" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let found = flow_in("test.js", "class C {\n  #all = [];\n  add(x) { this.#all.push(x); }\n  first() { return this.#all[0]; }\n}\nconst lost = [];\nlost.push(1);\nother(lost);\nlost[0];\n")?
+        assert found.facts.container_slots.len() == 1
+        let slot: view flow.ContainerSlot = found.facts.container_slots[0]
+        assert slot.reads.len() == 1 && slot.stores.len() == 1
+        assert name_in(found, found.facts.nodes[slot.stores[0]].name) == "x"
+    }
+}
+
+test "names that are used wrong only matter to the symbols" {
+    provide { engines.C, engines.JavaScript.Live } {
+        let text = "let a = 1;\nlet a = 2;"
+        assert (try names_of("test.js", text)).is_err()
+        assert flow_in("test.js", text)?.facts.nodes.len() > 0
+    }
+}

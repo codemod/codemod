@@ -1,0 +1,115 @@
+/// `codemod init`: a new package, or a workspace with one in it.
+namespace init
+
+/// What the command line says.
+pub struct Options {
+    pub path: Option<str> = .None
+    pub name: Option<str> = .None
+    pub git_repository_url: Option<str> = .None
+    pub project_type: Option<ProjectType> = .None
+    pub skill: bool = false
+    pub package_manager: Option<str> = .None
+    pub language: Option<str> = .None
+    pub description: Option<str> = .None
+    pub author: Option<str> = .None
+    pub license: Option<str> = .None
+    pub private: bool = false
+    pub force: bool = false
+    pub no_interactive: bool = false
+    pub github_action: bool = false
+    pub workspace: bool = false
+}
+
+/// `--project-type`: `ast-grep-js`, `hybrid`, and two from before there was
+/// `hybrid`, `shell` and `ast-grep-yaml`.
+@derive(Copy)
+pub enum ProjectType { AstGrepJs, Hybrid, Shell, AstGrepYaml }
+
+/// What `--help` ends with.
+pub const AFTER_HELP: str = """
+Non-interactive mode (--no-interactive, no terminal to ask on, or CI) requires:
+  PATH, --language, --description, --author, --license
+  --project-type                  for workflow packages (omit with --skill)
+  --package-manager               for workflow packages (any --project-type, including legacy
+                                  shell/ast-grep-yaml), or with --workspace
+
+Example:
+  codemod init my-codemod --no-interactive --project-type ast-grep-js \\
+    --package-manager npm --language typescript \\
+    --description "Migrate X to Y" --author "Jane Doe <jane@example.com>" --license MIT
+"""
+
+/// The help of `--package-manager`.
+pub const PACKAGE_MANAGER_HELP: str = "Package manager (required with --no-interactive for workflow packages, i.e. any --project-type, or with --workspace)"
+
+@derive(Copy, Eq)
+priv enum Kind {
+    /// A workflow with one callback, that rewrites each file.
+    Callback
+    /// The same after shell scripts and ast-grep rules.
+    Hybrid
+    /// A skill for coding agents.
+    Skill
+}
+
+/// A package to make.
+struct Project {
+    name: str
+    description: str
+    author: str
+    license: str
+    kind: Kind
+    language: str
+    private: bool
+    package_manager: Option<str>
+    repository: Option<str>
+    github_action: bool
+    workspace: bool
+    /// The version of this CLI, which the package will use.
+    cli_version: str
+}
+
+/// The name without its scope.
+fn Project.folder(p: Project) -> str {
+    let parts = (try std.text.split_once(p.name, "/")).ok()
+    if parts is .Some(found) { found.after.clone() } else { p.name.clone() }
+}
+
+/// Where the package is, in a workspace or not.
+fn Project.package_path(p: Project, root: str) -> str {
+    if p.workspace { layout.join(layout.join(root, "codemods"), p.folder()) } else { root.clone() }
+}
+
+/// The workflow's file. A package with TypeScript keeps it, and the files it
+/// uses, under `src`.
+fn Project.workflow_file(p: Project) -> str { if p.kind == .Skill { "workflow.yaml" } else { "src/workflow.ts" } }
+
+fn Project.manager(p: Project) -> str { p.package_manager.clone() ?? "npm" }
+
+/// Make what `options` ask for, after asking for what they leave open.
+pub fn run(options: Options, cli_version: str)
+    needs { console.Prompts, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process }
+    fails { console.Failure } {
+    let interactive = console.is_interactive(options.no_interactive)
+    let path = if options.path is .Some(given) {
+        given.clone()
+    } else if interactive {
+        answered(try console.Prompts.text(console.TextQuestion { message: "Project directory:", default: .Some("my-codemod") }))?
+    } else {
+        fail console.failure("Path argument is required without a terminal to ask on (or with --no-interactive)")
+    }
+    let name = options.name.clone() ?? layout.file_name(path) ?? ""
+    if name.is_empty() && options.name.is_none() {
+        if !interactive { fail console.failure("Could not determine project name from path ${path}") }
+        name = "my-codemod"
+    }
+    if layout.exists(path) && !options.force {
+        fail console.failure("Directory already exists: ${path}. Use --force to overwrite.")
+    }
+    let project = if interactive { ask(options, name, cli_version)? } else { from_flags(options, name, cli_version)? }
+    if project.kind == .Skill { console.warn(console.experimental_notice("package skills")) }
+    try { project.write(path)? } catch { std.sys.IoError { kind, .. } => fail console.failure(wire.io_text(kind)) }
+    if project.kind != .Skill { install_dependencies(project, project.package_path(path)) }
+    let absolute = try { std.sys.Fs.resolve(path)? } catch { std.sys.IoError { kind, .. } => fail console.failure(wire.io_text(kind)) }
+    print_next_steps(project, absolute)
+}

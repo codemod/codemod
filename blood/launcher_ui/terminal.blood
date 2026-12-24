@@ -1,0 +1,93 @@
+namespace launcher_ui
+
+/// What came from the keyboard.
+pub enum Input {
+    Nothing
+    /// `more`: there is more to read at once.
+    Bytes { bytes: Vec<u8>, more: bool }
+    /// The terminal went away, or cannot be read.
+    Gone { why: Option<str> }
+}
+
+/// The terminal that the screens are on. Everything they write goes through
+/// this.
+pub service Terminal {
+    /// Columns and rows.
+    fn size() -> (u64, u64);
+    /// What was typed, waiting up to `wait_ms` for it.
+    fn read(wait_ms: u64) -> Input;
+    fn write(text: str);
+}
+
+priv const POLL_IN: i16 = 1
+
+pub layer Terminal.Live: Terminal needs { std.sys.Stdio, std.os.Libc } {
+    fn size() -> (u64, u64) {
+        let size = std.os.term_winsize(1) ?? std.sys.Winsize { rows: 0, cols: 0, x_pixels: 0, y_pixels: 0 }
+        if size.rows == 0 || size.cols == 0 { (80, 24) } else { (size.cols.to_u64(), size.rows.to_u64()) }
+    }
+
+    fn read(wait_ms: u64) -> Input {
+        if std.os.term_poll(0, POLL_IN, wait_ms.to_i32()) == 0 { return .Nothing }
+        let bytes = std.bytes.Bytes.new()
+        let got = std.sys.Stdio.read_in(mut bytes) catch {
+            why => return if why.is_interrupted() { Input.Nothing } else { Input.Gone { why: .Some(wire.io_text(why.kind)) } }
+        }
+        if got == 0 { return .Gone { why: .None } }
+        .Bytes { bytes: bytes.view_of().to_vec(), more: std.os.term_poll(0, POLL_IN, 0) != 0 }
+    }
+
+    // Nobody can be told that the terminal is gone; reading finds out too.
+    fn write(text: str) { std.sys.Stdio.write_out(text) ?? () }
+}
+
+/// Why the full screen cannot be used.
+priv fn unusable(why: std.sys.IoError) -> console.Failure { console.failure(wire.io_text(why.kind)) }
+
+/// Take the whole terminal; what it was like before is for `leave`.
+fn enter() -> std.sys.TtyMode needs { Terminal, std.sys.Tty } fails { console.Failure } {
+    let input = std.os.from_raw(0)
+    defer { let _ = std.os.into_raw(move input) }
+    let mode = std.sys.Tty.raw_mode(input) catch { why => fail unusable(why) }
+    Terminal.write("\u{1b}[?1049h\u{1b}[?25l\u{1b}[2J")
+    mode
+}
+
+fn leave(mode: std.sys.TtyMode) needs { Terminal, std.sys.Tty } {
+    let input = std.os.from_raw(0)
+    defer { let _ = std.os.into_raw(move input) }
+    Terminal.write("\u{1b}[?25h")
+    std.sys.Tty.restore(input, mode) ?? ()
+    Terminal.write("\u{1b}[?1049l")
+}
+
+/// Keeps the terminal showing the last frame.
+struct Painter { shown: screen.Frame, colors: bool }
+
+fn Painter.new(colors: bool) -> Painter needs { Terminal } {
+    let (width, height) = Terminal.size()
+    Painter { shown: screen.Frame.new(width, height), colors }
+}
+
+/// Whether the terminal still has the size of the last frame.
+fn Painter.fits(p: Painter) -> bool needs { Terminal } { Terminal.size() == (p.shown.width, p.shown.height) }
+
+/// An empty frame as big as the terminal, which is cleared when it changed
+/// its size.
+fn Painter.frame(mut p: Painter) -> screen.Frame needs { Terminal } {
+    let (width, height) = Terminal.size()
+    if width != p.shown.width || height != p.shown.height {
+        Terminal.write("\u{1b}[2J")
+        p.shown = screen.Frame.new(width, height)
+    }
+    screen.Frame.new(width, height)
+}
+
+fn Painter.show(mut p: Painter, move frame: screen.Frame) needs { Terminal } {
+    if frame.cells == p.shown.cells { return }
+    Terminal.write(frame.changes(p.shown, p.colors))
+    p.shown = move frame
+}
+
+/// crossterm's rule: any value but an empty one turns colors off.
+fn shows_colors() -> bool needs { std.sys.Env } { (std.sys.Env.var("NO_COLOR") ?? "").is_empty() }

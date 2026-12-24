@@ -1,0 +1,114 @@
+/// The conversation with a model, before any provider's format is put on it.
+namespace ai
+
+pub enum Message {
+    User { content: Vec<UserContent> }
+    /// `id` is what the provider called the message, when it named it.
+    Assistant { id: Option<str>, content: Vec<AssistantContent> }
+}
+
+pub enum UserContent {
+    Text(str)
+    ToolResult(ToolResultPart)
+    Document(str)
+}
+
+pub struct ToolResultPart {
+    id: str
+    /// OpenAI knows a call by two ids; the others by one.
+    call_id: Option<str> = .None
+    content: Vec<ResultContent>
+}
+
+pub enum ResultContent {
+    Text(str)
+    Image(ResultImage)
+}
+
+/// An image a tool returned: an address, or base64.
+pub struct ResultImage {
+    data: str
+    is_url: bool
+    media_type: Option<str>
+}
+
+pub enum AssistantContent {
+    Text(str)
+    ToolCall(ToolCallPart)
+    Reasoning(ReasoningPart)
+}
+
+pub struct ToolCallPart {
+    id: str
+    call_id: Option<str> = .None
+    name: str
+    arguments: std.json.Value
+    /// Gemini wants its thought signature back with the call.
+    signature: Option<str> = .None
+}
+
+pub struct ReasoningPart {
+    id: Option<str> = .None
+    content: Vec<ReasoningContent>
+}
+
+pub enum ReasoningContent {
+    Text { text: str, signature: Option<str> }
+    Summary(str)
+    Encrypted(str)
+    Redacted(str)
+}
+
+pub fn user_message(text: str) -> Message { Message.User { content: [UserContent.Text(text.clone())] } }
+
+pub fn assistant_message(text: str) -> Message { Message.Assistant { id: .None, content: [AssistantContent.Text(text.clone())] } }
+
+/// What can be shown of the reasoning; encrypted parts cannot.
+pub fn ReasoningPart.display_text(r: ReasoningPart) -> str {
+    let parts: Vec<str> = []
+    for part in r.content {
+        match part {
+            .Text { text, .. } => parts.push(text.clone())
+            .Summary(text) => parts.push(text.clone())
+            .Redacted(data) => parts.push(data.clone())
+            .Encrypted(_) => ()
+        }
+    }
+    std.text.join(parts, "\n")
+}
+
+pub fn ReasoningPart.first_signature(r: ReasoningPart) -> Option<str> {
+    for part in r.content { if part is .Text { signature, .. } && signature is .Some(found) { return .Some(found.clone()) } }
+    .None
+}
+
+priv const IMAGE_TYPES: [str; 7] = ["image/jpeg", "image/png", "image/gif", "image/webp", "image/heic", "image/heif", "image/svg+xml"]
+
+priv fn is_image_type(mime: str) -> bool {
+    for known in IMAGE_TYPES { if known == mime { return true } }
+    false
+}
+
+/// The image in `{"type":"image","data":...,"mimeType":...}`.
+priv fn image_in(value: std.json.Value) -> Option<ResultImage> {
+    if (text_at(value, "type") ?? "") != "image" { return .None }
+    let .Some(data) = text_at(value, "data") else { return .None }
+    let .Some(mime) = text_at(value, "mimeType") else { return .None }
+    let is_url = data.starts_with("http://") || data.starts_with("https://")
+    .Some(ResultImage { data, is_url, media_type: if is_image_type(mime) { .Some(mime) } else { .None } })
+}
+
+/// A tool's output as message content. Most output is text; JSON shaped as an
+/// image, or as `{"response":..., "parts":[...]}`, is taken apart.
+pub fn result_content(output: str) -> Vec<ResultContent> {
+    let plain: Vec<ResultContent> = [ResultContent.Text(output.clone())]
+    let .Some(json) = (try parse_json(output)).ok() else { return plain }
+    let results: Vec<ResultContent> = []
+    if json.get_view("response") is .Some(response) { results.push(ResultContent.Text(to_json(response))) }
+    if json.get_view("parts") is .Some(parts) {
+        for part in items_of(parts) { if image_in(part) is .Some(image) { results.push(ResultContent.Image(image)) } }
+    }
+    if !results.is_empty() { return results }
+    if image_in(json) is .Some(image) { return [ResultContent.Image(image)] }
+    plain
+}

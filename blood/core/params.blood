@@ -1,0 +1,31 @@
+/// What a run gets from the command line.
+namespace core
+
+/// Parameters given as `key=value`. A value that is JSON is read as such,
+/// `4` as a number, unless `is_text` says that the key's values are text.
+pub fn parse_params(params: Vec<str>, is_text: str -> bool) -> Map<str, std.json.Value> fails { models.Error } {
+    let out: Map<str, std.json.Value> = Map.new()
+    for param in params {
+        let .Some(equals) = (try param.find("=")).ok() else {
+            fail models.Error.Other("Invalid parameter format: ${param}. Expected format: key=value")
+        }
+        let key = param[..equals].clone()
+        let text = param[equals + 1..].clone()
+        let value = if is_text(key) { Option<std.json.Value>.None } else { json_value(text) }
+        out.insert(key, value.unwrap_or(std.json.Value.Str(text)))
+    }
+    out
+}
+
+priv fn json_value(text: str) -> Option<std.json.Value> { (try wire.parse(std.bytes.of_str(text), { mut r => r.value()? })).ok() }
+
+/// An id for a run that no other run has.
+pub fn new_execution_id() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    std.enc.base64_str(std.sys.Random.bytes(20)?.view_of(), .UrlNoPad)
+}
+
+/// Where downloaded packages are kept.
+pub fn cache_dir() -> str needs { std.sys.Env } fails { models.Error } {
+    let .Some(data) = layout.data_folder() else { fail models.Error.Other("Could not find home directory") }
+    paths.join(data, "codemod/cache/packages")
+}

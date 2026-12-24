@@ -1,0 +1,209 @@
+/// Development backend: a private Grepkon running on this machine, reached
+/// through the `grepkon_local` tool of the codemod-app repository, which signs
+/// each request.
+///
+/// It stands in for the Codemod API until that has routes the CLI can call.
+namespace grep_proxy
+
+pub const LOCAL_DIR_ENV: str = "CODEMOD_GREP_LOCAL_DIR"
+pub const LOCAL_BIN_ENV: str = "CODEMOD_GREP_LOCAL_BIN"
+
+// Grepkon's limits for one request.
+priv const LOCAL_SCOPE_LIMIT: u64 = 500
+priv const LOCAL_FILES_PER_PAGE: u64 = 20
+priv const LOCAL_SEARCH_BUDGET_MS: u64 = 10_000
+
+pub struct GrepkonLocal {
+    /// The `grepkon_local` program.
+    pub tool: str
+    /// Its `.grepkon-local` state directory.
+    pub state: str
+}
+
+/// `None` unless `CODEMOD_GREP_LOCAL_DIR` names a `.grepkon-local` state
+/// directory.
+pub fn GrepkonLocal.from_env() -> Option<GrepkonLocal> needs { std.sys.Env } {
+    let .Some(state) = std.sys.Env.var_non_empty(LOCAL_DIR_ENV) else { return .None }
+    .Some(GrepkonLocal { tool: std.sys.Env.var_non_empty(LOCAL_BIN_ENV) ?? "grepkon_local", state: state.clone() })
+}
+
+pub layer Backend.Local(move index: GrepkonLocal): Backend needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    /// Every repository at its current snapshot, asked for once.
+    let known: std.sync.Shared<std.sync.Mutex<Option<Vec<Repository>>>> = std.sync.Shared.new_mutex<Option<Vec<Repository>>>(.None)
+
+    fn host() -> str { "grepkon.local" }
+
+    fn repository(slug: str) -> Option<Repository> fails { Error } {
+        for repository in local_snapshots(index, known)? { if repository.slug == slug { return .Some(repository.clone()) } }
+        .None
+    }
+
+    fn repositories(owner: Option<str>) -> Named fails { Error } {
+        let slugs: Vec<str> = []
+        for repository in local_snapshots(index, known)? {
+            let named = if owner is .Some(name) { repository.slug.starts_with("${name}/") } else { true }
+            if named { slugs.push(repository.slug.clone()) }
+        }
+        Named { slugs, more: false }
+    }
+
+    fn scope_limit() -> u64 { LOCAL_SCOPE_LIMIT }
+
+    fn search(scope: Option<Vec<str>>, query: Query, directory: str, after: Option<std.json.Value>) -> Option<SearchPage> fails { Error } {
+        let repositories: Vec<Repository> = []
+        for repository in local_snapshots(index, known)? {
+            let wanted = if scope is .Some(slugs) { slugs.contains(repository.slug) } else { true }
+            if wanted { repositories.push(repository.clone()) }
+        }
+        let fields: Vec<(str, std.json.Value)> = [
+            ("snapshots", json_list(repositories.map { repository => repository.handle.clone() })),
+            ("pathExpression", if directory.is_empty() { std.json.Value.Null } else { json_text("^${regex_escape(directory)}/") }),
+            ("after", after.clone() ?? .Null),
+            ("fileLimit", json_number(LOCAL_FILES_PER_PAGE)),
+            ("budgetMs", json_number(LOCAL_SEARCH_BUDGET_MS)),
+        ]
+        match query {
+            .Regex(pattern) => fields.push(("regex", json_text(pattern)))
+            .Rule { rule, languages } => {
+                fields.push(("rule", rule.clone()))
+                fields.push(("languages", if languages is .Some(names) { json_texts(names) } else { .Null }))
+            }
+        }
+        let reply = index.call("search", "search", json_object(fields))?
+        // Grepkon refuses queries it cannot compile, such as an unknown
+        // language.
+        if reply.status == 422 { return .None }
+        if reply.status != 200 { fail local_failure("search", reply) }
+        let files: Vec<MatchedFile> = []
+        for file in json_items(reply.body, "files") {
+            let id = json_field(json_field(file, "snapshot"), "repositoryId").encode()
+            let .Some(at) = repositories.find_index({ repository => json_field(repository.handle, "repositoryId").encode() == id }) else { continue }
+            if json_str(file, "path") is .Some(path) && json_str(file, "source") is .Some(source) {
+                files.push(MatchedFile { repository: repositories[at].clone(), path: path.clone(), source: .Some(source.clone()) })
+            }
+        }
+        .Some(SearchPage { files, after: json_present(reply.body, "after") })
+    }
+
+    fn list(repository: Repository, directory: str, recursive: bool, after: Option<str>) -> ListPage fails { Error } {
+        let reply = index.list_page(repository, directory, recursive, .None, after)?
+        let more = json_field(json_field(reply, "page"), "hasMore").as_bool() ?? false
+        let next: Option<str> = if more { json_str(reply, "after") } else { .None }
+        ListPage { entries: listed_entries(reply), after: next }
+    }
+
+    fn read(repository: Repository, paths: Vec<str>) -> Vec<(str, Vec<u8>)> fails { Error } {
+        let files: Vec<(str, Vec<u8>)> = []
+        for path in paths { if index.read_one(repository, path)? is .Some(text) { files.push((path.clone(), std.bytes.of_str(text))) } }
+        files
+    }
+}
+
+priv fn local_failure(endpoint: str, reply: Reply) -> Error {
+    Error { message: "Grepkon ${endpoint} returned HTTP ${reply.status}: ${reply.body.encode()}" }
+}
+
+/// The status in the "HTTP <status> ..." line that `grepkon_local call` prints
+/// on stderr.
+priv fn printed_status(stderr: str) -> Option<u16> {
+    for line in text_lines(stderr) {
+        if !line.starts_with("HTTP ") { continue }
+        let words = line.split(" ")
+        if (try std.num.parse_u16(words[1])).ok() is .Some(status) { return .Some(status) }
+    }
+    .None
+}
+
+priv fn GrepkonLocal.call(index: GrepkonLocal, action: str, endpoint: str, body: std.json.Value) -> Reply needs { std.sys.Env, std.sys.Process } fails { Error } {
+    let command = std.sys.command(index.tool)
+    command.args = ["call", action.clone(), endpoint.clone(), "-"]
+    let environment: Vec<str> = ["GREPKON_LOCAL_DIR=${index.state}"]
+    for (name, value) in std.sys.Env.vars() { if name != "GREPKON_LOCAL_DIR" { environment.push("${name}=${value}") } }
+    command.env = .Some(environment)
+    let child = try { std.sys.spawn_io(command, std.sys.SpawnOptions.piped())? } catch {
+        std.sys.IoError { kind, .. } => fail io_context("cannot run ${index.tool}", kind)
+    }
+    let unsent: Option<Error> = try {
+        child.write_all(body.encode())?
+        .None
+    } catch { std.sys.IoError { kind, .. } => .Some(io_error(kind)) }
+    let output = try { child.close()? } catch { std.sys.IoError { kind, .. } => fail io_error(kind) }
+    if unsent is .Some(error) { fail error.clone() }
+    let .Some(status) = printed_status(output.stderr) else { fail Error { message: "grepkon_local ${endpoint} failed: ${layout.trimmed(output.stderr)}" } }
+    let parsed = (try std.json.Value.parse(output.stdout)).ok()
+    if parsed.is_none() && status < 400 { fail Error { message: "grepkon_local ${endpoint} sent broken JSON" } }
+    Reply { status, body: parsed.clone() ?? .Null }
+}
+
+/// The body of a reply that must be a success.
+priv fn GrepkonLocal.ok(index: GrepkonLocal, action: str, endpoint: str, body: std.json.Value) -> std.json.Value needs { std.sys.Env, std.sys.Process } fails { Error } {
+    let reply = index.call(action, endpoint, body)?
+    if reply.status != 200 { fail local_failure(endpoint, reply) }
+    reply.body
+}
+
+priv fn GrepkonLocal.list_page(index: GrepkonLocal, repository: Repository, directory: str, recursive: bool, query: Option<str>, after: Option<str>) -> std.json.Value needs { std.sys.Env, std.sys.Process } fails { Error } {
+    index.ok("source", "ls", json_object([
+        ("snapshot", repository.handle.clone()),
+        ("path", json_text(directory)),
+        ("recursive", json_bool(recursive)),
+        ("query", json_text_or_null(query)),
+        ("after", json_text_or_null(after)),
+        ("limit", json_number(LIST_PAGE)),
+    ]))?
+}
+
+priv fn local_snapshots(index: GrepkonLocal, known: view std.sync.Shared<std.sync.Mutex<Option<Vec<Repository>>>>) -> Vec<Repository> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let kept = std.sync.Shared.with_mutex(known, { mut held => held.clone() })
+    if kept is .Some(repositories) { return repositories.clone() }
+    let loaded = index.load_snapshots()?
+    std.sync.Shared.with_mutex(known, { mut held => held = .Some(loaded.clone()) })
+    loaded
+}
+
+priv fn GrepkonLocal.load_snapshots(index: GrepkonLocal) -> Vec<Repository> needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error } {
+    let path = join_path(index.state, "local.json")
+    let bytes = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { kind, .. } => fail io_context("cannot read ${path}", kind) }
+    let .Some(local) = (try std.json.Value.parse_bytes(bytes)).ok() else { fail Error { message: "${path} is not JSON" } }
+    let names: Vec<(str, str)> = []
+    if json_field(local, "repositories") is .Object { keys, values } {
+        for i in 0..keys.len() { if json_str(values.get(i), "id") is .Some(id) { names.push((keys.get(i).clone(), id.clone())) } }
+    }
+    if names.is_empty() { return [] }
+    let reply = index.ok("status", "snapshots", json_object([
+        ("domainId", json_field(local, "domainId")),
+        ("repositories", json_list(names.map { named => json_object([("repositoryId", json_text(named.1))]) })),
+        ("includeLanguages", json_bool(false)),
+    ]))?
+    let snapshots = json_items(reply, "snapshots")
+    let repositories: Vec<Repository> = []
+    for (name, id) in names {
+        let .Some(at) = snapshots.find_index({ snapshot => json_str(snapshot, "repositoryId") is .Some(each) && each == id }) else { continue }
+        let handle = json_field(snapshots[at], "descriptor")
+        if json_str(handle, "commitSha") is .Some(commit) { repositories.push(Repository { slug: "local/${name}", commit: commit.clone(), handle }) }
+    }
+    repositories
+}
+
+priv fn GrepkonLocal.read_one(index: GrepkonLocal, repository: Repository, path: str) -> Option<str> needs { std.sys.Env, std.sys.Process } fails { Error } {
+    let whole = json_object([("startLine", json_number(1)), ("endLine", json_number(0xffff_ffff))])
+    let reply = index.call("source", "source", json_object([
+        ("snapshot", repository.handle.clone()),
+        ("path", json_text(path)),
+        ("ranges", json_list([whole])),
+    ]))?
+    if reply.status == 404 { return .None }
+    if reply.status != 200 { fail local_failure("source", reply) }
+    let ranges = json_items(reply.body, "ranges")
+    let content: Option<str> = if ranges.is_empty() { .None } else { json_str(ranges[0], "content") }
+    let .Some(text) = content else { fail Error { message: "Grepkon source returned no content" } }
+    // The source endpoint drops the file's final newline; the listing's size
+    // tells whether there was one.
+    let listing = index.list_page(repository, directory_of(path), false, .Some(base_name(path).clone()), .None)?
+    for entry in json_items(listing, "entries") {
+        if (json_str(entry, "path") ?? "") != path { continue }
+        let whole_size = json_field(entry, "size").as_u64() ?? 0
+        return .Some(if whole_size == text.len() + 1 { "${text}\n" } else { text.clone() })
+    }
+    .Some(text.clone())
+}

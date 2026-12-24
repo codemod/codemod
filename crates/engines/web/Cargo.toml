@@ -1,0 +1,31 @@
+[package]
+name = "codemod-engines-web"
+description = "The Rust engines that the Blood port of the playground calls, as a C library for WebAssembly"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+rust-version = "1.89"
+version = "0.0.0"
+
+[lib]
+name = "codemod_engines_web"
+crate-type = ["staticlib"]
+
+[dependencies]
+# Trees come from web-tree-sitter, so not from the C library.
+ast-grep-config = { version = "0.45.2", default-features = false }
+ast-grep-core = { version = "0.45.2", default-features = false }
+oxc = { version = "0.99.0", features = ["serialize"] }
+rquickjs = { version = "0.11", default-features = false, features = ["loader", "macro", "classes", "properties"] }
+rustc-hash = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+
+# Built for another target and by itself, not with the workspace.
+[workspace]

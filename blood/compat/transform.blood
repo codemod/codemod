@@ -1,0 +1,102 @@
+/// How an upgrade calls a jssg transform module.
+///
+/// A plain `forEachFile` callback, `(file) => { const out =
+/// transform(parse(file)); ... }`, does what the compatibility adapter does
+/// for a transform that returns its new text (or `{ edit, data }`), reads
+/// `options`, and has a `getSelector`. Two things only the adapter does:
+/// `root.rename()`, which in a callback is `file.rename()`, and
+/// `jssgTransform` on other files, which needs the adapter's host. A module
+/// that uses either, or whose default export is not a function the upgrade
+/// can read, keeps the adapter.
+namespace compat
+
+priv enum Call {
+    Plain(TransformModule)
+    /// Through the compatibility adapter, and why.
+    Adapter(str)
+}
+
+/// How to call the transform at `path`.
+priv fn how_to_call(path: str) -> Call needs { PackageFiles, Scripts } {
+    let .Some(source) = PackageFiles.read(path) else { return .Adapter("${path} could not be read") }
+    if adapter_only(path) is .Some(reason) { return .Adapter(reason) }
+    match Scripts.transform(path, source) {
+        .Transform(module) => .Plain(module),
+        .Unparsed => .Adapter("it could not be parsed"),
+        .Unreadable => .Adapter("its default export is not a function the upgrade can read"),
+    }
+}
+
+/// Why the module, or a file of the package it imports, needs the adapter.
+priv fn adapter_only(path: str) -> Option<str> needs { PackageFiles, Scripts } {
+    let seen: Set<str> = Set.new()
+    let queue: Vec<str> = [path.clone()]
+    while queue.try_pop() is .Some(file) {
+        if seen.len() > 200 || seen.contains(file) { continue }
+        seen.insert(file.clone())
+        let .Some(text) = PackageFiles.read(file) else { continue }
+        if text.contains("jssgTransform") { return .Some("${file_name(file)} calls jssgTransform") }
+        if calls_rename(file, text) { return .Some("${file_name(file)} calls root.rename()") }
+        queue.append_move(imported_files(parent_of(file), text))
+    }
+    .None
+}
+
+/// `x.rename(...)`, other than Node.js's `fs.rename`: a call, not the text in
+/// a string (`pattern: "Schema.rename($A)"`), when the file parses.
+priv fn calls_rename(file: str, text: str) -> bool needs { Scripts } {
+    if !text.contains(".rename(") { return false }
+    let objects = Scripts.callers(file, text, "rename") ?? names_before(text, ".rename(")
+    objects.any({ object => !(object == "fs" || object == "promises" || object == "fsp" || object == "fsPromises") })
+}
+
+/// The name before each place where the text has this.
+priv fn names_before(text: str, needle: str) -> Vec<str> {
+    places(text, needle).map { at =>
+        let start = at
+        while start > 0 && is_name_byte(text.byte(start - 1)) { start -= 1 }
+        text[start..at].clone()
+    }
+}
+
+/// The files of the package that a file in `dir` imports relatively.
+priv fn imported_files(dir: str, text: str) -> Vec<str> needs { PackageFiles } {
+    let found: Vec<str> = []
+    for specifier in imports_in_text(text) {
+        if !specifier.starts_with("./") && !specifier.starts_with("../") { continue }
+        if resolve_import(dir, specifier) is .Some(file) { found.push(file) }
+    }
+    found
+}
+
+/// Every module in `import`, `export ... from`, `import()` and `require()`,
+/// read as text: what is in a comment counts.
+priv fn imports_in_text(text: str) -> Vec<str> {
+    let found: Vec<str> = []
+    for keyword in ["from", "import", "require("] {
+        for at in places(text, keyword) {
+            let start = at + keyword.len()
+            while start < text.len() && (text.byte(start) == ' ' || text.byte(start) == '(' || text.byte(start) == '\t') { start += 1 }
+            if start == text.len() || !(text.byte(start) == '"' || text.byte(start) == '\'') { continue }
+            let end = std.text.find_byte_in(text, start + 1, text.len(), text.byte(start))
+            if end < text.len() { found.push(text[start + 1..end].clone()) }
+        }
+    }
+    found
+}
+
+priv fn resolve_import(dir: str, specifier: str) -> Option<str> needs { PackageFiles } {
+    let base = join_path(dir, specifier)
+    if PackageFiles.is_file(base) { return .Some(base) }
+    // `./x.js` written for `./x.ts`, or no extension at all.
+    let stem = match extension(base) {
+        "js" | "mjs" | "cjs" | "jsx" => without_extension(base),
+        _ => base.clone(),
+    }
+    for start in ["${stem}.", join_path(base, "index.")] {
+        for ext in ["ts", "tsx", "mts", "cts", "js", "mjs", "cjs", "jsx"] {
+            if PackageFiles.is_file("${start}${ext}") { return .Some("${start}${ext}") }
+        }
+    }
+    .None
+}

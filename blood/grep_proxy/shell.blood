@@ -1,0 +1,402 @@
+/// Finds the simple commands in a shell script well enough to know which tools
+/// it runs on which paths. It does not run or rewrite anything, so a construct
+/// it misreads only means a file is not fetched ahead of time.
+namespace grep_proxy
+
+/// A word that holds a variable or command substitution the parser could not
+/// expand, with the part before it, which is all that is known of the word.
+@derive(Eq)
+priv struct Vague {
+    text: str
+    known: str
+}
+
+/// A simple command with its words expanded as far as can be done without
+/// running anything, and the directory it runs in.
+priv struct SimpleCommand {
+    cwd: str = ""
+    words: Vec<str> = []
+    /// The words that hold an unquoted `*`, `?` or `[`, which the shell
+    /// expands into paths.
+    globs: Vec<str> = []
+    /// Files redirected into the command (`< file`).
+    reads: Vec<str> = []
+    /// Files the command's output is redirected to (`> file`, `>> file`).
+    writes: Vec<str> = []
+    vague: Vec<Vague> = []
+}
+
+priv enum Token {
+    /// `known` is the text before the first expansion the parser could not
+    /// read.
+    Word { text: str, glob: bool, known: Option<str> }
+    Redirect { input: bool, target: str }
+    /// `;`, `&`, `&&`, `||`, `|`, a newline or a brace: a command ends here.
+    Break
+    /// A subshell starts: a `cd` inside it ends with it.
+    Open
+    Close
+    /// `$(...)` or backticks: commands of their own, in the directory the word
+    /// is read in.
+    Substitution(Vec<Token>)
+}
+
+/// Stands for `$PWD` until the directory the command runs in is known.
+priv const PWD: str = "\u{1}"
+
+/// The simple commands of `script`, run in `cwd`, with `~` and `$HOME` read as
+/// `home`, and variables the script assigns on their own (`DIR=/x;`,
+/// `export DIR=/x`) read as their values.
+priv fn commands(script: str, cwd: str, home: str) -> Vec<SimpleCommand> {
+    let values: Map<str, str> = Map.new()
+    values.insert("HOME", home.clone())
+    values.insert("PWD", PWD.clone())
+    let out: Vec<SimpleCommand> = []
+    collect(lex(script, move values), cwd, home, mut out)
+    out
+}
+
+priv fn collect(tokens: Vec<Token>, start: str, home: str, mut out: Vec<SimpleCommand>) {
+    let cwd = start.clone()
+    let outer: Vec<str> = []
+    let current = SimpleCommand {}
+    for token in tokens {
+        match token {
+            .Word { text, glob, known } => {
+                if glob { current.globs.push(text.clone()) }
+                if known is .Some(part) { current.vague.push(Vague { text: text.clone(), known: part.clone() }) }
+                current.words.push(text.clone())
+            }
+            .Substitution(inner) => collect(inner, cwd, home, mut out)
+            .Redirect { input, target } => if input { current.reads.push(target.clone()) } else { current.writes.push(target.clone()) }
+            .Break => cwd = settle_command(std.mem.replace(mut current, SimpleCommand {}), cwd, home, mut out)
+            .Open => {
+                cwd = settle_command(std.mem.replace(mut current, SimpleCommand {}), cwd, home, mut out)
+                outer.push(cwd.clone())
+            }
+            .Close => {
+                cwd = settle_command(std.mem.replace(mut current, SimpleCommand {}), cwd, home, mut out)
+                if outer.try_pop() is .Some(before) { cwd = before.clone() }
+            }
+        }
+    }
+    let _ = settle_command(move current, cwd, home, mut out)
+}
+
+/// Adds a command that has ended to `out`; the directory the next one runs in.
+priv fn settle_command(move command: SimpleCommand, cwd: str, home: str, mut out: Vec<SimpleCommand>) -> str {
+    command.words = unwrap(command.words)
+    let count = command.words.len()
+    if count == 0 && command.reads.is_empty() && command.writes.is_empty() { return cwd.clone() }
+    if count > 0 && command.words[0] == "cd" {
+        if count == 1 { return home.clone() }
+        if command.words[1] != "-" { return join_path(cwd, command.words[1]) }
+    }
+    out.push(SimpleCommand {
+        cwd: cwd.clone()
+        words: placed(command.words, cwd)
+        globs: placed(command.globs, cwd)
+        reads: placed(command.reads, cwd)
+        writes: placed(command.writes, cwd)
+        vague: command.vague.map { word => Vague { text: word.text.replace(PWD, cwd), known: word.known.replace(PWD, cwd) } }
+    })
+    cwd.clone()
+}
+
+priv fn placed(texts: Vec<str>, cwd: str) -> Vec<str> { texts.map { text => text.replace(PWD, cwd) } }
+
+/// Keywords and wrappers that stand before the command proper.
+priv const BEFORE_COMMAND: [str; 14] = [
+    "command", "env", "exec", "export", "nohup", "time", "sudo",
+    "do", "then", "else", "elif", "if", "while", "until",
+]
+
+/// Drops what runs before the command proper: variable assignments, wrappers
+/// such as `env`, and the keywords that start a command inside `if`, `while`
+/// or `for`. The heads of `for` and `case` run nothing.
+priv fn unwrap(words: Vec<str>) -> Vec<str> {
+    for i in 0..words.len() {
+        let first = words[i]
+        if first == "for" || first == "select" || first == "case" || first == "function" { return [] }
+        if assignment(first).is_none() && first != "!" && !listed(BEFORE_COMMAND, first) { return words.slice(i, words.len()) }
+    }
+    []
+}
+
+priv fn listed(texts: [str], text: str) -> bool {
+    for each in texts { if each == text { return true } }
+    false
+}
+
+priv fn is_name_char(c: u32) -> bool {
+    c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+/// The name and value of `NAME=value`.
+priv fn assignment(word: str) -> Option<(str, str)> {
+    let .Some(at) = (try word.find("=")).ok() else { return .None }
+    if at == 0 { return .None }
+    let name = word[0..at]
+    for c in name.chars() { if !is_name_char(c) { return .None } }
+    .Some((name.clone(), word[at + 1..].clone()))
+}
+
+/// The word being read: its text, whether any of it was written (so that `''`
+/// is a word), whether it holds an unquoted wildcard, and whether it is the
+/// target of a redirection.
+priv struct Pending {
+    text: str = ""
+    started: bool = false
+    glob: bool = false
+    known: Option<str> = .None
+    redirect: Option<bool> = .None
+}
+
+/// Marks the word as holding something the parser cannot expand, after `known`.
+priv fn Pending.mark_vague(mut word: Pending, known: str) {
+    if word.known.is_none() { word.known = .Some(known.clone()) }
+}
+
+/// Ends the word. A redirection whose target has not come yet stays pending.
+priv fn Pending.finish(mut word: Pending, mut tokens: Vec<Token>) {
+    if word.started {
+        if word.redirect is .Some(input) {
+            tokens.push(Token.Redirect { input, target: word.text.clone() })
+            word.redirect = .None
+        } else {
+            tokens.push(Token.Word { text: word.text.clone(), glob: word.glob, known: word.known.clone() })
+        }
+    }
+    word.text = ""
+    word.started = false
+    word.glob = false
+    word.known = .None
+}
+
+/// Variables assigned by a command that is only assignments, which later
+/// commands can expand.
+priv struct Variables {
+    values: Map<str, str>
+    /// Where the current command's tokens start.
+    start: u64 = 0
+}
+
+/// Ends the current command, keeping its assignments if it is nothing else.
+priv fn Variables.settle(mut variables: Variables, mut tokens: Vec<Token>, move token: Token) {
+    let assigned: Vec<(str, str, bool)> = []
+    let other = false
+    for i in variables.start..tokens.len() {
+        if tokens[i] is .Word { text, known, .. } {
+            if i == variables.start && text == "export" { continue }
+            if assignment(text) is .Some(pair) { assigned.push((pair.0.clone(), pair.1.clone(), known.is_some())) } else { other = true }
+        } else {
+            other = true
+        }
+    }
+    if !other {
+        for (name, value, vague) in assigned {
+            if vague { let _ = variables.values.remove(name) } else { variables.values.insert(name.clone(), value.clone()) }
+        }
+    }
+    tokens.push(move token)
+    variables.start = tokens.len()
+}
+
+/// The script's characters and the place of the next one.
+priv struct Reader {
+    chars: Vec<u32>
+    at: u64 = 0
+}
+
+/// Stands for the end of the script; no character has this value.
+priv const END: u32 = 0xffff_ffff
+
+priv fn Reader.peek(r: Reader) -> u32 { if r.at < r.chars.len() { r.chars[r.at] } else { END } }
+
+priv fn Reader.next(mut r: Reader) -> u32 {
+    let c = r.peek()
+    if c != END { r.at += 1 }
+    c
+}
+
+/// Everything up to the next `stop`, which is read but left out.
+priv fn Reader.until(mut r: Reader, stop: u32) -> str {
+    let out = ""
+    loop {
+        let c = r.next()
+        if c == END || c == stop { return out }
+        out.push_scalar(c)
+    }
+}
+
+priv fn lex(script: str, move values: Map<str, str>) -> Vec<Token> {
+    let home = values.get("HOME") ?? ""
+    let variables = Variables { values: move values }
+    let tokens: Vec<Token> = []
+    let r = Reader { chars: scalars(script) }
+    let word = Pending {}
+    loop {
+        let c = r.next()
+        if c == END { break }
+        if c == ' ' || c == '\t' {
+            word.finish(mut tokens)
+        } else if c == '\\' {
+            let escaped = r.next()
+            if escaped != '\n' && escaped != END { word.text.push_scalar(escaped) }
+            word.started = true
+        } else if c == '\'' {
+            word.text.push(r.until('\''))
+            word.started = true
+        } else if c == '"' {
+            read_quoted(mut r, mut word, mut tokens, variables.values)
+            word.started = true
+        } else if c == '$' {
+            read_dollar(mut r, mut word, mut tokens, variables.values)
+            word.started = true
+        } else if c == '`' {
+            word.mark_vague(word.text.clone())
+            tokens.push(Token.Substitution(lex(r.until('`'), variables.values.clone())))
+            word.text.push("$(...)")
+            word.started = true
+        } else if c == '~' && starts_path(word) && (r.peek() == END || has_char("/ ;|&", r.peek())) {
+            word.text.push(home)
+            word.started = true
+        } else if c == '#' && !word.started {
+            let _ = r.until('\n')
+            word.finish(mut tokens)
+            variables.settle(mut tokens, Token.Break)
+        } else if c == '>' || c == '<' {
+            // `2>` and `2>&1`: a number right before the operator names a file
+            // descriptor.
+            if word.started && !word.text.is_empty() && is_number(word.text) {
+                word.text = ""
+                word.started = false
+            } else {
+                word.finish(mut tokens)
+            }
+            if c == '<' && r.peek() == '<' {
+                // A here-document: its body is not commands, and is hard to
+                // find, so stop.
+                variables.settle(mut tokens, Token.Break)
+                return tokens
+            }
+            // `<>` opens the file for writing too.
+            let input = c == '<'
+            while r.peek() == '>' || r.peek() == '&' || r.peek() == '|' {
+                if r.next() == '>' { input = false }
+            }
+            // `2>&1` names a descriptor, not a file, and has no word after it.
+            if is_descriptor(r.peek()) {
+                while is_descriptor(r.peek()) { let _ = r.next() }
+            } else {
+                word.redirect = .Some(input)
+            }
+        } else if c == ';' || c == '|' || c == '&' || c == '\n' {
+            word.finish(mut tokens)
+            if c == '&' && r.peek() == '>' {
+                let _ = r.next()
+                if r.peek() == '>' { let _ = r.next() }
+                word.redirect = .Some(false)
+                continue
+            }
+            while r.peek() == '|' || r.peek() == '&' || r.peek() == ';' { let _ = r.next() }
+            variables.settle(mut tokens, Token.Break)
+        } else if c == ')' {
+            word.finish(mut tokens)
+            variables.settle(mut tokens, Token.Close)
+        } else if (c == '(' || c == '{' || c == '}') && !word.started {
+            variables.settle(mut tokens, if c == '(' { Token.Open } else { Token.Break })
+        } else {
+            if c == '*' || c == '?' || c == '[' { word.glob = true }
+            word.text.push_scalar(c)
+            word.started = true
+        }
+    }
+    word.finish(mut tokens)
+    tokens
+}
+
+/// Whether a `~` here means the home directory: at the start of a word, and,
+/// as the shell also has it, at the start of an assignment's value.
+priv fn starts_path(word: Pending) -> bool {
+    if !word.started { return true }
+    if assignment(word.text) is .Some(pair) { pair.1.is_empty() } else { false }
+}
+
+priv fn is_number(text: str) -> bool {
+    for i in 0..text.len() { if !std.text.is_ascii_digit(text.byte(i)) { return false } }
+    true
+}
+
+priv fn is_descriptor(c: u32) -> bool { (c >= '0' && c <= '9') || c == '-' }
+
+/// Reads what follows a `"` up to the closing one.
+priv fn read_quoted(mut r: Reader, mut word: Pending, mut tokens: Vec<Token>, values: Map<str, str>) {
+    loop {
+        let c = r.next()
+        if c == END || c == '"' { return }
+        if c == '\\' {
+            let escaped = r.next()
+            if escaped == END { return }
+            if !has_char("\"\\$`", escaped) { word.text.push("\\") }
+            word.text.push_scalar(escaped)
+        } else if c == '$' {
+            read_dollar(mut r, mut word, mut tokens, values)
+        } else {
+            word.text.push_scalar(c)
+        }
+    }
+}
+
+/// Reads what follows a `$`: a substitution or a variable.
+priv fn read_dollar(mut r: Reader, mut word: Pending, mut tokens: Vec<Token>, values: Map<str, str>) {
+    let known = word.text.clone()
+    if r.peek() == '(' {
+        word.mark_vague(known)
+        tokens.push(Token.Substitution(lex(substitution(mut r), values.clone())))
+        word.text.push("$(...)")
+    } else if !expand_variable(mut r, mut word.text, values) {
+        word.mark_vague(known)
+    }
+}
+
+/// Reads `$NAME` or `${NAME}` as its known value. Any other variable stays as
+/// written and is reported as unknown; a `$` that starts no name is a plain
+/// `$`.
+priv fn expand_variable(mut r: Reader, mut word: str, values: Map<str, str>) -> bool {
+    let braced = r.peek() == '{'
+    if braced { let _ = r.next() }
+    let name = ""
+    loop {
+        let c = r.peek()
+        if c == END || (!braced && !is_name_char(c)) { break }
+        let _ = r.next()
+        if braced && c == '}' { break }
+        name.push_scalar(c)
+    }
+    if values.get_view(name) is .Some(value) {
+        word.push(value)
+        return true
+    }
+    word.push("$")
+    word.push(name)
+    name.is_empty()
+}
+
+/// The script inside `$(...)`, with the `$` already read.
+priv fn substitution(mut r: Reader) -> str {
+    let depth: u64 = 0
+    let inner = ""
+    loop {
+        let c = r.next()
+        if c == END { break }
+        if c == '(' {
+            depth += 1
+        } else if c == ')' {
+            depth -= 1
+            if depth == 0 { break }
+        }
+        if depth > 0 && !(depth == 1 && c == '(' && inner.is_empty()) { inner.push_scalar(c) }
+    }
+    inner
+}

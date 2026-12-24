@@ -1,0 +1,214 @@
+namespace upgrade
+
+layer Live = { std.sys.Host, engines.C, workflow_build.Builder.Live, engines.script.Oxc.Live, compat.Scripts.Live }
+
+fn manifest_of(rest: str) -> str { "schema_version: \"1.0\"\nname: demo\nversion: 0.1.0\ndescription: d\nauthor: a\n${rest}" }
+
+fn says(name: str) -> str { "version: \"1\"\nnodes:\n  - id: a\n    name: A\n    steps:\n      - name: ${name}\n        run: echo ${name}\n" }
+
+/// A workflow.yaml that runs this transform.
+fn rewrites(script: str) -> str {
+    "version: \"1\"\nnodes:\n  - id: a\n    name: A\n    steps:\n      - name: Rewrite\n        js-ast-grep:\n          js_file: ${script}\n          language: typescript\n"
+}
+
+/// `body` gets the directory of a package with these files.
+fn in_package(files: Vec<(str, str)>, body: str -> () fails E) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, E } {
+    std.r#test.with_temp_dir("upgrade", { temp =>
+        let root = std.sys.Fs.resolve(temp)?
+        for (name, text) in files { put_file("${root}/${name}", text)? }
+        body(root)?
+    })?
+}
+
+fn put_file(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    layout.make_dirs(layout.directory_of(path) ?? "/")?
+    layout.write_text(path, text)?
+}
+
+fn text_at(path: str) -> str needs { std.sys.Fs } { (try layout.read_text(path)).ok() ?? "" }
+
+/// Every file below `folder` with its text, by path.
+fn files_in(folder: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(folder)?
+    entries.sort_by({ a, b => a.name.cmp(b.name) })
+    let out = ""
+    for entry in entries {
+        let path = "${folder}/${entry.name}"
+        if entry.kind == .Dir { out.push(files_in(path)?) } else { out.push("${path}\n${text_at(path)}\n") }
+    }
+    out
+}
+
+/// Why an upgrade fails, or nothing.
+priv fn legacy(path: str) -> str needs { compat.Scripts, std.sys.Host } {
+    provide { std.sys.Stdio.Capture } {
+        match (try Upgrade { path: .Some(path.clone()) }.run_legacy()) { .Ok(_) => "", .Err(why) => why.message.clone() }
+    }
+}
+
+/// Whether the workflow.ts at `path` builds.
+priv fn builds(path: str) -> bool needs { workflow_build.Builder, std.sys.Fs } { (try workflow.load(path)).is_ok() }
+
+test "upgrading a package writes workflow.ts and updates the manifest" {
+    provide { Live } {
+        // The whole package, and its one file.
+        for input in ["", "/workflow.yaml"] {
+            in_package([("codemod.yaml", manifest_of("license: MIT\nworkflow: workflow.yaml\n")), ("workflow.yaml", says("Hello"))], { root =>
+                assert legacy("${root}${input}") == ""
+                assert text_at("${root}/workflow.ts").contains("await step(\"Hello\", shell(\"echo Hello\"));")
+                assert !layout.exists("${root}/workflow.yaml")
+                assert text_at("${root}/codemod.yaml") == manifest_of("license: MIT\nworkflow: workflow.ts\n")
+                assert builds("${root}/workflow.ts")
+            })?
+        }
+    }
+}
+
+test "upgrading a nested workflow updates its package's manifest" {
+    provide { Live } {
+        in_package([("codemod.yaml", manifest_of("workflow: flows/main.yaml\n")), ("flows/main.yaml", says("Hello"))], { root =>
+            assert legacy("${root}/flows/main.yaml") == ""
+            assert !layout.exists("${root}/flows/main.yaml")
+            let found = core.locate_workflow(root, .None) catch { why => why.message.clone() }
+            assert found == "${root}/flows/main.ts"
+        })?
+    }
+}
+
+test "upgrading a linked workflow keeps the manifest pointing at a real file" {
+    provide { Live } {
+        in_package([("codemod.yaml", manifest_of("workflow: alias.yaml\n")), ("flows/main.yaml", says("Hello"))], { root =>
+            std.sys.Fs.symlink("flows/main.yaml", "${root}/alias.yaml")?
+            assert legacy("${root}/alias.yaml") == ""
+            assert layout.is_file("${root}/flows/main.yaml") && layout.is_file("${root}/alias.ts")
+            let found = core.locate_workflow(root, .None) catch { why => why.message.clone() }
+            assert found == "${root}/alias.ts"
+        })?
+    }
+}
+
+test "upgrading a directory of packages upgrades each one" {
+    provide { Live } {
+        let files: Vec<(str, str)> = []
+        for name in ["recipes/a", "recipes/b", "node_modules/dep"] {
+            files.push(("${name}/codemod.yaml", manifest_of("workflow: workflow.yaml\n")))
+            files.push(("${name}/workflow.yaml", says("Hello")))
+        }
+        in_package(files, { root =>
+            assert legacy(root) == ""
+            for name in ["recipes/a", "recipes/b"] {
+                assert layout.is_file("${root}/${name}/workflow.ts") && !layout.exists("${root}/${name}/workflow.yaml")
+            }
+            assert layout.exists("${root}/node_modules/dep/workflow.yaml")
+        })?
+    }
+}
+
+test "the install hint names the workspace root once, and only when needed" {
+    provide { std.sys.Host } {
+        let workspace = r#"{ "workspaces": ["recipes/*"] }"#
+        in_package([(".git/HEAD", ""), ("package.json", workspace), ("recipes/a/package.json", r#"{ "name": "a" }"#)], { root =>
+            assert missing_codemod("${root}/recipes/a") == .Some("${root}/package.json")
+            layout.write_text("${root}/package.json", r#"{ "workspaces": ["recipes/*"], "devDependencies": { "codemod": "2.0.0" } }"#)?
+            assert missing_codemod("${root}/recipes/a").is_none()
+            // Outside of a workspace: the nearest package.json.
+            layout.write_text("${root}/package.json", r#"{ "name": "solo" }"#)?
+            assert missing_codemod("${root}/recipes/a") == .Some("${root}/recipes/a/package.json")
+        })?
+        assert relative_to("/w/x/package.json", "/w/x/recipes/a") == .Some("../../package.json")
+        assert relative_to("/w/x/recipes/a/package.json", "/w/x") == .Some("recipes/a/package.json")
+        assert relative_to("/w/package.json", "/w/1/2/3/4").is_none()
+        assert relative_to("/other/package.json", "/w").is_none()
+        assert types_hint("package.json").ends_with("npm install --save-dev codemod@${auth.VERSION}")
+    }
+}
+
+priv const PLAIN: str = "export default function transform(root: unknown): string | null {\n  return null;\n}\n"
+priv const CROSS_FILE: str = "import { jssgTransform } from \"codemod:ast-grep\";\nexport default async function transform(root) {\n  await jssgTransform((other) => other.root().text(), \"b.ts\", \"typescript\");\n  return null;\n}\n"
+priv const METRICS: str = "import { useMetricAtom } from 'codemod:metrics';\nconst hits = useMetricAtom('hits');\nexport default function transform(root) {\n  hits.increment();\n  return null;\n}\n"
+
+test "a transform is called from a callback, through the adapter where it needs it" {
+    provide { Live } {
+        in_package([("codemod.yaml", manifest_of("workflow: workflow.yaml\n")), ("src/workflow.ts", PLAIN), ("workflow.yaml", rewrites("src/workflow.ts"))], { root =>
+            assert legacy(root) == ""
+            let source = text_at("${root}/workflow.ts")
+            assert source.contains("import transform from \"./src/workflow.ts\";")
+            assert !source.contains("codemod/compat")
+            assert builds("${root}/workflow.ts")
+        })?
+        in_package([("codemod.yaml", manifest_of("workflow: workflow.yaml\n")), ("src/codemod.ts", CROSS_FILE), ("workflow.yaml", rewrites("src/codemod.ts"))], { root =>
+            assert legacy(root) == ""
+            let source = text_at("${root}/workflow.ts")
+            assert source.contains("import * as codemodTransform from \"./src/codemod.ts\";")
+            assert source.contains("import { jssgFile } from \"codemod/compat\";")
+            assert source.contains("jssgFile(codemodTransform, file")
+            assert !source.contains("codemod-internal")
+            // The transform is the package's own file, unchanged.
+            assert text_at("${root}/src/codemod.ts") == CROSS_FILE
+            assert builds("${root}/workflow.ts")
+        })?
+    }
+}
+
+test "a transform that used metrics gets the module and a wrapper" {
+    provide { Live } {
+        in_package([("codemod.yaml", manifest_of("workflow: workflow.yaml\n")), ("scripts/codemod.ts", METRICS), ("workflow.yaml", rewrites("scripts/codemod.ts"))], { root =>
+            assert legacy(root) == ""
+            assert text_at("${root}/scripts/codemod.ts").contains("from '../__codemod_v1/metrics.ts'")
+            assert layout.is_file("${root}/__codemod_v1/metrics.ts") && layout.is_file("${root}/__codemod_v1/scripts__codemod.ts")
+            assert text_at("${root}/workflow.ts").contains("./__codemod_v1/scripts__codemod.ts")
+            assert builds("${root}/workflow.ts")
+        })?
+    }
+}
+
+/// Why this package is not upgraded; it has to stay as it is.
+priv fn untouched(files: Vec<(str, str)>) -> str needs { compat.Scripts, std.sys.Host } fails { std.sys.IoError } {
+    let why = ""
+    in_package(files, { root =>
+        let before = files_in(root)?
+        why = legacy(root).replace("${root}/", "")
+        assert files_in(root)? == before
+    })?
+    why
+}
+
+test "a package that cannot be upgraded stays as it is" {
+    provide { Live } {
+        let state = "import { setState } from \"codemod:workflow\";\nexport default function t(root) { setState('a', 1); return null; }\n"
+        assert untouched([("workflow.yaml", rewrites("codemod.ts")), ("codemod.ts", state)])?.contains("codemod.ts calls setState")
+
+        // Both would become build.ts.
+        let two = manifest_of("workflows:\n  - name: a\n    default: true\n    path: flows/build.yaml\n  - name: b\n    path: flows/build.yml\n")
+        assert untouched([("codemod.yaml", two), ("flows/build.yaml", says("One")), ("flows/build.yml", says("Two"))])?
+            == "flows/build.yaml and flows/build.yml would both write flows/build.ts; nothing was changed. Rename one of them (or upgrade them one at a time) first"
+
+        // A support file must not replace one already there.
+        let mine = [("codemod.yaml", manifest_of("workflow: workflow.yaml\n")), ("scripts/codemod.ts", METRICS.clone()), ("workflow.yaml", rewrites("scripts/codemod.ts")), ("__codemod_v1/metrics.ts", "// mine\n")]
+        assert untouched(mine.to_vec())? == "__codemod_v1/metrics.ts already exists (upgrading workflow.yaml would replace it); nothing was changed. Remove it or move it before upgrading"
+
+        let bad = manifest_of("license: MIT\nworkflows:\n  - name: good\n    default: true\n    path: good.yaml\n  - name: bad\n    path: bad.yaml\n")
+        assert untouched([("codemod.yaml", bad), ("good.yaml", says("Hi")), ("bad.yaml", "version: \"1\"\nnodes: [")])?.starts_with("bad.yaml: ")
+    }
+}
+
+test "what a legacy upgrade prints" {
+    provide { Live } {
+        in_package([("codemod.yaml", manifest_of("workflow: workflow.yaml\n")), ("workflow.yaml", says("Hi"))], { root => provide { std.sys.Stdio.Capture } {
+            let args = Upgrade { path: .Some(root.clone()), dry_run: true, keep_yaml: true }
+            args.run_legacy()?
+            assert std.sys.Stdio.Capture.stdout_text()?.starts_with("// ${root}/workflow.ts\n// Generated from workflow.yaml")
+            assert !layout.exists("${root}/workflow.ts")
+            std.sys.Stdio.Capture.clear_stdout()
+            args.dry_run = false
+            args.run_legacy()?
+            assert std.sys.Stdio.Capture.stdout_text()? == "✓ workflow.yaml -> workflow.ts\n✓ updated codemod.yaml\n\nCheck the result with: codemod workflow validate -w ${root}\n"
+            assert layout.exists("${root}/workflow.yaml")
+            std.sys.Stdio.Capture.clear_stdout()
+            args.run_legacy()?
+            assert std.sys.Stdio.Capture.stdout_text()? == "Nothing to upgrade: no workflow.yaml found in ${root}\n"
+            let none = Upgrade { path: .Some("${root}/none") }
+            assert (match (try none.run_legacy()) { .Ok(_) => "", .Err(why) => why.text() }) == "${root}/none does not exist"
+        } })?
+    }
+}

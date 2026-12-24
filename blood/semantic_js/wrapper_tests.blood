@@ -1,0 +1,261 @@
+/// A repository's own functions around a library call: which arguments of
+/// their callers reach the call.
+namespace semantic_js
+
+/// The second parameter of each reaches `sink`.
+priv struct Wrapper {
+    file: str
+    name: str
+    parameter: str
+    /// What its callers pass for the parameter, separated by spaces.
+    arguments: str
+    sink: str = "lib.sign"
+}
+
+priv const WRAPPERS: [Wrapper; 21] = [
+    Wrapper { file: "local.js", name: "plainSign", parameter: "plainParam", arguments: "plainCallKey plainCallKey2" }
+    Wrapper { file: "local.js", name: "arrowSign", parameter: "arrowParam", arguments: "arrowCallKey" }
+    Wrapper { file: "local.js", name: "objectSign", parameter: "objectParam", arguments: "objectCallKey" }
+    Wrapper { file: "local.js", name: "propSign", parameter: "propParam", arguments: "propCallKey" }
+    Wrapper { file: "local.js", name: "shorthandSign", parameter: "shortParam", arguments: "shortCallKey" }
+    Wrapper { file: "local.js", name: "assignedSign", parameter: "assignedParam", arguments: "assignedCallKey assignedCallKeyB" }
+    Wrapper { file: "local.js", name: "lateSign", parameter: "lateParam", arguments: "lateCallKey" }
+    Wrapper { file: "local.js", name: "staticSign", parameter: "staticParam", arguments: "staticCallKey" }
+    Wrapper { file: "local.js", name: "fieldSign", parameter: "fieldParam", arguments: "fieldCallKey" }
+    Wrapper { file: "local.js", name: "joseSign", parameter: "joseParam", arguments: "joseCallKey", sink: ".sign(joseParam)" }
+    Wrapper { file: "export-fn.js", name: "exportSign", parameter: "exportParam", arguments: "exportCallKey exportCallKey2" }
+    Wrapper { file: "export-obj.js", name: "objectSign", parameter: "exportObjParam", arguments: "exportObjCallKey" }
+    Wrapper { file: "export-assign.js", name: "exportAssignedSign", parameter: "exportAsgParam", arguments: "exportAsgCallKey" }
+    Wrapper { file: "export-class.js", name: "sign", parameter: "exportClsParam", arguments: "exportClsCallKey" }
+    Wrapper { file: "cjs-exports.js", name: "cjsExportSign", parameter: "cjsExportParam", arguments: "cjsExportCallKey" }
+    Wrapper { file: "cjs-object.js", name: "sign", parameter: "cjsObjParam", arguments: "cjsObjCallKey" }
+    Wrapper { file: "cjs-assign.js", name: "cjsAssignSign", parameter: "cjsAsgParam", arguments: "cjsAsgCallKey" }
+    Wrapper { file: "ts-jwt.ts", name: "tsSign", parameter: "tsParam", arguments: "tsCallKey" }
+    Wrapper { file: "ts-jwt.ts", name: "tsArrow", parameter: "tsArrowParam", arguments: "tsArrowCallKey" }
+    Wrapper { file: "ts-jwt.ts", name: "tsStaticSign", parameter: "tsClsParam", arguments: "tsClsCallKey" }
+    Wrapper { file: "ts-jwt.ts", name: "tsAssignedSign", parameter: "tsAsgParam", arguments: "tsAsgCallKey" }
+]
+
+priv const LOCAL: str = r#"
+function plainSign(payload, plainParam, plainAlgParam) {
+  return lib.sign(payload, plainParam, { algorithm: plainAlgParam });
+}
+plainSign(plainPayload, plainCallKey, plainCallAlg);
+plainSign(plainPayload2, plainCallKey2, plainCallAlg2);
+
+const arrowSign = (payload, arrowParam, alg) => lib.sign(payload, arrowParam, { algorithm: alg });
+arrowSign(arrowPayload, arrowCallKey, "HS256");
+
+const ObjectJWT = {
+  objectSign(payload, objectParam, alg) {
+    return lib.sign(payload, objectParam, { algorithm: alg });
+  },
+  propSign: function propSign(payload, propParam, alg) {
+    return lib.sign(payload, propParam, { algorithm: alg });
+  },
+};
+ObjectJWT.objectSign(objectPayload, objectCallKey, "HS256");
+ObjectJWT.propSign(propPayload, propCallKey, "HS256");
+
+const shorthandSign = function shorthandSign(payload, shortParam, alg) {
+  return lib.sign(payload, shortParam, { algorithm: alg });
+};
+const ShorthandJWT = { shorthandSign };
+ShorthandJWT.shorthandSign(shortPayload, shortCallKey, "HS256");
+
+const AssignedJWT = {};
+AssignedJWT.sign = function assignedSign(payload, assignedParam, alg) {
+  return lib.sign(payload, assignedParam, { algorithm: alg });
+};
+AssignedJWT.sign(assignedPayload, assignedCallKey, "HS256");
+AssignedJWT["sign"](assignedPayloadB, assignedCallKeyB, "HS256");
+
+let LateJWT;
+LateJWT.sign = function lateSign(payload, lateParam, alg) {
+  return lib.sign(payload, lateParam, { algorithm: alg });
+};
+LateJWT.sign(latePayload, lateCallKey, "HS256");
+
+class StaticJWT {
+  static staticSign(payload, staticParam, alg) {
+    return lib.sign(payload, staticParam, { algorithm: alg });
+  }
+  static fieldSign = function fieldSign(payload, fieldParam, alg) {
+    return lib.sign(payload, fieldParam, { algorithm: alg });
+  };
+}
+StaticJWT.staticSign(staticPayload, staticCallKey, "ES256");
+StaticJWT.fieldSign(fieldPayload, fieldCallKey, "ES256");
+
+function joseSign(payload, joseParam, joseAlgParam) {
+  return new SignJWT(payload).setProtectedHeader({ alg: joseAlgParam }).sign(joseParam);
+}
+joseSign(josePayload, joseCallKey, joseCallAlg);
+"#
+
+priv fn wrapper_files() -> [(str, str); 12] {
+    [
+        // In one file: a function, an arrow, methods of objects, an assigned
+        // property, statics of a class, and a chain of calls.
+        ("local.js", LOCAL)
+        ("export-fn.js", r#"
+export function exportSign(payload, exportParam, alg) {
+  return lib.sign(payload, exportParam, { algorithm: alg });
+}
+"#)
+        ("export-obj.js", r#"
+export const ExportObject = {
+  objectSign(payload, exportObjParam, alg) {
+    return lib.sign(payload, exportObjParam, { algorithm: alg });
+  },
+};
+"#)
+        ("export-assign.js", r#"
+export const ExportAssigned = {};
+ExportAssigned.sign = function exportAssignedSign(payload, exportAsgParam, alg) {
+  return lib.sign(payload, exportAsgParam, { algorithm: alg });
+};
+"#)
+        ("export-class.js", r#"
+export class ExportClass {
+  static sign(payload, exportClsParam, alg) {
+    return lib.sign(payload, exportClsParam, { algorithm: alg });
+  }
+}
+"#)
+        ("app.js", r#"
+import { exportSign } from "./export-fn.js";
+import { ExportObject } from "./export-obj.js";
+import { ExportAssigned } from "./export-assign.js";
+import { ExportClass } from "./export-class.js";
+exportSign(exportPayload, exportCallKey, "HS256");
+exportSign(exportPayload2, exportCallKey2, "HS256");
+ExportObject.objectSign(exportObjPayload, exportObjCallKey, "HS256");
+ExportAssigned.sign(exportAsgPayload, exportAsgCallKey, "HS256");
+ExportClass.sign(exportClsPayload, exportClsCallKey, "ES256");
+"#)
+        ("cjs-exports.js", r#"
+function cjsExportSign(payload, cjsExportParam, alg) {
+  return lib.sign(payload, cjsExportParam, { algorithm: alg });
+}
+exports.sign = cjsExportSign;
+"#)
+        ("cjs-object.js", r#"
+module.exports = {
+  sign(payload, cjsObjParam, alg) {
+    return lib.sign(payload, cjsObjParam, { algorithm: alg });
+  },
+};
+"#)
+        ("cjs-assign.js", r#"
+const JWT = {};
+JWT.sign = function cjsAssignSign(payload, cjsAsgParam, alg) {
+  return lib.sign(payload, cjsAsgParam, { algorithm: alg });
+};
+module.exports = JWT;
+"#)
+        ("cjs-app.js", r#"
+const Exported = require("./cjs-exports.js");
+const AsObject = require("./cjs-object.js");
+const Assigned = require("./cjs-assign.js");
+Exported.sign(cjsExportPayload, cjsExportCallKey, "HS256");
+AsObject.sign(cjsObjPayload, cjsObjCallKey, "HS256");
+Assigned.sign(cjsAsgPayload, cjsAsgCallKey, "HS256");
+"#)
+        ("ts-jwt.ts", r#"
+export function tsSign(payload: string, tsParam: string, alg: string) {
+  return lib.sign(payload, tsParam, { algorithm: alg });
+}
+export const tsArrow = (payload: string, tsArrowParam: string, alg: string) =>
+  lib.sign(payload, tsArrowParam, { algorithm: alg });
+export class TsJWT {
+  static tsStaticSign(payload: string, tsClsParam: string, alg: string) {
+    return lib.sign(payload, tsClsParam, { algorithm: alg });
+  }
+}
+export const TsAssigned: Record<string, unknown> = {};
+TsAssigned.sign = function tsAssignedSign(payload: string, tsAsgParam: string, alg: string) {
+  return lib.sign(payload, tsAsgParam, { algorithm: alg });
+};
+"#)
+        ("ts-app.ts", r#"
+import { tsSign, tsArrow, TsJWT, TsAssigned } from "./ts-jwt";
+tsSign(tsPayload, tsCallKey, "HS256");
+tsArrow(tsArrowPayload, tsArrowCallKey, "HS256");
+TsJWT.tsStaticSign(tsClsPayload, tsClsCallKey, "ES256");
+TsAssigned.sign(tsAsgPayload, tsAsgCallKey, "HS256");
+"#)
+    ]
+}
+
+/// Whether what is at a range reaches some text in a few hops inside of its
+/// function.
+priv fn reaches(t: Trial, file: str, start: language_core.ByteRange, wanted: str) -> bool needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let open: Vec<language_core.ByteRange> = [start]
+    let seen: Set<language_core.ByteRange> = Set.new()
+    for _ in 0..6 {
+        let next: Vec<language_core.ByteRange> = []
+        for range in open {
+            if !seen.insert(range) { continue }
+            for step in steps_of(t.flow(file, range, language_core.FlowOptions { direction: .Forward, one_hop: true, across_calls: true })?) {
+                if step.crossing.is_some() { continue }
+                if step.text.contains(wanted) { return true }
+                next.push(step.range)
+            }
+        }
+        open = next
+    }
+    false
+}
+
+/// Who calls a function. Its name can be the key of a property before it is
+/// the function, so every place is tried.
+priv fn callers_by_name(t: Trial, file: str, name: str) -> Vec<str> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    for range in names_of(t.text(file), name) { if (try t.callers(file, range)).ok() is .Some(found) { return call_sites(found) } }
+    []
+}
+
+priv fn has_step(steps: Vec<Step>, text: str, index: u32) -> bool { steps.any({ step => step.text == text && step.index == .Some(index) }) }
+
+/// The first of the files that has some text.
+priv fn file_with(wanted: str) -> str {
+    for (file, text) in wrapper_files() { if text.contains(wanted) { return file.clone() } }
+    ""
+}
+
+priv fn check_wrapper(t: Trial, wrapper: Wrapper) needs { std.r#test.Asserts, engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let about = "${wrapper.file}:${wrapper.name}"
+    let places = names_of(t.text(wrapper.file), wrapper.parameter)
+    let arguments = std.text.split(wrapper.arguments, " ")
+    let sites = callers_by_name(t, wrapper.file, wrapper.name)
+    let inside = steps_of(t.flow(wrapper.file, places[1], language_core.FlowOptions { one_hop: true, across_calls: true })?)
+    std.r#test.assert_msg(inside.any({ step => step.kind == .Parameter && step.text == wrapper.parameter && step.index == .Some(1) }), "$about: the use comes from the parameter")
+    std.r#test.assert_msg(reaches(t, wrapper.file, places[0], wrapper.sink)?, "$about: the parameter reaches the call")
+    let passed = t.hop(wrapper.file, places[0], .Backward)?
+    for argument in arguments {
+        std.r#test.assert_msg(sites.any({ site => site.contains(argument) }), "$about: the call with $argument is a caller")
+        std.r#test.assert_msg(passed.any({ step => step.text == argument && step.via == .Parameter && step.crossing == .Some(.Out) && step.index == .Some(1) }), "$about: the parameter comes from $argument")
+        let file = file_with(argument)
+        let into = t.hop(file, names_of(t.text(file), argument)[0], .Forward)?
+        let enters = into.any({ step => step.file == wrapper.file && step.text == wrapper.parameter && step.kind == .Parameter && step.via == .Parameter && step.crossing == .Some(.Into) && step.index == .Some(1) })
+        std.r#test.assert_msg(enters, "$about: $argument enters the parameter")
+        // What one call passes does not come out at another one.
+        for other in arguments { std.r#test.assert_msg(other == argument || !into.any({ step => step.text == other }), "$about: $argument does not reach $other") }
+    }
+}
+
+test "the arguments of callers reach the library call inside a wrapper" {
+    provide { Machine } {
+        in_workspace(wrapper_files(), { t =>
+            for wrapper in WRAPPERS { check_wrapper(t, wrapper)? }
+            // Also as a property of an object that is passed.
+            let algorithm = names_of(LOCAL, "plainAlgParam")[0]
+            let passed = t.hop("local.js", algorithm, .Backward)?
+            for argument in ["plainCallAlg", "plainCallAlg2"] { assert has_step(passed, argument, 2) }
+            assert reaches(t, "local.js", algorithm, "plainAlgParam")?
+            // What the library call returns comes out of the call.
+            let returned = t.hop("local.js", range_of(LOCAL, "plainSign(plainPayload, plainCallKey, plainCallAlg)"), .Backward)?
+            assert returned.any({ step => step.text.contains("lib.sign") && step.via == .Return && step.crossing == .Some(.Into) })
+        })?
+    }
+}

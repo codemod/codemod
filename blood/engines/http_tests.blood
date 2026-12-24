@@ -1,0 +1,24 @@
+namespace engines
+
+priv fn failure(request: web.Request) -> str needs { web.Web } {
+    try { "answered ${web.Web.send(request)?.status}" } catch { why => "${why.reason}: ${std.text.join(why.causes, ", ")}" }
+}
+
+test "a request without a server fails with the reason" {
+    provide { std.sys.Host, Http } {
+        let why = failure(web.get("http://127.0.0.1:1/x"))
+        assert why.starts_with("error sending request for url (http://127.0.0.1:1/x): ")
+    }
+}
+
+test "requests that cannot be sent fail" {
+    provide { std.sys.Host, Http } {
+        assert failure(web.get("nonsense")) == "builder error: relative URL without a base"
+        assert failure(web.Request { method: "B AD", url: "http://127.0.0.1:1/" }) == "invalid HTTP method: "
+    }
+}
+
+test "messages keep line breaks in their body" {
+    let bytes = message(std.json.Value.Str("a\nb"), std.bytes.of_str("c\nd").view_of())
+    assert std.text.from_utf8_lossy(bytes.view_of()) == "\"a\\nb\"\nc\nd"
+}

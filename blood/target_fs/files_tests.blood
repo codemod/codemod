@@ -1,0 +1,85 @@
+namespace target_fs
+
+priv fn why(result: Result<(), Failed>) -> str { match result { .Ok(_) => "", .Err(bad) => bad.why.clone() } }
+
+test "new files are seen in their transaction, and gone when it fails" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("files") { dir =>
+            provide { staging.InMemory(.Disk) } {
+                let me = staging.new_worker()
+                let files = Files.new(dir, me)
+                staging.Staging.begin(me)
+                files.create("dir/new.txt", "text")?
+                assert files.exists("dir")?
+                assert files.read("dir/new.txt")? == "text"
+                assert files.list("**/*.txt")? == ["dir/new.txt"]
+                assert why(try files.create("dir", "")) == "files.create('dir'): already exists"
+                assert why(try files.create("dir/new.txt", "")) == "files.create('dir/new.txt'): already exists"
+                staging.Staging.finish(me, false)
+                assert !files.exists("dir")?
+                assert staging.Staging.created().is_empty()
+            }
+        }?
+    }
+}
+
+/// What the `fs` of 1.x writes: both kept for the commit, and gone with a
+/// failed transaction.
+test "writing replaces and removing deletes, in their transaction" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("files") { dir =>
+            std.sys.Fs.write("${dir}/a.txt", std.bytes.of_str("old"))?
+            provide { staging.InMemory(.Disk) } {
+                let me = staging.new_worker()
+                let files = Files.new(dir, me)
+                staging.Staging.begin(me)
+                files.write("a.txt", "new")?
+                assert files.read("a.txt")? == "new"
+                files.write("b.txt", "b")?
+                files.write("b.txt", "bb")?
+                assert files.read("b.txt")? == "bb"
+                files.remove("a.txt")?
+                assert !files.exists("a.txt")?
+                assert why(try files.remove("a.txt")) == "ENOENT: no such file or directory, unlink 'a.txt'"
+                assert files.list("*.txt")? == ["b.txt"]
+                files.write("a.txt", "again")?
+                assert files.read("a.txt")? == "again"
+                files.remove("a.txt")?
+                assert staging.Staging.deleted().len() == 1
+                assert why(try files.write(".", "")) == "EISDIR: illegal operation on a directory, open '.'"
+                staging.Staging.finish(me, false)
+                assert files.read("a.txt")? == "old"
+                assert !files.exists("b.txt")?
+                assert staging.Staging.deleted().is_empty()
+                assert std.sys.Fs.read_text("${dir}/a.txt")? == "old"
+            }
+        }?
+    }
+}
+
+test "links are not followed" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("files") { made =>
+            let dir = std.sys.Fs.resolve(made)?
+            std.sys.Fs.make_dir_all("${dir}/target")?
+            std.sys.Fs.make_dir_all("${dir}/outside")?
+            std.sys.Fs.write("${dir}/outside/secret.txt", std.bytes.of_str("outside"))?
+            std.sys.Fs.symlink("${dir}/outside", "${dir}/target/link")?
+            provide { staging.InMemory(.Disk) } {
+                let files = Files.new("${dir}/target", staging.new_worker())
+                let refused = "files: 'link/new.txt' must stay inside the target (symlinks are not followed)"
+                assert why(try files.create("link/new.txt", "")) == refused
+                assert (try files.read("link/secret.txt")) is .Err(bad) && bad.why.contains("inside the target")
+                assert (try files.exists("link/secret.txt")) is .Err(bad) && bad.why.contains("inside the target")
+                assert files.list("**/*.txt")?.is_empty()
+                assert (try files.list("../*.txt")) is .Err(bad) && bad.why == "files.list('../*.txt'): the glob must stay inside the target"
+            }
+        }?
+    }
+}
+
+test "a workflow of 2.0 has no fs, and one of 1.x a substitute" {
+    assert is_fs("node:fs/promises") && !is_fs("fs-extra")
+    assert fs_module("node:fs", true)? == "codemod-internal:fs-compat"
+    assert (try fs_module("fs", false)) is .Err(bad) && bad.why.starts_with("Error loading module 'fs': fs is not available in 2.0 workflows")
+}

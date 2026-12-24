@@ -1,0 +1,29 @@
+/// What the `jssg` commands need from other parts of the CLI.
+namespace jssg
+
+/// The check for changes that git could not bring back.
+pub service GitCheck {
+    /// Fails unless the files at `path` may be changed: they are committed,
+    /// `allow_dirty` says so, or the person at the terminal does.
+    fn check(path: str, allow_dirty: bool, no_interactive: bool) fails { console.Failure };
+}
+
+/// Errors as the CLI shows them: a JavaScript error with the source around it.
+pub service Diagnostics {
+    fn render(message: str) -> str;
+}
+
+/// The progress bar of a run, on standard error.
+pub service Progress default Progress.Hidden {
+    fn started(total: u64);
+    fn at(file: str);
+    fn advanced();
+    fn ended();
+}
+
+pub layer Progress.Hidden: Progress {
+    fn started(total: u64) {}
+    fn at(file: str) {}
+    fn advanced() {}
+    fn ended() {}
+}

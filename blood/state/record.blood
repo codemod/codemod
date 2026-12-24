@@ -1,0 +1,339 @@
+/// What is kept of a run: its record, and one record per step, saved as soon
+/// as the step finishes. Resuming a run replays that history.
+namespace state
+
+@derive(Copy, Eq)
+pub enum RunStatus {
+    Running
+    AwaitingApproval
+    /// Stopped on request (Ctrl-C, `stop {mode: "pause"}`): resume continues it.
+    Paused
+    Succeeded
+    Failed
+    /// Canceled (`workflow cancel`, `stop {mode: "cancel"}`): over; resuming
+    /// it takes `--force`.
+    Canceled
+    /// An approval was rejected: over; earlier steps' changes stay, and
+    /// resuming it takes `--force`.
+    Rejected
+}
+
+/// Whether a run may be continued. Every rule about which statuses can be
+/// resumed lives here.
+@derive(Copy, Eq)
+pub enum Resumable {
+    Yes
+    /// Only when asked to on purpose (`--force`): the run was ended by a person.
+    WithForce
+    /// It succeeded: there is nothing left to run.
+    No
+}
+
+/// Whether the run has ended, for good or until it is resumed: it has an end
+/// time.
+pub fn RunStatus.is_finished(s: RunStatus) -> bool { s is .Succeeded | .Failed | .Canceled | .Rejected }
+
+pub fn RunStatus.resumable(s: RunStatus) -> Resumable {
+    match s {
+        .Running | .AwaitingApproval | .Paused | .Failed => .Yes
+        .Canceled | .Rejected => .WithForce
+        .Succeeded => .No
+    }
+}
+
+pub fn RunStatus.as_str(s: RunStatus) -> str {
+    match s {
+        .Running => "running"
+        .AwaitingApproval => "awaiting-approval"
+        .Paused => "paused"
+        .Succeeded => "succeeded"
+        .Failed => "failed"
+        .Canceled => "canceled"
+        .Rejected => "rejected"
+    }
+}
+
+/// One workflow run.
+@derive(Eq)
+pub struct RunRecord {
+    pub id: str
+    /// Display name, e.g. the package name.
+    pub name: Option<str> = .None
+    /// The workflow file (`workflow.ts`, or `workflow.yaml` run through the
+    /// compatibility layer).
+    pub workflow_path: str
+    pub target: str
+    pub params: std.json.Value = .Null
+    pub status: RunStatus
+    pub started_at: std.time.Timestamp
+    pub ended_at: Option<std.time.Timestamp> = .None
+    /// Set while the run waits for a manual approval: what is being approved.
+    /// Also kept when the run was paused while the approval waited.
+    pub awaiting: Option<str> = .None
+    /// With `awaiting`: the id of the question waiting (`approval:3`), which
+    /// `workflow resume --approve <id>` gives. Kept on a run paused at it.
+    pub question: Option<str> = .None
+    pub error: Option<str> = .None
+    /// The workflow's return value once it succeeds, or the output a
+    /// workflow gave `fail()`.
+    pub output: Option<std.json.Value> = .None
+    /// The exit code a workflow gave `fail()`; `None` for every other ending.
+    pub exit_code: Option<i32> = .None
+    /// What the run was started with, so resuming it continues the same way.
+    pub settings: RunSettings = RunSettings {}
+    /// The codemod version that last executed the run. Its step keys are
+    /// that version's: function steps are keyed by a hash of the code it
+    /// generated. `None` for runs from before versions were recorded.
+    pub codemod_version: Option<str> = .None
+    /// Set when `params` is in the stored form of `Redactions`: secret
+    /// parameters replaced by name, known secrets in the others replaced.
+    /// `None`: `params` are as the run was given them.
+    pub redactions: Option<Redactions> = .None
+}
+
+/// A run in the store this version cannot read: a newer (or much older)
+/// codemod wrote it. Listed so it does not silently disappear.
+pub struct UnreadableRun {
+    pub id: str
+    /// The version that wrote it, when the record says.
+    pub codemod_version: Option<str>
+    pub started_at: Option<std.time.Timestamp>
+    /// Why it cannot be read.
+    pub error: str
+}
+
+/// The choices a run was started with that its steps depend on.
+@derive(Eq)
+pub struct RunSettings {
+    /// Runtime capabilities granted to transforms (`fs`, `fetch`, ...).
+    pub capabilities: Vec<str> = []
+    /// Whether `branch`, `commit` and `pullRequest` steps touch git.
+    pub managed_git: bool = false
+    /// The coding agent chosen for `agent(...)` steps.
+    pub agent: Option<str> = .None
+    /// What runs the workflow's JavaScript: `"quickjs"` (the codemod CLI) or
+    /// the host that embeds the engine (`"node"`). Each records steps its own
+    /// way, so a run is resumed where it started.
+    pub host: Option<str> = .None
+    /// The run still has to check for uncommitted changes before it first
+    /// changes its target: it was started with the check, and has not passed
+    /// it yet. A resume checks then.
+    pub check_uncommitted: bool = false
+    /// The workflow is the person's own (a local file or directory they
+    /// named), not a package from a registry: an unattended run does what
+    /// its steps run and send without `--approve`. Recorded, so a resumed
+    /// run of a registry package does not become trusted.
+    pub trusted: bool = false
+}
+
+/// How an execution of a run ended, as far as the record goes.
+pub enum Outcome {
+    Succeeded { output: std.json.Value }
+    Failed { error: str }
+    /// The workflow called `fail()`: failed, with an output and an exit code.
+    FailedWithOutput { error: str, output: std.json.Value, exit_code: i32 }
+    Canceled
+    /// Stopped on request, to be resumed.
+    Paused
+    /// An approval was rejected: what it asked.
+    Rejected { message: str }
+    /// Waiting for an approval: what is being approved.
+    AwaitingApproval { message: str }
+}
+
+/// Why a run cannot be continued.
+@derive(Copy, Eq)
+pub enum NotResumable {
+    AlreadySucceeded
+    /// Canceled or rejected, and not forced.
+    Ended { status: RunStatus }
+}
+
+/// Mark the run as running again, to continue it. A run that succeeded has
+/// nothing left to continue; one that was canceled or rejected is continued
+/// only with `force` (see `RunStatus.resumable`).
+pub fn RunRecord.reopen(mut run: RunRecord, force: bool) fails { NotResumable } {
+    match run.status.resumable() {
+        .No => fail NotResumable.AlreadySucceeded
+        .WithForce if !force => fail NotResumable.Ended(run.status)
+        _ => {}
+    }
+    run.status = .Running
+    run.ended_at = .None
+    run.awaiting = .None
+    run.question = .None
+    run.error = .None
+}
+
+/// Record how this execution ended.
+pub fn RunRecord.conclude(mut run: RunRecord, outcome: Outcome) needs { std.sys.Clock } {
+    run.awaiting = .None
+    run.question = .None
+    run.error = .None
+    run.exit_code = .None
+    match outcome {
+        .Succeeded { output } => {
+            run.status = .Succeeded
+            run.output = .Some(output.clone())
+        }
+        .Failed { error } => {
+            run.status = .Failed
+            run.error = .Some(error.clone())
+            run.output = .None
+        }
+        .FailedWithOutput { error, output, exit_code } => {
+            run.status = .Failed
+            run.error = .Some(error.clone())
+            run.output = .Some(output.clone())
+            run.exit_code = .Some(exit_code)
+        }
+        .Canceled => run.status = .Canceled
+        .Paused => run.status = .Paused
+        .Rejected { message } => {
+            run.status = .Rejected
+            run.error = .Some("rejected: ${message}")
+        }
+        .AwaitingApproval { message } => {
+            run.status = .AwaitingApproval
+            run.awaiting = .Some(message.clone())
+        }
+    }
+    run.ended_at = if run.status.is_finished() { .Some(std.sys.Clock.wall()) } else { .None }
+}
+
+@derive(Copy, Eq)
+pub enum StepStatus {
+    /// A side-effecting step began, but no final outcome is known.
+    Started
+    /// The operator chose to continue without repeating an interrupted step.
+    Skipped
+    Succeeded
+    /// The step finished, but some of its files failed; `error` says how
+    /// many. It counts as finished: a resume reuses its result.
+    Partial
+    Failed
+    /// The run was canceled while the step ran; it runs again on resume.
+    Canceled
+    /// The step waits for an approval; it runs again on resume.
+    AwaitingApproval
+    /// The approval this step asked for was rejected: the run ended there.
+    Rejected
+    /// The step is waiting, for a time or an event (`sleep`, `waitForEvent`).
+    /// Recorded when the wait begins, so a resume counts the time already
+    /// waited.
+    Waiting
+}
+
+pub fn StepStatus.as_str(s: StepStatus) -> str {
+    match s {
+        .Started => "started"
+        .Skipped => "skipped"
+        .Succeeded => "succeeded"
+        .Partial => "partial"
+        .Failed => "failed"
+        .Canceled => "canceled"
+        .AwaitingApproval => "awaiting-approval"
+        .Rejected => "rejected"
+        .Waiting => "waiting"
+    }
+}
+
+/// The recorded outcome of one step.
+@derive(Eq)
+pub struct StepRecord {
+    /// The step's place in the run's list of steps: the order steps were
+    /// first issued in. It stays the step's when a resume runs it again.
+    pub position: u64
+    pub label: str
+    /// Canonical form of the step's label and task. A resume takes a step
+    /// for a recorded one when their keys are equal.
+    pub key: str
+    pub status: StepStatus
+    pub result: Option<std.json.Value> = .None
+    pub error: Option<str> = .None
+    /// When a successful or partial step finished, in milliseconds since the epoch.
+    /// The workflow body's clock advances to it, also on replay.
+    pub finished_at: Option<i64> = .None
+    /// The order in which the run's steps finished. Replaying a run settles
+    /// its steps in this order, so the body sees them as it did the first time.
+    pub seq: Option<u64> = .None
+    /// The step did not run: a test gave its result.
+    pub given: bool = false
+    /// When a `sleep` or `waitForEvent` step began to wait, in milliseconds
+    /// since the epoch. Kept while the wait is interrupted and continued.
+    pub since: Option<i64> = .None
+    /// How many times the step ran, when its `retries` made that more than once.
+    pub attempts: Option<u32> = .None
+    /// For a step that works on files (`forEachFile`, `astGrep`, a nested
+    /// `codemod`): how many of its files failed, of how many.
+    pub files: Option<FileCount> = .None
+    /// How long the step's last run took, in milliseconds.
+    pub duration_ms: Option<u64> = .None
+    /// Set when the record's label, key, result and error are in the stored
+    /// form of `Redactions`: which known secrets the engine replaced in
+    /// them. `None`: the text is as the step gave it.
+    pub redactions: Option<Redactions> = .None
+}
+
+/// How many of the step's files failed, including hard failures. Records
+/// from before the count was kept have it in `error` only ("2 of 10 files
+/// failed").
+pub fn StepRecord.failed_files(step: StepRecord) -> u64 {
+    if step.files is .Some(files) { return files.failed }
+    if step.status != StepStatus.Partial { return 0 }
+    let .Some(error) = step.error else { return 1 }
+    std.num.parse_u64(error.split(" ")[0]) ?? 1
+}
+
+/// The version of the stored form `Redactions` describes that this codemod
+/// writes and reads.
+pub const REDACTIONS_FORMAT: u32 = 1
+
+/// The stored form of a record that went through secret redaction, written
+/// by the engine that replaced the values.
+///
+/// In the record's text, `[redacted:<source>]` stands for a value the
+/// engine replaced, and `[redacted!` for the literal text `[redacted`
+/// (so text that looked like a marker before is kept apart from markers).
+/// A marker is only one of these when its source is listed in `sources`.
+@derive(Eq)
+pub struct Redactions {
+    /// The version of the stored form: `REDACTIONS_FORMAT`.
+    pub format: u32 = 0
+    /// The sources (`param.token`, `env.GITHUB_TOKEN`) of the values replaced.
+    pub sources: Vec<str> = []
+    /// Run records: the parameters replaced whole, by name.
+    pub params: Vec<str> = []
+    /// Step records: the replaced values that more than one source gave.
+    pub shared: Vec<SharedValue> = []
+}
+
+/// A replaced value that several sources gave when it was recorded (two
+/// secret parameters with the same value). Its marker names one of them; a
+/// resume fills it in from whichever still gives that value, so the step
+/// still matches when the others have changed.
+@derive(Eq)
+pub struct SharedValue {
+    /// The marker's source first, then the others that gave the value.
+    pub sources: Vec<str>
+    /// The value's keyed fingerprint (`hmac-sha256:<hex>`, under the
+    /// store's `RunStore.local_key`).
+    pub fingerprint: str
+}
+
+/// How many of a step's files failed, of how many it ran on.
+@derive(Copy, Eq)
+pub struct FileCount {
+    pub failed: u64
+    pub total: u64
+}
+
+/// The run that holds a target (`RunStore.lock_target`).
+@derive(Eq)
+pub struct TargetHolder {
+    pub run_id: str
+    /// Its process, when known.
+    pub pid: Option<u32> = .None
+    /// The target it locked (the repository).
+    pub target: str = ""
+}

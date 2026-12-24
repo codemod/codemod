@@ -1,0 +1,80 @@
+/// Signing in to a registry with the browser.
+namespace auth
+
+/// Send the user to the registry's sign-in page and wait for the browser to
+/// come back. An account that can still be used is returned as it is, and one
+/// that has run out is renewed if it can be.
+///
+/// `show_link` is for when no browser opens: it tells the user where to go.
+pub fn login(store: Store, registry_url: str, registry: Registry, show_link: (str) -> ()) -> Account
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.Log, web.Web, Browser }
+    fails { Error } {
+    if store.account(registry_url)? is .Some(account) {
+        if account.tokens.valid() { return account }
+        if account.tokens.refresh_token.is_some() {
+            std.Log.info("Token expired, attempting refresh...")
+            let renewed = try renew(store, registry, account)
+            match renewed {
+                .Ok(account) => return account
+                .Err(_) => std.Log.warn("Token refresh failed, starting new authentication flow")
+            }
+        }
+    }
+    let pkce = new_pkce()?
+    let state = random_letters(32)?
+    // Listening before the browser opens, so that it cannot be back too soon.
+    let listener = listen_locally()?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener) catch { std.sys.IoError { kind, .. } => fail plain("Server error: ${wire.io_text(kind)}") }
+    let redirect = "http://localhost:${port}/callback"
+    let link = authorize_url(registry, state, pkce.challenge, redirect)?
+    // Found out now, not once the user has signed in.
+    let _ = address(registry.token_url)?
+    std.Log.info("Opening browser to authorize CLI access...")
+    Browser.open(link) catch {
+        NoBrowser { why } => {
+            std.Log.warn("Failed to open browser automatically: ${why}")
+            show_link(link)
+        }
+    }
+    let returned = wait_for_return(listener)?
+    if !std.crypto.ct_eq(returned.state, state) { fail plain("Invalid state parameter - possible CSRF attack") }
+    let form = code_form(registry, returned.code, pkce.verifier, redirect)
+    let grant = ask_token(registry, form, "Failed to exchange authorization code for token")?
+    let account = Account {
+        user: signed_in_user(registry_url, grant.access_token)?
+        tokens: Tokens {
+            access_token: grant.access_token
+            refresh_token: grant.refresh_token
+            expires_at: expiry(grant.expires_in)
+            scope: grant.scope ?? registry.scopes
+        }
+        registry: registry_url.clone()
+    }
+    store.save_account(account)?
+    account
+}
+
+/// Get new tokens for an account and keep them.
+priv fn renew(store: Store, registry: Registry, account: Account) -> Account
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, web.Web } fails { Error } {
+    let .Some(old) = account.tokens.refresh_token.clone() else { fail plain("No refresh token available") }
+    let grant = ask_token(registry, refresh_form(registry, old), "Failed to refresh token")?
+    let renewed = account.clone()
+    renewed.tokens = Tokens {
+        access_token: grant.access_token
+        refresh_token: .Some(grant.refresh_token ?? old)
+        expires_at: expiry(grant.expires_in)
+        scope: account.tokens.scope.clone()
+    }
+    store.save_account(renewed)?
+    renewed
+}
+
+priv fn signed_in_user(registry_url: str, token: str) -> User needs { web.Web } fails { Error } {
+    user_of(registry_url, token) catch {
+        NoUser.Unreachable(why) => fail unreachable("Failed to fetch user information", why)
+        NoUser.Status(status) => fail plain("Failed to fetch user info: HTTP ${web.status_text(status)}")
+        NoUser.Unreadable(why) => fail Error { message: "Failed to parse user information", causes: [BAD_BODY, why] }
+    }
+}

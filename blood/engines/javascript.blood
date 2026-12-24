@@ -1,0 +1,139 @@
+/// What JavaScript and TypeScript files say, for package `semantic_js`.
+namespace engines
+
+pub shareable service JavaScript {
+    /// Parse a file: its path says which syntax it has.
+    fn read(path: str, text: str, detail: script.Detail) -> script.Detailed;
+    /// A resolver remembers what it reads of the disk.
+    fn resolver_open(tsconfig: Tsconfig, rules: ResolverRules) -> u64;
+    /// The file that `name` means in a module of the directory `from`.
+    fn resolve(resolver: u64, from: str, name: str) -> Option<str>;
+    /// The `paths` of the tsconfig file at `path`, if there is one.
+    fn alias_paths(resolver: u64, path: str) -> Option<AliasPaths>;
+    fn resolver_close(resolver: u64);
+    /// A TypeScript checker for a workspace, which starts with its first question.
+    fn checker_open(workspace: str) -> u64;
+    /// Have the checker read `text` for a file, instead of the disk.
+    fn checker_text(checker: u64, path: str, text: str);
+    /// Ask a question of TypeScript's API.
+    fn checker_ask(checker: u64, method: str, params: std.json.Value) -> std.json.Value fails { NoAnswer };
+    /// The nodes of a file as the checker counts them; the same parameters as
+    /// for `getSourceFile`.
+    fn checker_nodes(checker: u64, params: std.json.Value) -> CheckedFile fails { NoAnswer };
+    fn checker_close(checker: u64);
+    /// The text of a declaration file that is part of the checker.
+    fn library_text(path: str) -> Option<str>;
+}
+
+/// What the parser says is wrong.
+pub struct Unparsed { pub message: str }
+
+pub enum Tsconfig {
+    None
+    /// The one nearest to the importing file.
+    Nearest
+    File(str)
+}
+
+/// How a resolver looks for files.
+pub struct ResolverRules {
+    /// What to try after a name without an extension, in order.
+    pub extensions: Vec<str>
+    /// The extensions to try instead of the one that is written.
+    pub instead: Vec<(str, Vec<str>)>
+    /// The fields of a package.json that name the file of a package.
+    pub main_fields: Vec<str>
+    /// The conditions of a package's `exports` that hold.
+    pub conditions: Vec<str>
+}
+
+pub struct AliasPaths {
+    /// The directory that the targets start from.
+    pub base: str
+    /// Each alias with its targets, in order. A `*` stands for any text.
+    pub paths: Vec<(str, Vec<str>)>
+}
+
+pub struct NoAnswer { pub why: str }
+
+/// `nodes` has four words for each node: its kind (times 2, or 1 for a list),
+/// where it starts and ends in UTF-16 units, and one more than its parent, or
+/// 0.
+pub struct CheckedFile {
+    /// What the checker's names of nodes call the file by.
+    pub file: str
+    pub nodes: Vec<u8>
+    /// The numbers of some kinds, by TypeScript's names for them.
+    pub kinds: Map<str, u32>
+}
+
+pub layer JavaScript.Live: JavaScript needs { C } {
+    fn read(path: str, text: str, detail: script.Detail) -> script.Detailed { script.read(.Of { path: path.clone(), otherwise: "" }, text, detail) }
+    fn resolver_open(tsconfig: Tsconfig, rules: ResolverRules) -> u64 {
+        let by = match tsconfig {
+            .None => string("none")
+            .Nearest => string("nearest")
+            .File(path) => one("file", string(path))
+        }
+        let head = std.json.object()
+        head.push("tsconfig", by)
+        head.push("extensions", strings(rules.extensions))
+        head.push("extension_alias", list([list([string(from), strings(to)]) for (from, to) in rules.instead]))
+        head.push("main_fields", strings(rules.main_fields))
+        head.push("conditions", strings(rules.conditions))
+        C.javascript_resolver_open(message(head.finish(), []))
+    }
+    fn resolve(resolver: u64, from: str, name: str) -> Option<str> {
+        let asked = std.json.object()
+        asked.push("from", string(from))
+        asked.push("name", string(name))
+        maybe_text(answer(C.javascript_resolver_ask(resolver, message(one("module", asked.finish()), []))).head, "found")
+    }
+    fn alias_paths(resolver: u64, path: str) -> Option<AliasPaths> {
+        let found = maybe(answer(C.javascript_resolver_ask(resolver, message(one("paths", string(path)), []))).head, "found") ?? return .None
+        let paths: Vec<(str, Vec<str>)> = []
+        for entry in elements(found, "paths") {
+            let targets: Vec<str> = []
+            if entry.at_view(1) is .Some(.List(all)) { for i in 0..all.len() { targets.push(all[i].as_str() ?? "") } }
+            paths.push((text_at(entry, 0) ?? "", targets))
+        }
+        .Some(AliasPaths { base: text(found, "base"), paths })
+    }
+    fn resolver_close(resolver: u64) { C.javascript_resolver_close(resolver) }
+    fn checker_open(workspace: str) -> u64 { C.javascript_types_open(std.bytes.of_str(workspace).view_of()) }
+    fn checker_text(checker: u64, path: str, text: str) {
+        let _ = C.javascript_types_text(checker, std.bytes.of_str("${path}\n${text}").view_of())
+    }
+    fn checker_ask(checker: u64, method: str, params: std.json.Value) -> std.json.Value fails { NoAnswer } {
+        let said = ask(checker, method, params)?
+        std.json.Value.parse(std.text.from_utf8_lossy(said.body.view_of())) ?? fail NoAnswer { why: "${method}: not JSON" }
+    }
+    fn checker_nodes(checker: u64, params: std.json.Value) -> CheckedFile fails { NoAnswer } {
+        let said = ask(checker, "getSourceFile", params)?
+        let kinds: Map<str, u32> = Map.new()
+        if said.head.get_view("kinds") is .Some(.Object { keys, values }) {
+            for i in 0..keys.len() { kinds.insert(keys[i].clone(), (values[i].as_u64() ?? 0).to_u32()) }
+        }
+        CheckedFile { file: text(said.head, "file"), nodes: said.body, kinds }
+    }
+    fn checker_close(checker: u64) { C.javascript_types_close(checker) }
+    fn library_text(path: str) -> Option<str> {
+        let found = answer(C.javascript_library(std.bytes.of_str(path).view_of()))
+        if found.head.get_view("error") is .Some(_) { .None } else { .Some(std.text.from_utf8_lossy(found.body.view_of())) }
+    }
+}
+
+priv fn one(key: str, move value: std.json.Value) -> std.json.Value {
+    let object = std.json.object()
+    object.push(key, value)
+    object.finish()
+}
+
+priv fn ask(checker: u64, method: str, params: std.json.Value) -> Message needs { C } fails { NoAnswer } {
+    let question = std.json.object()
+    question.push("method", string(method))
+    question.push("params", params.clone())
+    let said = answer(C.javascript_types_ask(checker, message(question.finish(), [])))
+    if maybe_text(said.head, "error") is .Some(why) { fail NoAnswer { why } }
+    said
+}

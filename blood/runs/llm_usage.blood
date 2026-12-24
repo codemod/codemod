@@ -1,0 +1,70 @@
+namespace runs
+
+/// Write how many tokens a run's requests to language models took to `path`,
+/// for `--llm-usage-output`: the requests with the same outcome are counted.
+pub fn write_llm_usage(path: str, records: Vec<core.LlmUsageRecord>) needs { std.sys.Fs } fails { console.Failure } {
+    let directory = layout.directory_of(path) ?? "."
+    if directory.is_empty() { directory = "." }
+    layout.make_dirs(directory) catch { std.sys.IoError { kind, .. } => fail console.because("Failed to create LLM usage directory ${directory}", wire.io_text(kind)) }
+    let requests: Vec<std.json.Value> = grouped(records)
+    let Vec { items } = requests
+    let out = std.json.object()
+    out.push("schema_version", std.json.Value.from_u64(1))
+    out.push("requests", .List(items))
+    write_whole(path, "${wire.pretty(out.finish())}\n") catch {
+        std.sys.IoError { kind, .. } => fail console.because("Failed to persist LLM usage to ${path}", wire.io_text(kind))
+    }
+}
+
+/// Whoever reads the file never sees half of it.
+priv fn write_whole(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create(path, 0o600)?
+    if (try file.write_all(std.bytes.of_str(text))).err() is .Some(why) {
+        file.abort()
+        fail why
+    }
+    file.commit_durable(.Stable)?
+}
+
+priv fn grouped(records: Vec<core.LlmUsageRecord>) -> Vec<std.json.Value> {
+    let sorted = records.clone()
+    sorted.sort_by_key({ record => sort_key(record) })
+    let out: Vec<std.json.Value> = []
+    let i: u64 = 0
+    while i < sorted.len() {
+        let count: u64 = 1
+        while i + count < sorted.len() && sort_key(sorted[i + count]) == sort_key(sorted[i]) { count += 1 }
+        out.push(request_json(sorted[i], count))
+        i += count
+    }
+    out
+}
+
+/// Successes come before errors, and what is not known before what is.
+priv fn sort_key(record: core.LlmUsageRecord) -> (str, str, bool, Vec<u64>) {
+    let usage: Vec<u64> = []
+    if record.usage is .Some(tokens) { for (_, n) in counts(tokens) { usage.push(if n is .Some(n) { 1 } else { 0 }); usage.push(n ?? 0) } }
+    (record.provider.clone(), record.model.clone(), !record.succeeded, usage)
+}
+
+priv fn counts(tokens: core.TokenUsage) -> Vec<(str, Option<u64>)> {
+    [
+        ("uncached_input_tokens", tokens.uncached_input), ("cache_read_input_tokens", tokens.cache_read_input), ("cache_write_input_tokens", tokens.cache_write_input)
+        ("output_tokens", tokens.output), ("reasoning_tokens", tokens.reasoning), ("total_tokens", tokens.total)
+    ]
+}
+
+priv fn request_json(record: core.LlmUsageRecord, count: u64) -> std.json.Value {
+    let out = std.json.object()
+    out.push("provider", wire.text_value(record.provider))
+    out.push("model", wire.text_value(record.model))
+    out.push("outcome", wire.text_value(if record.succeeded { "success" } else { "error" }))
+    out.push("usage_available", .Bool(record.usage.is_some()))
+    if record.usage is .Some(tokens) {
+        let usage = std.json.object()
+        for (name, n) in counts(tokens) { usage.push(name, if n is .Some(n) { std.json.Value.from_u64(n) } else { .Null }) }
+        out.push("usage", usage.finish())
+    } else { out.push("usage", .Null) }
+    out.push("request_count", std.json.Value.from_u64(count))
+    out.finish()
+}

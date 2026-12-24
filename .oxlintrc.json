@@ -2,6 +2,7 @@
   "ignorePatterns": [
     "**/fixtures/**",
     "generated/**",
+    "blood/**/.blood/**",
     "crates/cli/npm/types/llrt/**",
     "packages/jssg-types/src/**"
   ]

@@ -1,0 +1,73 @@
+/// The ignore rules a user has for every repository.
+namespace selection
+
+priv fn is_blank(b: u8) -> bool { b == ' ' || (b >= 9 && b <= 13) }
+
+priv fn skip_blank(text: [u8], from: u64) -> u64 {
+    let at = from
+    while at < text.len() && is_blank(text[at]) { at += 1 }
+    at
+}
+
+/// Whether nothing but white space and one `"` is left of the line at `from`.
+/// The white space may run over line ends.
+priv fn ends_line(text: [u8], from: u64) -> bool {
+    let at = from
+    for quoted in [false, true] {
+        loop {
+            if at == text.len() || text[at] == '\n' { return true }
+            if !is_blank(text[at]) { break }
+            at += 1
+        }
+        if quoted || text[at] != '"' { return false }
+        at += 1
+    }
+    false
+}
+
+/// `excludesfile` in a git configuration. Sections do not count, as in
+/// ripgrep.
+priv fn excludes_file(text: [u8]) -> Option<str> {
+    let key = "excludesfile"
+    for start in 0..text.len() {
+        if start > 0 && text[start - 1] != '\n' { continue }
+        let at = skip_blank(text, start)
+        if at + key.len() > text.len() { continue }
+        let named = true
+        for i in 0..key.len() { if std.text.ascii_lower(text[at + i]) != key.byte(i) { named = false } }
+        if !named { continue }
+        at = skip_blank(text, at + key.len())
+        if at == text.len() || text[at] != '=' { continue }
+        at = skip_blank(text, at + 1)
+        // A quote is left out, unless the path would be empty without it.
+        let from = at
+        if at < text.len() && text[at] == '"' { from = skip_blank(text, at + 1) }
+        for first in [from, at] {
+            let end = first
+            while end < text.len() && !is_blank(text[end]) {
+                end += 1
+                if ends_line(text, end) { return (try std.bytes.to_str(text[first..end])).ok() }
+            }
+        }
+    }
+    .None
+}
+
+/// The rules of git's `core.excludesFile`, or of the file it has by default.
+pub fn global_rules() -> Rules needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.home_dir()
+    let config = std.sys.Env.var_non_empty("XDG_CONFIG_HOME")
+    if config is .None && home is .Some(dir) { config = .Some("${dir}/.config") }
+    let file: Option<str> = .None
+    let places: Vec<str> = []
+    if home is .Some(dir) { places.push("${dir}/.gitconfig") }
+    if config is .Some(dir) { places.push("${dir}/git/config") }
+    for place in places {
+        if file is .Some(_) { break }
+        let .Ok(text) = (try std.sys.Fs.read(place)) else { continue }
+        file = excludes_file(text)
+        if file is .Some(named) && home is .Some(dir) { file = .Some(named.replace("~", dir)) }
+    }
+    if file is .None && config is .Some(dir) { file = .Some("${dir}/git/ignore") }
+    if file is .Some(path) { read_rules(path) } else { Rules {} }
+}

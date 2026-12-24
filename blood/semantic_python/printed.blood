@@ -1,0 +1,100 @@
+/// Types as text: what ty prints and what a program declares.
+namespace semantic_python
+
+/// Whether ty's type says something: some arm of it is more than `Unknown`
+/// (`Unknown & ~None`, what narrowing an unknown leaves, is not), and it has
+/// none of ty's placeholders for what it does not model yet (`@Todo`).
+/// `Unknown | ForeignKey` is known, and kept whole: the first arm says that
+/// the attribute's declared type is not known.
+fn says_something(printed: str) -> bool {
+    if printed.is_empty() || printed.contains("@Todo") { return false }
+    for arm in split_top(printed, " | ") {
+        for part in split_top(unparenthesized(arm), " & ") { if !part.starts_with("~") && part != "Unknown" { return true } }
+    }
+    false
+}
+
+/// `declared` without what narrowing took away from a read of it: `type[A] |
+/// None` read past an `is None` check is `type[A]`. `read` is ty's type of
+/// the read, `Unknown` with `~None` or `~AlwaysFalsy`. None when the declared
+/// type is not known, or the read was narrowed in another way.
+fn narrowed(declared: str, read: str) -> Option<str> {
+    if !says_something(declared) { return .None }
+    let arms = split_top(declared, " | ")
+    let read_arms = split_top(read, " | ")
+    if read_arms.len() != 1 { return .None }
+    for part in split_top(unparenthesized(read_arms[0]), " & ") {
+        match part {
+            "Unknown" => {}
+            // None is always falsy: both leave it out.
+            "~None" | "~AlwaysFalsy" => arms.retain({ arm => arm != "None" })
+            _ => return .None
+        }
+    }
+    if arms.is_empty() { .None } else { .Some(std.text.join(arms, " | ")) }
+}
+
+/// `printed` split at a separator outside brackets and parentheses.
+priv fn split_top(printed: str, separator: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let depth: i64 = 0
+    let start: u64 = 0
+    let at: u64 = 0
+    while at < printed.len() {
+        let c = printed.byte(at)
+        if c == '[' || c == '(' { depth += 1 } else if c == ']' || c == ')' { depth -= 1 } else if depth == 0 && std.text.matches_at(printed, at, separator) {
+            parts.push(printed[start..at].clone())
+            at += separator.len()
+            start = at
+            continue
+        }
+        at += 1
+    }
+    parts.push(printed[start..].clone())
+    parts
+}
+
+/// `(a & b)` without its parentheses.
+priv fn unparenthesized(arm: str) -> str {
+    if arm.len() >= 2 && arm.starts_with("(") && arm.ends_with(")") { arm[1..arm.len() - 1].clone() } else { arm.clone() }
+}
+
+/// A declared type without its qualifier: `ClassVar[dict]` is `dict`. None
+/// for a bare qualifier, which declares no type.
+fn unqualified(declared: str) -> Option<str> {
+    let declared = layout.trimmed(declared)
+    let open = (try declared.find("[")).ok()
+    let head = declared[..open ?? declared.len()].clone()
+    match last_part(head) {
+        "ClassVar" | "Final" | "Required" | "NotRequired" | "ReadOnly" => {}
+        _ => return .Some(declared)
+    }
+    let .Some(open) = open else { return .None }
+    let inner = (try declared[open + 1..].strip_suffix("]")).ok() ?? return .None
+    unqualified(inner)
+}
+
+/// What follows the last dot.
+fn last_part(name: str) -> str { if (try name.rfind(".")).ok() is .Some(dot) { name[dot + 1..].clone() } else { name.clone() } }
+
+/// The type of a literal as written: `f"{x}"` is str, `b""` bytes. None for
+/// text that is no literal.
+fn literal_type(literal: str) -> Option<str> {
+    match literal {
+        "True" | "False" => return .Some("bool")
+        "None" => return .Some("None")
+        "..." => return .Some("ellipsis")
+        _ => {}
+    }
+    let from: u64 = 0
+    while from < literal.len() && "rRbBuUfF".contains(literal[from..from + std.text.scalar_len(literal.byte(from))]) { from += 1 }
+    let rest: view str = literal[from..]
+    if rest.starts_with("\"") || rest.starts_with("'") {
+        let prefix: view str = literal[..from]
+        return .Some(if prefix.contains("b") || prefix.contains("B") { "bytes" } else { "str" })
+    }
+    if literal.is_empty() || !std.text.is_ascii_digit(literal.byte(0)) { return .None }
+    if literal.ends_with("j") || literal.ends_with("J") { return .Some("complex") }
+    let is_float = !literal.starts_with("0x") && (literal.contains(".") || literal.contains("e") || literal.contains("E"))
+    .Some(if is_float { "float" } else { "int" })
+}

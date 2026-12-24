@@ -1,0 +1,34 @@
+namespace core
+
+priv fn read_params(params: Vec<str>) -> str fails { models.Error } {
+    let out = std.json.object()
+    let read = parse_params(params, { key => key == "version" || key == "flag" })?
+    for key in read.keys_view() { out.push(key, read.get_cloned(key) ?? .Null) }
+    wire.compact(out.finish())
+}
+
+test "parameters are text, or JSON when they are that and not declared as text" {
+    assert read_params([])? == "{}"
+    assert read_params(["key1=value1", "key2=value2", "key3=value with spaces"])? == r#"{"key1":"value1","key2":"value2","key3":"value with spaces"}"#
+    assert read_params(["version=4", "flag=true", "count=4", "enabled=true"])? == r#"{"version":"4","flag":"true","count":4,"enabled":true}"#
+    assert read_params(["key1=", "key2=value2"])? == r#"{"key1":"","key2":"value2"}"#
+    assert read_params(["key1=value1=extra", "key2=value2"])? == r#"{"key1":"value1=extra","key2":"value2"}"#
+}
+
+test "a parameter needs a value" {
+    let error = try { read_params(["key1=value1", "invalid_param"])? } catch { e => e.message() }
+    assert error == "Other error: Invalid parameter format: invalid_param. Expected format: key=value"
+}
+
+test "packages are kept where the system keeps programs' data" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("HOME", "/home/me")])?) } {
+        if std.os.macos() { assert cache_dir()? == "/home/me/Library/Application Support/codemod/cache/packages" }
+    }
+}
+
+test "a run's id is 20 random bytes as text for URLs" {
+    provide { std.sys.Host } {
+        let id = new_execution_id()?
+        assert id.len() == 27 && id != new_execution_id()?
+    }
+}

@@ -58,13 +58,12 @@ pub struct FsSandbox {
     /// Absolute prefix that the codemod is allowed to read/write. Paths that
     /// normalize outside this prefix are rejected with `EACCES`.
     pub target_dir: String,
-    /// Backing VFS. For pg_ast_grep this is a pre-populated `MemoryFS`; for
+    /// Backing VFS. For Grepkon this is a pre-populated `MemoryFS`; for
     /// CLI runs it would be a `PhysicalFS` rooted at `/`.
     pub root: VfsPath,
-    /// Optional fallback consulted on VFS miss. Typically used by
-    /// pg_ast_grep to lazily pull sibling files from Postgres so a read of
-    /// a shared config that isn't pre-loaded in the per-file MemoryFS
-    /// succeeds instead of returning `ENOENT`.
+    /// Optional fallback consulted on VFS miss, so a read of a file that
+    /// isn't pre-loaded in `root` can come from the host's own store
+    /// instead of returning `ENOENT`.
     pub fetcher: Option<Arc<dyn FileFetcher>>,
 }
 
@@ -123,7 +122,7 @@ pub struct InMemoryExecutionOptions<'a, R> {
 /// Execute a codemod synchronously by blocking on the async runtime
 ///
 /// This function wraps the async execution in a blocking call, making it
-/// suitable for use in synchronous contexts like PostgreSQL extensions.
+/// suitable for hosts that run codemods on blocking threads.
 pub fn execute_codemod_sync<R>(
     options: InMemoryExecutionOptions<R>,
 ) -> Result<CodemodOutput, ExecutionError>
@@ -1655,14 +1654,14 @@ export default function transform() {
         assert_eq!(content, "extra.ts:file,main.ts:file,pkg:dir");
     }
 
-    /// Mirror pg_ast_grep's batch flow: run the same fs-using codemod across
+    /// Mirror a batch host such as Grepkon: run the same fs-using codemod across
     /// many files sequentially (one tokio runtime + one QuickJS runtime per
     /// file, just like execute_codemod_sync on each Rayon worker). If the fs
     /// sandbox path leaves behind poisoned global state (panic handler,
     /// tokio internals, rquickjs userdata bookkeeping), later files fail
     /// even though the first-file tests above pass.
     #[test]
-    fn test_fs_sandbox_batch_like_pg_ast_grep() {
+    fn test_fs_sandbox_batch_across_files() {
         let temp_dir = TempDir::new().expect("Failed to create temp directory");
 
         let codemod_content = r#"

@@ -1,0 +1,21 @@
+/// What the CLI's own commands say, and how they ask. All text for the
+/// terminal goes through here.
+namespace console
+
+/// Why a command stops.
+pub struct Failure {
+    pub message: str
+    /// What is behind it, from the outside in.
+    pub causes: Vec<str> = []
+}
+
+pub fn failure(message: str) -> Failure { Failure { message: message.clone() } }
+
+pub fn because(message: str, cause: str) -> Failure { Failure { message: message.clone(), causes: [cause.clone()] } }
+
+/// The whole story on one line.
+pub fn Failure.text(f: Failure) -> str {
+    let out = f.message.clone()
+    for cause in f.causes { out.push(": ${cause}") }
+    out
+}

@@ -33,18 +33,22 @@ forEachFile({ include: "src/**/*.{ts,tsx}" }, (file) => {
 Importing `types` is the only switch: a transform run from `workflow.yaml` turns the checker on the
 same way. The old selector option `semanticAnalysis: { types: "ts7" }` is ignored.
 
+The checker is built into the CLI: [tsrs](https://github.com/oxc-project/tsrs), a Rust port of
+TypeScript 7.1. The target's own TypeScript version doesn't matter, and it doesn't need one. Set
+`CODEMOD_TS_API=off` to turn types off everywhere.
+
 What types need:
 
 | Need | Why |
 | --- | --- |
-| `typescript@7.0.x` in the target's `node_modules`, or `CODEMOD_TS_API` set to its `tsc` binary (`node_modules/@typescript/typescript-<os>-<arch>/lib/tsc`) | The checker. Other versions are not used: its protocol changes between minors. `CODEMOD_TS_API=off` turns types off everywhere |
-| The target's dependencies installed (`node_modules` present), from a full install that runs before this step | Without them, everything from a library is `any` and calls on it stay unresolved. Measured: 7.6% of all calls resolved through types in a repository with dependencies installed, 1.2% across repositories without |
+| The target's dependencies installed in `node_modules`, from a full install that runs before this step (Yarn Plug'n'Play is not supported) | Without them, everything from a library is `any` and calls on it stay unresolved. Measured: 7.6% of all calls resolved through types in a repository with dependencies installed, 1.2% across repositories without |
 | A tsconfig (or jsconfig with `allowJs`) | The checker uses the nearest one; files outside any get default options. JSDoc types work in `.js` files |
 
 Types follow [the same rule as every answer](/community/jssg/semantic/overview#answers-describe-the-workspace-when-the-step-started):
 the checker sees the files as they were when the step started, including earlier steps' edits in a
-dry run. They cost a side process (about 200–350 MB of memory) and a few seconds on a large
-workspace, the first time a query needs them.
+dry run. The first query that needs them loads the project, which takes memory and up to a few
+seconds. Measured for the CLI in total: about 200 MB on a 124-file package, and 1.6 GB on a
+773-file one with many dependencies.
 
 ### Resolve an inherited method at a particular call
 

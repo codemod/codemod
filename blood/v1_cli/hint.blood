@@ -1,0 +1,70 @@
+/// The way out for a 1.x package that this version refuses to run.
+namespace v1_cli
+
+/// The codemod 1.x release that 1.x packages run with.
+pub const VERSION: str = "1.18.7"
+
+/// Said on every run handed to codemod 1.x.
+pub const DEPRECATION_NOTE: str = "--v1 runs codemod ${VERSION} and will be removed in a future release."
+
+/// The hint for an error that refuses to run a 1.x package on this version.
+/// `package` is what the user ran.
+pub fn hint(package: str) -> str {
+    let plain = true
+    for (at, _) in package.char_indices() {
+        let c = package[at..at + std.text.scalar_len(package.byte(at))]
+        if !(c.len() == 1 && std.text.is_ascii_alnum(c.byte(0))) && !"@/._-:+".contains(c) { plain = false }
+    }
+    let shown = if plain { package.clone() } else { "'${package.replace("'", "'\\''")}'" }
+    "To run it with codemod ${VERSION} instead (deprecated): codemod run --v1 ${shown}"
+}
+
+/// A run that failed to start, with the hint when compatibility is why.
+pub fn with_hint(why: console.Failure, package: str) -> console.Failure {
+    if is_refusal(why.message) || why.causes.any({ cause => is_refusal(cause) }) {
+        console.failure("${why.message}\n${hint(package)}")
+    } else { why.clone() }
+}
+
+/// The hint for a run that started. Its step errors were already shown, so
+/// this goes to standard error, and changes neither its outcome nor its
+/// JSON lines.
+pub fn hint_for(report: workflow.Report, package: str) -> Option<str> {
+    let refused = if report.ending is .Failed(why) { is_refusal(why) } else { false }
+    for step in report.steps {
+        if step.error is .Some(why) { if is_refusal(why) { refused = true } }
+        if step.failed_files() > 0 && step.result is .Some(result) { if has_refused_file(result) { refused = true } }
+    }
+    if refused { .Some(hint(package)) } else { .None }
+}
+
+priv fn has_refused_file(result: std.json.Value) -> bool {
+    let .Some(.List { items }) = result.get_view("failures") else { return false }
+    for i in 0..items.len() {
+        if items[i].get_view("error") is .Some(why) { if is_refusal(why.as_str() ?? "") { return true } }
+    }
+    false
+}
+
+/// Whether an error is a known refusal of what 1.x allowed; not any failure,
+/// and not a run that stopped at an approval.
+priv fn is_refusal(message: str) -> bool {
+    for part in [
+        "container (`runtime: docker`), which codemod 2.0 does not support"
+        "container (`runtime: podman`), which codemod 2.0 does not support"
+        "is not available in workflow callbacks (function steps, forEachFile callbacks and reducers)"
+        "process.env cannot be changed in workflow callbacks"
+        "was removed, and codemod 1.x compatibility does not provide it"
+        "This translated YAML workflow requires POSIX shell state"
+        // The 1.x fs shim: a write it can't make as 1.x did.
+        "Workflow fs writes replace or create a file"
+    ] { if message.contains(part) { return true } }
+    for (part, other) in [
+        ("codemod/llm", "it needs the fetch capability")
+        // `writeFileSync(path, text, { flag: "wx" })` on a file that is there.
+        ("files.create('", "already exists")
+        // A function that the 1.x fs shim does not have (`renameSync`, ...).
+        ("Could not find export", "codemod-internal:fs-")
+    ] { if message.contains(part) && message.contains(other) { return true } }
+    false
+}

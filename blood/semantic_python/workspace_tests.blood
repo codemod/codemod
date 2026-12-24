@@ -1,0 +1,43 @@
+/// What the tests use: a workspace on disk and a provider over it.
+namespace semantic_python
+
+layer Machine = { std.sys.Host, engines.C, engines.Python.Live }
+
+
+struct Workspace { root: str, files: Vec<(str, str)> }
+
+fn Workspace.path(w: Workspace, file: str) -> str { layout.join(w.root, file) }
+
+fn Workspace.shown(w: Workspace, path: str) -> str { inside(path, w.root) ?? path.clone() }
+
+/// The first place of `needle` in a file, from the first place of `context`.
+fn Workspace.find_in(w: Workspace, file: str, context: str, needle: str) -> language_core.ByteRange {
+    let text = ""
+    for (path, content) in w.files { if path == file { text = content.clone() } }
+    let around = text.find(context) ?? 0
+    let start = (around + (text[around..].find(needle) ?? 0)).to_u32()
+    language_core.ByteRange { start, end: start + needle.len().to_u32() }
+}
+
+fn Workspace.find(w: Workspace, file: str, needle: str) -> language_core.ByteRange { w.find_in(file, needle, needle) }
+
+/// Write the files and ask a provider about them.
+fn on_disk(files: Vec<(str, str)>, options: Scope, ask: |Workspace, Provider| -> () fails E) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, engines.Python } fails { std.sys.IoError, E } {
+    std.r#test.with_temp_dir("python", { made =>
+        let root = std.sys.Fs.resolve(made)?
+        for (path, text) in files {
+            let path = layout.join(root, path)
+            if layout.directory_of(path) is .Some(directory) { std.sys.Fs.make_dir_all(directory)? }
+            std.sys.write_text(path, text)?
+        }
+        let workspace: Option<str> = if options.workspace.is_some() { .Some(root.clone()) } else { .None }
+        let provider = Provider.new(Scope { workspace, types: options.types, known: options.known.clone(), texts: options.texts.clone() })
+        defer provider.release()
+        ask(Workspace { root, files: files.clone() }, provider)?
+    })?
+}
+
+fn whole() -> Scope { Scope { workspace: .Some("") } }
+
+fn line_of(text: str, at: u32) -> u64 { text[..at.to_u64()].clone().split("
+").len() }

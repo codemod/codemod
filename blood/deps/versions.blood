@@ -1,0 +1,297 @@
+/// Version ranges per ecosystem: npm ranges follow node-semver, Cargo
+/// requirements follow Cargo's rules (`"1.2"` means `^1.2`), and Python
+/// versions follow PEP 440, with Poetry's `^`, `~` and `||` read too.
+namespace deps.versions
+
+/// Whether `version` satisfies `range`; `None` when either cannot be read
+/// (`workspace:`, `git:`, `file:` and other non-registry ranges).
+pub fn satisfies(ecosystem: deps.Ecosystem, range: str, version: str) -> Option<bool> {
+    match ecosystem {
+        // Any protocol but `npm:` (`file:`, `link:`, `git+https:` ...) names
+        // no registry range, even when it ends in `@^1`; an alias
+        // ("npm:other@^1") carries its range after the last '@'.
+        .Npm => {
+            let read = npm_range(range)?
+            .Some(read.satisfies(deps.npm.Version.parse(version)?))
+        },
+        .Cargo => {
+            let read = cargo_range(range)?
+            .Some(read.matches(cargo_version(version)?))
+        },
+        .Pypi => python_satisfies(range, version),
+    }
+}
+
+pub fn is_prerelease(ecosystem: deps.Ecosystem, version: str) -> bool {
+    match ecosystem {
+        .Npm => if deps.npm.Version.parse(version) is .Some(read) { read.is_prerelease() } else { true },
+        .Cargo => if cargo_version(version) is .Some(read) { read.is_prerelease() } else { true },
+        .Pypi => if deps.pep440.Version.parse(version) is .Some(read) { read.is_prerelease() } else { true },
+    }
+}
+
+/// The order of two versions. Versions the ecosystem cannot read sort after
+/// those it can, by text, so the order is total.
+pub fn compare(ecosystem: deps.Ecosystem, a: str, b: str) -> Ordering {
+    match ecosystem {
+        .Npm => match (deps.npm.Version.parse(a), deps.npm.Version.parse(b)) {
+            (.Some(x), .Some(y)) => x.cmp(y),
+            (.Some(_), .None) => .Less,
+            (.None, .Some(_)) => .Greater,
+            (.None, .None) => a.cmp(b),
+        },
+        .Cargo => match (cargo_version(a), cargo_version(b)) {
+            (.Some(x), .Some(y)) => x.cmp(y),
+            (.Some(_), .None) => .Less,
+            (.None, .Some(_)) => .Greater,
+            (.None, .None) => a.cmp(b),
+        },
+        .Pypi => match (deps.pep440.Version.parse(a), deps.pep440.Version.parse(b)) {
+            (.Some(x), .Some(y)) => x.cmp(y),
+            (.Some(_), .None) => .Less,
+            (.None, .Some(_)) => .Greater,
+            (.None, .None) => a.cmp(b),
+        },
+    }
+}
+
+/// Whether going from `from` to `to` is a breaking change under caret rules:
+/// the left-most non-zero component changes (so 0.29 to 0.30 is breaking).
+/// Python versions compare their epoch and release numbers, so `0.1rc1` to
+/// `0.1` is not breaking.
+pub fn is_breaking(ecosystem: deps.Ecosystem, from: str, to: str) -> bool {
+    if ecosystem == .Pypi {
+        if deps.pep440.Version.parse(from) is .Some(a) {
+            if deps.pep440.Version.parse(to) is .Some(b) {
+                return a.epoch != b.epoch || python_breaking_part(a) != python_breaking_part(b)
+            }
+        }
+    }
+    breaking_part(from) != breaking_part(to)
+}
+
+priv fn breaking_part(version: str) -> Vec<str> {
+    let parts = version.replace("-", ".").replace("+", ".").split(".")
+    parts.truncate(3)
+    for i in 0..parts.len() { if parts[i] != "0" { parts.truncate(i + 1); break } }
+    parts
+}
+
+/// The release numbers, padded to three, up to the left-most non-zero one.
+priv fn python_breaking_part(version: deps.pep440.Version) -> Vec<u64> {
+    let parts: Vec<u64> = version.release.clone()
+    parts.truncate(3)
+    for _ in parts.len()..3 { parts.push(0) }
+    for i in 0..parts.len() { if parts[i] != 0 { parts.truncate(i + 1); break } }
+    parts
+}
+
+/// Whether `range` is a range the ecosystem's rules can read: not a git,
+/// file, link or url spec, nor a tag such as "latest".
+pub fn valid_range(ecosystem: deps.Ecosystem, range: str) -> bool {
+    match ecosystem {
+        .Npm => npm_range(range).is_some(),
+        .Cargo => cargo_range(range).is_some(),
+        .Pypi => python_satisfies(range, "0").is_some(),
+    }
+}
+
+/// An npm range without its `npm:` alias; none for other protocols and tags.
+priv fn npm_range(range: str) -> Option<deps.npm.Range> {
+    let bare: str = match (try range.strip_prefix("npm:")).ok() {
+        .Some(rest) => rest.clone(),
+        .None => { if range.contains(":") { return .None }; range.clone() },
+    }
+    let at = bare.rfind("@") ?? 0
+    if at > 0 { bare = bare[at + 1..].clone() }
+    if bare.contains(":") { return .None }
+    // The range parser skips a bare word; npm reads it as a dist-tag.
+    let trimmed = bare.trim()
+    if !trimmed.is_empty() {
+        let first = std.text.ascii_lower(trimmed.byte(0))
+        if std.text.is_ascii_alpha(first) && first != 'x' && first != 'v' { return .None }
+    }
+    deps.npm.Range.parse(bare)
+}
+
+priv fn cargo_range(range: str) -> Option<semver.VersionReq> { (try semver.VersionReq.parse(range)).ok() }
+
+priv fn cargo_version(version: str) -> Option<semver.Version> { (try semver.Version.parse(version)).ok() }
+
+/// The lowest version `range` accepts.
+pub fn min_version(ecosystem: deps.Ecosystem, range: str) -> Option<str> {
+    match ecosystem {
+        .Npm => {
+            let lowest = (npm_range(range)?).min_version()?
+            .Some(lowest.to_str())
+        },
+        .Cargo => {
+            let lowest = semver.Version.new(0, 0, 0)
+            for comparator in (cargo_range(range)?).comparators() {
+                let bound: semver.Version = semver.Version.new(comparator.major, comparator.minor ?? 0, comparator.patch ?? 0)
+                match comparator.op {
+                    .Greater => { bound.patch += 1 },
+                    .Less => continue,
+                    .LessEq => continue,
+                    _ => { bound.pre = comparator.pre.clone() },
+                }
+                if bound.cmp(lowest) == .Greater { lowest = bound.clone() }
+            }
+            .Some(lowest.to_str())
+        },
+        // The lowest of the alternatives' lower bounds; an alternative's is
+        // the highest of its clauses' (`>=1.0,>=1.4` starts at 1.4).
+        .Pypi => {
+            let lowest: Option<str> = .None
+            for clauses in alternatives(range) {
+                let highest: Option<str> = .None
+                for clause in clauses {
+                    let .Some(bound) = lower_bound(clause) else { continue }
+                    if highest is .Some(best) { if compare(.Pypi, bound, best) == .Less { continue } }
+                    highest = .Some(bound.clone())
+                }
+                let .Some(start) = highest else { continue }
+                if lowest is .Some(best) { if compare(.Pypi, start, best) != .Less { continue } }
+                lowest = .Some(start.clone())
+            }
+            lowest
+        },
+    }
+}
+
+/// The major version of a version, or of a range's lowest version.
+pub fn major(ecosystem: deps.Ecosystem, text: str) -> Option<u64> {
+    if major_of(ecosystem, text) is .Some(number) { return .Some(number) }
+    major_of(ecosystem, min_version(ecosystem, text)?)
+}
+
+priv fn major_of(ecosystem: deps.Ecosystem, version: str) -> Option<u64> {
+    match ecosystem {
+        .Npm => .Some((deps.npm.Version.parse(version)?).major),
+        .Cargo => .Some((cargo_version(version)?).major),
+        .Pypi => (deps.pep440.Version.parse(version)?).release.get_cloned(0),
+    }
+}
+
+/// The first version-looking run in `text`, padded to three parts: "v1.2" is
+/// "1.2.0", "pnpm@10.1.3+sha" is "10.1.3".
+pub fn coerce(text: str) -> Option<str> {
+    let start = text.find_byte_from(0, { b => std.text.is_ascii_digit(b) })?
+    let parts: Vec<str> = []
+    let run = text[start..].clone()
+    for part in run.split(".") {
+        let end = part.skip_bytes(0, { b => std.text.is_ascii_digit(b) })
+        if end == 0 { break }
+        let digits: str = part[0..end]
+        let first = digits.skip_bytes(0, { b => b == '0' })
+        parts.push(if first == end { "0" } else { digits[first..].clone() })
+        if parts.len() == 3 || end != part.len() { break }
+    }
+    for _ in parts.len()..3 { parts.push("0") }
+    .Some(std.text.join(parts, "."))
+}
+
+/// The highest of `versions` that `range` accepts.
+pub fn max_satisfying(ecosystem: deps.Ecosystem, versions: Vec<str>, range: str) -> Option<str> {
+    let highest: Option<str> = .None
+    for version in versions {
+        if satisfies(ecosystem, range, version) != .Some(true) { continue }
+        if highest is .Some(best) { if compare(ecosystem, version, best) == .Less { continue } }
+        highest = .Some(version.clone())
+    }
+    highest
+}
+
+/// A PEP 440 specifier set, or a Poetry constraint: alternatives joined by
+/// `||` or `|`, each a list of clauses split by commas or spaces
+/// (`>=1.2 <2.0`, `>= 1.2, < 2.0`) that must all hold.
+priv fn python_satisfies(range: str, version: str) -> Option<bool> {
+    let read = deps.pep440.Version.parse(version)?
+    let any = false
+    for clauses in alternatives(range) {
+        let all = true
+        for clause in clauses {
+            for text in specifiers(clause)? {
+                let specifier = deps.pep440.Specifier.parse(text)?
+                if !specifier.contains(read) { all = false }
+            }
+        }
+        if all { any = true }
+    }
+    .Some(any)
+}
+
+/// A range's alternatives, each as its clauses without spaces: an operator
+/// written apart from its version (`>= 1.2`) joins it. A range with no
+/// clauses at all is one alternative that accepts anything.
+priv fn alternatives(range: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for alternative in range.split("|") {
+        if alternative.trim().is_empty() { continue }
+        let clauses: Vec<str> = []
+        for part in alternative.split(",") {
+            let pending = ""
+            for token in part.split_whitespace() {
+                pending.push(token)
+                if !is_operator(token) {
+                    clauses.push(pending.clone())
+                    pending = ""
+                }
+            }
+            if !pending.is_empty() { clauses.push(pending.clone()) }
+        }
+        out.push(move clauses)
+    }
+    if out.is_empty() { out.push([]) }
+    out
+}
+
+priv fn is_operator(token: str) -> bool {
+    token.skip_bytes(0, { b => b == '<' || b == '>' || b == '=' || b == '!' || b == '~' || b == '^' }) == token.len()
+}
+
+/// The lowest version one clause accepts, as written: the operand of `>=`,
+/// `==`, `===`, `~=`, `^`, `~` or a bare version (`1.2.*` from 1.2); none
+/// for upper bounds, exclusions and `>`.
+priv fn lower_bound(clause: str) -> Option<str> {
+    let operand: Option<str> = if starts_with_digit(clause) { .Some(clause.clone()) } else { .None }
+    for operator in ["===", ">=", "==", "~=", "^", "~"] {
+        if clause.starts_with(operator) { operand = .Some(clause[operator.len()..].clone()); break }
+    }
+    let bound = operand?
+    if bound.ends_with(".*") { bound = bound[0..bound.len() - 2].clone() }
+    if deps.pep440.Version.parse(bound).is_none() { return .None }
+    .Some(bound)
+}
+
+priv fn starts_with_digit(text: str) -> bool { !text.is_empty() && std.text.is_ascii_digit(text.byte(0)) }
+
+/// One clause as PEP 440 specifiers: Poetry's `^1.2` is `>=1.2,<2`, `~1.2`
+/// is `>=1.2,<1.3`, and a bare `1.2` is `==1.2`. The operand of `^` and `~`
+/// is any PEP 440 version (`^1.2rc1`, `~1!2.0`); the upper bound comes from
+/// its release numbers and keeps its epoch.
+priv fn specifiers(clause: str) -> Option<Vec<str>> {
+    if clause.is_empty() || clause == "*" { return .Some([]) }
+    if clause.starts_with("^") {
+        let lower = deps.pep440.Version.parse(clause[1..])?
+        let at = lower.release.len() - 1
+        for i in 0..lower.release.len() { if lower.release[i] != 0 { at = i; break } }
+        return between(lower, at)
+    }
+    if clause.starts_with("~") && !clause.starts_with("~=") {
+        let lower = deps.pep440.Version.parse(clause[1..])?
+        return between(lower, if lower.release.len() > 1 { 1 } else { 0 })
+    }
+    if starts_with_digit(clause) { return .Some(["==${clause}"]) }
+    .Some([clause.clone()])
+}
+
+/// `>=lower` and below `lower`'s release with the part at `at` raised by
+/// one; `None` when that part cannot be raised, so the clause cannot be read.
+priv fn between(lower: deps.pep440.Version, at: u64) -> Option<Vec<str>> {
+    let release: Vec<u64> = lower.release.slice(0, at)
+    if lower.release[at] == u64.MAX { return .None }
+    release.push(lower.release[at] + 1)
+    let upper = deps.pep440.Version.of(lower.epoch, move release)
+    .Some([">=${lower.to_str()}", "<${upper.to_str()}"])
+}

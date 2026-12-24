@@ -1,0 +1,167 @@
+/// The type of a value: what ty infers, or else what annotations and literals
+/// say.
+namespace semantic_python
+
+fn Provider.type_of(p: Provider, file: str, range: language_core.ByteRange) -> Option<str> needs { flow.Files, flow.Host, engines.Python, std.sys.Clock } fails { engines.NoAnswer } {
+    // `x` of `f(x=1)` is no value: it has no type, not that of the call.
+    let is_value = p.program.ask({ mut program =>
+        let id = program.file(file)
+        !program.open(id) || !program.at(id).is_not_value(range)
+    })
+    if !is_value { return .None }
+    if p.inferred(file, range)? is .Some(found) { return .Some(found) }
+    p.program.ask({ mut program =>
+        let id = program.file(file)
+        if !program.open(id) { return .None }
+        let facts = program.at(id)
+        let node = facts.exact(range) ?? facts.locate(range) ?? return .None
+        type_of_node(mut program, flow.NodeId { file: id, node }, 0)
+    })
+}
+
+priv fn Provider.inferred(p: Provider, file: str, range: language_core.ByteRange) -> Option<str> needs { engines.Python } fails { engines.NoAnswer } {
+    let .Some(root) = p.tree.root else { return .None }
+    if !p.tree.types { return .None }
+    let ty = p.tree.texts.ty(root)
+    let .Some(printed) = p.tree.printed_type(ty, file, { code => python_facts.type_target(code, range) })? else { return .None }
+    if says_something(printed) { return .Some(printed) }
+    // ty has no type for `self` without an annotation, nor for `self.x`. What
+    // the class declares for `x`, narrowed as the read was, is the type.
+    let .Some(declared) = p.tree.printed_type(ty, file, { code => python_facts.declared_attribute(code, range) })? else { return .None }
+    narrowed(declared, printed)
+}
+
+/// The type, as ty prints it, of the node that `choose` picks in the file.
+priv fn Tree.printed_type(tree: Tree, ty: u64, file: str, choose: (python_facts.Code) -> Option<engines.python.Node>) -> Option<str> needs { engines.Python } fails { engines.NoAnswer } {
+    let chosen = tree.typed.with_mutex({ mut typed =>
+        if !typed.contains(file) { typed.insert(file.clone(), python_facts.of_tree(engines.Python.typed_tree(ty, file) ?? return Option.None)) }
+        if typed.get_view(file) is .Some(code) { choose(code) } else { .None }
+    })
+    let node = chosen ?? return .None
+    engines.Python.type_of(ty, file, node.kind, node.start, node.end)?
+}
+
+priv const MAX_DEPTH: u32 = 8
+
+priv fn type_of_node(mut p: flow.Program, id: flow.NodeId, depth: u32) -> Option<str> needs { flow.Files, flow.Host } {
+    if depth > MAX_DEPTH || !p.open(id.file) { return .None }
+    match own_type(p, id) {
+        .Known(found) => return found
+        .Result => return call_type(mut p, id)
+        .Stored(values) => for value in values { if type_of_node(mut p, flow.NodeId { file: id.file, node: value }, depth + 1) is .Some(found) { return .Some(found) } }
+        .Open => {}
+    }
+    let node = p.at(id.file).nodes[id.node]
+    let sources = p.at(id.file).in_edges.of(id.node).to_vec()
+    for edge in sources { if edge.kind == .Read { return type_of_node(mut p, flow.NodeId { file: id.file, node: edge.node }, depth + 1) } }
+    if !node.binding { return .None }
+    if p.at(id.file).imports.lookup(id.node) is .Some(imported) {
+        if imported.is_namespace { return .None }
+        let place = flow.Host.resolve_import(mut p, id.file, imported.module, imported.name)?
+        if !p.open(place.file) { return .None }
+        let target = p.at(place.file).exact(place.range)?
+        return type_of_node(mut p, flow.NodeId { file: place.file, node: target }, depth + 1)
+    }
+    for edge in sources {
+        if edge.kind == .Assign && type_of_node(mut p, flow.NodeId { file: id.file, node: edge.node }, depth + 1) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+/// What a node says of its type by itself.
+priv enum OwnType {
+    /// Its type, or that it has none.
+    Known(Option<str>)
+    /// That of what a call returns.
+    Result
+    /// That of the first of these nodes which has one.
+    Stored(Vec<u32>)
+    /// That of the values that flow into it.
+    Open
+}
+
+priv fn own_type(p: flow.Program, id: flow.NodeId) -> OwnType {
+    let facts = p.at(id.file)
+    let node = facts.nodes[id.node]
+    if node.kind != .Function && facts.declared_types.lookup(id.node) is .Some(declared) { return .Known(unqualified(p.text(declared).to_owned())) }
+    let source = p.source(id.file)
+    let written = source[node.range.start.to_u64()..node.range.end.to_u64()].clone()
+    match node.kind {
+        .Literal => .Known(.Some(literal_type(written) ?? "?"))
+        .Expression => if literal_type(written) == .Some("str") { .Known(.Some("str")) } else { .Open }
+        // Lists, tuples and sets, and their comprehensions.
+        .Array => .Known(.Some(if written.starts_with("[") { "list" } else if written.starts_with("{") { "set" } else { "tuple" }))
+        .Member => own_attribute(p, id)
+        .Object => .Known(.Some("dict"))
+        .Class => .Known(.Some("type[${name_of(p, id.file, id.node) ?? "?"}]"))
+        .This => .Known(if facts.class_of(node.function) is .Some(class) { name_of(p, id.file, class) } else { .None })
+        .Function => .Known(function_type(p, id))
+        .Call => .Result
+        _ => .Open
+    }
+}
+
+priv fn name_of(p: flow.Program, file: flow.File, node: u32) -> Option<str> {
+    if p.at(file).nodes[node].name is .Some(name) { .Some(p.text(name).to_owned()) } else { .None }
+}
+
+/// The type of `self.name` in a method: what the class declares for the
+/// attribute, else what its body or a method stores in it.
+priv fn own_attribute(p: flow.Program, id: flow.NodeId) -> OwnType {
+    let facts = p.at(id.file)
+    let .Some(name) = facts.nodes[id.node].name else { return .Open }
+    let .Some(object) = [edge.node for edge in facts.in_edges.of(id.node) if edge.kind == .Property].get_cloned(0) else { return .Open }
+    if facts.nodes[object].kind != .This { return .Open }
+    let .Some(class) = facts.class_of(facts.nodes[object].function) else { return .Open }
+    let fields: Vec<u32> = [field.at for field in facts.class_fields.of(class) if field.name == name && field.at != id.node]
+    for field in fields {
+        if facts.declared_types.lookup(field) is .Some(declared) {
+            let found = unqualified(p.text(declared).to_owned())
+            return if found.is_some() { .Known(found) } else { .Open }
+        }
+    }
+    let values: Vec<u32> = []
+    for field in fields { for edge in facts.in_edges.of(field) { if edge.kind == .Store || edge.kind == .Assign { values.push(edge.node) } } }
+    .Stored(values)
+}
+
+/// `def f(a: int) -> str` is `(a: int) -> str`.
+priv fn function_type(p: flow.Program, id: flow.NodeId) -> Option<str> {
+    let facts = p.at(id.file)
+    let function = facts.function_by_node.lookup(id.node)?
+    let range = facts.functions[function].range
+    let source = p.source(id.file)
+    let written: view str = source[range.start.to_u64()..range.end.to_u64()]
+    let parameters = parameters_of(written.to_owned())
+    .Some(if facts.declared_types.lookup(id.node) is .Some(result) { "$parameters -> ${p.text(result).to_owned()}" } else { parameters })
+}
+
+/// What a function has in parentheses before the first colon, which may be
+/// that of an annotation: `(a` for `def f(a: int)`.
+priv fn parameters_of(written: str) -> str {
+    let signature = written[..(try written.find(":")).ok() ?? written.len()].clone()
+    if (try signature.find("(")).ok() is .Some(open) {
+        let rest = signature[open..].clone()
+        return layout.trimmed(rest[..(try rest.find("->")).ok() ?? rest.len()])
+    }
+    // A lambda: the first parentheses after its colon, if there are any.
+    let open = (try written.find("(")).ok() ?? return "()"
+    let close = (try written[open..].find(")")).ok() ?? return "()"
+    written[open..open + close + 1].clone()
+}
+
+/// What the called function declares that it returns; the class for a class.
+priv fn call_type(mut p: flow.Program, id: flow.NodeId) -> Option<str> needs { flow.Files, flow.Host } {
+    let index = p.at(id.file).call_by_node.lookup(id.node)?
+    for target in flow.call_targets(mut p, flow.CallId { file: id.file, index }) {
+        if !p.open(target.function.file) { return .None }
+        let facts = p.at(target.function.file)
+        let function = facts.functions[target.function.index]
+        if target.via == .Constructor && function.class_node is .Some(class) { return name_of(p, target.function.file, class) }
+        if facts.declared_types.lookup(function.node) is .Some(result) { return .Some(p.text(result).to_owned()) }
+    }
+    // A class without an `__init__` of its own.
+    let .Node(callee) = p.at(id.file).calls[index].callee else { return .None }
+    let named = type_of_node(mut p, flow.NodeId { file: id.file, node: callee }, 1)?
+    if named.starts_with("type[") && named.ends_with("]") { .Some(named[5..named.len() - 1].clone()) } else { .None }
+}

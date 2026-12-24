@@ -1,0 +1,164 @@
+/// Anthropic's Messages API.
+namespace ai
+
+/// Anthropic insists on a limit; without one from the caller, the model's own.
+priv fn anthropic_token_limit(model: str) -> Option<u64> {
+    if model.starts_with("claude-opus-4") { return .Some(32_000) }
+    if model.starts_with("claude-sonnet-4") || model.starts_with("claude-3-7-sonnet") { return .Some(64_000) }
+    if model.starts_with("claude-3-5-sonnet") || model.starts_with("claude-3-5-haiku") { return .Some(8192) }
+    if model.starts_with("claude-3-opus") || model.starts_with("claude-3-sonnet") || model.starts_with("claude-3-haiku") { return .Some(4096) }
+    .None
+}
+
+priv fn anthropic_body(request: CompletionRequest) -> std.json.Value fails { CompletionError } {
+    let limit: Option<u64> = if request.max_tokens.is_some() { request.max_tokens } else { anthropic_token_limit(request.model) }
+    let .Some(max_tokens) = limit else { fail CompletionError.Request("`max_tokens` must be set for Anthropic") }
+    let messages: Vec<std.json.Value> = []
+    for message in all_messages(request) { messages.push(anthropic_message(message)?) }
+    let body: Vec<(str, std.json.Value)> = [
+        ("model", json_text(request.model))
+        ("messages", json_list(move messages))
+        ("max_tokens", std.json.Value.from_u64(max_tokens))
+    ]
+    if request.preamble is .Some(preamble) && !preamble.is_empty() { body.push(("system", json_list([typed_text("text", "text", preamble)]))) }
+    if !request.tools.is_empty() {
+        body.push(("tools", json_list([json_object([
+            ("name", json_text(tool.name))
+            ("description", json_text(tool.description))
+            ("input_schema", tool.parameters.clone())
+        ]) for tool in request.tools])))
+    }
+    if request.output_schema is .Some(schema) {
+        body.push(("output_config", json_object([("format", json_object([
+            ("type", json_text("json_schema"))
+            ("schema", sanitize_schema(schema, .Anthropic))
+        ]))])))
+    }
+    json_object(move body)
+}
+
+priv fn anthropic_message(message: Message) -> std.json.Value fails { CompletionError } {
+    let role = "user"
+    let parts: Vec<std.json.Value> = []
+    match message {
+        .User { content } => for part in content {
+            match part {
+                .Text(text) => parts.push(typed_text("text", "text", text))
+                .Document(text) => parts.push(json_object([
+                    ("type", json_text("document"))
+                    ("source", json_object([("type", json_text("text")), ("data", json_text(text)), ("media_type", json_text("text/plain"))]))
+                ]))
+                .ToolResult(result) => {
+                    let outputs: Vec<std.json.Value> = []
+                    for output in result.content { outputs.push(anthropic_output(output)?) }
+                    parts.push(json_object([
+                        ("type", json_text("tool_result"))
+                        ("tool_use_id", json_text(result.id))
+                        ("content", json_list(move outputs))
+                    ]))
+                }
+            }
+        }
+        .Assistant { content, .. } => {
+            role = "assistant"
+            for part in content {
+                match part {
+                    .Text(text) => parts.push(typed_text("text", "text", text))
+                    .ToolCall(call) => parts.push(json_object([
+                        ("type", json_text("tool_use"))
+                        ("id", json_text(call.id))
+                        ("name", json_text(call.name))
+                        ("input", call.arguments.clone())
+                    ]))
+                    .Reasoning(reasoning) => {
+                        if reasoning.content.is_empty() { fail conversion("Cannot convert empty reasoning content to Anthropic format") }
+                        for block in reasoning.content { parts.push(anthropic_thinking(block)) }
+                    }
+                }
+            }
+        }
+    }
+    json_object([("role", json_text(role)), ("content", json_list(move parts))])
+}
+
+priv fn anthropic_output(output: ResultContent) -> std.json.Value fails { CompletionError } {
+    match output {
+        .Text(text) => typed_text("text", "text", text)
+        .Image(image) => {
+            if image.is_url { fail conversion("Only base64 strings can be used with the Anthropic API") }
+            let .Some(media_type) = image.media_type.clone() else { fail conversion("Image media type is required") }
+            if media_type.starts_with("image/he") || media_type == "image/svg+xml" {
+                fail conversion("Unsupported image media type: ${image_type_name(media_type)}")
+            }
+            json_object([
+                ("type", json_text("image"))
+                ("source", json_object([("type", json_text("base64")), ("data", json_text(image.data)), ("media_type", json_text(media_type))]))
+            ])
+        }
+    }
+}
+
+/// `HEIC` for `image/heic`.
+priv fn image_type_name(media_type: str) -> str {
+    let name = std.text.ascii_upper_str(media_type[6..].clone())
+    if name == "SVG+XML" { "SVG" } else { name }
+}
+
+priv fn anthropic_thinking(block: ReasoningContent) -> std.json.Value {
+    match block {
+        .Text { text, signature } => {
+            let fields: Vec<(str, std.json.Value)> = [("type", json_text("thinking")), ("thinking", json_text(text))]
+            if signature is .Some(found) { fields.push(("signature", json_text(found))) }
+            json_object(move fields)
+        }
+        .Summary(text) => typed_text("thinking", "thinking", text)
+        .Redacted(data) => typed_text("redacted_thinking", "data", data)
+        .Encrypted(data) => typed_text("redacted_thinking", "data", data)
+    }
+}
+
+priv const ANTHROPIC_BLOCKS: [str; 7] = ["text", "image", "tool_use", "tool_result", "document", "thinking", "redacted_thinking"]
+
+priv fn anthropic_completion(reply: Reply) -> Completion fails { JsonError, CompletionError } {
+    let json = reply.json
+    if reply.need_word(json, "type", ["message", "error"])? == "error" { fail CompletionError.Response(reply.need_text(json, "message")?) }
+    let content: Vec<AssistantContent> = []
+    for block in reply.need_list(json, "content")? {
+        match reply.need_word(block, "type", ANTHROPIC_BLOCKS)? {
+            "text" => content.push(AssistantContent.Text(reply.need_text(block, "text")?))
+            "tool_use" => content.push(AssistantContent.ToolCall(ToolCallPart {
+                id: reply.need_text(block, "id")?
+                name: reply.need_text(block, "name")?
+                arguments: reply.field(block, "input")?
+            }))
+            "thinking" => content.push(AssistantContent.Reasoning(ReasoningPart {
+                content: [ReasoningContent.Text { text: reply.need_text(block, "thinking")?, signature: reply.optional_text(block, "signature")? }]
+            }))
+            "redacted_thinking" => content.push(AssistantContent.Reasoning(ReasoningPart { content: [ReasoningContent.Redacted(reply.need_text(block, "data")?)] }))
+            _ => fail conversion("Content did not contain a message, tool call, or reasoning")
+        }
+    }
+    let _ = reply.need_text(json, "id")?
+    let model = reply.need_text(json, "model")?
+    let _ = reply.need_text(json, "role")?
+    let counts = reply.field(json, "usage")?
+    let input = reply.need_count(counts, "input_tokens")?
+    let cache_read = reply.optional_count(counts, "cache_read_input_tokens")?
+    let cache_write = reply.optional_count(counts, "cache_creation_input_tokens")?
+    let output = reply.need_count(counts, "output_tokens")?
+    if content.is_empty() { fail CompletionError.Response(EMPTY_ANSWER) }
+    Completion {
+        content
+        model
+        // The context budget goes by what was not cached.
+        total_tokens: input + output
+        usage: .Some(TokenUsage {
+            uncached_input_tokens: .Some(input)
+            cache_read_input_tokens: cache_read
+            cache_write_input_tokens: cache_write
+            output_tokens: .Some(output)
+            reasoning_tokens: .None
+            total_tokens: .Some(input + (cache_read ?? 0) + (cache_write ?? 0) + output)
+        })
+    }
+}

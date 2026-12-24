@@ -1,0 +1,78 @@
+/// Paths of Python modules, as text. All are absolute, with `/` between the
+/// names and without `.` or `..`.
+namespace semantic_python
+
+/// Where `path` is inside `directory`: empty for the directory itself, and
+/// None when it is outside.
+fn inside(path: str, directory: str) -> Option<str> {
+    if path == directory { return .Some("") }
+    if directory == "/" { return if path.starts_with("/") { .Some(path[1..].clone()) } else { .None } }
+    if !path.starts_with(directory) || path.len() <= directory.len() || path.byte(directory.len()) != '/' { return .None }
+    .Some(path[directory.len() + 1..].clone())
+}
+
+fn is_inside(path: str, directory: str) -> bool { inside(path, directory).is_some() }
+
+/// The names between the slashes.
+fn names_of(path: str) -> Vec<str> { [name.clone() for name in path.split("/") if !name.is_empty()] }
+
+/// The file name without what follows its last dot.
+fn stem_of(path: str) -> str {
+    let name = layout.file_name(path) ?? return ""
+    if (try name.rfind(".")).ok() is .Some(dot) && dot > 0 { name[..dot].clone() } else { name }
+}
+
+/// Whether the module is a package: `a/b/__init__.py`.
+fn is_package(path: str) -> bool { stem_of(path) == "__init__" }
+
+fn is_identifier(name: str) -> bool {
+    let first = true
+    for c in name.chars() {
+        if c != '_' && !(if first { std.text.is_alphabetic(c) } else { std.text.is_alphanumeric(c) }) { return false }
+        first = false
+    }
+    !first
+}
+
+/// Whether text can be the name of a module, with dots in front too.
+fn is_module_name(name: str) -> bool {
+    for c in name.chars() { if c != '.' && c != '_' && !std.text.is_alphanumeric(c) { return false } }
+    true
+}
+
+/// The parts of `a.b.c`.
+fn dotted_parts(name: str) -> Vec<str> { [part.clone() for part in name.split(".") if !part.is_empty()] }
+
+/// How many dots a name starts with.
+fn leading_dots(name: str) -> u64 {
+    let dots: u64 = 0
+    while dots < name.len() && name.byte(dots) == '.' { dots += 1 }
+    dots
+}
+
+/// `a` and `b` as one name: `a.b`; `..` and `b` are `..b`.
+fn join_module(module: str, name: str) -> str { if module.is_empty() || module.ends_with(".") { "$module$name" } else { "$module.$name" } }
+
+/// `a/b/c.py` below `root` is `a.b.c`, `a/b/__init__.py` is `a.b`. None
+/// outside of `root` or when a part is no identifier.
+fn dotted_name(file: str, root: str) -> Option<str> {
+    let parts = names_of(inside(file, root)?)
+    let last = (try parts.pop()).ok()?
+    let stem = (try last.strip_suffix(".py")).ok() ?? (try last.strip_suffix(".pyi")).ok()?
+    if stem != "__init__" { parts.push(stem) }
+    if parts.is_empty() || !parts.all({ part => is_identifier(part) }) { return .None }
+    .Some(std.text.join(parts, "."))
+}
+
+/// How a module in the package of `from` names `target` relative to it:
+/// `.models`, `..core.db`, and `.` for the package itself.
+fn relative_name(from: str, target: str) -> Option<str> {
+    let here = names_of(layout.directory_of(from)?)
+    let there = names_of(layout.directory_of(target)?)
+    if !is_package(target) { there.push(stem_of(target)) }
+    let common: u64 = 0
+    while common < here.len() && common < there.len() && here[common] == there[common] { common += 1 }
+    let rest = there.slice(common, there.len())
+    if !rest.all({ part => is_identifier(part) }) { return .None }
+    .Some("${std.text.repeat(".", here.len() - common + 1)}${std.text.join(rest, ".")}")
+}

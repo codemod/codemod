@@ -1,0 +1,38 @@
+/// The directories the CLI uses, and files as Rust's `std::fs` reads and
+/// writes them.
+namespace auth
+
+/// Whether something stands at `path`, links followed.
+pub fn is_there(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).is_ok()
+}
+
+/// A file or directory could not be read, written, made or removed.
+pub struct Failed {
+    pub missing: bool = false
+    /// In the system's words: `Permission denied (os error 13)`.
+    pub why: str
+}
+
+pub fn failed(e: std.sys.IoError) -> Failed { Failed { missing: e.kind is .NotFound, why: wire.io_text(e.kind) } }
+
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Failed } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => fail Failed { missing: kind is .NotFound, why: wire.io_text(kind) }
+        std.Malformed { .. } => fail Failed { why: "stream did not contain valid UTF-8" }
+    }
+}
+
+/// Write a file in place, so that a link to it stays a link and an existing
+/// file keeps its permissions. `Fs.write` puts a new file there.
+pub fn write_text(path: str, text: str) needs { std.sys.Fs } fails { Failed } {
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 0o666)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, text)?
+    } catch { e => fail failed(e) }
+}
+
+pub fn make_dir(path: str) needs { std.sys.Fs } fails { Failed } {
+    try { std.sys.Fs.make_dir_all(path)? } catch { e => fail failed(e) }
+}

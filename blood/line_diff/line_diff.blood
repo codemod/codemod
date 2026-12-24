@@ -1,0 +1,307 @@
+/// The line diff of the Rust crate `similar` 2.7, step for step: which of
+/// several equally short diffs comes out is part of what people see. Myers'
+/// divide and conquer, then changes that can slide are moved together, then a
+/// deletion next to an insertion becomes a replacement.
+namespace line_diff
+
+@derive(Copy, Eq)
+pub enum Tag { Equal, Delete, Insert, Replace }
+
+/// One step from the old lines to the new. A side that has no lines in it has
+/// length 0, but still a place.
+@derive(Copy)
+pub struct Op {
+    pub tag: Tag
+    pub old_at: u64
+    pub old_len: u64
+    pub new_at: u64
+    pub new_len: u64
+}
+
+pub fn Op.old_end(o: Op) -> u64 { o.old_at + o.old_len }
+
+pub fn Op.new_end(o: Op) -> u64 { o.new_at + o.new_len }
+
+priv fn Op.is_empty(o: Op) -> bool { o.old_len == 0 && o.new_len == 0 }
+
+priv fn equal_op(old_at: u64, new_at: u64, len: u64) -> Op { Op { tag: .Equal, old_at, old_len: len, new_at, new_len: len } }
+
+/// `text` cut after each line ending: a line feed, a carriage return, or both.
+pub fn split_lines(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let byte = text.byte(at)
+        at += 1
+        if byte == '\r' && at < text.len() && text.byte(at) == '\n' { at += 1 } else if byte != '\r' && byte != '\n' { continue }
+        lines.push(text[from..at].clone())
+        from = at
+    }
+    if from < text.len() { lines.push(text[from..].clone()) }
+    lines
+}
+
+/// The steps from `old` to `new`.
+pub fn diff_lines(old: Vec<str>, new: Vec<str>) -> Vec<Op> {
+    let ids: Map<str, u64> = Map.new()
+    let search = Search { old: numbered(old, mut ids), new: numbered(new, mut ids) }
+    let size = 2 * search_depth(old.len(), new.len())
+    search.forward = Vec.filled(size, 0u64)
+    search.backward = Vec.filled(size, 0u64)
+    search.conquer(0, old.len(), 0, new.len())
+    search.compact()
+    with_replacements(search.ops)
+}
+
+/// The same number for the same line, so that comparing is cheap.
+priv fn numbered(lines: Vec<str>, mut ids: Map<str, u64>) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity<u64>(lines.len())
+    for line in lines {
+        let id = ids.lookup(line) ?? ids.len()
+        if id == ids.len() { ids.insert(line.clone(), id) }
+        out.push(id)
+    }
+    out
+}
+
+/// How many edits the search looks through from each end, at most.
+priv fn search_depth(old_len: u64, new_len: u64) -> u64 { (old_len + new_len + 1) / 2 + 1 }
+
+priv struct Search {
+    old: Vec<u64>
+    new: Vec<u64>
+    /// How far each diagonal was followed, from the start and from the end. The
+    /// middle entry is diagonal 0.
+    forward: Vec<u64> = []
+    backward: Vec<u64> = []
+    ops: Vec<Op> = []
+}
+
+/// How many lines are the same from `old_from` and `new_from` on.
+priv fn Search.same_after(s: Search, old_from: u64, old_to: u64, new_from: u64, new_to: u64) -> u64 {
+    let n: u64 = 0
+    while old_from + n < old_to && new_from + n < new_to && s.old[old_from + n] == s.new[new_from + n] { n += 1 }
+    n
+}
+
+/// How many lines are the same before `old_to` and `new_to`.
+priv fn Search.same_before(s: Search, old_from: u64, old_to: u64, new_from: u64, new_to: u64) -> u64 {
+    let n: u64 = 0
+    while old_from + n < old_to && new_from + n < new_to && s.old[old_to - 1 - n] == s.new[new_to - 1 - n] { n += 1 }
+    n
+}
+
+priv fn Search.conquer(mut s: Search, old_from: u64, old_to: u64, new_from: u64, new_to: u64) {
+    let before = s.same_after(old_from, old_to, new_from, new_to)
+    if before > 0 { s.ops.push(equal_op(old_from, new_from, before)) }
+    let (a, b) = (old_from + before, new_from + before)
+    let after = s.same_before(a, old_to, b, new_to)
+    let (c, d) = (old_to - after, new_to - after)
+    if a < c && b < d {
+        let (x, y) = s.middle(a, c, b, d)
+        s.conquer(a, x, b, y)
+        s.conquer(x, c, y, d)
+    } else if a < c {
+        s.ops.push(Op { tag: .Delete, old_at: a, old_len: c - a, new_at: b, new_len: 0 })
+    } else if b < d {
+        s.ops.push(Op { tag: .Insert, old_at: a, old_len: 0, new_at: b, new_len: d - b })
+    }
+    if after > 0 { s.ops.push(equal_op(c, d, after)) }
+}
+
+/// A point on a shortest path, found by searching from both ends until the
+/// two searches meet.
+priv fn Search.middle(mut s: Search, old_from: u64, old_to: u64, new_from: u64, new_to: u64) -> (u64, u64) {
+    let n = (old_to - old_from).to_i64()
+    let m = (new_to - new_from).to_i64()
+    let zero = (s.forward.len() / 2).to_i64()
+    let delta = n - m
+    let odd = delta % 2 != 0
+    s.forward[(zero + 1).to_u64()] = 0
+    s.backward[(zero + 1).to_u64()] = 0
+    for edits in 0..search_depth(n.to_u64(), m.to_u64()) {
+        let d = edits.to_i64()
+        for step in 0..=edits {
+            let k = d - 2 * step.to_i64()
+            let x = furthest(s.forward, zero + k, k == -d, k == d)
+            let y = x - k
+            let end = x
+            if x < n && y >= 0 && y < m { end += s.same_after(old_from + x.to_u64(), old_to, new_from + y.to_u64(), new_to).to_i64() }
+            s.forward[(zero + k).to_u64()] = end.to_u64()
+            let opposite = delta - k
+            if odd && opposite < d && opposite > -d && end + s.backward[(zero + opposite).to_u64()].to_i64() >= n {
+                return (old_from + x.to_u64(), new_from + y.to_u64())
+            }
+        }
+        for step in 0..=edits {
+            let k = d - 2 * step.to_i64()
+            let x = furthest(s.backward, zero + k, k == -d, k == d)
+            let y = x - k
+            let more: i64 = 0
+            if x < n && y >= 0 && y < m { more = s.same_before(old_from, old_to - x.to_u64(), new_from, new_to - y.to_u64()).to_i64() }
+            s.backward[(zero + k).to_u64()] = (x + more).to_u64()
+            let opposite = delta - k
+            if !odd && opposite <= d && opposite >= -d && x + more + s.forward[(zero + opposite).to_u64()].to_i64() >= n {
+                return (old_from + (n - x - more).to_u64(), new_from + (m - y - more).to_u64())
+            }
+        }
+    }
+    // The searches always meet within that depth.
+    (old_to, new_to)
+}
+
+/// Where the search stands on a diagonal after one more edit, coming from the
+/// neighbour that got further.
+priv fn furthest(reached: Vec<u64>, at: i64, first: bool, last: bool) -> i64 {
+    if first { return reached[(at + 1).to_u64()].to_i64() }
+    let below = reached[(at - 1).to_u64()].to_i64()
+    if last { return below + 1 }
+    let above = reached[(at + 1).to_u64()].to_i64()
+    if below < above { above } else { below + 1 }
+}
+
+/// Slides changes up and then down as far as they go, joining the ones that
+/// meet: first the deletions, then the insertions.
+priv fn Search.compact(mut s: Search) {
+    for tag in [Tag.Delete, Tag.Insert] {
+        let at: u64 = 0
+        while at < s.ops.len() {
+            if s.ops[at].tag == tag {
+                at = s.slide_up(at)
+                at = s.slide_down(at)
+            }
+            at += 1
+        }
+    }
+}
+
+/// Only insertions pass equal lines; `similar` never moves a deletion.
+priv fn Search.slide_up(mut s: Search, start: u64) -> u64 {
+    let at = start
+    while at > 0 {
+        let here = s.ops[at]
+        let above = s.ops[at - 1]
+        if above.tag == here.tag {
+            s.ops[at - 1].old_len += here.old_len
+            s.ops[at - 1].new_len += here.new_len
+            let _ = s.ops.try_remove(at)
+            at -= 1
+        } else if above.tag != .Equal {
+            s.ops.swap(at - 1, at)
+            at -= 1
+        } else {
+            let same = s.same_before(above.old_at, above.old_end(), here.new_at, here.new_end())
+            if same == 0 && !above.is_empty() { return at }
+            if same > 0 {
+                if at + 1 < s.ops.len() && s.ops[at + 1].tag == .Equal {
+                    let next = s.ops[at + 1]
+                    s.ops[at + 1] = equal_op(next.old_at - same, next.new_at - same, next.old_len + same)
+                } else {
+                    s.ops.insert(at + 1, equal_op(above.old_end() - same, here.new_end() - same, same)) ?? ()
+                }
+                s.ops[at].old_at -= same
+                s.ops[at].new_at -= same
+                s.ops[at - 1] = equal_op(above.old_at, above.new_at, above.old_len - same)
+            }
+            if s.ops[at - 1].is_empty() {
+                let _ = s.ops.try_remove(at - 1)
+                at -= 1
+            }
+        }
+    }
+    at
+}
+
+priv fn Search.slide_down(mut s: Search, start: u64) -> u64 {
+    let at = start
+    while at + 1 < s.ops.len() {
+        let here = s.ops[at]
+        let next = s.ops[at + 1]
+        if next.tag == here.tag {
+            s.ops[at].old_len += next.old_len
+            s.ops[at].new_len += next.new_len
+            let _ = s.ops.try_remove(at + 1)
+        } else if next.tag != .Equal {
+            s.ops.swap(at, at + 1)
+            at += 1
+        } else {
+            let same = s.same_after(next.old_at, next.old_end(), here.new_at, here.new_end())
+            if same == 0 && !next.is_empty() { return at }
+            if same > 0 {
+                if at > 0 && s.ops[at - 1].tag == .Equal {
+                    let above = s.ops[at - 1]
+                    s.ops[at - 1] = equal_op(above.old_at, above.new_at, above.old_len + same)
+                } else {
+                    s.ops.insert(at, equal_op(next.old_at, here.new_at, same)) ?? ()
+                    at += 1
+                }
+                s.ops[at].old_at += same
+                s.ops[at].new_at += same
+                s.ops[at + 1] = equal_op(next.old_at + same, next.new_at + same, next.old_len - same)
+            }
+            if s.ops[at + 1].is_empty() { let _ = s.ops.try_remove(at + 1) }
+        }
+    }
+    at
+}
+
+/// Joins equal lines that follow each other, and the deletions and insertions
+/// between them.
+priv fn with_replacements(ops: Vec<Op>) -> Vec<Op> {
+    let out: Vec<Op> = []
+    let equal: Option<Op> = .None
+    let deleted: Option<Op> = .None
+    let inserted: Option<Op> = .None
+    for op in ops {
+        if op.tag == .Equal {
+            if changed(deleted, inserted) is .Some(change) { out.push(change) }
+            deleted = .None
+            inserted = .None
+            equal = .Some(joined(equal, op))
+        } else {
+            if equal is .Some(e) { out.push(e) }
+            equal = .None
+            if op.tag == .Delete { deleted = .Some(joined(deleted, op)) } else { inserted = .Some(joined(inserted, op)) }
+        }
+    }
+    if equal is .Some(e) { out.push(e) }
+    if changed(deleted, inserted) is .Some(change) { out.push(change) }
+    out
+}
+
+priv fn joined(first: Option<Op>, next: Op) -> Op {
+    let .Some(f) = first else { return next }
+    Op { old_len: f.old_len + next.old_len, new_len: f.new_len + next.new_len, ..f }
+}
+
+priv fn changed(deleted: Option<Op>, inserted: Option<Op>) -> Option<Op> {
+    let .Some(d) = deleted else { return inserted }
+    let .Some(i) = inserted else { return deleted }
+    .Some(Op { tag: .Replace, old_at: d.old_at, old_len: d.old_len, new_at: i.new_at, new_len: i.new_len })
+}
+
+/// The changes with `context` equal lines around them; changes further apart
+/// than that are in groups of their own.
+pub fn hunks(move ops: Vec<Op>, context: u64) -> Vec<Vec<Op>> {
+    if ops.is_empty() { return [] }
+    let last = ops.len() - 1
+    let (first_op, extra) = (ops[0], if ops[0].old_len > context { ops[0].old_len - context } else { 0 })
+    if first_op.tag == .Equal { ops[0] = equal_op(first_op.old_at + extra, first_op.new_at + extra, first_op.old_len - extra) }
+    let last_op = ops[last]
+    if last_op.tag == .Equal { ops[last] = equal_op(last_op.old_at, last_op.new_at, std.num.min(last_op.old_len, context)) }
+    let groups: Vec<Vec<Op>> = []
+    let group: Vec<Op> = []
+    for op in ops {
+        if op.tag == .Equal && op.old_len > context * 2 {
+            group.push(equal_op(op.old_at, op.new_at, context))
+            groups.push(std.mem.take(mut group))
+            let skipped = op.old_len - context
+            group.push(equal_op(op.old_at + skipped, op.new_at + skipped, context))
+        } else {
+            group.push(op)
+        }
+    }
+    if group.len() > 1 || (group.len() == 1 && group[0].tag != .Equal) { groups.push(move group) }
+    groups
+}

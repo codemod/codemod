@@ -1,0 +1,243 @@
+/// The parameters a workflow declares: the members of the type its context
+/// takes (`WorkflowContext<Params>`), with their doc comments, so a launcher
+/// can offer them for editing.
+namespace params
+
+@derive(Eq)
+pub struct DeclaredParam {
+    pub name: str
+    /// The member's type as written (`string`, `boolean | string`).
+    pub type_text: str
+    pub optional: bool
+    /// Its doc comment, without the comment markers and tags.
+    pub description: Option<str>
+    /// Its doc comment's `@default` tag: JSON when it parses as JSON
+    /// (`@default 2`, `@default "api"`), else the text.
+    pub default: Option<std.json.Value>
+    /// Its doc comment has a `@secret` tag: the value is a credential. The
+    /// run uses it, but records, events and logs show
+    /// `[redacted:param.<name>]` in its place, and a resume takes it again
+    /// (`--param`).
+    pub secret: bool
+}
+
+/// The parameters `source` declares, in declaration order; none when it
+/// declares no type for them or does not parse. The type is the one the
+/// default export's context names: `WorkflowContext<Params>`,
+/// `WorkflowContext<{ ... }>`, `{ params: Params }` or
+/// `{ params: { ... } }`; else the one `WorkflowContext<...>` names
+/// anywhere; else `Params`. A named type is an interface or a type alias of
+/// an object type declared in `source` (see `declared_params_in` for one
+/// imported).
+pub fn declared_params(source: str) -> Vec<DeclaredParam> needs { engines.TypeScript } {
+    let outline = engines.TypeScript.outline(source)
+    if find(source, outline) is .Members(members) { read_members(source, outline, members).params } else { [] }
+}
+
+/// Like `declared_params`, for the workflow file at `path` holding `source`:
+/// a type it imports from a relative module (`./params.ts`) is read from
+/// there.
+pub fn declared_params_in(path: str, source: str) -> Vec<DeclaredParam> needs { engines.TypeScript, std.sys.Fs } {
+    read_params(path, source, engines.TypeScript.outline(source)).params
+}
+
+/// Parameters, and where the doc comments they were read from start in the
+/// workflow's own source.
+struct Declared {
+    params: Vec<DeclaredParam> = []
+    comments: Vec<u64> = []
+}
+
+fn read_params(path: str, source: str, outline: engines.Outline) -> Declared needs { engines.TypeScript, std.sys.Fs } {
+    match find(source, outline) {
+        .Members(members) => read_members(source, outline, members)
+        .Elsewhere(name) => Declared { params: imported_params(directory(path), outline, name, 0) }
+        .Nowhere => Declared {}
+    }
+}
+
+/// Where a file declares the parameters.
+enum Found {
+    Members(Vec<engines.Member>)
+    /// In a type of this name, which the file may import.
+    Elsewhere(str)
+    Nowhere
+}
+
+priv fn find(source: str, outline: engines.Outline) -> Found {
+    if outline.broken { return .Nowhere }
+    let name = match params_type(outline) {
+        .Some(.Object { members }) => return .Members(members.clone())
+        .Some(.Named { name, .. }) => name.clone()
+        .None => context_type_name(source) ?? "Params"
+    }
+    if members_of(outline, name) is .Some(members) { .Members(members) } else { .Elsewhere(name) }
+}
+
+priv fn members_of(outline: engines.Outline, wanted: str) -> Option<Vec<engines.Member>> {
+    for item in outline.items {
+        if item is .Type { name, members } && name == wanted { return .Some(members.clone()) }
+    }
+    .None
+}
+
+/// The type of the parameters, as the default export's context has it.
+priv fn params_type(outline: engines.Outline) -> Option<engines.Shape> {
+    match default_context(outline)? {
+        // `WorkflowContext<P>`
+        .Named { name, argument } => if name == "WorkflowContext" && argument is .Some(given) { .Some(given.get()) } else { .None }
+        // `{ params: P }`
+        .Object { members } => {
+            for member in members {
+                if member.name == "params" && member.written.is_some() { return member.shape.clone() }
+            }
+            .None
+        }
+    }
+}
+
+/// The type of the default export's first parameter.
+priv fn default_context(outline: engines.Outline) -> Option<engines.Shape> {
+    for item in outline.items {
+        if item is .Default { name, context } {
+            // `export default main`, of a function declared in the file.
+            return if name is .Some(name) { function_context(outline, name) } else { context.clone() }
+        }
+    }
+    .None
+}
+
+priv fn function_context(outline: engines.Outline, wanted: str) -> Option<engines.Shape> {
+    for item in outline.items {
+        if item is .Function { name, context } && name == wanted && context.is_some() { return context.clone() }
+    }
+    .None
+}
+
+/// The name in the first `WorkflowContext<Name>` of the source.
+priv fn context_type_name(source: str) -> Option<str> {
+    let opening = "WorkflowContext<"
+    let from = (source.find(opening) catch { NotFound => return .None }) + opening.len()
+    let depth: u64 = 1
+    for at in from..source.len() {
+        let c = source.byte(at)
+        if c == '<' { depth += 1 }
+        if c == '>' { depth -= 1 }
+        if depth == 0 {
+            let name = layout.trimmed(source[from..at])
+            return if is_name(name) { .Some(name) } else { .None }
+        }
+    }
+    .None
+}
+
+priv fn is_name(text: str) -> bool {
+    for c in text.chars() {
+        if !std.text.is_alphanumeric(c) && c != '_' && c != '$' { return false }
+    }
+    !text.is_empty()
+}
+
+// ------------------------------------------------------- types elsewhere ---
+
+/// How deep imports are followed to find the parameters' type.
+priv const MAX_IMPORT_DEPTH: u64 = 4
+
+/// The members of the type `name` that a file in `dir` imports, or exports
+/// again, from a relative module.
+priv fn imported_params(dir: str, outline: engines.Outline, name: str, depth: u64) -> Vec<DeclaredParam> needs { engines.TypeScript, std.sys.Fs } {
+    if depth == MAX_IMPORT_DEPTH { return [] }
+    for item in outline.items {
+        let .Module { module, names } = item else { continue }
+        for imported in names {
+            if imported.here != name { continue }
+            let .Some(path) = resolve_relative(dir, module) else { continue }
+            let source = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } => continue, Malformed { .. } => continue }
+            let there = engines.TypeScript.outline(source)
+            if there.broken { continue }
+            let params = if members_of(there, imported.there) is .Some(members) {
+                read_members(source, there, members).params
+            } else {
+                imported_params(directory(path), there, imported.there, depth + 1)
+            }
+            if !params.is_empty() { return params }
+        }
+    }
+    []
+}
+
+/// The file a relative module specifier names, from `dir`: as written, with
+/// a TypeScript extension, `.js` written for `.ts`, or an index file.
+priv fn resolve_relative(dir: str, module: str) -> Option<str> needs { std.sys.Fs } {
+    if !module.starts_with("./") && !module.starts_with("../") { return .None }
+    let base = joined(dir, module)
+    let candidates: Vec<str> = [base.clone(), "${base}.ts", "${base}.mts", "${base}.d.ts", "${base}.js", "${base}.mjs"]
+    let written = extension(base)
+    if written == "js" { candidates.push("${base[..base.len() - 2]}ts") }
+    if written == "mjs" { candidates.push("${base[..base.len() - 3]}mts") }
+    candidates.push(joined(base, "index.ts"))
+    for path in candidates { if is_file(path) { return .Some(path.clone()) } }
+    .None
+}
+
+// ----------------------------------------------------------- doc comments ---
+
+priv fn read_members(source: str, outline: engines.Outline, members: Vec<engines.Member>) -> Declared {
+    let out = Declared {}
+    for member in members {
+        let about = Doc {}
+        if comment_before(source, outline.comments, member.start) is .Some(comment) {
+            out.comments.push(comment.from)
+            about = read_doc(source[comment.from..comment.to])
+        }
+        out.params.push(DeclaredParam {
+            name: member.name.clone()
+            type_text: if member.written is .Some(at) { source[at.from..at.to].clone() } else { "" }
+            optional: member.optional
+            description: about.text.clone()
+            default: about.default.clone()
+            secret: about.secret
+        })
+    }
+    out
+}
+
+/// The last comment before `at`, when nothing else is between them.
+priv fn comment_before(source: str, comments: Vec<engines.Span>, at: u64) -> Option<engines.Span> {
+    let last: Option<engines.Span> = .None
+    for comment in comments { if comment.to <= at { last = .Some(comment) } }
+    let comment = last?
+    if layout.trimmed(source[comment.to..at]).is_empty() { .Some(comment) } else { .None }
+}
+
+/// What a doc comment says.
+struct Doc {
+    /// Its text, without the comment markers and tags.
+    text: Option<str> = .None
+    default: Option<std.json.Value> = .None
+    secret: bool = false
+}
+
+fn read_doc(comment: str) -> Doc {
+    let body = if comment.starts_with("/*") {
+        let rest = if comment.starts_with("/**") { comment[3..].clone() } else { comment[2..].clone() }
+        rest.strip_suffix("*/") ?? rest
+    } else {
+        comment.strip_prefix("//") ?? comment.clone()
+    }
+    let out = Doc {}
+    let text: Vec<str> = []
+    for written in body.split("\n") {
+        let line = layout.trimmed(without_leading(layout.trimmed(written), '*'))
+        if line == "@secret" || line.starts_with("@secret ") {
+            out.secret = true
+        } else if line.starts_with("@default") {
+            let value = layout.trimmed(line["@default".len()..])
+            out.default = .Some(wire.parse(std.bytes.of_str(value), { mut r => r.value()? }) ?? wire.text_value(value))
+        } else if !line.is_empty() && !line.starts_with("@") {
+            text.push(line)
+        }
+    }
+    if !text.is_empty() { out.text = .Some(std.text.join(text, " ")) }
+    out
+}

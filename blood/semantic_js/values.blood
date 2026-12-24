@@ -1,0 +1,156 @@
+/// What the engine that follows values asks about JavaScript.
+namespace semantic_js
+
+/// The value flow of the files of a workspace.
+layer WorkspaceFiles(move w: Workspace): flow.Files needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    defer Workspace.release(move w)
+    fn read(path: str) -> Option<flow.Source> {
+        w.index(path, true)
+        flow_of(w.files, path)
+    }
+    fn canonical(path: str) -> str { w.canonical(path) }
+}
+
+/// The value flow of the files that were processed. A path is known as it was
+/// given.
+layer ProcessedFiles(move files: Shared<Mutex<Files>>): flow.Files needs { engines.JavaScript } {
+    defer release_files(move files)
+    fn read(path: str) -> Option<flow.Source> {
+        // Note who was asked about: `put_text` tells the engine when a text
+        // comes for it.
+        files.with_mutex({ mut files => if !files.slots.contains(path) { files.slots.insert(path.clone(), .Unreadable) } })
+        flow_of(files, path)
+    }
+}
+
+/// The value flow of a file, from the parse that read its symbols if that made
+/// it.
+priv fn flow_of(files: Shared<Mutex<Files>>, path: str) -> Option<flow.Source> needs { engines.JavaScript } {
+    let text = see(files, path, { file => file.text.clone() }) ?? return .None
+    let kept = files.with_mutex({ mut files => files.values.remove(path) })
+    if kept.is_some() { return kept }
+    let made = (try javascript_facts.read(path, text, .Flow)).ok() ?? return .None
+    made.flow
+}
+
+/// One file at a time: imports lead nowhere.
+layer FileLanguage(move files: Shared<Mutex<Files>>): flow.Host {
+    defer release_files(move files)
+    fn resolve_import(mut _program: flow.Program, _from: flow.File, _module: flow.Name, _name: flow.Name) -> Option<flow.Place> { .None }
+    fn workspace_files() -> Vec<str> { read_paths(files) }
+}
+
+/// Imports lead where go-to-definition finds them.
+layer WorkspaceLanguage(move w: Workspace): flow.Host needs { flow.Files, engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    defer Workspace.release(move w)
+    fn resolve_import(mut p: flow.Program, from: flow.File, module: flow.Name, name: flow.Name) -> Option<flow.Place> {
+        let found = w.imported(p.path(from).to_owned(), p.text(module).to_owned(), p.text(name).to_owned())
+        place_of(mut p, found)
+    }
+    fn resolve_type_import(mut p: flow.Program, from: flow.File, module: flow.Name, name: flow.Name) -> Option<flow.Place> {
+        let found = w.imported_type(p.path(from).to_owned(), p.text(module).to_owned(), p.text(name).to_owned())
+        place_of(mut p, found)
+    }
+    fn module_file(mut p: flow.Program, from: flow.File, module: flow.Name) -> Option<flow.File> {
+        let path = w.resolve_from(p.path(from).to_owned(), p.text(module).to_owned()) ?? return .None
+        .Some(p.file(path))
+    }
+    fn namespace_exports(mut p: flow.Program, from: flow.File, module: flow.Name) -> Vec<flow.Place> {
+        let places: Vec<flow.Place> = []
+        for declared in w.imported_names(p.path(from).to_owned(), p.text(module).to_owned()) {
+            places.push(flow.Place { file: p.file(declared.path), range: declared.range })
+        }
+        places
+    }
+    fn workspace_files() -> Vec<str> {
+        // All of them are asked about next: have one parse for everything.
+        w.files.with_mutex({ mut files => files.wants_values = true })
+        w.index_all()
+        read_paths(w.files)
+    }
+    fn import_parse_error(mut p: flow.Program, from: flow.File, module: flow.Name) -> Option<language_core.UnparsedFile> {
+        let path = w.resolve_from(p.path(from).to_owned(), p.text(module).to_owned()) ?? return .None
+        w.index(path, false)
+        let message = w.files.with_mutex({ files => files.errors.lookup(path) }) ?? return .None
+        .Some(language_core.UnparsedFile { file_path: path, message })
+    }
+    fn parse_failures() -> Vec<language_core.UnparsedFile> {
+        let failures = w.files.with_mutex({ files => [language_core.UnparsedFile { file_path: path.clone(), message: files.errors.lookup(path) ?? "" } for path in files.errors.keys_view()] })
+        failures.sort_by({ a, b => selection.path_order(a.file_path, b.file_path) })
+        failures
+    }
+    fn typed_method_targets(mut p: flow.Program, call: flow.CallId) -> Vec<flow.FunctionId> {
+        if w.checker.is_none() { return [] }
+        // Finding the functions of a declaration asks the language again.
+        provide { flow.Host = WorkspaceLanguage(w.share()) } {
+            typed_targets(w, mut p, call)
+        }
+    }
+    fn typed_declaration(mut p: flow.Program, call: flow.CallId) -> Option<language_core.FunctionRef> { typed_function(w, mut p, call) }
+    fn entry_points_of(mut p: flow.Program, function: flow.FunctionId) -> Vec<language_core.EntryPoint> { entry_points_of(w, mut p, function) }
+    fn relative_path(path: str) -> str { w.relative_path(path) }
+}
+
+priv fn place_of(mut p: flow.Program, declared: Option<Declared>) -> Option<flow.Place> {
+    if declared is .Some(found) { .Some(flow.Place { file: p.file(found.path), range: found.range }) } else { .None }
+}
+
+/// Where a name is declared that a file imports.
+priv fn Workspace.imported(w: Workspace, file: str, module: str, name: str) -> Option<Declared> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    let key = "${w.directory_of(file)}\0${module}\0${name}"
+    let known: Option<Option<Declared>> = w.found.with_mutex({ found => found.imports.lookup(key) })
+    if known is .Some(answer) { return answer }
+    let answer: Option<Declared> = .None
+    if w.resolve_from(file, module) is .Some(path) && w.export_of(path, name) is .Some(landing) { answer = .Some(landing.declared()) }
+    w.found.with_mutex({ mut found => found.imports.insert(key.clone(), answer.clone()) })
+    answer
+}
+
+/// The same for a type, which the declarations of a JavaScript module have.
+priv fn Workspace.imported_type(w: Workspace, file: str, module: str, name: str) -> Option<Declared> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    let path = w.resolve_from(file, module) ?? return .None
+    // No export has such a name.
+    let key = "${w.directory_of(file)}\0${module}\0type ${name}"
+    let known: Option<Option<Declared>> = w.found.with_mutex({ found => found.imports.lookup(key) })
+    if known is .Some(answer) { return if answer.is_some() { answer } else { w.imported(file, module, name) } }
+    let declarations = w.declarations_for(path) ?? return w.imported(file, module, name)
+    let answer: Option<Declared> = .None
+    if w.export_of(w.canonical(declarations), name) is .Some(landing) { answer = .Some(landing.declared()) }
+    w.found.with_mutex({ mut found => found.imports.insert(key.clone(), answer.clone()) })
+    if answer.is_some() { answer } else { w.imported(file, module, name) }
+}
+
+/// More names than this are not followed.
+priv const MOST_NAMES: u64 = 64
+
+/// Where the names are declared that a module exports.
+priv fn Workspace.imported_names(w: Workspace, file: str, module: str) -> Vec<Declared> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    let names = w.export_names(w.resolve_from(file, module) ?? return [])
+    if names.len() > MOST_NAMES { return [] }
+    let found: Vec<Declared> = []
+    for name in names { if w.imported(file, module, name) is .Some(declared) { found.push(declared) } }
+    found
+}
+
+/// Why a function is called from outside of the workspace.
+priv fn entry_points_of(w: Workspace, mut p: flow.Program, id: flow.FunctionId) -> Vec<language_core.EntryPoint> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    let facts = p.at(id.file)
+    let function = facts.functions[id.index]
+    let range = function.name_range ?? return []
+    let path = p.path(id.file).to_owned()
+    let entries = w.exported_as(Declared { path: path.clone(), range })
+    let rules = w.found.with_mutex({ found => found.rules.clone() })
+    if rules.is_empty() { return entries }
+    let exports: Vec<str> = []
+    if see(w.files, path, { file => file.symbols.export_name_at(range) }) is .Some(.Some(name)) { exports.push(name) }
+    let name: Option<str> = .None
+    if function.name is .Some(written) { name = .Some(p.text(written).to_owned()) }
+    let decorators = [p.text(decorator).to_owned() for decorator in facts.decorators.of(id.index)]
+    entries.append_move(language_core.declared_entry_points(rules, language_core.FunctionEntry { file: w.relative_path(path), name, exports, decorators }))
+    entries
+}
+
+priv fn Workspace.relative_path(w: Workspace, path: str) -> str {
+    let below = layout.below(path, w.root) ?? path.clone()
+    std.text.replace(below, "\\", "/")
+}

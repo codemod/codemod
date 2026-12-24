@@ -1,0 +1,53 @@
+/// Installing a package's skill for the coding agents on the computer. The CLI
+/// knows how; without it a run cannot.
+namespace workflow
+
+pub shareable service Skills {
+    fn can_install() -> bool { true }
+    /// What the installation printed.
+    fn install(request: core.InstallSkillRequest) -> str fails { core.NotInstalled };
+}
+
+pub layer Skills.Unavailable: Skills {
+    fn can_install() -> bool { false }
+    fn install(_request: core.InstallSkillRequest) -> str fails { core.NotInstalled } { fail core.NotInstalled { message: UNAVAILABLE } }
+}
+
+const UNAVAILABLE: str = "installing skills is not available in this environment"
+
+/// `installSkill({ package, path, harness, scope, force })`: a workflow.yaml's
+/// `install-skill` step. workflow.ts has no public function for it.
+fn run_install_skill(run: Run, step: Step, options: Options) -> Outcome
+    needs { Skills, std.sys.Env, Interaction, Events } fails { StepError } {
+    let install_skill = try { models.read_install_skill(models.from_json(wire.compact(options.value))?)? } catch {
+        why => fail StepError.Failed("invalid installSkill options: ${why.message}")
+    }
+    if run.dry_run {
+        step.log("skipped: skills are not installed in a dry run")
+        return skipped()
+    }
+    // A test runs the workflow on fixtures; it must not install skills into the
+    // coding agents on the machine.
+    if run.plan.is_some() {
+        step.log("skipped: skills are not installed in a test run")
+        return skipped()
+    }
+    if !Skills.can_install() {
+        // Codemod 1.x skipped install-skill steps in unattended runs, and
+        // packages for 1.x count on that.
+        if run.is_yaml() && !Interaction.is_interactive() {
+            step.log("skipped: skills are not installed in non-interactive runs; run again with --install-skill to install ${install_skill.package}")
+            return skipped()
+        }
+        fail StepError.Failed(UNAVAILABLE)
+    }
+    let output = Skills.install(core.InstallSkillRequest {
+        install_skill
+        no_interactive: !Interaction.is_interactive()
+        bundle_path: run.package.clone()
+        target_path: run.target.clone()
+        env: step.env(run)
+    }) catch { core.NotInstalled { message } => fail StepError.Failed(message.clone()) }
+    for line in std.text.lines(output) { if !is_blank(line) { step.log(line) } }
+    Outcome { result: record([("output", wire.text_value(output))]) }
+}

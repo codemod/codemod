@@ -1,0 +1,14 @@
+Package {
+    name: "commands"
+    deps: [
+        Dep { name: "console", source: .Path { path: "../console" } }
+        Dep { name: "hints", source: .Path { path: "../hints" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "auth", source: .Path { path: "../auth" } }
+        Dep { name: "grep_proxy", source: .Path { path: "../grep_proxy" }, allow_ffi: true }
+        Dep { name: "web", source: .Path { path: "../web" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+    ]
+    // `execve`, for `codemod proxy` to become the tool it is asked to run.
+    ffi: Ffi { symbols: ["execve"] }
+}

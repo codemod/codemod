@@ -31,7 +31,7 @@ enum AnalyzerKind {
 ///
 /// The provider uses a virtual filesystem abstraction, allowing it to work with
 /// either real filesystems or in-memory filesystems (useful for testing or
-/// environments like pg_ast_grep).
+/// environments like Grepkon).
 pub struct OxcSemanticProvider {
     /// The analyzer implementation
     analyzer: AnalyzerKind,
@@ -68,7 +68,7 @@ impl OxcSemanticProvider {
     ///
     /// This is useful for:
     /// - Testing with in-memory filesystems
-    /// - Running in environments without real filesystem access (e.g., pg_ast_grep)
+    /// - Running in environments without real filesystem access (e.g., Grepkon)
     ///
     /// # Arguments
     ///
@@ -166,8 +166,8 @@ impl OxcSemanticProvider {
         }
     }
 
-    /// Turn on types from the TypeScript 7 checker (`types: "ts7"`):
-    /// `typeInfo()`, and method calls resolved by the receiver's type.
+    /// Turn on types from the TypeScript 7 checker: `typeInfo()`, and
+    /// method calls resolved by the receiver's type.
     /// Workspace scope only; a file-scope provider ignores it.
     pub fn with_types(self, enabled: bool) -> Self {
         if let (true, AnalyzerKind::WorkspaceScope(analyzer)) = (enabled, &self.analyzer) {
@@ -337,8 +337,7 @@ impl SemanticProvider for OxcSemanticProvider {
     }
 
     /// The TypeScript checker's type for the expression at range. Workspace
-    /// scope only, and only when a TypeScript 7 checker is installed in the
-    /// workspace or named by `CODEMOD_TS_API` (spike).
+    /// scope only, and only with types on ([`Self::with_types`]).
     fn get_type(&self, file_path: &Path, range: ByteRange) -> SemanticResult<Option<String>> {
         match &self.analyzer {
             AnalyzerKind::FileScope(_) => Ok(None),
@@ -438,6 +437,10 @@ impl SemanticProvider for OxcSemanticProvider {
 
     fn snapshot_content(&self, file_path: &Path) -> Option<std::sync::Arc<str>> {
         self.read_file(file_path).ok()
+    }
+
+    fn library_text(&self, path: &Path) -> Option<&'static str> {
+        crate::ts_api::library_text(path)
     }
 
     fn notify_file_processed(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
@@ -673,7 +676,7 @@ console.log(x);"#;
         let file_path = dir.path().join("test.ts");
         fs::write(&file_path, "const x = 1;").unwrap();
 
-        // Type info is not yet implemented
+        // Types need the workspace scope.
         let result = provider.get_type(&file_path, ByteRange::new(6, 7));
         assert!(result.is_ok());
         assert!(result.unwrap().is_none());

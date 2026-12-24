@@ -1,0 +1,195 @@
+/// `forEachFile`: the callback on every selected file, and the reducer beside
+/// it. `each_file` decides which isolate gets which file, and what of its
+/// changes is kept.
+namespace step_code
+
+fn for_each(step: Step, ground: Ground, work: EachFile) -> Done needs { Engine, each_file.Report, language_core.SemanticProvider } fails { Failed } {
+    let concurrency = std.num.max(work.concurrency, 1)
+    let workers = each_file.workers(work.files.len(), concurrency, std.tasks.Tasks.width())
+    let files = each_file.Files {
+        target: step.target.clone()
+        files: work.files.clone()
+        containing: work.containing.clone()
+        concurrency
+        earlier: step.earlier.clone() ?? Map.new()
+        folded: work.reduce.is_some()
+    }
+    provide { staging.InMemory(ground.base), each_file.InOrder(each_file.window(workers, concurrency)), each_file.OldState.InMemory } {
+        provide { sandbox.AtStepStart, each_file.OfFiles(files) } {
+            let (worked, reduced) = scope {
+                let folding = fork { beside(step, work, ground) }
+                let working: Vec<std.tasks.Task<Result<(), str>, std.tasks.NoError>> = []
+                for _i in 0..workers { working.push(fork { worker(step, ground, work, concurrency) }) }
+                let worked: Result<(), str> = .Ok(())
+                for one in move working { if std.tasks.Task.join_ok(move one) is .Err(why) && worked.is_ok() { worked = .Err(why) } }
+                // Every file is done: the reducer ends with what is left.
+                each_file.Fold.finish()
+                (worked, std.tasks.Task.join_ok(move folding))
+            }
+            if worked is .Err(why) { fail Failed { why } }
+            Done {
+                changes: each_file.changed_files(staging.new_worker(), each_file.Step.renames())
+                reduced
+                v1: if step.yaml { each_file.OldState.result() } else { .None }
+            }
+        }
+    }
+}
+
+/// What the workers of a step share.
+priv bundle Together = { Around, each_file.Report, each_file.Step, each_file.Fold, each_file.OldState }
+
+/// Run the callback on files until there are no more.
+priv fn worker(step: Step, ground: Ground, work: EachFile, concurrency: u64) -> Result<(), str> needs { Together } {
+    let me = staging.new_worker()
+    let job = Job {
+        kind: "files"
+        code: step.code.clone()
+        module: module_of(step, step.code)
+        language: work.language.clone()
+        ask: work.ask
+        alone: concurrency == 1
+    }
+    let state = Worker { me, alone: concurrency == 1 }
+    let ran = try drive(step, job, ground, me, { mut isolate, name, args => state.reply(mut isolate, name, args) })
+    state.locks.release_all()
+    if ran is .Err(bad) {
+        // What it had in flight is lost with it, and the others do not wait
+        // for files that it will never give.
+        if state.batch.clone() is .Some(batch) { state.settle(batch, .Err(bad.why.clone()), sandbox.Effects {}) }
+        each_file.Fold.stop()
+        return .Err(if state.loaded { bad.why } else { "could not load the callback: ${bad.why}" })
+    }
+    .Ok(())
+}
+
+priv struct Worker {
+    me: u64
+    /// One file is in flight at a time.
+    alone: bool
+    loaded: bool = false
+    batch: Option<each_file.Batch> = .None
+    /// How often the batch gave way to others.
+    attempts: u64 = 0
+    own: each_file.Current = each_file.Current.new()
+    locks: each_file.Locks = each_file.Locks.new()
+}
+
+priv fn Worker.reply(mut w: Worker, mut isolate: sandbox.Sandbox, name: str, args: Vec<js.Value>) -> Reply needs { Together } {
+    match name {
+        "batch.take" => {
+            w.loaded = true
+            let batch = w.take() ?? return .Is(js.Value.Null)
+            w.gate(mut isolate)
+            let told = js.fields()
+            told.push("paths", js.Value.List([js.text(each_file.Step.file(index).path) for index in batch.indices]))
+            told.push("texts", js.Value.List([js.text(text) for text in batch.texts]))
+            .Is(told.done())
+        }
+        "batch.ran" | "batch.threw" => {
+            let batch = w.batch.clone() ?? return .Is(js.Value.Undefined)
+            w.settle(batch, if name == "batch.ran" { .Ok(text_at(args, 0)) } else { .Err(text_at(args, 0)) }, isolate.effects())
+            .Is(js.Value.Undefined)
+        }
+        "own.begin" => {
+            let begun = try w.own.begin(w.me, text_at(args, 0), args.len() > 1 && args[1] is .Bool(true))
+            w.gate(mut isolate)
+            match begun { .Ok(text) => .Is(js.text(text)), .Err(bad) => .Throws(bad.why) }
+        }
+        "own.end" => {
+            w.own.end()
+            w.gate(mut isolate)
+            .Is(js.Value.Undefined)
+        }
+        _ => if name.starts_with("v1.") { w.old_state(name, args) } else { .Unknown }
+    }
+}
+
+/// Decide whether `jssgTransform` runs now.
+priv fn Worker.gate(w: Worker, mut isolate: sandbox.Sandbox) {
+    isolate.refuses_transforms = if !w.alone { .Some(each_file.CONCURRENT) } else if w.own.may_transform() { .None } else { .Some(each_file.TRANSFORM_OUTSIDE) }
+}
+
+/// The files to run next: those that gave way, or new ones.
+priv fn Worker.take(mut w: Worker) -> Option<each_file.Batch> needs { Together } {
+    while w.batch.is_none() {
+        let batch = each_file.Step.next({ => is_stopped() }) ?? return .None
+        if !batch.indices.is_empty() { w.batch = .Some(batch) }
+    }
+    let batch = w.batch.clone() ?? return .None
+    staging.Staging.begin(w.me)
+    if w.alone { w.own.start(each_file.Step.file(batch.indices[0])) }
+    .Some(batch)
+}
+
+priv fn Worker.settle(mut w: Worker, batch: each_file.Batch, returned: Result<str, str>, did: sandbox.Effects) needs { Together } {
+    let effects = each_file.Effects {
+        failure: did.failed()
+        transformed: [each_file.Transformed { path: one.path.clone(), rename_to: one.rename_to.clone() } for one in did.transformed]
+        committed: did.committed.clone()
+    }
+    match each_file.settle(w.me, batch, w.attempts, returned, effects, w.own.finish()) {
+        .None => w.attempts += 1
+        .Some(outcomes) => {
+            each_file.Step.done(batch, outcomes)
+            w.batch = .None
+            w.attempts = 0
+        }
+    }
+}
+
+/// `__codemodV1Host`.
+priv fn Worker.old_state(mut w: Worker, name: str, args: Vec<js.Value>) -> Reply needs { each_file.OldState, sandbox.Wanted } {
+    let of = text_at(args, 0)
+    match name {
+        "v1.get" => return .Is(if each_file.OldState.get(of) is .Some(found) { js.text(wire.compact(found)) } else { js.Value.Undefined })
+        "v1.set" => each_file.OldState.set(of, .Some((try std.json.Value.parse(text_at(args, 1))).ok() ?? std.json.Value.Null), args.len() > 2 && args[2] is .Bool(true))
+        "v1.unset" => each_file.OldState.set(of, .None, true)
+        "v1.lock" => w.locks.lock(of, { => is_stopped() }) catch { bad => return .Throws(bad.why) }
+        "v1.unlock" => w.locks.unlock(of)
+        "v1.release_all" => w.locks.release_all()
+        "v1.increment" => each_file.OldState.increment(of, (try std.json.Value.parse(text_at(args, 1))).ok() ?? std.json.Value.Null, if args.len() > 2 { args[2].as_number() ?? 0.0 } else { 0.0 })
+        "v1.entries" => return .Is(js.text(wire.compact(each_file.OldState.entries(of))))
+        _ => return .Unknown
+    }
+    .Is(js.Value.Undefined)
+}
+
+/// Run the reducer, if there is one, until there is nothing more to fold.
+priv fn beside(step: Step, work: EachFile, ground: Ground) -> Option<Result<Reduced, str>> needs { Engine, each_file.Fold, language_core.SemanticProvider } {
+    let reduce = work.reduce.clone() ?? return .None
+    let reduced = try reduced_by(step, reduce.code, reduce.initial, ground)
+    // Nothing takes outputs any more: when it failed, nobody waits for it.
+    each_file.Fold.stop()
+    .Some(reduced.map_err({ move bad => bad.why }))
+}
+
+/// Fold values that the run has.
+fn fold_all(step: Step, ground: Ground, entries: Vec<(str, std.json.Value)>, initial: std.json.Value) -> Done needs { Engine, language_core.SemanticProvider } {
+    provide { each_file.InOrder(entries.len() + 1) } {
+        for i in 0..entries.len() { each_file.Fold.put(i, .Some(each_file.Output { path: entries[i].0.clone(), json: wire.compact(entries[i].1) })) }
+        each_file.Fold.finish()
+        Done { reduced: .Some((try reduced_by(step, step.code, initial, ground)).map_err({ move bad => bad.why })) }
+    }
+}
+
+priv fn reduced_by(step: Step, code: Code, initial: std.json.Value, ground: Ground) -> Reduced needs { Engine, each_file.Fold, language_core.SemanticProvider } fails { Failed } {
+    let me = staging.new_worker()
+    provide { staging.InMemory(ground.base) } { provide { sandbox.AtStepStart } {
+        let job = Job { kind: "fold", code: code.clone(), module: module_of(step, code), given: initial.clone() }
+        let said = drive(step, job, ground, me, { mut _isolate, name, _args =>
+            if name != "fold.take" { return .Unknown }
+            let next = each_file.Fold.next({ => is_stopped() }) ?? return .Is(js.Value.Null)
+            let entry = js.fields()
+            entry.push("output", js.text(next.json))
+            entry.push("path", js.text(next.path))
+            .Is(entry.done())
+        }) catch { bad => fail Failed { why: "the reducer failed: ${bad.why}" } }
+        // A `failStep` that the reducer caught still fails the step.
+        if said.effects.failed() is .Some(why) { fail Failed { why: "the reducer failed: ${why}" } }
+        // Only files it created count: it runs beside the callbacks.
+        let created: Vec<target.UnwrittenFile> = []
+        for change in each_file.changed_files(me, Map.new()) { if change.original.is_none() { created.push(change.clone()) } }
+        Reduced { value: (try std.json.Value.parse(said.returned)).ok() ?? std.json.Value.Null, changes: created, committed: said.effects.committed.clone() }
+    } }
+}

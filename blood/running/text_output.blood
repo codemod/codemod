@@ -1,0 +1,132 @@
+namespace running
+
+/// One JSON object per line on standard output, for programs.
+pub layer JsonLines: run_events.Stamped needs { std.sys.Stdio } {
+    fn emit(_event: workflow.Event, record: std.json.Value) { console.say(wire.compact(record)) }
+}
+
+priv struct Said {
+    /// Text of coding agents that no full line followed yet, by step.
+    agents: Map<u64, str> = Map.new()
+    /// A dry run's diff has begun.
+    diffs: bool = false
+}
+
+/// Lines for people. `look` has the environment that decides on colors. Only
+/// the author of a package can upgrade it, so what `own_workflow` is false for
+/// gets no hint to do so; the JSON lines have the event all the same.
+pub layer TextLines(move look: std.sys.EnvMap, own_workflow: bool): run_events.Stamped needs { Screen, std.sys.Stdio } {
+    let said: Shared<Mutex<Said>> = Shared.new_mutex(Said {})
+
+    fn emit(event: workflow.Event, _record: std.json.Value) {
+        // A nested codemod's steps show as their parent step's.
+        let .Some(event) = event.top_level() else { return }
+        provide { std.sys.Env.Fixed(look.clone()) } { said.with_mutex({ mut said => show(mut said, event, own_workflow) }) }
+    }
+}
+
+/// The variables that decide on colors. `plain` is `--no-color`.
+pub fn look_of(plain: bool) -> std.sys.EnvMap needs { std.sys.Env } {
+    let look = std.sys.EnvMap.empty()
+    for name in ["TERM", "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE"] {
+        if plain && name == "CLICOLOR_FORCE" { continue }
+        if std.sys.Env.var(name) is .Some(value) { look = with(move look, name, value) }
+    }
+    if plain { with(move look, "NO_COLOR", "1") } else { look }
+}
+
+/// Neither the names nor what the environment had can be malformed.
+priv fn with(move look: std.sys.EnvMap, name: str, value: str) -> std.sys.EnvMap { look.set(name, value) ?? std.sys.EnvMap.empty() }
+
+priv fn show(mut said: Said, event: workflow.Event, own_workflow: bool) needs { Screen, std.sys.Stdio, std.sys.Env } {
+    match event {
+        .Experimental { api } => Screen.line(console.experimental_notice(api))
+        .Deprecated { api, instead } => Screen.line("Deprecated: ${api} — use ${instead}")
+        .Compat { package } => if own_workflow { Screen.line("Running ${package} in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.") }
+        // A dry run is not saved, so its id names nothing to look up.
+        .RunStarted { dry_run: true, .. } => Screen.line("${bold(.None, "Dry run")} ${dim("(not saved)")}")
+        .RunStarted { run_id, resumed, .. } => Screen.line("${bold(.None, if resumed { "Resuming run" } else { "Run" })} ${dim(run_id)}")
+        .StepStarted { label, .. } => Screen.line("${tinted(.Cyan, "▸")} ${label}")
+        .StepReplayed { label, .. } => Screen.line("${dim("↺")} ${label} ${dim("(done earlier)")}")
+        .StepRetrying { label, attempt, attempts, error, .. } => Screen.line("${tinted(.Yellow, "↻")} ${label}: attempt ${attempt} of ${attempts} failed: ${error}")
+        .StepProgress { at, processed, total } => Screen.progress(at.position, processed, total)
+        .StepLog { line, .. } => Screen.line("  ${dim(line)}")
+        .RunLog { line, .. } => Screen.line(dim(line))
+        .StepAgent { at, activity, .. } => show_agent(mut said, at.position, activity)
+        .StepFinished { at, label, status, error, duration_ms, .. } => {
+            Screen.end_progress(at.position)
+            flush_agent(mut said, at.position)
+            if finished_line(label, status, error ?? "", duration_ms) is .Some(line) { Screen.line(line) }
+        }
+        // Real runs' diffs are for JSONL and the launcher; questions are only
+        // asked over a control channel, which speaks JSONL.
+        .StepDiff { .. } | .Question { .. } | .QuestionClosed { .. } | .ControlError { .. } => {}
+        .RunDiff { change } => {
+            if !said.diffs { Screen.line("\n${bold(.None, "Dry run: these changes were not written")}") }
+            said.diffs = true
+            Screen.line(colored_diff(change.diff))
+        }
+        .RunFinished { status: .Succeeded, failed_files, partial_steps, .. } => {
+            if failed_files == 0 { Screen.line(bold(.Green, "Done")) } else {
+                let steps = partial_steps.len()
+                let why = "(${failed_files} ${if failed_files == 1 { "file" } else { "files" }} failed in ${steps} ${if steps == 1 { "step" } else { "steps" }})"
+                Screen.line("${bold(.Yellow, "Done")} ${tinted(.Yellow, why)}")
+            }
+        }
+        .RunFinished { .. } => {}
+    }
+}
+
+priv fn finished_line(label: str, status: state.StepStatus, error: str, duration_ms: u64) -> Option<str> needs { std.sys.Stdio, std.sys.Env } {
+    let elapsed = dim("(${seconds(duration_ms)}s)")
+    .Some(match status {
+        .Skipped => "↷ ${label}: skipped"
+        .Succeeded => "${tinted(.Green, "✓")} ${label} ${elapsed}"
+        .Partial => "${tinted(.Yellow, "◐")} ${label}: ${error} ${elapsed}"
+        .Failed => "${tinted(.Red, "✗")} ${label}: ${error}"
+        .Canceled => "${tinted(.Yellow, "■")} ${label}: canceled"
+        .AwaitingApproval => "${tinted(.Yellow, "‖")} ${label}: waiting for approval"
+        .Rejected => "${tinted(.Red, "✗")} ${label}: rejected"
+        // Never reported: a step that began to wait has not finished.
+        .Waiting | .Started => return .None
+    })
+}
+
+/// With one decimal.
+fn seconds(ms: u64) -> str { std.text.fmt_f64_fixed_ties_even(ms.to_f64() / 1000.0, 1) }
+
+priv fn show_agent(mut said: Said, step: u64, activity: agents.AgentEvent) needs { Screen, std.sys.Stdio, std.sys.Env } {
+    let open = said.agents.lookup(step) ?? ""
+    match agent_log.render_agent_activity(activity, !open.is_empty() && !open.ends_with("\n")) {
+        .Some(.Line(line)) => {
+            flush_agent(mut said, step)
+            Screen.line(line)
+        }
+        .Some(.Fragment(text)) => { said.agents.insert(step, "${open}${text}") }
+        .None => {}
+    }
+}
+
+/// Fragments have the marks at the beginnings of their lines already.
+priv fn flush_agent(mut said: Said, step: u64) needs { Screen } {
+    let text = std.text.trim_end(said.agents.lookup(step) ?? "")
+    said.agents.remove(step)
+    if !text.is_empty() { Screen.line(text) }
+}
+
+/// A unified diff, with its headers, hunks, additions and removals in colors.
+fn colored_diff(diff: str) -> str needs { std.sys.Stdio, std.sys.Env } {
+    // Only the line breaks go: spaces at the end of the last line are part of
+    // it.
+    let end = diff.len()
+    while end > 0 && (diff.byte(end - 1) == '\n' || diff.byte(end - 1) == '\r') { end -= 1 }
+    let lines = [colored_line(line) for line in layout.lines_of(diff[..end].clone())]
+    std.text.join(lines, "\n")
+}
+
+priv fn colored_line(line: str) -> str needs { std.sys.Stdio, std.sys.Env } {
+    if line.starts_with("+++") || line.starts_with("---") { return bold(.None, line) }
+    if line.starts_with("+") { return tinted(.Green, line) }
+    if line.starts_with("-") { return tinted(.Red, line) }
+    if line.starts_with("@@") { tinted(.Cyan, line) } else { line.clone() }
+}

@@ -1,0 +1,115 @@
+/// The files that module names stand for: in the workspace root and its
+/// `src/`, beside the importing file's outermost package, or relative to the
+/// importing file. Installed packages are not looked at here.
+namespace semantic_python
+
+/// The file of a module as `from` would import it: `a.b`, `.models`, `..`.
+fn Tree.module_path(tree: Tree, from: str, module: str) -> Option<str> needs { std.sys.Fs } {
+    let dots = leading_dots(module)
+    let parts = dotted_parts(module[dots..].clone())
+    let found: Option<str> = .None
+    if dots > 0 {
+        let base = layout.directory_of(from)?
+        for _ in 1..dots { base = layout.directory_of(base)? }
+        found = module_file(base, parts)
+    } else if !parts.is_empty() {
+        for root in tree.search_roots(from) {
+            found = module_file(root, parts)
+            if found.is_some() { break }
+        }
+    }
+    .Some(tree.texts.canonical(found?))
+}
+
+/// `a/b.py`, `a/b/__init__.py` or `a/b.pyi` below `base`; without parts, the
+/// `__init__.py` there.
+fn module_file(base: str, parts: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    let path = base.clone()
+    for part in parts { path = layout.join(path, part) }
+    let init = layout.join(path, "__init__.py")
+    let stem = without_extension(path)
+    let candidates: Vec<str> = if parts.is_empty() { [init] } else { ["$stem.py", init, "$stem.pyi"] }
+    for candidate in candidates { if layout.is_file(candidate) { return .Some(candidate.clone()) } }
+    .None
+}
+
+/// Only an exported name can have a dot here. What follows it is lost, so a
+/// package has `models.Order` from its module `models`.
+priv fn without_extension(path: str) -> str {
+    let name = layout.file_name(path) ?? return path.clone()
+    let dot = (try name.rfind(".")).ok() ?? 0
+    layout.join(layout.directory_of(path) ?? "", if dot == 0 { name } else { name[..dot].clone() })
+}
+
+/// Where an absolute name is looked up from `from`, as `sys.path` would have
+/// it. Never a directory inside a package, so `shop/celery.py` does not hide
+/// `celery` from `shop/orders/tasks.py`.
+priv fn Tree.search_roots(tree: Tree, from: str) -> Vec<str> needs { std.sys.Fs } {
+    let roots: Vec<str> = []
+    if tree.root is .Some(root) {
+        add_new(mut roots, root)
+        add_new(mut roots, layout.join(root, "src"))
+        for directory in tree.pytest_paths(root) { add_new(mut roots, directory) }
+    }
+    let base = layout.directory_of(from)
+    while base is .Some(directory) {
+        if tree.root == .Some(directory.clone()) || !has_file(directory, "__init__.py") { break }
+        base = layout.directory_of(directory)
+    }
+    if base is .Some(directory) { add_new(mut roots, directory) }
+    // pytest has the directory of each conftest.py outside of a package on
+    // sys.path, so tests import helpers that sit next to it.
+    if tree.root is .Some(root) {
+        let above = layout.directory_of(from)
+        while above is .Some(directory) {
+            if !is_inside(directory, root) { break }
+            if has_file(directory, "conftest.py") && !has_file(directory, "__init__.py") { add_new(mut roots, directory) }
+            above = layout.directory_of(directory)
+        }
+    }
+    roots
+}
+
+priv fn add_new(mut roots: Vec<str>, directory: str) { if !roots.contains(directory) { roots.push(directory.clone()) } }
+
+fn has_file(directory: str, name: str) -> bool needs { std.sys.Fs } { layout.is_file(layout.join(directory, name)) }
+
+/// The directories in `pythonpath` of `[tool.pytest.ini_options]`, read once.
+priv fn Tree.pytest_paths(tree: Tree, root: str) -> Vec<str> needs { std.sys.Fs } {
+    tree.pytest.with_mutex({ mut known =>
+        if known is .Some(paths) { return paths.clone() }
+        let text = std.sys.Fs.read_text(layout.join(root, "pyproject.toml")) ?? ""
+        let paths = [layout.join(root, entry) for entry in pythonpath(text)]
+        paths.retain({ path => layout.below(path, root).is_some() })
+        known = .Some(paths.clone())
+        paths
+    })
+}
+
+priv fn pythonpath(manifest: str) -> Vec<str> {
+    let found = toml.parse_with(manifest, .V1_0) ?? return []
+    for key in ["tool", "pytest", "ini_options", "pythonpath"] { found = found.get(key) ?? return [] }
+    match found {
+        .Str { v } => [v.clone()]
+        .Array { items } => {
+            let entries: Vec<str> = []
+            for item in items { if item is .Str { v } { entries.push(v.clone()) } }
+            entries
+        }
+        _ => []
+    }
+}
+
+/// How `from` would import `name` when it is a module in the package
+/// `module`.
+fn Tree.submodule(tree: Tree, from: str, module: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let joined = if module.ends_with(".") { "$module$name" } else { "$module.$name" }
+    if tree.module_path(from, joined).is_some() { .Some(joined) } else { .None }
+}
+
+/// A path as answers show it: below the workspace root.
+fn Tree.relative(tree: Tree, path: str) -> str {
+    let shown = path.clone()
+    if tree.root is .Some(root) && inside(path, root) is .Some(relative) { shown = relative }
+    shown.replace("\\", "/")
+}

@@ -1,0 +1,54 @@
+/// What transforms say while they run.
+namespace jssg
+
+struct Notices {
+    /// The notices that were given already, by what they are about.
+    given: Vec<str> = []
+}
+
+/// Print what a transform said while it ran on the file `title`: a notice only
+/// the first time, and what it logged below the title. That goes to standard
+/// output, unless a report has it.
+fn Notices.print(mut n: Notices, title: str, events: Vec<sandbox.Event>, to_stderr: bool) needs { std.sys.Stdio } {
+    for event in events { if event is .Experimental(api) && n.is_new(api) { console.warn(console.experimental_notice(api)) } }
+    for event in events {
+        if event is .Deprecated(api) && n.is_new(api) && sandbox.instead_of(api) is .Some(other) { console.warn("Deprecated: ${api} — use ${other}") }
+    }
+    let lines: Vec<str> = ["", title.clone()]
+    for event in events {
+        let .Some(said) = logged(event) else { continue }
+        if layout.trimmed(said).is_empty() { continue }
+        for line in layout.lines_of(said) { lines.push("  ${line}") }
+    }
+    if lines.len() == 2 { return }
+    for line in lines { if to_stderr { console.warn(line) } else { console.say(line) } }
+}
+
+priv fn Notices.is_new(mut n: Notices, api: str) -> bool {
+    if n.given.contains(api) { return false }
+    n.given.push(api.clone())
+    true
+}
+
+fn logged(event: sandbox.Event) -> Option<str> {
+    let (prefix, message, meta) = match event {
+        .Progress { message, meta } => ("[progress]", message.clone(), meta.clone())
+        .Warn { message, meta } => ("[warn]", message.clone(), meta.clone())
+        .Experimental(_) | .Deprecated(_) | .Unit { .. } => return .None
+    }
+    .Some(match meta {
+        .Some("console") => message
+        .Some(more) => "${prefix} ${message} ${more}"
+        .None => "${prefix} ${message}"
+    })
+}
+
+/// Whether the transform runs in 2.1 compatibility mode: as asked for, or as
+/// its package declares. Says so when it does.
+fn compat_mode(asked: Option<bool>, script: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let compat = asked ?? workflow.script_wants_compat(script)
+    if compat {
+        console.warn("Running ${workflow.script_package_name(script)} in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.")
+    }
+    compat
+}
