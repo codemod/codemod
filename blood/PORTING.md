@@ -21,6 +21,9 @@ blood check && blood test && blood lint
 
 The tests of `e2e` run a built program and fail without one: name it in `CODEMOD_BIN`.
 
+After a change in `docs/`, `UPDATE_AGENT_DOCS=1 blood test agent_docs` writes the pages again that the
+program carries.
+
 The add-on for Node.js is `sh node_addon/build.sh codemod.node`. The npm package's tests run on
 Blood alone with
 `CODEMOD_BINARY=$PWD/codemod_bin CODEMOD_NODE_ADDON=$PWD/codemod.node pnpm --filter codemod test`.
