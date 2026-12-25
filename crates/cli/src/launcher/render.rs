@@ -362,23 +362,31 @@ pub fn run(frame: &mut Frame, view: &RunView) {
                 .iter()
                 .map(|c| c.label.clone())
                 .chain(question.is_none().then(|| "Built-in agent".to_string()));
+            let rows: Vec<Line> = rows
+                .enumerate()
+                .map(|(i, label)| {
+                    if i == *selected {
+                        Line::styled(format!("› {label}"), bold().fg(Color::Cyan))
+                    } else {
+                        Line::raw(format!("  {label}"))
+                    }
+                })
+                .collect();
             // A list taller than the screen shows the rows up to the selected
             // one, with the question still above them.
-            let asked: usize = lines
-                .iter()
-                .map(|l| l.width() / modal_text_width(frame) + 1)
-                .sum();
-            let room = (frame.area().height as usize)
-                .saturating_sub(asked + 2)
-                .max(1);
-            let hidden = (*selected + 1).saturating_sub(room);
-            for (i, label) in rows.enumerate().skip(hidden).take(room) {
-                lines.push(if i == *selected {
-                    Line::styled(format!("› {label}"), bold().fg(Color::Cyan))
-                } else {
-                    Line::raw(format!("  {label}"))
-                });
+            let width = modal_text_width(frame);
+            let asked: usize = lines.iter().map(|line| wrapped_height(line, width)).sum();
+            let mut room = (frame.area().height as usize).saturating_sub(asked + 2);
+            let mut first = *selected;
+            for (i, row) in rows.iter().enumerate().take(*selected + 1).rev() {
+                let height = wrapped_height(row, width);
+                if height > room {
+                    break;
+                }
+                room -= height;
+                first = i;
             }
+            lines.extend(rows.into_iter().skip(first));
             let title = if question.is_some() {
                 " Choose "
             } else {
@@ -676,13 +684,35 @@ fn modal_text_width(frame: &Frame) -> usize {
     modal_width(frame).saturating_sub(2).max(1) as usize
 }
 
+/// How many rows a line takes when wrapped between words, as [`modal`] does.
+fn wrapped_height(line: &Line, width: usize) -> usize {
+    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    let (mut rows, mut used) = (1, 0);
+    for word in text.split_inclusive(' ') {
+        let shown = Line::raw(word.trim_end()).width();
+        if used > 0 && used + shown > width {
+            rows += 1;
+            used = 0;
+        }
+        // A word longer than a row is cut.
+        rows += shown.saturating_sub(1) / width;
+        used += if shown > width {
+            (shown - 1) % width + 1
+        } else {
+            shown
+        };
+        used += Line::raw(word).width() - shown;
+    }
+    rows
+}
+
 fn modal(frame: &mut Frame, title: &str, lines: Vec<Line>, color: Color) {
     let area = frame.area();
     let width = modal_width(frame);
     let inner_width = modal_text_width(frame);
     let height = lines
         .iter()
-        .map(|line| line.width().div_ceil(inner_width).max(1))
+        .map(|line| wrapped_height(line, inner_width))
         .sum::<usize>() as u16
         + 2;
     let height = height.min(area.height);
@@ -773,6 +803,29 @@ mod tests {
             let frame = text(width, 24, |f| run(f, &view));
             assert!(frame.contains("Which one of these"), "{frame}");
             assert!(frame.contains(&format!("› option-{selected} ")), "{frame}");
+        }
+    }
+
+    #[test]
+    fn a_choice_with_wrapped_labels_shows_the_whole_selected_one() {
+        for words in [["long", "label"], ["a", "somewhat-longer-word"]] {
+            let options: Vec<String> = (0..12)
+                .map(|i| {
+                    format!(
+                        "{i:02} {}last-{i:02}",
+                        format!("{} ", words.join(" ")).repeat(12)
+                    )
+                })
+                .collect();
+            for (width, selected) in [(80, 0), (80, 5), (80, 9), (80, 11), (50, 9)] {
+                let mut view = RunView::new("demo", false);
+                let (reply, _answer) = std::sync::mpsc::channel();
+                view.ask_choice("Which one?".into(), options.clone(), selected, reply);
+                let frame = text(width, 24, |f| run(f, &view));
+                assert!(frame.contains("Which one?"), "{frame}");
+                assert!(frame.contains(&format!("› {selected:02} ")), "{frame}");
+                assert!(frame.contains(&format!("last-{selected:02}")), "{frame}");
+            }
         }
     }
 
