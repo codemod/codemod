@@ -11,6 +11,9 @@ use inquire::error::{InquireError, InquireResult};
 use tokio::runtime::Handle;
 
 const CHECK_INTERVAL: Duration = Duration::from_millis(50);
+/// 128 + SIGHUP: what a shell reports when the hangup signal of a closed
+/// terminal ends a process.
+const EXIT_HANGUP: i32 = 129;
 static RUNTIME: OnceLock<Handle> = OnceLock::new();
 static READER: Mutex<()> = Mutex::new(());
 static ABANDONED: AtomicBool = AtomicBool::new(false);
@@ -170,6 +173,36 @@ pub(crate) fn ask_until<T: Send + 'static>(
     };
     signal.abort();
     result
+}
+
+/// For prompts outside a workflow run (`init`, installing skills, the menu):
+/// while this is held, the process exits once the terminal is gone, instead
+/// of reading end of input for ever. Signals keep their default action here,
+/// so unlike [`ask`] this leaves no handler behind.
+pub(crate) struct ExitWithTerminal(Arc<AtomicBool>);
+
+impl ExitWithTerminal {
+    pub(crate) fn new() -> Self {
+        let done = Arc::new(AtomicBool::new(false));
+        if !terminal_lost() {
+            let done = Arc::clone(&done);
+            std::thread::spawn(move || {
+                while !done.load(Ordering::SeqCst) {
+                    if terminal_lost() {
+                        std::process::exit(EXIT_HANGUP);
+                    }
+                    std::thread::sleep(CHECK_INTERVAL);
+                }
+            });
+        }
+        Self(done)
+    }
+}
+
+impl Drop for ExitWithTerminal {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 }
 
 pub(crate) fn restore_abandoned() {

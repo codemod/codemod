@@ -5,6 +5,16 @@ use inquire::{Select, Text};
 use std::fmt;
 use std::io::{self, IsTerminal, Write};
 use std::sync::Arc;
+
+/// `eprintln!` for what is written while a run ends: a terminal that has gone
+/// away must not turn stopping into a panic.
+macro_rules! tell {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
+
 mod agent_log_renderer;
 mod ascii_art;
 mod assess_preflight;
@@ -400,6 +410,7 @@ async fn handle_no_command(
         return Ok(NoCommandResult::ExitWithMessage(no_command_message()));
     }
 
+    let exit = utils::prompt::ExitWithTerminal::new();
     let selection = Select::new("What would you like to do?", no_command_prompt_options())
         .with_starting_cursor(0)
         .prompt();
@@ -408,15 +419,18 @@ async fn handle_no_command(
         Ok(selection) => selection.action,
         Err(_) => return Ok(NoCommandResult::ExitWithMessage(no_command_message())),
     };
+    drop(exit);
 
     let result = match action {
         NoCommandAction::Ai => dispatch_selected_ai_command(telemetry_sender).await,
         NoCommandAction::Init => dispatch_selected_init_command(),
         NoCommandAction::RunPackage => {
+            let exit = utils::prompt::ExitWithTerminal::new();
             let package = Text::new("Package name:")
                 .with_help_message("Example: react/19/migration-recipe or @your-org/package")
                 .with_validator(validate_no_command_package_input)
                 .prompt()?;
+            drop(exit);
             let package = normalize_no_command_package_input(package);
             dispatch_selected_run_command(&package, telemetry_sender, disable_analytics).await
         }

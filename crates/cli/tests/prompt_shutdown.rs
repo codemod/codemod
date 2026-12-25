@@ -168,6 +168,10 @@ impl Drop for Run {
         // macOS can block exit on buffered tty output. Close the master even
         // when an assertion failed before we could drain it.
         self.hangup();
+        // The child leads its own process group (setsid): end what it started
+        // too, so that a failure leaves nothing behind.
+        // SAFETY: the group is this test's.
+        unsafe { libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL) };
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -447,4 +451,312 @@ fn answering_a_live_prompt_still_works() {
     run.master().write_all(b"n\r").unwrap();
     run.expect_exit(0, "no to the report");
     assert_eq!(termios(run.master()).c_lflag, original.c_lflag);
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Loss {
+    Close,
+    /// Not the process's controlling terminal, so no SIGHUP comes with it.
+    CloseWithoutHangup,
+    Signal(libc::c_int),
+}
+
+const LOSSES: [Loss; 5] = [
+    Loss::Close,
+    Loss::CloseWithoutHangup,
+    Loss::Signal(libc::SIGHUP),
+    Loss::Signal(libc::SIGTERM),
+    Loss::Signal(libc::SIGINT),
+];
+
+fn start(command: Command, controlling_tty: bool) -> Run {
+    let Pty { master, slave } = Pty::open();
+    spawn(
+        command,
+        Some(&slave),
+        &slave,
+        master,
+        controlling_tty,
+        false,
+    )
+}
+
+impl Loss {
+    fn start(self, command: Command) -> Run {
+        start(command, !matches!(self, Loss::CloseWithoutHangup))
+    }
+
+    fn happen(self, run: &mut Run) {
+        match self {
+            Loss::Close | Loss::CloseWithoutHangup => run.hangup(),
+            Loss::Signal(signal) => run.signal(signal),
+        }
+    }
+}
+
+/// Make the target a repository with uncommitted changes, which is asked
+/// about without `--allow-dirty`.
+fn make_dirty(fixture: &Fixture) {
+    let init = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&fixture.target)
+        .status();
+    assert!(init.unwrap().success());
+}
+
+/// `workflow run` of the fixture, without a key any AI prompt could use.
+fn run_of(fixture: &Fixture, args: &[&str]) -> Command {
+    let mut command = fixture.command();
+    command
+        .args(["workflow", "run", "-w", "workflow.ts", "--target", "target"])
+        .args(args);
+    for key in ["TYPESAFE_API_KEY", "DECISION_API_KEY", "OPENAI_API_KEY"] {
+        command.env_remove(key);
+    }
+    command
+}
+
+fn workflow_of(body: &str) -> String {
+    format!(
+        r#"
+import {{ step, choose, approval, shell, forEachFile }} from "codemod/workflow";
+import {{ ask, yesNo }} from "codemod/ai";
+export default async function main() {{
+  {body}
+}}
+"#
+    )
+}
+
+const CHOOSE: &str = r#"const picked = await step("Ask", choose("Which one?", ["a", "b", "zebra"], { default: "zebra" }));"#;
+const WRITE_STEP: &str =
+    r#"await step(forEachFile("*.ts", file => file.write(file.text + "// edited\n")));"#;
+const ASK_STEP: &str =
+    r#"await step(forEachFile("*.ts", file => ask(file, { questions: { ok: yesNo("ok?") } })));"#;
+
+/// Losing the person at `question` cancels the run, and nothing after it
+/// runs.
+fn cancels_the_run(body: &str, question: &str, args: &[&str]) {
+    for loss in LOSSES {
+        let fixture = Fixture::new(&workflow_of(&format!("{body}\n  {WRITE_STEP}")));
+        make_dirty(&fixture);
+        let mut run = loss.start(run_of(&fixture, args));
+        run.expect_prompt(question);
+        loss.happen(&mut run);
+        run.expect_exit(130, &format!("{question} {loss:?}"));
+        assert_eq!(fixture.text(), "const a = 1;\n", "{question} {loss:?}");
+    }
+}
+
+#[test]
+fn losing_the_person_at_choose_cancels_the_run() {
+    cancels_the_run(CHOOSE, "Which one?", &["--allow-dirty"]);
+}
+
+#[test]
+fn losing_the_person_at_an_approval_cancels_the_run() {
+    cancels_the_run(
+        r#"await step(approval("May it go on?"));"#,
+        "May it go on?",
+        &["--allow-dirty"],
+    );
+}
+
+#[test]
+fn losing_the_person_at_a_command_confirmation_cancels_the_run() {
+    cancels_the_run(
+        r#"await step(shell("echo ran-it"));"#,
+        "ran-it",
+        &["--allow-dirty"],
+    );
+}
+
+#[test]
+fn losing_the_person_at_the_dirty_target_question_cancels_the_run() {
+    cancels_the_run("", "proceed", &[]);
+}
+
+#[test]
+fn losing_the_person_at_the_ai_consent_cancels_the_run() {
+    cancels_the_run(ASK_STEP, "Allow it?", &["--allow-dirty"]);
+}
+
+#[test]
+fn losing_the_person_at_the_ai_key_cancels_the_run() {
+    cancels_the_run(ASK_STEP, "API key:", &["--allow-dirty", "--allow-ai"]);
+}
+
+/// Get past the launcher's setup screen, whose last row starts the run.
+fn start_from_launcher(run: &mut Run) {
+    run.expect_prompt("Start run");
+    for _ in 0..8 {
+        run.master().write_all(b"\x1b[B").unwrap();
+        drain(run.master(), &mut Vec::new());
+    }
+    run.master().write_all(b"\r").unwrap();
+}
+
+#[test]
+fn losing_the_person_in_the_launcher_cancels_the_run() {
+    for loss in LOSSES {
+        let fixture = Fixture::new(&workflow_of(CHOOSE));
+        let mut command = run_of(&fixture, &["--allow-dirty"]);
+        command.env("CODEMOD_LAUNCHER", "1");
+        let mut run = loss.start(command);
+        start_from_launcher(&mut run);
+        run.expect_prompt("zebra");
+        loss.happen(&mut run);
+        run.expect_exit(130, &format!("launcher {loss:?}"));
+    }
+}
+
+/// Outside a run there is nothing to stop: a signal ends the process as
+/// usual, and so must a terminal that closes without one.
+#[test]
+fn prompts_outside_a_run_end_with_the_terminal() {
+    let jssg = ["jssg", "run", "transform.ts", "--language", "ts"];
+    let jssg = [&jssg[..], &["--target", "target"]].concat();
+    let capability = [&jssg[..], &["--allow-dirty", "--allow-child-process"]].concat();
+    let kinds: [(&[&str], &str); 4] = [
+        (&[], "What would you like to do?"),
+        (&["init"], "Project directory:"),
+        (&jssg, "proceed"),
+        (&capability, "Security Notice"),
+    ];
+    for (args, question) in kinds {
+        for loss in LOSSES {
+            let fixture = Fixture::new(WRITE);
+            make_dirty(&fixture);
+            fs::write(
+                fixture.root.path().join("transform.ts"),
+                "export default () => null;\n",
+            )
+            .unwrap();
+            let mut command = fixture.command();
+            command.args(args);
+            let mut run = loss.start(command);
+            run.expect_prompt(question);
+            loss.happen(&mut run);
+            let deadline = Instant::now() + WAIT;
+            let status = loop {
+                if let Some(status) = run.child.try_wait().unwrap() {
+                    break status;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "{question} {loss:?}: CLI didn't exit"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            assert!(!status.success(), "{question} {loss:?}: {status}");
+        }
+    }
+}
+
+#[test]
+fn closing_the_terminal_during_a_step_cancels_the_run() {
+    let fixture = Fixture::new(&workflow_of(
+        r#"await step(shell("echo $$ > busy.pid; exec sleep 20"));"#,
+    ));
+    // Without a hangup the step goes on, as under nohup.
+    for loss in LOSSES
+        .into_iter()
+        .filter(|loss| !matches!(loss, Loss::CloseWithoutHangup))
+    {
+        let _ = fs::remove_file(fixture.target.join("busy.pid"));
+        let mut run = loss.start(run_of(&fixture, &["--allow-dirty", "--approve=shell"]));
+        let pid = fixture.pid("target/busy.pid");
+        loss.happen(&mut run);
+        run.expect_exit(130, &format!("during a step: {loss:?}"));
+        assert_reaped(pid);
+    }
+}
+
+/// Asking whether to open the report listens for these signals, which then
+/// no longer end the process by themselves.
+#[cfg(target_os = "linux")]
+#[test]
+fn signals_stop_the_report_server_after_the_prompt() {
+    use std::os::unix::fs::PermissionsExt;
+    for signal in [libc::SIGHUP, libc::SIGTERM, libc::SIGINT] {
+        let fixture = Fixture::new(WRITE);
+        fs::write(
+            fixture.root.path().join("transform.ts"),
+            "export default (root) => root.root().text() + \"// edited\\n\";\n",
+        )
+        .unwrap();
+        // In place of what would open a browser.
+        let bin = fixture.root.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        for name in ["xdg-open", "gio", "gnome-open", "kde-open", "wslview"] {
+            fs::write(bin.join(name), "#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let mut command = fixture.command();
+        command
+            .args(["jssg", "run", "transform.ts", "--language", "ts"])
+            .args(["--target", "target", "--allow-dirty"])
+            .env("PATH", path);
+        let mut run = start(command, true);
+        run.expect_prompt(REPORT);
+        run.master().write_all(b"y\r").unwrap();
+        run.expect_prompt("Report available at");
+        run.signal(signal);
+        run.expect_exit(0, &format!("report server, signal {signal}"));
+    }
+}
+
+/// `npx codemod` puts a Node.js process in front of the native binary. Only
+/// that one gets the signal here.
+#[test]
+fn the_npm_wrapper_ends_with_its_terminal() {
+    // Its real path: a version manager's shim needs the real home folder.
+    let node = Command::new("node")
+        .args(["-p", "process.execPath"])
+        .output();
+    let Some(node) = node.ok().filter(|node| node.status.success()) else {
+        return;
+    };
+    let node = String::from_utf8(node.stdout).unwrap();
+    for loss in LOSSES {
+        let fixture = Fixture::new(&workflow_of(CHOOSE));
+        // As in a checkout, where the wrapper runs target/debug.
+        let checkout = fixture.root.path().join("checkout");
+        let npm = checkout.join("crates/cli/npm");
+        let libc_stub = npm.join("node_modules/detect-libc");
+        fs::create_dir_all(&libc_stub).unwrap();
+        fs::create_dir_all(checkout.join("target/debug")).unwrap();
+        fs::write(
+            libc_stub.join("index.js"),
+            "module.exports = { MUSL: 'musl', familySync: () => 'glibc' };\n",
+        )
+        .unwrap();
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("npm");
+        for file in ["codemod.js", "package.json"] {
+            fs::copy(source.join(file), npm.join(file)).unwrap();
+        }
+        std::os::unix::fs::symlink(
+            env!("CARGO_BIN_EXE_codemod"),
+            checkout.join("target/debug/codemod"),
+        )
+        .unwrap();
+
+        let native = run_of(&fixture, &["--allow-dirty"]);
+        let mut command = Command::new(node.trim());
+        command
+            .arg(npm.join("codemod.js"))
+            .args(native.get_args())
+            .current_dir(fixture.root.path());
+        for (key, value) in native.get_envs() {
+            match value {
+                Some(value) => command.env(key, value),
+                None => command.env_remove(key),
+            };
+        }
+        let mut run = loss.start(command);
+        run.expect_prompt("Which one?");
+        loss.happen(&mut run);
+        run.expect_exit(130, &format!("npm wrapper {loss:?}"));
+    }
 }

@@ -26,6 +26,7 @@ Full list: the 2.3.0 entry in the [CLI 2.0 changelog](https://docs.codemod.com/c
 - `codemod ai` setup: adds the hosted MCP server, merges configs and backs up what it replaces, and stops rewriting its files every session. `sdk-migration` is now opt-in.
 - The `codemod` skill and the MCP server's instructions tell agents when a codemod is the right tool, including for small changes.
 - No more crash when a filename with multibyte characters is cut short in progress output.
+- Closing the terminal at a prompt no longer leaves the CLI running at full CPU, and `SIGHUP`, `SIGTERM` and `SIGINT` stop it there: a run ends with exit code `130`, without approving anything.
 - As in 2.2.1, deleting a file in one `forEachFile` callback makes room for another callback to rename its file onto that path, at any `concurrency`. A rename cannot overwrite a file that stays.
 - The Node.js host (`runWorkflow`, `codemod/testing`) commits a step's file changes through the same checks as the CLI, so clashes fail there too.
 - A run that finishes with failed files is recorded as such: its record keeps exit code `2`, and `workflow status` and `workflow list` show it as `partial`. Before, the process exited `2` while the saved run said `succeeded`.

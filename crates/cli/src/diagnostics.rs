@@ -122,7 +122,7 @@ struct WorkflowParseDetails {
 
 pub(crate) fn render_anyhow_error(error: &anyhow::Error) {
     let rendered = render_error_text(error);
-    eprintln!("{rendered}");
+    tell!("{rendered}");
 }
 
 pub(crate) fn render_error_message(message: &str) -> String {

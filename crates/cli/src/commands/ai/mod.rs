@@ -1288,6 +1288,7 @@ fn resolve_install_inputs(
             .and_then(|detected| options.iter().position(|option| option.harness == detected))
             .unwrap_or(0);
 
+        let _exit = crate::utils::prompt::ExitWithTerminal::new();
         Select::new("Which coding agent do you use?", options)
             .with_starting_cursor(starting_cursor)
             .prompt()
@@ -1304,6 +1305,7 @@ fn resolve_install_inputs(
     } else {
         let (options, starting_cursor) = scope_prompt_options(harness);
 
+        let _exit = crate::utils::prompt::ExitWithTerminal::new();
         Select::new("Set it up for:", options)
             .with_starting_cursor(starting_cursor)
             .prompt()

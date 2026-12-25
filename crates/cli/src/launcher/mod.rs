@@ -14,6 +14,7 @@ mod view;
 
 use std::collections::HashMap;
 use std::io::{IsTerminal, Stdout};
+use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -70,7 +71,9 @@ fn opted_in(value: Option<&str>) -> bool {
 
 /// The terminal in raw mode on the alternate screen, restored when dropped.
 struct Screen {
-    terminal: Terminal<CrosstermBackend<Stdout>>,
+    /// Not dropped: its own drop prints, and so panics, when the terminal is
+    /// gone. [`Screen`]'s does what it would.
+    terminal: ManuallyDrop<Terminal<CrosstermBackend<Stdout>>>,
 }
 
 impl Screen {
@@ -84,7 +87,9 @@ impl Screen {
         let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
         terminal.hide_cursor()?;
         terminal.clear()?;
-        Ok(Self { terminal })
+        Ok(Self {
+            terminal: ManuallyDrop::new(terminal),
+        })
     }
 }
 
@@ -121,6 +126,7 @@ impl SetupChoices {
 /// Show the setup screen. `None` when the person quits; their agent and
 /// model choices are saved when they start.
 pub async fn setup(plan: Plan<'_>) -> Result<Option<SetupChoices>> {
+    let _exit = crate::utils::prompt::ExitWithTerminal::new();
     let saved = user_settings::load();
     let declared = if codemod_workflow::is_typescript(plan.workflow) {
         std::fs::read_to_string(plan.workflow)
@@ -160,7 +166,7 @@ pub async fn setup(plan: Plan<'_>) -> Result<Option<SetupChoices>> {
     }));
     state.fetching_models = true;
 
-    eprintln!("{}", crate::experimental_notice("workflow launcher"));
+    tell!("{}", crate::experimental_notice("workflow launcher"));
     let mut screen = Screen::enter()?;
     let mut keys = EventStream::new();
     let mut key_error = None;
@@ -214,7 +220,7 @@ pub async fn setup(plan: Plan<'_>) -> Result<Option<SetupChoices>> {
             };
             if settings != saved {
                 if let Err(error) = file.save(&settings) {
-                    eprintln!(
+                    tell!(
                         "{} could not save your agent and model choice: {error}",
                         style("warning:").yellow()
                     );
@@ -224,7 +230,7 @@ pub async fn setup(plan: Plan<'_>) -> Result<Option<SetupChoices>> {
     } else if let Some(error) = key_error {
         return Err(anyhow!("could not read the keyboard: {error}"));
     } else {
-        eprintln!("Nothing ran.");
+        tell!("Nothing ran.");
     }
     Ok(choices)
 }
@@ -433,7 +439,7 @@ pub(crate) async fn run_resume(
     title: String,
     settings: ExecSettings,
 ) -> Result<ExecOutcome> {
-    eprintln!("{}", crate::experimental_notice("workflow launcher"));
+    tell!("{}", crate::experimental_notice("workflow launcher"));
     let (outcome, _) =
         run_on_screen(&title, Kind::Resume(run_id.to_string()), &settings, true).await?;
     Ok(outcome)
@@ -536,9 +542,21 @@ async fn run_on_screen(
     };
     let mut report: Option<Result<RunReport>> = None;
     let mut messages_open = true;
+    let mut gone = false;
 
     let action = loop {
-        screen.terminal.draw(|frame| render::run(frame, &view))?;
+        let drawn = screen.terminal.draw(|frame| render::run(frame, &view));
+        if drawn.is_err() && !gone {
+            // The terminal went away: stop, and wait for the end.
+            gone = true;
+            if report.is_some() {
+                break Action::Exit;
+            }
+            stop();
+            view.stopping = true;
+            view.abandon_questions();
+            crate::workflow_exec::mark_interrupted();
+        }
         tokio::select! {
             message = messages.recv(), if messages_open => match message {
                 Some(message) => {
@@ -573,7 +591,7 @@ async fn run_on_screen(
                     break Action::Exit;
                 }
             }
-            event = keys.next() => match event {
+            event = keys.next(), if !gone => match event {
                 Some(Ok(TermEvent::Key(key))) if key.kind != KeyEventKind::Release => {
                     match view.key(key) {
                         Action::Stop => {
@@ -593,12 +611,14 @@ async fn run_on_screen(
                 Some(Ok(_)) => {}
                 None | Some(Err(_)) => {
                     // The terminal went away: stop, and wait for the end.
+                    gone = true;
                     stop();
                     view.stopping = true;
                     view.abandon_questions();
                     if report.is_some() {
                         break Action::Exit;
                     }
+                    crate::workflow_exec::mark_interrupted();
                 }
             },
             _ = &mut signal => {
@@ -621,11 +641,11 @@ async fn run_on_screen(
     drop(keys);
     drop(screen);
     for notice in &view.experimental_notices {
-        eprintln!("{notice}");
+        tell!("{notice}");
     }
     if action == Action::ForceQuit {
         // The screen is closed: the terminal is the user's again.
-        eprintln!(
+        tell!(
             "{}",
             console::style("Quit without waiting for the run to stop.")
                 .yellow()
@@ -749,7 +769,7 @@ fn print_record(view: &RunView) {
     ) {
         lines.push(style("Done").green().bold().to_string());
     }
-    eprintln!("{}", lines.join("\n"));
+    tell!("{}", lines.join("\n"));
 }
 
 #[cfg(test)]

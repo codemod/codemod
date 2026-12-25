@@ -286,6 +286,7 @@ pub fn handler(args: &Command) -> Result<()> {
     let git_repository_url = args.git_repository_url.clone();
     // No terminal to ask on (or CI): behave as --no-interactive.
     let no_interactive = !crate::utils::interactive::is_interactive(args.no_interactive);
+    let exit = (!no_interactive).then(crate::utils::prompt::ExitWithTerminal::new);
 
     let (project_path, project_name, git_repository_url) = if no_interactive {
         let project_path = match args.path.clone() {
@@ -385,6 +386,8 @@ pub fn handler(args: &Command) -> Result<()> {
     } else {
         interactive_setup(&project_name, args)?
     };
+    // Nothing is asked from here on: let the files be written.
+    drop(exit);
 
     if config.package_behavior != PackageBehavior::WorkflowOnly {
         eprintln!("{}", crate::experimental_notice("package skills"));

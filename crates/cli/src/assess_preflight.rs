@@ -43,30 +43,32 @@ impl ConsentPrompts for TerminalPrompts {
     fn allow(&self, settings: &Settings) -> bool {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         self.renderer.suspend(|| {
-            eprintln!();
-            eprintln!(
+            tell!("");
+            tell!(
                 "  {} {}",
                 style("⚠").yellow().bold(),
                 style("AI assessment").yellow().bold(),
             );
-            eprintln!("  {}", style(consent_question(settings)).dim());
-            eprintln!(
+            tell!("  {}", style(consent_question(settings)).dim());
+            tell!(
                 "  {}",
                 style("This applies to this destination for the current run only; --allow-ai allows it without asking.")
                     .dim()
             );
-            inquire::Confirm::new("Allow it?")
-                .with_default(false)
-                .prompt()
-                .unwrap_or(false)
+            crate::utils::prompt::ask(|| {
+                inquire::Confirm::new("Allow it?")
+                    .with_default(false)
+                    .prompt()
+            })
+            .unwrap_or(false)
         })
     }
 
     fn key(&self, settings: &Settings) -> Option<String> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         self.renderer.suspend(|| {
-            eprintln!();
-            eprintln!(
+            tell!("");
+            tell!(
                 "  {}",
                 style(format!(
                     "{} is not set. Paste a {} API key to use for this run; it is not saved.",
@@ -75,13 +77,16 @@ impl ConsentPrompts for TerminalPrompts {
                 ))
                 .dim()
             );
-            inquire::Password::new(&format!("{} API key:", settings.provider.display_name()))
-                .without_confirmation()
-                .with_display_mode(inquire::PasswordDisplayMode::Masked)
-                .prompt()
-                .ok()
-                .map(|key| key.trim().to_string())
-                .filter(|key| !key.is_empty())
+            let message = format!("{} API key:", settings.provider.display_name());
+            crate::utils::prompt::ask(move || {
+                inquire::Password::new(&message)
+                    .without_confirmation()
+                    .with_display_mode(inquire::PasswordDisplayMode::Masked)
+                    .prompt()
+            })
+            .ok()
+            .map(|key| key.trim().to_string())
+            .filter(|key| !key.is_empty())
         })
     }
 }

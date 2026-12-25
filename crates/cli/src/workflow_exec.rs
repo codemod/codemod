@@ -25,7 +25,7 @@ use codemod_workflow::{
     Summary,
 };
 use console::style;
-use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
+use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle, TermLike};
 use serde_json::Value;
 
 /// The flags every command that runs or resumes a workflow takes.
@@ -852,7 +852,7 @@ where
         // with a signal handler installed, nothing else would.
         second_stop_request().await;
         if terminal {
-            eprintln!(
+            tell!(
                 "{}",
                 style("Quit without waiting for the run to stop.")
                     .yellow()
@@ -974,10 +974,10 @@ pub(crate) fn print_ending(
     match &outcome.report.ending {
         Ending::Succeeded(_) | Ending::Stopped(_) => {}
         Ending::FailedWithOutput { error, .. } => {
-            eprintln!("\n{} {error}", style("The run failed:").red().bold());
+            tell!("\n{} {error}", style("The run failed:").red().bold());
         }
         Ending::AwaitingApproval(message) if outcome.dry_run => {
-            eprintln!(
+            tell!(
                 "\n{} {message}\n  A dry run is not saved, so it cannot wait to be resumed. Run it again with --approve to go past approvals.",
                 style("The dry run stopped at an approval:").yellow().bold(),
             );
@@ -987,7 +987,7 @@ pub(crate) fn print_ending(
                 Some(question) => format!("--approve {question}"),
                 None => "--approve".to_string(),
             };
-            eprintln!(
+            tell!(
                 "\n{} {message}{}",
                 style("Waiting for approval:").yellow().bold(),
                 hint(format!(
@@ -997,14 +997,14 @@ pub(crate) fn print_ending(
             );
         }
         Ending::Rejected(message) => {
-            eprintln!(
+            tell!(
                 "\n{} {message}\n  The run ended; what earlier steps changed was kept.",
                 style("Rejected:").red().bold(),
             );
         }
         Ending::Paused if run.question.is_some() => {
             let question = run.question.as_deref().unwrap_or_default();
-            eprintln!(
+            tell!(
                 "\n{} {}{}",
                 style("The run was paused at an approval:").yellow().bold(),
                 run.awaiting.as_deref().unwrap_or(question),
@@ -1015,7 +1015,7 @@ pub(crate) fn print_ending(
             );
         }
         Ending::Paused => {
-            eprintln!(
+            tell!(
                 "\n{}{}",
                 style("The run was paused.").yellow().bold(),
                 hint(format!(
@@ -1030,7 +1030,7 @@ pub(crate) fn print_ending(
                 Some(label) => format!("step '{label}' failed (see above)"),
                 None => error.clone(),
             };
-            eprintln!(
+            tell!(
                 "\n{} {error}{}",
                 style("The run failed:").red().bold(),
                 hint(format!(
@@ -1040,14 +1040,14 @@ pub(crate) fn print_ending(
             );
         }
         Ending::Canceled => {
-            eprintln!("\n{}", style("The run was canceled.").yellow().bold());
+            tell!("\n{}", style("The run was canceled.").yellow().bold());
         }
     }
     if !show_output {
         return;
     }
     if let Some(line) = output_summary(outcome.report.ending.output(), &run.id, resumable) {
-        eprintln!("{line}");
+        tell!("{line}");
     }
 }
 
@@ -1090,6 +1090,45 @@ fn output_summary(output: &Value, run_id: &str, saved: bool) -> Option<String> {
 
 // ----------------------------------------------------------- rendering ---
 
+/// The terminal the progress bars are drawn on, ignoring failed writes:
+/// `MultiProgress::suspend` panics on them, and then again while unwinding,
+/// which aborts the process instead of stopping the run.
+#[derive(Debug)]
+struct BestEffortTerm(console::Term);
+
+impl TermLike for BestEffortTerm {
+    fn width(&self) -> u16 {
+        self.0.size().1
+    }
+    fn height(&self) -> u16 {
+        self.0.size().0
+    }
+    fn move_cursor_up(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_up(n).or(Ok(()))
+    }
+    fn move_cursor_down(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_down(n).or(Ok(()))
+    }
+    fn move_cursor_right(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_right(n).or(Ok(()))
+    }
+    fn move_cursor_left(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_left(n).or(Ok(()))
+    }
+    fn write_line(&self, s: &str) -> std::io::Result<()> {
+        self.0.write_line(s).or(Ok(()))
+    }
+    fn write_str(&self, s: &str) -> std::io::Result<()> {
+        self.0.write_str(s).or(Ok(()))
+    }
+    fn clear_line(&self) -> std::io::Result<()> {
+        self.0.clear_line().or(Ok(()))
+    }
+    fn flush(&self) -> std::io::Result<()> {
+        self.0.flush().or(Ok(()))
+    }
+}
+
 /// Renders engine events: step lines and progress bars for text, one JSON
 /// object per line for JSONL.
 pub struct Renderer {
@@ -1110,6 +1149,11 @@ impl Renderer {
         let multi = MultiProgress::new();
         if format == OutputFormat::Jsonl {
             multi.set_draw_target(ProgressDrawTarget::hidden());
+        } else if std::io::stderr().is_terminal() {
+            multi.set_draw_target(ProgressDrawTarget::term_like_with_hz(
+                Box::new(BestEffortTerm(console::Term::buffered_stderr())),
+                20,
+            ));
         }
         Self {
             format,

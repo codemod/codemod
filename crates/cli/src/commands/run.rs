@@ -254,6 +254,7 @@ pub async fn handler(
                 {
                     return Ok(names);
                 }
+                let _exit = crate::utils::prompt::ExitWithTerminal::new();
                 inquire::MultiSelect::new("Select the codemods to run:", names)
                     .prompt()
                     .map_err(|error| RegistryError::InvalidLegacySource(error.to_string()))
@@ -737,6 +738,7 @@ fn prompt_workflow_selection(
         .collect();
     let default_idx = entries.iter().position(|e| e.default).unwrap_or(0);
 
+    let _exit = crate::utils::prompt::ExitWithTerminal::new();
     let selected = inquire::Select::new("Select a workflow to run:", labels.clone())
         .with_starting_cursor(default_idx)
         .prompt()

@@ -393,6 +393,7 @@ fn resolve_requested_harness(
             });
     }
 
+    let _exit = crate::utils::prompt::ExitWithTerminal::new();
     Select::new("Choose harness:", options)
         .with_starting_cursor(starting_cursor)
         .prompt()
@@ -447,6 +448,7 @@ fn resolve_requested_scope(
             });
     }
 
+    let _exit = crate::utils::prompt::ExitWithTerminal::new();
     Select::new("Choose install scope:", options)
         .with_starting_cursor(starting_cursor)
         .prompt()
