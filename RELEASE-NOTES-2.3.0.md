@@ -26,7 +26,7 @@ Full list: the 2.3.0 entry in the [CLI 2.0 changelog](https://docs.codemod.com/c
 - `codemod ai` setup: adds the hosted MCP server, merges configs and backs up what it replaces, and stops rewriting its files every session. `sdk-migration` is now opt-in.
 - The `codemod` skill and the MCP server's instructions tell agents when a codemod is the right tool, including for small changes.
 - No more crash when a filename with multibyte characters is cut short in progress output.
-- Closing the terminal at a prompt no longer leaves the CLI running at full CPU, and `SIGHUP`, `SIGTERM` and `SIGINT` stop it there: a run ends with exit code `130`, without approving anything.
+- On Linux, closing the terminal at a prompt no longer leaves the CLI running at full CPU, and `SIGHUP`, `SIGTERM` and `SIGINT` end it there. A run stops with exit code `130`, approves nothing and records no answer, so `workflow resume` asks again. This is untested on macOS and Windows.
 - A `choose()` prompt starts on the workflow's `default`, so Enter picks it. It started on the first option.
 - As in 2.2.1, deleting a file in one `forEachFile` callback makes room for another callback to rename its file onto that path, at any `concurrency`. A rename cannot overwrite a file that stays.
 - The Node.js host (`runWorkflow`, `codemod/testing`) commits a step's file changes through the same checks as the CLI, so clashes fail there too.
