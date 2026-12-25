@@ -760,3 +760,147 @@ fn the_npm_wrapper_ends_with_its_terminal() {
         run.expect_exit(130, &format!("npm wrapper {loss:?}"));
     }
 }
+
+const ENTER: &str = "\r";
+const UP_ENTER: &str = "\x1b[A\r";
+const DOWN_ENTER: &str = "\x1b[B\r";
+const CTRL_C: &str = "\x03";
+const CTRL_D: &str = "\x04";
+
+/// Answer `question` with `keys`; returns what the run printed after that.
+fn answer(body: &str, question: &str, args: &[&str], keys: &str, status: i32) -> String {
+    let fixture = Fixture::new(&workflow_of(body));
+    make_dirty(&fixture);
+    let mut run = start(run_of(&fixture, args), true);
+    run.expect_prompt(question);
+    // One key at a time, as they are typed.
+    let mut rest = keys;
+    while !rest.is_empty() {
+        let (key, next) = rest.split_at(if rest.starts_with('\x1b') { 3 } else { 1 });
+        run.master().write_all(key.as_bytes()).unwrap();
+        rest = next;
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut output = run.expect_exit(status, &format!("{question} {keys:?}"));
+    // The last lines can still be in the pty.
+    for _ in 0..3 {
+        drain(run.master(), &mut output);
+    }
+    String::from_utf8_lossy(&output).into_owned()
+}
+
+/// The answer is the run's output, in quotes, which the prompt doesn't use.
+fn assert_picked(output: &str, option: &str, keys: &str) {
+    assert!(
+        output.contains(&format!("\"{option}\"")),
+        "{keys:?} should pick {option}: {output}"
+    );
+}
+
+#[test]
+fn choose_starts_on_the_default() {
+    let body = format!("{CHOOSE} return picked;");
+    for (keys, option) in [
+        (ENTER, "zebra"),
+        // The list wraps around.
+        (DOWN_ENTER, "a"),
+        (UP_ENTER, "b"),
+        // Typing filters the list, which then starts on its first match.
+        ("b\r", "b"),
+        ("z\r", "zebra"),
+    ] {
+        let output = answer(&body, "Which one?", &["--allow-dirty"], keys, 0);
+        assert_picked(&output, option, keys);
+        assert!(!output.contains("nobody answered"), "{output}");
+    }
+}
+
+#[test]
+fn choose_without_a_default_starts_on_the_first_option() {
+    let body = r#"return await step("Ask", choose("Which one?", ["a", "b", "c"]));"#;
+    for (keys, option) in [(ENTER, "a"), (DOWN_ENTER, "b")] {
+        let output = answer(body, "Which one?", &["--allow-dirty"], keys, 0);
+        assert_picked(&output, option, keys);
+    }
+}
+
+#[test]
+fn choose_scrolls_a_long_list_to_the_default() {
+    let body = r#"const options = Array.from({ length: 40 }, (_, i) => `option-${i}`);
+  return await step("Ask", choose("Which one?", options, { default: "option-31" }));"#;
+    // The default is on screen before a key is pressed.
+    for (keys, option) in [(ENTER, "option-31"), (UP_ENTER, "option-30")] {
+        let output = answer(body, "option-31", &["--allow-dirty"], keys, 0);
+        assert_picked(&output, option, keys);
+    }
+}
+
+#[test]
+fn leaving_choose_still_takes_the_default_and_says_so() {
+    let body = format!("{CHOOSE} return picked;");
+    for keys in [CTRL_C, CTRL_D] {
+        let output = answer(&body, "Which one?", &["--allow-dirty"], keys, 0);
+        assert_picked(&output, "zebra", keys);
+        assert!(
+            output.contains("nobody answered, using 'zebra'"),
+            "{output}"
+        );
+    }
+}
+
+#[test]
+fn choose_refuses_a_default_that_is_not_an_option() {
+    let fixture = Fixture::new(&workflow_of(
+        r#"await step("Ask", choose("Which one?", ["a", "b"], { default: "c" }));"#,
+    ));
+    let mut run = start(run_of(&fixture, &["--allow-dirty"]), true);
+    let output = run.expect_exit(1, "a default that is not an option");
+    let output = String::from_utf8_lossy(&output);
+    assert!(output.contains("is not one of the options"), "{output}");
+    assert!(!output.contains("to move, enter to select"), "{output}");
+}
+
+#[test]
+fn the_launcher_starts_choose_on_the_default() {
+    let fixture = Fixture::new(&workflow_of(&format!("{CHOOSE} return picked;")));
+    for (keys, option) in [(ENTER, "zebra"), (UP_ENTER, "b")] {
+        let mut command = run_of(&fixture, &["--allow-dirty"]);
+        command.env("CODEMOD_LAUNCHER", "1");
+        let mut run = start(command, true);
+        start_from_launcher(&mut run);
+        run.expect_prompt("zebra");
+        run.master().write_all(keys.as_bytes()).unwrap();
+        // The finished run stays on screen until it is left, and is then
+        // printed below.
+        let shown = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < shown {
+            drain(run.master(), &mut Vec::new());
+        }
+        run.master().write_all(b"q").unwrap();
+        let mut output = run.expect_exit(0, "choose in the launcher");
+        for _ in 0..3 {
+            drain(run.master(), &mut output);
+        }
+        assert_picked(&String::from_utf8_lossy(&output), option, keys);
+    }
+}
+
+#[test]
+fn questions_that_approve_something_still_need_a_yes() {
+    const MANUAL: &str = r#"await step(approval("May it go on?"));"#;
+    const SHELL: &str = r#"await step(shell("echo ran-it"));"#;
+    let dirty = &["--allow-dirty"];
+    for keys in [ENTER, CTRL_C, CTRL_D] {
+        // Decide later: the run waits to be resumed.
+        answer(MANUAL, "May it go on?", dirty, keys, 3);
+    }
+    answer(MANUAL, "May it go on?", dirty, DOWN_ENTER, 0);
+    for keys in [ENTER, DOWN_ENTER, CTRL_C, CTRL_D] {
+        answer(SHELL, "ran-it", dirty, keys, 1);
+        answer(WRITE_STEP, "proceed", &[], keys, 1);
+        answer(ASK_STEP, "Allow it?", dirty, keys, 1);
+        let ai = &["--allow-dirty", "--allow-ai"];
+        answer(ASK_STEP, "API key:", ai, keys, 1);
+    }
+    answer(SHELL, "ran-it", dirty, "y\r", 0);
+}

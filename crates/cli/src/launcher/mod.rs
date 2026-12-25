@@ -242,7 +242,8 @@ enum Message {
     Event(Event),
     Approval(Approval, Sender<Decision>),
     Agent(Vec<AgentChoice>, Sender<Option<String>>),
-    Choice(String, Vec<String>, Sender<Option<String>>),
+    /// The question, its options, and which one to start on.
+    Choice(String, Vec<String>, usize, Sender<Option<String>>),
     /// The approval asked last is no longer waited for: its step was
     /// stopped from elsewhere (`workflow cancel` in another terminal).
     Withdrawn,
@@ -272,13 +273,20 @@ impl Interaction for ScreenInteraction {
     /// Like an approval, a choice stops waiting once its step is stopped
     /// (its timeout, or `workflow cancel` from another terminal): unanswered,
     /// and taken off the screen.
-    fn choose(&self, ask: &Ask, message: &str, options: &[String]) -> Option<String> {
+    fn choose(
+        &self,
+        ask: &Ask,
+        message: &str,
+        options: &[String],
+        default: &str,
+    ) -> Option<String> {
         let _guard = self.asking.lock().unwrap_or_else(|e| e.into_inner());
         let (reply, answer) = std::sync::mpsc::channel();
         self.messages
             .send(Message::Choice(
                 message.to_string(),
                 options.to_vec(),
+                options.iter().position(|o| o == default).unwrap_or(0),
                 reply,
             ))
             .ok()?;
@@ -698,11 +706,11 @@ fn receive(view: &mut RunView, summary: &Summary, message: Message) {
                 view.ask_agent(choices, reply);
             }
         }
-        Message::Choice(question, options, reply) => {
+        Message::Choice(question, options, selected, reply) => {
             if view.stopping {
                 let _ = reply.send(None);
             } else {
-                view.ask_choice(question, options, reply);
+                view.ask_choice(question, options, selected, reply);
             }
         }
         Message::Withdrawn => view.withdraw_approval(),
@@ -912,6 +920,7 @@ mod withdraw_tests {
             },
             "Which one?",
             &["a".into(), "b".into()],
+            "a",
         );
         assert_eq!(choice, None);
         assert!(matches!(screen.join().unwrap(), Some(Message::Withdrawn)));

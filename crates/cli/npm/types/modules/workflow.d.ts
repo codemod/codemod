@@ -1237,9 +1237,9 @@ declare module "codemod:workflow" {
 
   /**
    * Asks a person to pick one of `options`; the step's result is the option
-   * picked. Interactive runs ask; unattended runs (`--no-interactive`,
-   * `--control stdio`) take `default`, else the first option. Recorded like
-   * any step, so a resume does not ask again.
+   * picked. Interactive runs ask, starting on `default`; unattended runs
+   * (`--no-interactive`, `--control stdio`) take `default`. Without one it is
+   * the first option. Recorded like any step, so a resume does not ask again.
    *
    * @experimental
    * @example

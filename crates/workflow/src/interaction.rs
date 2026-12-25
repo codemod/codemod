@@ -256,8 +256,15 @@ pub trait Interaction: Send + Sync {
     }
 
     /// Ask a person to pick one of `options` for a `choose(...)` step;
-    /// `None` when nobody can answer (the step takes its default).
-    fn choose(&self, _ask: &Ask, _message: &str, _options: &[String]) -> Option<String> {
+    /// `None` when nobody can answer (the step takes `default`). A host
+    /// starts on `default`, so that accepting what is shown picks it.
+    fn choose(
+        &self,
+        _ask: &Ask,
+        _message: &str,
+        _options: &[String],
+        _default: &str,
+    ) -> Option<String> {
         None
     }
 }

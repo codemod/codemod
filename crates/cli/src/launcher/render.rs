@@ -362,7 +362,17 @@ pub fn run(frame: &mut Frame, view: &RunView) {
                 .iter()
                 .map(|c| c.label.clone())
                 .chain(question.is_none().then(|| "Built-in agent".to_string()));
-            for (i, label) in rows.enumerate() {
+            // A list taller than the screen shows the rows up to the selected
+            // one, with the question still above them.
+            let asked: usize = lines
+                .iter()
+                .map(|l| l.width() / modal_text_width(frame) + 1)
+                .sum();
+            let room = (frame.area().height as usize)
+                .saturating_sub(asked + 2)
+                .max(1);
+            let hidden = (*selected + 1).saturating_sub(room);
+            for (i, label) in rows.enumerate().skip(hidden).take(room) {
                 lines.push(if i == *selected {
                     Line::styled(format!("› {label}"), bold().fg(Color::Cyan))
                 } else {
@@ -656,10 +666,20 @@ fn approval_modal(frame: &mut Frame, approval: &Approval) {
     );
 }
 
+/// How wide a dialog is, borders included.
+fn modal_width(frame: &Frame) -> u16 {
+    frame.area().width.saturating_sub(4).min(72)
+}
+
+/// How wide its text can be.
+fn modal_text_width(frame: &Frame) -> usize {
+    modal_width(frame).saturating_sub(2).max(1) as usize
+}
+
 fn modal(frame: &mut Frame, title: &str, lines: Vec<Line>, color: Color) {
     let area = frame.area();
-    let width = area.width.saturating_sub(4).min(72);
-    let inner_width = width.saturating_sub(2).max(1) as usize;
+    let width = modal_width(frame);
+    let inner_width = modal_text_width(frame);
     let height = lines
         .iter()
         .map(|line| line.width().div_ceil(inner_width).max(1))
@@ -740,6 +760,20 @@ mod tests {
         state.target = "/work/demo".into();
         let frame = text(100, 24, |f| setup(f, &state));
         assert_snapshot("setup", &frame);
+    }
+
+    #[test]
+    fn a_choice_taller_than_the_screen_shows_its_question_and_the_selected_row() {
+        let options: Vec<String> = (0..40).map(|i| format!("option-{i}")).collect();
+        for (width, selected) in [(80, 0), (80, 12), (80, 31), (80, 39), (40, 31)] {
+            let mut view = RunView::new("demo", false);
+            let (reply, _answer) = std::sync::mpsc::channel();
+            let question = "Which one of these should it be, of all there are?";
+            view.ask_choice(question.into(), options.clone(), selected, reply);
+            let frame = text(width, 24, |f| run(f, &view));
+            assert!(frame.contains("Which one of these"), "{frame}");
+            assert!(frame.contains(&format!("› option-{selected} ")), "{frame}");
+        }
     }
 
     fn demo_run() -> RunView {

@@ -1522,15 +1522,24 @@ impl Interaction for TerminalInteraction {
         self.prompt(approval, None)
     }
 
-    fn choose(&self, ask: &Ask, message: &str, options: &[String]) -> Option<String> {
+    fn choose(
+        &self,
+        ask: &Ask,
+        message: &str,
+        options: &[String],
+        default: &str,
+    ) -> Option<String> {
         if !self.interactive {
             return None;
         }
         let _guard = self.prompt_lock.lock().unwrap_or_else(|e| e.into_inner());
         let message = message.to_owned();
         let options = options.to_vec();
+        let cursor = options.iter().position(|o| o == default).unwrap_or(0);
         self.until_stopped(Some(ask), move || {
-            inquire::Select::new(&message, options).prompt()
+            inquire::Select::new(&message, options)
+                .with_starting_cursor(cursor)
+                .prompt()
         })
         .and_then(|answer| answer.ok())
     }

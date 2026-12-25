@@ -33,6 +33,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
             )));
         }
     }
+    let default = request.default.as_ref().unwrap_or(&request.options[0]);
     let step = task.at().step;
     let ask = Ask {
         id: format!("choice:{step}"),
@@ -43,15 +44,12 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     let answer = task
         .run
         .interaction
-        .choose(&ask, &request.message, &request.options)
+        .choose(&ask, &request.message, &request.options, default)
         .filter(|answer| request.options.contains(answer));
     let picked = match answer {
         Some(answer) => answer,
         None => {
-            let picked = request
-                .default
-                .clone()
-                .unwrap_or_else(|| request.options[0].clone());
+            let picked = default.clone();
             task.log(format!(
                 "{}: nobody answered, using '{picked}'",
                 request.message
