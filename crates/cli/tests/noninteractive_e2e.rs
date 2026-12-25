@@ -598,3 +598,83 @@ export default async function main() {
     );
     assert_eq!(fs::read(&sentinel).unwrap(), contents.to_vec());
 }
+
+/// An unattended run whose output cannot be written fails, instead of losing
+/// it and going on: a full disk or a closed pipe. Ignoring that is for a
+/// terminal that has gone away.
+#[cfg(target_os = "linux")]
+#[test]
+fn unattended_output_that_cannot_be_written_fails_the_run() {
+    use std::os::fd::OwnedFd;
+
+    fn broken(full: bool) -> OwnedFd {
+        if full {
+            return fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap()
+                .into();
+        }
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        writer.into()
+    }
+
+    const LOG_THEN_WRITE: &str = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  console.log("about to write");
+  await step("Write", forEachFile("*.ts", file => file.write("edited")));
+}
+"#;
+    const WRITE: &str = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Write", forEachFile("*.ts", file => file.write("edited")));
+}
+"#;
+    // 1: the run failed; 101: the CLI could not even say so.
+    for (source, args, stdout_code) in [
+        // The log line comes before the edit, which then doesn't happen.
+        (LOG_THEN_WRITE, &[][..], 1),
+        // The diff is all a dry run is for.
+        (WRITE, &["--dry-run"][..], 1),
+    ] {
+        for full in [true, false] {
+            for (stdout, code) in [(true, stdout_code), (false, 101)] {
+                let fixture = tempfile::tempdir().unwrap();
+                let root = fixture.path();
+                write(root, "workflow.ts", source);
+                write(root, "target/a.ts", "original");
+                let mut command = Command::new(env!("CARGO_BIN_EXE_codemod"));
+                command
+                    .args(["workflow", "run", "-w", "workflow.ts", "--target", "target"])
+                    .args(["--allow-dirty", "--no-interactive"])
+                    .args(args)
+                    .current_dir(root)
+                    .env("DO_NOT_TRACK", "1")
+                    .env("DISABLE_ANALYTICS", "true")
+                    .env("CODEMOD_NO_AUTO_UPDATE", "1")
+                    .env("CODEMOD_RUN_STORE_DIR", root.join("runs"))
+                    .env("HOME", root.join("home"))
+                    .env("XDG_CONFIG_HOME", root.join("home"))
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                if stdout {
+                    command.stdout(broken(full));
+                } else {
+                    command.stderr(broken(full));
+                }
+                let status = command.status().unwrap();
+                let scenario = format!("{args:?} full={full} stdout={stdout}");
+                assert_eq!(status.code(), Some(code), "{scenario}");
+                assert_eq!(
+                    fs::read_to_string(root.join("target/a.ts")).unwrap(),
+                    "original",
+                    "{scenario}"
+                );
+            }
+        }
+    }
+}

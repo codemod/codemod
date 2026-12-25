@@ -5,6 +5,15 @@ use inquire::{Select, Text};
 use std::fmt;
 use std::io::{self, IsTerminal, Write};
 use std::sync::Arc;
+
+/// `eprintln!` for what is written while a run ends: a terminal that has gone
+/// away must not turn stopping into a panic (see `utils::output`).
+macro_rules! tell {
+    ($($arg:tt)*) => {
+        $crate::utils::output::err(format_args!($($arg)*))
+    };
+}
+
 mod agent_log_renderer;
 mod ascii_art;
 mod assess_preflight;
@@ -400,6 +409,7 @@ async fn handle_no_command(
         return Ok(NoCommandResult::ExitWithMessage(no_command_message()));
     }
 
+    let exit = utils::prompt::ExitWithTerminal::new();
     let selection = Select::new("What would you like to do?", no_command_prompt_options())
         .with_starting_cursor(0)
         .prompt();
@@ -408,15 +418,18 @@ async fn handle_no_command(
         Ok(selection) => selection.action,
         Err(_) => return Ok(NoCommandResult::ExitWithMessage(no_command_message())),
     };
+    drop(exit);
 
     let result = match action {
         NoCommandAction::Ai => dispatch_selected_ai_command(telemetry_sender).await,
         NoCommandAction::Init => dispatch_selected_init_command(),
         NoCommandAction::RunPackage => {
+            let exit = utils::prompt::ExitWithTerminal::new();
             let package = Text::new("Package name:")
                 .with_help_message("Example: react/19/migration-recipe or @your-org/package")
                 .with_validator(validate_no_command_package_input)
                 .prompt()?;
+            drop(exit);
             let package = normalize_no_command_package_input(package);
             dispatch_selected_run_command(&package, telemetry_sender, disable_analytics).await
         }
@@ -500,24 +513,28 @@ fn main() {
 
 #[tokio::main]
 async fn tokio_main() {
-    if let Err(error) = run_cli().await {
+    utils::output::init();
+    utils::prompt::init();
+    let result = run_cli().await;
+    utils::prompt::restore_abandoned();
+    if let Err(error) = result {
         if let Some(failed) = error.downcast_ref::<workflow_exec::FinishedWithFailedFiles>() {
             if !failed.quiet {
-                eprintln!("\n{}", console::style(failed).yellow().bold());
+                tell!("\n{}", console::style(failed).yellow().bold());
             }
             exit_with_code(workflow_exec::EXIT_FAILED_FILES);
         }
         if let Some(waiting) = error.downcast_ref::<workflow_exec::WaitingForInput>() {
             // The text output already showed the question and the command.
             if waiting.quiet {
-                eprintln!("{waiting}");
+                tell!("{waiting}");
             }
             exit_with_code(workflow_exec::EXIT_WAITING);
         }
         if let Some(step @ codemod_workflow::EngineError::InterruptedStep { .. }) =
             error.downcast_ref::<codemod_workflow::EngineError>()
         {
-            eprintln!("{step}");
+            tell!("{step}");
             exit_with_code(workflow_exec::EXIT_WAITING);
         }
         if let Some(failed) = error.downcast_ref::<workflow_exec::FailedByWorkflow>() {
@@ -530,9 +547,10 @@ async fn tokio_main() {
         {
             exit_with_code(workflow_exec::EXIT_INTERRUPTED);
         }
-        if error
-            .downcast_ref::<workflow_exec::WorkflowFailureAlreadyReported>()
-            .is_none()
+        if !utils::prompt::lost()
+            && error
+                .downcast_ref::<workflow_exec::WorkflowFailureAlreadyReported>()
+                .is_none()
             && error.downcast_ref::<NoCommandAlreadyReported>().is_none()
         {
             diagnostics::render_anyhow_error(&error);

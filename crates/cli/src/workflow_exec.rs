@@ -25,7 +25,7 @@ use codemod_workflow::{
     Summary,
 };
 use console::style;
-use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
+use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle, TermLike};
 use serde_json::Value;
 
 /// The flags every command that runs or resumes a workflow takes.
@@ -640,7 +640,8 @@ pub async fn start(mut request: ExecRequest) -> Result<ExecOutcome> {
     let (engine, renderer, summary) =
         engine(&request.settings, (!dry_run).then(|| run_id.clone()))?;
     let started = Instant::now();
-    let report = run_off_thread(engine, move |engine| {
+    let no_interactive = request.settings.no_interactive;
+    let report = run_off_thread(engine, no_interactive, move |engine| {
         engine.start(StartRequest {
             run_id: Some(run_id),
             workflow,
@@ -737,7 +738,10 @@ pub async fn resume(run_id: &str, mut settings: ExecSettings) -> Result<ExecOutc
     let started = Instant::now();
     let run_id = run_id.to_string();
     let options = settings.resume_options();
-    let report = run_off_thread(engine, move |engine| engine.resume_with(&run_id, options)).await?;
+    let report = run_off_thread(engine, settings.no_interactive, move |engine| {
+        engine.resume_with(&run_id, options)
+    })
+    .await?;
     renderer.finish();
     let outcome = ExecOutcome {
         report,
@@ -780,7 +784,6 @@ fn engine(
             approvals: settings.approvals(),
             renderer: Arc::clone(&renderer),
             prompt_lock: Arc::clone(&prompt_lock),
-            abandoned: Arc::default(),
         }),
     };
     // Whether an ask() call may send files where it would is asked in the
@@ -826,22 +829,30 @@ pub(crate) fn engine_with(
 
 /// Run the engine on its own thread (its tasks start their own async
 /// runtimes), stopping its run when this process is asked to stop.
-async fn run_off_thread<F>(engine: Engine, run: F) -> Result<RunReport>
+async fn run_off_thread<F>(engine: Engine, no_interactive: bool, run: F) -> Result<RunReport>
 where
     F: FnOnce(&Engine) -> Result<RunReport, codemod_workflow::EngineError> + Send + 'static,
 {
     let stop = engine.stop_handle();
+    let _prompt_scope = crate::utils::prompt::WorkflowPromptScope::new(stop.clone());
     let (sender, receiver) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
         let _ = sender.send(run(&engine));
     });
+    // Not once it stops: a terminal that was closed no longer says it is one.
+    let interactive = crate::utils::interactive::is_interactive(no_interactive);
     let interrupt = tokio::spawn(async move {
-        stop_requested().await;
+        let by_ctrl_c = stop_requested().await;
         mark_interrupted();
+        // After Ctrl-C someone is there who can say whether to open the
+        // report. A supervisor or a closed terminal can't answer.
+        if !by_ctrl_c && interactive {
+            crate::utils::prompt::cancel_session(false);
+        }
         stop.stop();
         let terminal = std::io::stderr().is_terminal();
         if terminal {
-            eprintln!(
+            tell!(
                 "\n{}",
                 style("Stopping the run... press Ctrl-C again to quit now.").yellow()
             );
@@ -851,7 +862,7 @@ where
         // with a signal handler installed, nothing else would.
         second_stop_request().await;
         if terminal {
-            eprintln!(
+            tell!(
                 "{}",
                 style("Quit without waiting for the run to stop.")
                     .yellow()
@@ -914,26 +925,45 @@ async fn second_stop_request() {
 /// Resolves when the process is asked to stop: Ctrl-C, or being terminated
 /// or hung up on (a supervisor, a closed terminal). The run then ends as
 /// canceled and can be resumed, instead of being left marked as running.
-pub(crate) async fn stop_requested() {
+/// The result is as for [`stop_listener`].
+pub(crate) async fn stop_requested() -> bool {
+    match stop_listener() {
+        Ok(listener) => listener.await,
+        Err(_) => {
+            let _ = tokio::signal::ctrl_c().await;
+            true
+        }
+    }
+}
+
+/// Register synchronously, so a prompt can subscribe before changing
+/// terminal modes. All CLI stop listeners use the same Tokio handlers.
+/// Resolves to whether it was the signal of Ctrl-C, so perhaps a person.
+pub(crate) fn stop_listener() -> std::io::Result<impl std::future::Future<Output = bool>> {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
-        let (Ok(mut terminate), Ok(mut hangup)) = (
-            signal(SignalKind::terminate()),
-            signal(SignalKind::hangup()),
-        ) else {
-            let _ = tokio::signal::ctrl_c().await;
-            return;
-        };
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = terminate.recv() => {}
-            _ = hangup.recv() => {}
-        }
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        let mut terminate = signal(SignalKind::terminate())?;
+        let mut hangup = signal(SignalKind::hangup())?;
+        Ok(async move {
+            tokio::select! {
+                _ = interrupt.recv() => true,
+                _ = terminate.recv() => false,
+                _ = hangup.recv() => false,
+            }
+        })
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = tokio::signal::ctrl_c().await;
+        let mut interrupt = tokio::signal::windows::ctrl_c()?;
+        let mut ctrl_break = tokio::signal::windows::ctrl_break()?;
+        Ok(async move {
+            tokio::select! {
+                _ = interrupt.recv() => true,
+                _ = ctrl_break.recv() => true,
+            }
+        })
     }
 }
 
@@ -943,7 +973,7 @@ pub(crate) fn print_ending(
     resumable: bool,
     show_output: bool,
 ) {
-    if format == OutputFormat::Jsonl {
+    if format == OutputFormat::Jsonl || crate::utils::prompt::lost() {
         return;
     }
     let run = &outcome.report.run;
@@ -957,10 +987,10 @@ pub(crate) fn print_ending(
     match &outcome.report.ending {
         Ending::Succeeded(_) | Ending::Stopped(_) => {}
         Ending::FailedWithOutput { error, .. } => {
-            eprintln!("\n{} {error}", style("The run failed:").red().bold());
+            tell!("\n{} {error}", style("The run failed:").red().bold());
         }
         Ending::AwaitingApproval(message) if outcome.dry_run => {
-            eprintln!(
+            tell!(
                 "\n{} {message}\n  A dry run is not saved, so it cannot wait to be resumed. Run it again with --approve to go past approvals.",
                 style("The dry run stopped at an approval:").yellow().bold(),
             );
@@ -970,7 +1000,7 @@ pub(crate) fn print_ending(
                 Some(question) => format!("--approve {question}"),
                 None => "--approve".to_string(),
             };
-            eprintln!(
+            tell!(
                 "\n{} {message}{}",
                 style("Waiting for approval:").yellow().bold(),
                 hint(format!(
@@ -980,14 +1010,14 @@ pub(crate) fn print_ending(
             );
         }
         Ending::Rejected(message) => {
-            eprintln!(
+            tell!(
                 "\n{} {message}\n  The run ended; what earlier steps changed was kept.",
                 style("Rejected:").red().bold(),
             );
         }
         Ending::Paused if run.question.is_some() => {
             let question = run.question.as_deref().unwrap_or_default();
-            eprintln!(
+            tell!(
                 "\n{} {}{}",
                 style("The run was paused at an approval:").yellow().bold(),
                 run.awaiting.as_deref().unwrap_or(question),
@@ -998,7 +1028,7 @@ pub(crate) fn print_ending(
             );
         }
         Ending::Paused => {
-            eprintln!(
+            tell!(
                 "\n{}{}",
                 style("The run was paused.").yellow().bold(),
                 hint(format!(
@@ -1013,7 +1043,7 @@ pub(crate) fn print_ending(
                 Some(label) => format!("step '{label}' failed (see above)"),
                 None => error.clone(),
             };
-            eprintln!(
+            tell!(
                 "\n{} {error}{}",
                 style("The run failed:").red().bold(),
                 hint(format!(
@@ -1023,14 +1053,14 @@ pub(crate) fn print_ending(
             );
         }
         Ending::Canceled => {
-            eprintln!("\n{}", style("The run was canceled.").yellow().bold());
+            tell!("\n{}", style("The run was canceled.").yellow().bold());
         }
     }
     if !show_output {
         return;
     }
     if let Some(line) = output_summary(outcome.report.ending.output(), &run.id, resumable) {
-        eprintln!("{line}");
+        tell!("{line}");
     }
 }
 
@@ -1073,6 +1103,45 @@ fn output_summary(output: &Value, run_id: &str, saved: bool) -> Option<String> {
 
 // ----------------------------------------------------------- rendering ---
 
+/// The terminal the progress bars are drawn on, ignoring failed writes:
+/// `MultiProgress::suspend` panics on them, and then again while unwinding,
+/// which aborts the process instead of stopping the run.
+#[derive(Debug)]
+struct BestEffortTerm(console::Term);
+
+impl TermLike for BestEffortTerm {
+    fn width(&self) -> u16 {
+        self.0.size().1
+    }
+    fn height(&self) -> u16 {
+        self.0.size().0
+    }
+    fn move_cursor_up(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_up(n).or(Ok(()))
+    }
+    fn move_cursor_down(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_down(n).or(Ok(()))
+    }
+    fn move_cursor_right(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_right(n).or(Ok(()))
+    }
+    fn move_cursor_left(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_left(n).or(Ok(()))
+    }
+    fn write_line(&self, s: &str) -> std::io::Result<()> {
+        self.0.write_line(s).or(Ok(()))
+    }
+    fn write_str(&self, s: &str) -> std::io::Result<()> {
+        self.0.write_str(s).or(Ok(()))
+    }
+    fn clear_line(&self) -> std::io::Result<()> {
+        self.0.clear_line().or(Ok(()))
+    }
+    fn flush(&self) -> std::io::Result<()> {
+        self.0.flush().or(Ok(()))
+    }
+}
+
 /// Renders engine events: step lines and progress bars for text, one JSON
 /// object per line for JSONL.
 pub struct Renderer {
@@ -1093,6 +1162,11 @@ impl Renderer {
         let multi = MultiProgress::new();
         if format == OutputFormat::Jsonl {
             multi.set_draw_target(ProgressDrawTarget::hidden());
+        } else if std::io::stderr().is_terminal() {
+            multi.set_draw_target(ProgressDrawTarget::term_like_with_hz(
+                Box::new(BestEffortTerm(console::Term::buffered_stderr())),
+                20,
+            ));
         }
         Self {
             format,
@@ -1107,7 +1181,7 @@ impl Renderer {
     fn line(&self, text: String) {
         if self.multi.is_hidden() {
             // No terminal to draw on (piped or redirected): plain lines.
-            eprintln!("{text}");
+            tell!("{text}");
         } else {
             let _ = self.multi.println(text);
         }
@@ -1117,9 +1191,10 @@ impl Renderer {
     /// a dry run's diff go to stdout, so they can be piped or redirected.
     fn out(&self, text: String) {
         if self.multi.is_hidden() {
-            println!("{text}");
+            crate::utils::output::out(format_args!("{text}"));
         } else {
-            self.multi.suspend(|| println!("{text}"));
+            self.multi
+                .suspend(|| crate::utils::output::out(format_args!("{text}")));
         }
     }
 
@@ -1366,10 +1441,6 @@ struct TerminalInteraction {
     renderer: Arc<Renderer>,
     /// Steps running at the same time must not prompt at the same time.
     prompt_lock: Arc<Mutex<()>>,
-    /// Set once a prompt was given up on because its step was stopped from
-    /// elsewhere: that prompt still reads the keyboard, so nothing more is
-    /// asked in this process (see [`TerminalInteraction::prompt`]).
-    abandoned: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl TerminalInteraction {
@@ -1377,14 +1448,14 @@ impl TerminalInteraction {
     /// step is stopped (`workflow cancel` in another terminal, or the step's
     /// timeout), as an unanswered question.
     fn prompt(&self, approval: &Approval, ask: Option<&Ask>) -> Decision {
+        if crate::utils::prompt::cancelled() {
+            return approval.unanswered();
+        }
         let approve_all = self.approvals.all;
         if !self.interactive || (approve_all && approval.given_by_approve_all()) {
             return NonInteractive { approve_all }.approve(approval);
         }
         let _guard = self.prompt_lock.lock().unwrap_or_else(|e| e.into_inner());
-        if self.abandoned.load(Ordering::SeqCst) {
-            return approval.unanswered();
-        }
         let question = approval.prompt();
         if matches!(approval, Approval::InterruptedStep { .. }) {
             let picked = self.until_stopped(ask, move || {
@@ -1421,34 +1492,18 @@ impl TerminalInteraction {
         }
     }
 
-    /// Run `prompt` on its own thread, and give up on it (`None`) once
-    /// `ask`'s step is stopped. A prompt cannot be taken back from the
-    /// keyboard: the terminal is put back to normal, and later questions
-    /// in this process are left unanswered.
+    /// Give up on the prompt once `ask`'s step is stopped.
     fn until_stopped<T: Send + 'static>(
         &self,
         ask: Option<&Ask>,
-        prompt: impl FnOnce() -> T + Send + 'static,
-    ) -> Option<T> {
+        prompt: impl FnOnce() -> inquire::error::InquireResult<T> + Send + 'static,
+    ) -> Option<inquire::error::InquireResult<T>> {
         self.renderer.suspend(|| {
-            let (sender, answer) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = sender.send(prompt());
-            });
-            loop {
-                match answer.recv_timeout(std::time::Duration::from_millis(200)) {
-                    Ok(answer) => return Some(answer),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-                        if !ask.is_some_and(Ask::stopped) => {}
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        self.abandoned.store(true, Ordering::SeqCst);
-                        let _ = crossterm::terminal::disable_raw_mode();
-                        eprintln!("\nThe step was stopped; the question is closed.");
-                        return None;
-                    }
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
-                }
+            let answer = crate::utils::prompt::ask_until(prompt, || ask.is_some_and(Ask::stopped));
+            if answer.is_none() {
+                tell!("\nThe step was stopped; the question is closed.");
             }
+            answer
         })
     }
 }
@@ -1459,6 +1514,9 @@ impl Interaction for TerminalInteraction {
     }
 
     fn ask(&self, ask: &Ask, approval: &Approval) -> Decision {
+        if crate::utils::prompt::cancelled() {
+            return approval.unanswered();
+        }
         if self.approvals.gives(&ask.id, approval) {
             return Decision::Approved;
         }
@@ -1473,14 +1531,39 @@ impl Interaction for TerminalInteraction {
         self.prompt(approval, None)
     }
 
-    fn choose(&self, _ask: &Ask, message: &str, options: &[String]) -> Option<String> {
+    fn choose(
+        &self,
+        ask: &Ask,
+        message: &str,
+        options: &[String],
+        default: &str,
+    ) -> Option<String> {
         if !self.interactive {
             return None;
         }
         let _guard = self.prompt_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.renderer
-            .suspend(|| inquire::Select::new(message, options.to_vec()).prompt())
-            .ok()
+        let message = message.to_owned();
+        let options = options.to_vec();
+        let cursor = options.iter().position(|o| o == default).unwrap_or(0);
+        // The prompt's own result is kept apart from "cannot ask any more".
+        let answer = self.until_stopped(Some(ask), move || {
+            Ok(inquire::Select::new(&message, options)
+                .with_starting_cursor(cursor)
+                .prompt())
+        });
+        match answer {
+            Some(Ok(Ok(answer))) => Some(answer),
+            // Ctrl-C, or Ctrl-D and Esc: the person left without an answer.
+            // As Ctrl-C does elsewhere in a run, that pauses it.
+            Some(Ok(Err(
+                inquire::InquireError::OperationInterrupted
+                | inquire::InquireError::OperationCanceled,
+            ))) => {
+                crate::utils::prompt::stop_run();
+                None
+            }
+            _ => None,
+        }
     }
 
     fn choose_agent(&self, choices: &[AgentChoice]) -> Option<String> {
@@ -1495,11 +1578,11 @@ impl Interaction for TerminalInteraction {
         let built_in = "Built-in agent".to_string();
         let mut options: Vec<String> = available.iter().map(|c| c.label.clone()).collect();
         options.push(built_in.clone());
-        let picked = self.renderer.suspend(|| {
+        let picked = self.until_stopped(None, move || {
             inquire::Select::new("Which coding agent should run this step?", options).prompt()
         });
         match picked {
-            Ok(label) if label != built_in => available
+            Some(Ok(label)) if label != built_in => available
                 .iter()
                 .find(|c| c.label == label)
                 .map(|c| c.name.clone()),

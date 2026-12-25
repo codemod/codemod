@@ -181,6 +181,7 @@ fn confirm_unpublish(package: &str, version: Option<&str>, force: bool) -> Resul
     println!("   Users who depend on this package may experience build failures.");
     println!();
 
+    let _exit = crate::utils::prompt::ExitWithTerminal::new();
     let confirmed = Confirm::new("Are you sure you want to continue?")
         .with_default(false)
         .prompt()

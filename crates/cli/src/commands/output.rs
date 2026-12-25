@@ -64,6 +64,7 @@ pub(crate) fn prompt_yes_no(
     question: &str,
     default: bool,
 ) -> std::result::Result<bool, HarnessAdapterError> {
+    let _exit = crate::utils::prompt::ExitWithTerminal::new();
     match Confirm::new(question).with_default(default).prompt() {
         Ok(confirmed) => Ok(confirmed),
         Err(InquireError::OperationCanceled | InquireError::OperationInterrupted) => Ok(false),

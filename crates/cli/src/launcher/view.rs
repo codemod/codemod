@@ -415,11 +415,12 @@ impl RunView {
         });
     }
 
-    /// A `choose(...)` step's question.
+    /// A `choose(...)` step's question, starting on option `selected`.
     pub fn ask_choice(
         &mut self,
         question: String,
         options: Vec<String>,
+        selected: usize,
         reply: Sender<Option<String>>,
     ) {
         self.modal = Some(Modal::Agent {
@@ -431,7 +432,7 @@ impl RunView {
                     available: true,
                 })
                 .collect(),
-            selected: 0,
+            selected,
             reply,
             question: Some(question),
         });
@@ -752,7 +753,7 @@ mod tests {
 
         // A choose(...) step's list is withdrawn like an approval.
         let (reply, _answer) = channel();
-        view.ask_choice("Which one?".into(), vec!["a".into()], reply);
+        view.ask_choice("Which one?".into(), vec!["a".into()], 0, reply);
         view.withdraw_approval();
         assert!(view.modal.is_none());
     }

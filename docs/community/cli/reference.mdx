@@ -439,7 +439,9 @@ By default a run in a terminal prints plain lines and asks with plain prompts. W
 
 Press Ctrl-C or `q`, then confirm with `y` or Ctrl-C to pause the run and exit with `130`. If it's still stopping at least 750 ms after you confirmed, press Ctrl-C to close the launcher and quit immediately. You can resume a saved run whether it shows as `paused` or `interrupted`. See [Exit codes](/community/workflows/exit-codes).
 
-A run is unattended when you pass `--no-interactive`, when there is no terminal to ask on (input piped in), and when the `CI` environment variable is set (to anything but empty, `0` or `false`). When the CLI does ask, pressing Enter answers no: every question is about running or publishing something. See [Running in CI and from agents](/community/workflows/ci-and-agents).
+A run is unattended when you pass `--no-interactive`, when there is no terminal to ask on (input piped in), or when the `CI` environment variable is set (to anything but empty, `0` or `false`). Pressing Enter alone doesn't approve running or publishing something. See [Running in CI and from agents](/community/workflows/ci-and-agents).
+
+Closing the terminal at a question, or sending the CLI `SIGHUP`, `SIGTERM` or `SIGINT` there, stops the run with exit code `130`. Nothing is approved and no answer is recorded, so `workflow resume` asks again. At the question whether to rerun or skip an interrupted step, the CLI exits `3` and leaves the run as it was. If the run already finished and was asking whether to open the report, the report stays closed and the run keeps its original exit status.
 
 <ResponseField name="--managed-git" type="boolean">
   <Experimental />

@@ -1405,8 +1405,8 @@ pub async fn serve_report(report: ExecutionReport, redactor: Arc<Redactor>) -> R
                 eprintln!("Report server error: {e}");
             }
         }
-        _ = tokio::signal::ctrl_c() => {
-            println!("\nReport server shutting down.");
+        _ = crate::utils::prompt::stop_requested_after_asking() => {
+            crate::utils::output::out(format_args!("\nReport server shutting down."));
         }
     }
     // An agent drafting feedback runs on a blocking thread, which the
