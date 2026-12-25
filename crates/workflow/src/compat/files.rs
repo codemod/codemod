@@ -16,6 +16,53 @@ enum Binding {
     Named(String),
 }
 
+/// Where a path read from outside the target comes from.
+const OUTSIDE: [&str; 6] = [
+    "process.cwd",
+    "__dirname",
+    "__filename",
+    "import.meta",
+    "homedir",
+    "process.env",
+];
+
+/// Whether the path argument at `span` may name a file outside the target:
+/// it is built from the process's directory, the module's location, the
+/// home directory or the environment, or is an absolute string; directly or
+/// through the variable it names.
+fn outside_target(text: &str, span: Span, semantic: &oxc::semantic::Semantic<'_>) -> bool {
+    let source = &text[span.start as usize..span.end as usize];
+    let suspicious = |code: &str| {
+        let code = code.trim();
+        OUTSIDE.iter().any(|marker| code.contains(marker))
+            || code.starts_with("\"/")
+            || code.starts_with("'/")
+            || code.starts_with("`/")
+    };
+    if suspicious(source) {
+        return true;
+    }
+    // `readFileSync(packageJsonPath, ...)`: what the variable was set to.
+    for node in semantic.nodes().iter() {
+        let AstKind::VariableDeclarator(declarator) = node.kind() else {
+            continue;
+        };
+        let Some(name) = declarator.id.get_identifier_name() else {
+            continue;
+        };
+        if name.as_str() != source.trim() {
+            continue;
+        }
+        if let Some(init) = &declarator.init {
+            let init = init.span();
+            if suspicious(&text[init.start as usize..init.end as usize]) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Rewrite only when all references are direct calls with matching text semantics.
 pub(super) fn rewrite(path: &Path, text: &str) -> Option<String> {
     let allocator = Allocator::default();
@@ -117,6 +164,14 @@ pub(super) fn rewrite(path: &Path, text: &str) -> Option<String> {
         {
             return None;
         }
+        // `files` only reads the target; 1.x's fs read anywhere. A path
+        // from outside it (`join(process.cwd(), "package.json")`) keeps the
+        // whole file on the fs shim.
+        if let Some(path) = call.arguments.first() {
+            if outside_target(text, path.span(), &semantic) {
+                return None;
+            }
+        }
         rewritten.insert(id.span.start);
         edits.push((call.callee.span(), format!("{alias}.{api}")));
         if keep < call.arguments.len() {
@@ -150,4 +205,29 @@ pub(super) fn rewrite(path: &Path, text: &str) -> Option<String> {
         result.replace_range(span.start as usize..span.end as usize, &replacement);
     }
     Some(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rewrite;
+    use std::path::Path;
+
+    /// process-assert-to-node-assert reads the package.json of the directory
+    /// it runs in: `files` refuses paths outside the target, so the file
+    /// stays on the fs shim.
+    #[test]
+    fn a_read_from_outside_the_target_keeps_fs() {
+        let text = "import { readFileSync } from 'node:fs';\nimport { join } from 'node:path';\nexport default function t() {\n  const packageJsonPath = join(process.cwd(), 'package.json');\n  return JSON.parse(readFileSync(packageJsonPath, 'utf8'));\n}\n";
+        assert_eq!(rewrite(Path::new("workflow.ts"), text), None);
+        let direct = "import fs from 'fs';\nexport const t = () => fs.readFileSync(__dirname + '/x.json', 'utf8');\n";
+        assert_eq!(rewrite(Path::new("workflow.ts"), direct), None);
+    }
+
+    #[test]
+    fn a_read_of_a_target_file_moves_to_codemod_files() {
+        let text = "import { readFileSync } from 'node:fs';\nexport const t = (p: string) => readFileSync(p, 'utf8');\n";
+        let rewritten = rewrite(Path::new("workflow.ts"), text).unwrap();
+        assert!(rewritten.contains("__codemodFiles0.read(p)"), "{rewritten}");
+        assert!(rewritten.contains("from \"codemod/files\""), "{rewritten}");
+    }
 }

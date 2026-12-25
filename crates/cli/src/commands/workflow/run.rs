@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use butterflow_core::report::{convert_diffs, ExecutionReport};
+use butterflow_core::report::ExecutionReport;
 use butterflow_core::structured_log::OutputFormat;
 use butterflow_core::utils;
 use butterflow_core::utils::generate_execution_id;
@@ -50,6 +50,9 @@ pub struct Command {
     /// Open a web-based execution report after the run completes
     #[arg(long)]
     report: bool,
+
+    #[command(flatten)]
+    share: crate::utils::report_prompt::ShareFlags,
 
     /// Name of the workflow to run when codemod.yaml defines multiple workflows
     #[arg(long = "workflow-name", value_name = "NAME")]
@@ -183,6 +186,24 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         },
     })
     .await;
+    // Which packages ran in compatibility mode, and which deprecated APIs
+    // they used. A local package is not named: its name may be private.
+    let package_version = std::fs::read_to_string(workflow_dir.join("codemod.yaml"))
+        .ok()
+        .and_then(|text| serde_yaml::from_str::<serde_yaml::Value>(&text).ok())
+        .and_then(|yaml| yaml.get("version")?.as_str().map(str::to_string))
+        .unwrap_or_default();
+    crate::commands::run_telemetry::send_notice_events(
+        &telemetry,
+        &crate::commands::run_telemetry::CodemodRunTelemetry::new(
+            "local package".to_string(),
+            package_version,
+            execution_id.clone(),
+            None,
+            dry_run,
+        ),
+    )
+    .await;
     let outcome = if is_yaml {
         crate::commands::run::v1_delegate::with_refusal_hint(
             outcome,
@@ -192,12 +213,13 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         outcome?
     };
     let dry_run = outcome.dry_run;
-
-    if crate::utils::report_prompt::should_show_report(
-        args.report,
-        flags.no_interactive,
-        outcome.files_modified(),
-    ) {
+    let show_report =
+        args.share
+            .should_show_report(args.report, flags.no_interactive, outcome.files_modified());
+    if crate::utils::prompt::cancelled() {
+        return outcome.result();
+    }
+    if show_report || args.share.share {
         let report = ExecutionReport::build(
             args.workflow.clone(),
             None,
@@ -208,14 +230,22 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             outcome.files_modified(),
             outcome.files_unmodified(),
             outcome.files_with_errors(),
-            convert_diffs(&outcome.summary.diffs(), &target_path.display().to_string()),
+            outcome
+                .summary
+                .report_diffs(&target_path.display().to_string()),
         )
         .with_registry_link_url(Some(
             crate::utils::registry_link::registry_link_url_for_local_run(
                 &registry.config.default_registry,
             ),
         ));
-        crate::report_server::serve_report(report).await?;
+        crate::utils::report_prompt::share_and_show(
+            report,
+            outcome.report.redactor.clone(),
+            &args.share,
+            show_report,
+        )
+        .await?;
     }
 
     telemetry
@@ -239,8 +269,11 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         )
         .await;
 
-    // Not after a run that failed: upgrading would not fix it.
-    if format == OutputFormat::Text && is_yaml && outcome.result().is_ok() {
+    // Not after a run that failed: upgrading would not fix it. Not when the
+    // compatibility notice already said to upgrade (every workflow.yaml run
+    // but `--compat off`): one hint for one action.
+    let compat_notice_shown = args.start.compat.as_deref() != Some("off");
+    if format == OutputFormat::Text && is_yaml && !compat_notice_shown && outcome.result().is_ok() {
         upgrade_hint(&workflow_dir);
     }
     outcome.result()

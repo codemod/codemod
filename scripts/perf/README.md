@@ -7,7 +7,7 @@ launchers or debug builds. For example, on Apple Silicon:
 export CI=1 DO_NOT_TRACK=1
 root="${TMPDIR%/}/codemod-perf"
 npm install --prefix "$root/v1" --no-audit --no-fund codemod@1.18.7
-npm install --prefix "$root/v2" --no-audit --no-fund codemod@2.0.0-alpha.11
+npm install --prefix "$root/v2" --no-audit --no-fund codemod@2.2.1
 v1="$root/v1/node_modules/@codemod.com/cli-darwin-arm64/codemod"
 v2="$root/v2/node_modules/@codemod.com/cli-darwin-arm64/codemod"
 
@@ -32,8 +32,8 @@ median of five trials per binary and workload. Checkout, input restoration and o
 are not timed. Logical bytes, allocated bytes and file count are measured in a fresh local v2 run
 store after each trial.
 
-CI checks a 5,000-file sample. Its stored reference is the pinned published v2 CLI in
-`.github/workflows/performance.yml`. CI measures both v2 binaries on the same runner using TS to
+CI checks a 5,000-file sample. Its stored reference is the last stable release, pinned as
+`BASELINE_VERSION` in `.github/workflows/performance.yml`. CI measures both v2 binaries on the same runner using TS to
 avoid comparing timings across machines; either median (wall or RSS) exceeding 1.25× fails the job.
 Push to `main` on the same path filters only warms a shared release-build cache for PRs.
 Update the reference explicitly when promoting a new baseline.

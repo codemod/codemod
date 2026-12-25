@@ -184,6 +184,15 @@ pub enum TypeName {
 /// global) is not recorded at all.
 pub type DeclaredType = Box<[TypeName]>;
 
+/// Contextual types offered by one overload for inline function arguments.
+#[derive(Debug)]
+pub struct CallbackSignature {
+    pub min_args: usize,
+    pub max_args: usize,
+    /// Argument position -> declared parameter types of the function argument.
+    pub callbacks: Vec<(usize, Vec<Option<DeclaredType>>)>,
+}
+
 /// A member declared on a type: a method or property signature, or a class
 /// member. Overloads of one method are one member.
 #[derive(Debug)]
@@ -241,6 +250,15 @@ impl TypeDecl {
     }
 }
 
+/// `return param ? yes : no`, for a plain, unreassigned parameter.
+#[derive(Debug)]
+pub struct GuardedReturn {
+    pub expression: u32,
+    pub parameter: usize,
+    pub yes: u32,
+    pub no: u32,
+}
+
 /// Value-flow facts for one module.
 #[derive(Debug, Default)]
 pub struct FileFlow {
@@ -254,6 +272,10 @@ pub struct FileFlow {
     pub functions: Vec<FunctionFact>,
     pub fn_by_node: FxHashMap<u32, u32>,
     pub calls: Vec<CallFact>,
+    /// Python descriptor decorator applications, by call range.
+    pub descriptor_decorators: FxHashSet<ByteRange>,
+    /// Python attribute reads to check for getter calls (not ordinary calls).
+    pub getter_reads: Vec<CallFact>,
     pub call_by_node: FxHashMap<u32, u32>,
     /// Direct array literal elements in the argument list of a potential JS `.apply`.
     pub apply_arguments: FxHashMap<ByteRange, Box<[u32]>>,
@@ -281,6 +303,10 @@ pub struct FileFlow {
     pub aggregate_reads: FxHashMap<u32, Vec<u32>>,
     /// Simple local functions with a single, unconditional return expression.
     pub simple_returns: FxHashMap<u32, (u32, bool)>,
+    /// Function node -> direct return guarded by a parameter's truthiness.
+    pub guarded_returns: FxHashMap<u32, GuardedReturn>,
+    /// Call argument expressions whose truthiness is known syntactically.
+    pub argument_truthiness: FxHashMap<u32, bool>,
     /// Bindings with a syntactic reassignment (including compound writes).
     pub rebound_bindings: FxHashSet<u32>,
     /// Object literal node -> (property name, value node).
@@ -307,6 +333,9 @@ pub struct FileFlow {
     /// Binding, field or function -> annotated class's constructor binding.
     /// A call/return hint, not an edge in the public value-flow graph.
     pub instance_types: FxHashMap<u32, u32>,
+    /// A generic factory's function node -> the parameter position whose
+    /// class is instantiated by the return type (`cls: type[T] -> T`).
+    pub instance_return_parameters: FxHashMap<u32, u32>,
     /// Declared types (see [`TypeDecl`]). Only call and member resolution
     /// reads them; they add no value-flow edges.
     pub type_decls: Vec<TypeDecl>,
@@ -317,6 +346,10 @@ pub struct FileFlow {
     pub value_types: FxHashMap<u32, DeclaredType>,
     /// A function's node -> its declared return type.
     pub return_types: FxHashMap<u32, DeclaredType>,
+    /// Function node -> signatures that can contextually type inline callbacks.
+    pub callback_signatures: FxHashMap<u32, Vec<CallbackSignature>>,
+    /// Untyped inline parameter binding -> (outer call index, argument position).
+    pub callback_parameters: FxHashMap<u32, (u32, usize)>,
     /// `require("m")` call node -> "m".
     pub requires: FxHashMap<u32, String>,
     /// CommonJS exports: `module.exports = v` (None) and `exports.f = v`,
@@ -465,7 +498,11 @@ impl FileFlow {
             + self.in_edges.bytes()
             + self.by_span.capacity() * 4
             + self.functions.capacity() * size_of::<FunctionFact>()
-            + self.calls.capacity() * size_of::<CallFact>()
+            + (self.calls.capacity() + self.getter_reads.capacity()) * size_of::<CallFact>()
+            + map(
+                self.descriptor_decorators.capacity(),
+                size_of::<ByteRange>(),
+            )
             + self.calls.iter().map(|c| c.args.len() * 4).sum::<usize>()
             + self.mutations.capacity() * size_of::<MutationFact>()
             + map(self.fn_by_node.capacity(), 8)
@@ -518,6 +555,7 @@ impl FileFlow {
                 .map(|decls| decls.capacity() * size_of::<MemberDecl>())
                 .sum::<usize>()
             + map(self.instance_types.capacity(), 8)
+            + map(self.instance_return_parameters.capacity(), 8)
             + map(self.class_receivers.capacity(), 12)
             + self.type_decls.capacity() * size_of::<TypeDecl>()
             + self

@@ -9,7 +9,7 @@ use crate::flow_query::{self, CallerIndexSlot, FlowHost};
 use crate::oxc_adapter::{analyze, find_symbol_at_range};
 use crate::ts_api::{self, TsDecl, TsTypes};
 use crate::vfs_fs::VfsFileSystem;
-use crate::workspace_packages::{self, WorkspacePackages};
+use crate::workspace_packages::{self, normalize_lexically, BuildLayout, WorkspacePackages};
 use language_core::{
     filesystem, ByteRange, CallGraphOptions, CallGraphResult, DefinitionKind, DefinitionOptions,
     DefinitionResult, EntryPoint, EntryPointRule, FileReferences, FlowOptions, FlowResult,
@@ -77,6 +77,18 @@ enum DualResolver {
 }
 
 impl DualResolver {
+    fn options(&self) -> &ResolveOptions {
+        match self {
+            Self::Physical { primary, .. } => primary.options(),
+            Self::Vfs { primary, .. } => primary.options(),
+        }
+    }
+
+    /// The existing 2.1 compatibility resolver disables extension aliases.
+    fn is_2_1_compatible(&self) -> bool {
+        self.options().extension_alias.is_empty()
+    }
+
     fn resolve_primary(
         &self,
         directory: &Path,
@@ -170,6 +182,9 @@ pub struct AccurateAnalyzer {
     /// Set once a query needs facts for every workspace file (the callers
     /// table): from then on, indexing a file builds its facts in the same parse.
     flow_everywhere: AtomicBool,
+    /// The files whole-workspace lookups read, when not the workspace: a
+    /// step's selection ([`Self::use_selection`]). Canonical, sorted.
+    selection: Option<Vec<PathBuf>>,
     /// `canonicalize()` results, so a path is resolved once per run rather
     /// than on every lookup. Only successes are kept: a path that does not
     /// exist yet is tried again.
@@ -179,15 +194,21 @@ pub struct AccurateAnalyzer {
     /// Workspace packages by name, read on the first bare specifier the
     /// resolver cannot find (no `node_modules`, or an unbuilt `dist/`).
     workspace_packages: RwLock<Option<Arc<WorkspacePackages>>>,
+    build_layouts: RwLock<HashMap<PathBuf, BuildLayout>>,
     /// `resolve_import` answers by (importing directory, specifier, name). Emptied
     /// whenever a file gets new content, since exports may have moved.
     import_targets: RwLock<HashMap<ImportKey, Option<(PathBuf, ByteRange)>>>,
     /// `resolve_module` answers by (importing directory, specifier).
     module_paths: RwLock<HashMap<(PathBuf, String), Option<PathBuf>>>,
+    /// `declaration_file` answers by module: each reads files and
+    /// `package.json`s, and a type lookup asks for every import it crosses.
+    declaration_files: RwLock<HashMap<PathBuf, Option<PathBuf>>>,
     /// The TypeScript checker, found on first use (spike: `ts_api`).
     types: std::sync::OnceLock<Option<TsTypes>>,
     /// Types were turned on (`types: "ts7"`).
     types_enabled: AtomicBool,
+    /// Why types are on but no checker answers, for `get_type` to say.
+    types_unavailable: std::sync::OnceLock<String>,
     /// Texts the run told this analyzer about, for the TypeScript checker.
     type_texts: Arc<ts_api::FileTexts>,
     /// The rules given to `entryPoints(lang, { rules })`.
@@ -236,10 +257,7 @@ impl AccurateAnalyzer {
         fs_root: VfsPath,
         walker: WorkspaceWalker,
     ) -> Self {
-        let resolver = match walker {
-            WorkspaceWalker::Ignore => Self::build_physical_resolver(&workspace_root),
-            WorkspaceWalker::Vfs => Self::build_vfs_resolver(&workspace_root, &fs_root),
-        };
+        let resolver = Self::build_resolver(&workspace_root, &fs_root, walker, true);
 
         Self {
             cache: SymbolCache::new(),
@@ -254,24 +272,85 @@ impl AccurateAnalyzer {
             importers_index: Default::default(),
             parse_errors: RwLock::new(HashMap::new()),
             flow_everywhere: AtomicBool::new(false),
+            selection: None,
             canonical_paths: RwLock::new(HashMap::new()),
             unreadable_files: RwLock::new(HashSet::new()),
             workspace_packages: RwLock::new(None),
+            build_layouts: RwLock::new(HashMap::new()),
             import_targets: RwLock::new(HashMap::new()),
             module_paths: RwLock::new(HashMap::new()),
+            declaration_files: RwLock::new(HashMap::new()),
             types: std::sync::OnceLock::new(),
             types_enabled: AtomicBool::new(false),
+            types_unavailable: std::sync::OnceLock::new(),
             type_texts: Default::default(),
             entry_point_rules: Default::default(),
             package_exports: Default::default(),
         }
     }
 
+    /// The resolvers for `walker`. `alias`: `./a.js` also names `./a.ts`
+    /// (and the other TypeScript extensions), as TypeScript ESM imports do.
+    fn build_resolver(
+        workspace_root: &Path,
+        fs_root: &VfsPath,
+        walker: WorkspaceWalker,
+        alias: bool,
+    ) -> DualResolver {
+        match walker {
+            WorkspaceWalker::Ignore => Self::build_physical_resolver(workspace_root, alias),
+            WorkspaceWalker::Vfs => Self::build_vfs_resolver(workspace_root, fs_root, alias),
+        }
+    }
+
+    /// Resolve modules as codemod 2.1 did, for 2.1 compatibility mode: no
+    /// extension alias, so `./a.js` names only `a.js` (and `a.js.ts` and
+    /// the like), not `a.ts`. Call it before the first query.
+    /// Keep whole-workspace lookups (references of an export, callers,
+    /// importers, members, `.md`/`.mdx` imports) to `files`, a step's
+    /// selection, instead of walking the target: a use in any other file is
+    /// not seen, even one a lookup indexed on the way (an import's target,
+    /// a file told about for its text). The set is fixed, so answers don't
+    /// depend on the order of lookups. Call it before the first query.
+    pub fn use_selection(&mut self, files: &[PathBuf]) {
+        let mut files: Vec<PathBuf> = files.iter().map(|file| self.canonical_path(file)).collect();
+        files.sort();
+        files.dedup();
+        self.selection = Some(files);
+    }
+
+    /// The files a whole-workspace lookup reads: the selection's script
+    /// files, or every indexed file (after the walk).
+    fn walk_files(&self) -> Vec<PathBuf> {
+        match &self.selection {
+            Some(files) => files
+                .iter()
+                .filter(|file| {
+                    let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+                    matches!(
+                        ext,
+                        "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
+                    )
+                })
+                .cloned()
+                .collect(),
+            None => self.cache.files(),
+        }
+    }
+
+    pub fn use_2_1_resolution(&mut self) {
+        self.resolver =
+            Self::build_resolver(&self.workspace_root, &self.fs_root, self.walker, false);
+        self.import_targets.write().clear();
+        self.module_paths.write().clear();
+        self.flows.use_2_1_syntax();
+    }
+
     /// Build the real-disk resolver pair. Keeps the historical behavior:
     /// tsconfig is discovered on real disk via `PathBuf::exists`, and the
     /// fallback strips tsconfig entirely so relative imports still
     /// resolve even when `extends` points to a missing package.
-    fn build_physical_resolver(workspace_root: &Path) -> DualResolver {
+    fn build_physical_resolver(workspace_root: &Path, alias: bool) -> DualResolver {
         let tsconfig_path = workspace_root.join("tsconfig.json");
         let tsconfig = if tsconfig_path.exists() {
             Some(TsconfigDiscovery::Manual(TsconfigOptions {
@@ -284,12 +363,12 @@ impl AccurateAnalyzer {
 
         let primary = Resolver::new(ResolveOptions {
             tsconfig,
-            ..default_resolve_options()
+            ..resolve_options(alias)
         });
-        let fallback = Resolver::new(default_resolve_options());
+        let fallback = Resolver::new(resolve_options(alias));
         let nearest = Resolver::new(ResolveOptions {
             tsconfig: Some(TsconfigDiscovery::Auto),
-            ..default_resolve_options()
+            ..resolve_options(alias)
         });
 
         DualResolver::Physical {
@@ -306,14 +385,14 @@ impl AccurateAnalyzer {
     /// [`VfsFileSystem`]. The fallback remains VFS-backed too — any file
     /// the analyzer touches must live somewhere in `fs_root`, including
     /// package.json siblings consulted during module resolution.
-    fn build_vfs_resolver(workspace_root: &Path, fs_root: &VfsPath) -> DualResolver {
+    fn build_vfs_resolver(workspace_root: &Path, fs_root: &VfsPath, alias: bool) -> DualResolver {
         let tsconfig = vfs_tsconfig_discovery(workspace_root, fs_root);
 
         let primary_opts = ResolveOptions {
             tsconfig,
-            ..default_resolve_options()
+            ..resolve_options(alias)
         };
-        let fallback_opts = default_resolve_options();
+        let fallback_opts = resolve_options(alias);
 
         let primary = ResolverGeneric::new_with_file_system(
             VfsFileSystem::with_root(fs_root.clone()),
@@ -327,7 +406,7 @@ impl AccurateAnalyzer {
             VfsFileSystem::with_root(fs_root.clone()),
             ResolveOptions {
                 tsconfig: Some(TsconfigDiscovery::Auto),
-                ..default_resolve_options()
+                ..resolve_options(alias)
             },
         );
 
@@ -456,7 +535,12 @@ impl AccurateAnalyzer {
         };
 
         let with_flow = with_flow || self.flow_everywhere.load(Ordering::Relaxed);
-        let (file_symbols, flow) = match analyze(&canonical, &content, with_flow) {
+        let (file_symbols, flow) = match analyze(
+            &canonical,
+            &content,
+            with_flow,
+            self.resolver.is_2_1_compatible(),
+        ) {
             Ok(analyzed) => analyzed,
             Err(error) => {
                 if let JsSemanticError::ParseError { message, .. } = &error {
@@ -551,26 +635,82 @@ impl AccurateAnalyzer {
                     }),
                 }
             }
-            Err(_) => match self.resolver.resolve_nearest_tsconfig(from_dir, specifier) {
+            Err(primary) => match self.resolver.resolve_nearest_tsconfig(from_dir, specifier) {
                 Ok(resolution) => Ok(resolution.into_path_buf()),
-                Err(_) => self.resolve_workspace_package(specifier).ok_or_else(|| {
-                    JsSemanticError::ModuleResolution {
+                Err(_) => self
+                    .resolve_unbuilt_self_reference(from_path, specifier, &primary)
+                    .or_else(|| self.resolve_workspace_package(specifier))
+                    .ok_or_else(|| JsSemanticError::ModuleResolution {
                         specifier: specifier.to_string(),
                         from_path: from_path.to_path_buf(),
-                    }
-                }),
+                    }),
             },
         }
     }
 
+    /// An exact self-reference whose root export names missing build output.
+    /// Never search other export conditions or private subpaths for a source.
+    fn resolve_unbuilt_self_reference(
+        &self,
+        from: &Path,
+        specifier: &str,
+        error: &ResolveError,
+    ) -> Option<PathBuf> {
+        if self.resolver.is_2_1_compatible()
+            || !matches!(error, ResolveError::NotFound(missing) if missing == specifier)
+        {
+            return None;
+        }
+        let (mut dir, manifest) = self.package_manifest(&self.canonical_path(from))?;
+        let conditions = &self.resolver.options().condition_names;
+        let target = if let Some(target) =
+            workspace_packages::self_export_target(&manifest, specifier, conditions)
+        {
+            target
+        } else {
+            // A package's private examples can have a separate manifest that
+            // declares the enclosing package as a dependency. Use the checkout
+            // only after normal resolution finds no built or installed package.
+            let json: serde_json::Value = serde_json::from_str(&manifest).ok()?;
+            if json.get("private").and_then(|private| private.as_bool()) != Some(true)
+                || json.get("name").and_then(|name| name.as_str()) == Some(specifier)
+                || ![
+                    "dependencies",
+                    "devDependencies",
+                    "optionalDependencies",
+                    "peerDependencies",
+                ]
+                .iter()
+                .any(|key| {
+                    json.get(*key)
+                        .and_then(|deps| deps.get(specifier))
+                        .is_some()
+                })
+            {
+                return None;
+            }
+            let (parent, manifest) = self.package_manifest(&dir)?;
+            dir = parent;
+            workspace_packages::self_export_target(&manifest, specifier, conditions)?
+        };
+        let layout = self.build_layout(&dir);
+        let source = workspace_packages::source_of_build_target(&dir, &target, layout.as_ref())?;
+        self.resolver
+            .resolve_fallback(&dir, &format!("./{source}"))
+            .ok()
+            .map(Resolution::into_path_buf)
+    }
+
     /// A bare specifier naming a package of this workspace (root
-    /// `package.json` `workspaces`, or `pnpm-workspace.yaml`), resolved to
-    /// its source when nothing is installed or built.
+    /// `package.json` `workspaces`, `pnpm-workspace.yaml`, or `tsconfig.json`
+    /// project references), resolved to its source when nothing is installed
+    /// or built.
     fn resolve_workspace_package(&self, specifier: &str) -> Option<PathBuf> {
         let packages = self.workspace_packages();
         let (dir, subpath) = packages.find(specifier)?;
         let read = |path: &Path| self.read_file(path).ok();
-        workspace_packages::entry_candidates(dir, subpath, &read)
+        let layout = self.build_layout(dir);
+        workspace_packages::entry_candidates(dir, subpath, &read, layout.as_ref())
             .into_iter()
             .find_map(|candidate| {
                 self.resolver
@@ -578,6 +718,20 @@ impl AccurateAnalyzer {
                     .ok()
                     .map(|resolution| resolution.into_path_buf())
             })
+    }
+
+    fn build_layout(&self, dir: &Path) -> Option<BuildLayout> {
+        if self.resolver.is_2_1_compatible() {
+            return None;
+        }
+        if let Some(layout) = self.build_layouts.read().get(dir) {
+            return Some(layout.clone());
+        }
+        let layout = BuildLayout::read(dir, &|path| self.read_file(path).ok());
+        self.build_layouts
+            .write()
+            .insert(dir.to_path_buf(), layout.clone());
+        Some(layout)
     }
 
     fn workspace_packages(&self) -> Arc<WorkspacePackages> {
@@ -590,6 +744,7 @@ impl AccurateAnalyzer {
             &self.workspace_root,
             &read,
             &list_dirs,
+            !self.resolver.is_2_1_compatible(),
         ));
         *self.workspace_packages.write() = Some(Arc::clone(&packages));
         packages
@@ -633,6 +788,16 @@ impl AccurateAnalyzer {
     /// content still triggers a re-parse, preserving the "this
     /// notification is authoritative" contract for callers that
     /// legitimately hand new content in (e.g. editor-driven LSP use).
+    /// Keep `content`, the text a query is about to pass in, as the cached
+    /// copy of `file_path` when the cache already has that text. Queries
+    /// then check it is current by comparing a pointer, not the whole file,
+    /// which is what makes thousands of queries on one large bundle linear.
+    pub fn adopt_content(&self, file_path: &Path, content: &Arc<str>) {
+        let canonical = self.canonical_path(file_path);
+        self.cache.adopt(&canonical, content);
+        self.type_texts.adopt(&canonical, content);
+    }
+
     pub fn process_file(&self, file_path: &Path, content: &str) -> SemanticResult<()> {
         self.type_texts
             .set(&self.canonical_path(file_path), content);
@@ -655,7 +820,12 @@ impl AccurateAnalyzer {
             return Ok(());
         }
 
-        let (file_symbols, flow) = analyze(file_path, content, with_flow)?;
+        let (file_symbols, flow) = analyze(
+            file_path,
+            content,
+            with_flow,
+            self.resolver.is_2_1_compatible(),
+        )?;
         self.parse_errors.write().remove(&canonical);
         if let Some(flow) = flow {
             self.flows
@@ -681,7 +851,9 @@ impl AccurateAnalyzer {
         self.process_file(file_path, content)?;
 
         let canonical = self.canonical_path(file_path);
-        let (file_symbols, _) =
+        // The cache's copy of `content` (process_file just checked they
+        // match): answers share it instead of copying the file.
+        let (file_symbols, cached) =
             self.cache
                 .get(&canonical)
                 .ok_or_else(|| JsSemanticError::FileNotCached {
@@ -689,10 +861,7 @@ impl AccurateAnalyzer {
                 })?;
 
         // Check if this is a reference
-        let reference = file_symbols
-            .references
-            .iter()
-            .find(|r| r.range.start <= range.start && r.range.end >= range.end);
+        let reference = file_symbols.reference_containing(range);
 
         if let Some(ref_info) = reference {
             if let Some(symbol) = file_symbols.find_symbol_by_id(ref_info.symbol_id) {
@@ -703,7 +872,7 @@ impl AccurateAnalyzer {
                         symbol.kind,
                         symbol.name.clone(),
                     ),
-                    content.to_string(),
+                    Arc::clone(&cached),
                     DefinitionKind::Local,
                 )));
             }
@@ -720,7 +889,7 @@ impl AccurateAnalyzer {
                         language_core::SymbolKind::Import,
                         import.local_name.clone(),
                     ),
-                    content.to_string(),
+                    Arc::clone(&cached),
                     DefinitionKind::Import,
                 )));
             }
@@ -734,7 +903,7 @@ impl AccurateAnalyzer {
                         language_core::SymbolKind::Import,
                         import.local_name.clone(),
                     ),
-                    content.to_string(),
+                    Arc::clone(&cached),
                     DefinitionKind::Import,
                 )
             };
@@ -761,7 +930,7 @@ impl AccurateAnalyzer {
                     language_core::SymbolKind::Export,
                     export.name.clone(),
                 ),
-                content.to_string(),
+                Arc::clone(&cached),
                 DefinitionKind::Import,
             );
             if !options.resolve_external {
@@ -789,12 +958,42 @@ impl AccurateAnalyzer {
         if let Some(symbol) = find_symbol_at_range(&file_symbols, range) {
             return Ok(Some(DefinitionResult::new(
                 SymbolLocation::new(canonical, symbol.range, symbol.kind, symbol.name.clone()),
-                content.to_string(),
+                Arc::clone(&cached),
                 DefinitionKind::Local,
             )));
         }
 
+        if options.resolve_external && !self.resolver.is_2_1_compatible() {
+            if let Some(found) = self.namespace_member_definition(&canonical, range) {
+                return Ok(Some(found));
+            }
+        }
         Ok(crate::members::definition(self, &canonical, range, options))
+    }
+
+    /// A member of `import * as ns` names an ESM export, not a class or
+    /// object property declaration. Use the receiver's actual binding so
+    /// another value shadowing `ns` does not resolve through the import.
+    fn namespace_member_definition(
+        &self,
+        path: &Path,
+        range: ByteRange,
+    ) -> Option<DefinitionResult> {
+        let flow = FlowHost::flow(self, path)?;
+        let access = flow
+            .member_accesses
+            .iter()
+            .find(|access| access.range == range || range.is_within(&access.name_range))?;
+        let binding = flow.in_edges[access.receiver as usize]
+            .iter()
+            .find_map(|(binding, via)| {
+                (*via == language_core::FlowEdgeKind::Read)
+                    .then(|| flow.imports.get(binding))
+                    .flatten()
+            })
+            .filter(|import| import.namespace)?;
+        let module = self.resolve_module_path(path, &binding.module)?;
+        self.resolve_export_definition(&module, &access.name)
     }
 
     /// Find all references to a symbol at the given range.
@@ -809,7 +1008,7 @@ impl AccurateAnalyzer {
         self.process_file(file_path, content)?;
 
         let canonical = self.canonical_path(file_path);
-        let (file_symbols, _) =
+        let (file_symbols, cached) =
             self.cache
                 .get(&canonical)
                 .ok_or_else(|| JsSemanticError::FileNotCached {
@@ -873,9 +1072,10 @@ impl AccurateAnalyzer {
                     )
                 };
 
-                // Search all indexed files for imports / re-exports that
-                // reach this symbol, directly or through barrels.
-                for cached_path in self.cache.files() {
+                // Search all indexed files (the selection's, with one) for
+                // imports / re-exports that reach this symbol, directly or
+                // through barrels.
+                for cached_path in self.walk_files() {
                     if cached_path == canonical {
                         continue;
                     }
@@ -884,7 +1084,13 @@ impl AccurateAnalyzer {
                         continue;
                     };
 
-                    for import in &other_symbols.imports {
+                    // `const { a } = await import('./x')` binds `a` as
+                    // `import { a } from './x'` does.
+                    for import in other_symbols
+                        .imports
+                        .iter()
+                        .chain(&other_symbols.dynamic_imports)
+                    {
                         let Ok(module) =
                             self.resolve_module(&import.module_specifier, &cached_path)
                         else {
@@ -994,17 +1200,45 @@ impl AccurateAnalyzer {
             }
         }
 
+        // `{ a }` in an object literal: the use is also the property `a`, so
+        // `obj.a` reaches the symbol through it, and renaming the use renames
+        // the property.
+        if symbol.is_some() {
+            let uses: Vec<(PathBuf, ByteRange)> = files_map
+                .iter()
+                .flat_map(|(path, locations)| {
+                    locations
+                        .iter()
+                        .filter(|location| location.range != range)
+                        .map(|location| (path.clone(), location.range))
+                })
+                .collect();
+            for (path, use_range) in uses {
+                if !crate::members::declares_member(self, &path, use_range) {
+                    continue;
+                }
+                for (file, locations) in crate::members::accesses(self, &path, use_range) {
+                    let known = files_map.entry(file).or_default();
+                    for location in locations {
+                        if !known.iter().any(|seen| seen.range == location.range) {
+                            known.push(location);
+                        }
+                    }
+                }
+            }
+        }
+
         // Convert to ReferencesResult
         let mut result = ReferencesResult::new();
         for (path, locations) in files_map {
             // Get content for each file
-            let file_content = if path == canonical {
-                content.to_string()
+            let file_content: Arc<str> = if path == canonical {
+                Arc::clone(&cached)
             } else {
                 self.cache
                     .get(&path)
-                    .map(|(_, c)| c.to_string())
-                    .unwrap_or_default()
+                    .map(|(_, c)| c)
+                    .unwrap_or_else(|| Arc::from(""))
             };
 
             result.add_file(FileReferences::new(path, file_content, locations));
@@ -1017,6 +1251,12 @@ impl AccurateAnalyzer {
     /// to the real-disk `ignore` walker or a VFS-backed recursion based
     /// on [`Self::walker`].
     fn index_workspace_files(&self) -> SemanticResult<()> {
+        if self.selection.is_some() {
+            // The selection is indexed when the provider is told about it;
+            // a file of it the provider wasn't told about is read now.
+            self.index_files(&self.walk_files());
+            return Ok(());
+        }
         match self.walker {
             WorkspaceWalker::Ignore => self.index_workspace_files_ignore(),
             WorkspaceWalker::Vfs => self.index_workspace_files_vfs(),
@@ -1081,6 +1321,16 @@ impl AccurateAnalyzer {
     /// the imports they hold. Only on the real filesystem; a VFS workspace
     /// answers none.
     fn markup_files(&self) -> Vec<PathBuf> {
+        if let Some(files) = &self.selection {
+            return files
+                .iter()
+                .filter(|file| {
+                    let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+                    matches!(ext, "mdx" | "md")
+                })
+                .cloned()
+                .collect();
+        }
         if !matches!(self.walker, WorkspaceWalker::Ignore) {
             return Vec::new();
         }
@@ -1130,6 +1380,17 @@ impl AccurateAnalyzer {
     /// `foo.js`, else the `types` (or `typings`) entry of the package it is
     /// in. None for a TypeScript module, or when there are none.
     fn declaration_file(&self, module: &Path) -> Option<PathBuf> {
+        if let Some(found) = self.declaration_files.read().get(module) {
+            return found.clone();
+        }
+        let found = self.find_declaration_file(module);
+        self.declaration_files
+            .write()
+            .insert(module.to_path_buf(), found.clone());
+        found
+    }
+
+    fn find_declaration_file(&self, module: &Path) -> Option<PathBuf> {
         let name = module.file_name()?.to_str()?;
         let (stem, declaration) = [
             (".mjs", ".d.mts"),
@@ -1165,6 +1426,24 @@ impl AccurateAnalyzer {
     /// at or below the workspace root, read through the analyzer's
     /// filesystem. None outside any package.
     fn package_of(&self, file: &Path) -> Option<PackageInfo> {
+        let (dir, text) = self.package_manifest(file)?;
+        let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+        Some(PackageInfo {
+            dir,
+            name: json
+                .get("name")
+                .and_then(|n| n.as_str())
+                .map(str::to_string),
+            exports: json.get("exports").cloned(),
+            entries: ["main", "module", "types", "typings", "source"]
+                .iter()
+                .filter_map(|field| json.get(*field).and_then(|v| v.as_str()))
+                .map(str::to_string)
+                .collect(),
+        })
+    }
+
+    fn package_manifest(&self, file: &Path) -> Option<(PathBuf, String)> {
         // Paths here are canonical; compare with the canonical root.
         let root = self.canonical_path(&self.workspace_root);
         let mut dir = file.parent();
@@ -1173,20 +1452,7 @@ impl AccurateAnalyzer {
                 return None;
             }
             if let Ok(text) = self.read_file(&current.join("package.json")) {
-                let json: serde_json::Value = serde_json::from_str(&text).ok()?;
-                return Some(PackageInfo {
-                    dir: current.to_path_buf(),
-                    name: json
-                        .get("name")
-                        .and_then(|n| n.as_str())
-                        .map(str::to_string),
-                    exports: json.get("exports").cloned(),
-                    entries: ["main", "module", "types", "typings", "source"]
-                        .iter()
-                        .filter_map(|field| json.get(*field).and_then(|v| v.as_str()))
-                        .map(str::to_string)
-                        .collect(),
-                });
+                return Some((current.to_path_buf(), text));
             }
             if current == root.as_path() {
                 return None;
@@ -1421,7 +1687,16 @@ impl AccurateAnalyzer {
             return Vec::new();
         };
         let forms = specifier_forms(&file.to_string_lossy().replace('\\', "/"));
-        let mut out: Vec<String> = public_specifiers(name, &package, &forms)
+        let aliases = self.package_source_aliases(&package);
+        // For an explicitly mapped source, don't also infer a raw subpath
+        // under the unbuilt source directory (e.g. pkg/src/private). That
+        // spelling can evade an exclusion on the actual public subpath.
+        let mapped_source = aliases.wildcards.iter().any(|pattern| {
+            forms
+                .iter()
+                .any(|form| wildcard_capture(pattern, form).is_some())
+        });
+        let mut out: Vec<String> = public_specifiers(name, &package, &forms, mapped_source)
             .into_iter()
             .filter(|specifier| self.resolve_module_path(&file, specifier).as_ref() == Some(&file))
             .collect();
@@ -1432,12 +1707,151 @@ impl AccurateAnalyzer {
             let path = path.to_string_lossy().replace('\\', "/");
             forms.contains(&path)
         });
-        if declared && package.exports.is_none() {
+        let layout = self.build_layout(&package.dir);
+        let matches_source = |target| {
+            workspace_packages::source_of_build_target(&package.dir, target, layout.as_ref())
+                .is_some_and(|source| {
+                    let path = normalize_lexically(&package.dir.join(source));
+                    forms.contains(&path.to_string_lossy().replace('\\', "/"))
+                })
+        };
+        if package.exports.is_none()
+            && (declared
+                || (layout.is_some()
+                    && package.entries.iter().any(|target| matches_source(target))))
+        {
             out.push(name.clone());
+        }
+        // An `exports` entry pointing at build output (`./dist/index.js`)
+        // names its source (`src/index.ts`) on a clone with no build: public
+        // by declaration too.
+        for (subpath, target) in export_targets(&package) {
+            // A declaration file (a `types` condition) is where `tsc` puts
+            // the declarations of some source, not build output named after
+            // one: `dist/types/index.d.ts` is not `src/types/index.ts`.
+            if target.contains('*') || is_declaration_file(target) {
+                continue;
+            }
+            if matches_source(target) {
+                out.push(format!("{name}{subpath}"));
+            }
+        }
+        if !self.resolver.is_2_1_compatible() {
+            for (subpath, target) in export_targets(&package) {
+                let Some(pattern) =
+                    workspace_packages::source_target(&package.dir, target, layout.as_ref())
+                        .filter(|pattern| pattern.contains('*'))
+                else {
+                    continue;
+                };
+                self.build_pattern_specifiers(
+                    &package, name, &forms, subpath, target, &pattern, &mut out,
+                );
+            }
+            for pattern in &aliases.wildcards {
+                for form in &forms {
+                    let Some(middle) = wildcard_capture(pattern, form) else {
+                        continue;
+                    };
+                    let subpath = format!("/{middle}");
+                    if !package_pattern_is_selected(&package, "/*", &subpath) {
+                        continue;
+                    }
+                    let specifier = format!("{name}{subpath}");
+                    let manifest = package.dir.join("package.json");
+                    if self.resolve_module_path(&manifest, &specifier).as_ref() == Some(&file) {
+                        out.push(specifier);
+                    }
+                }
+            }
         }
         out.sort();
         out.dedup();
         out
+    }
+
+    /// A package publishing files from its root can name their source
+    /// counterparts through its own exact `name` / `name/*` tsconfig paths.
+    /// Don't treat unrelated aliases or an exports map's private names as
+    /// public.
+    fn package_source_aliases(&self, package: &PackageInfo) -> PackageSourceAliases {
+        let Some(name) = &package.name else {
+            return PackageSourceAliases::default();
+        };
+        let targets = export_targets(package);
+        if self.resolver.is_2_1_compatible()
+            || !targets.iter().any(|(subpath, target)| {
+                *subpath == "/*" && matches!(*target, "./*.js" | "./*.mjs" | "./*.cjs")
+            })
+        {
+            return PackageSourceAliases::default();
+        }
+        let Some((base, paths)) = self
+            .resolver
+            .tsconfig_paths(&package.dir.join("tsconfig.json"))
+        else {
+            return PackageSourceAliases::default();
+        };
+        let has_root_export = targets.iter().any(|(subpath, _)| subpath.is_empty());
+        let wildcard = format!("{name}/*");
+        let mut aliases = PackageSourceAliases::default();
+        for (key, targets) in paths {
+            if has_root_export && &key == name {
+                aliases.root = true;
+            }
+            if key == wildcard {
+                aliases
+                    .wildcards
+                    .extend(targets.iter().filter_map(|target| {
+                        let pattern = normalize_lexically(&base.join(target));
+                        if !pattern.starts_with(&package.dir) {
+                            return None;
+                        }
+                        Some(pattern.to_str()?.replace('\\', "/"))
+                    }));
+            }
+        }
+        aliases
+    }
+
+    /// Reverse a build-output pattern, then confirm its concrete subpath
+    /// isn't shadowed by an exact or more specific export (including null).
+    #[allow(clippy::too_many_arguments)]
+    fn build_pattern_specifiers(
+        &self,
+        package: &PackageInfo,
+        name: &str,
+        forms: &[String],
+        subpath: &str,
+        target: &str,
+        source_pattern: &str,
+        out: &mut Vec<String>,
+    ) {
+        let Some((key_head, key_tail)) = subpath.split_once('*') else {
+            return;
+        };
+        if key_tail.contains('*') {
+            return;
+        }
+        let source_pattern = normalize_lexically(&package.dir.join(source_pattern));
+        let pattern = source_pattern.to_string_lossy().replace('\\', "/");
+        for form in forms {
+            let Some(middle) = wildcard_capture(&pattern, form) else {
+                continue;
+            };
+            let concrete = format!("{key_head}{middle}{key_tail}");
+            if !package_pattern_is_selected(package, subpath, &concrete) {
+                continue;
+            }
+            let specifier = format!("{name}{concrete}");
+            let built = target.replace('*', middle);
+            let manifest = package.dir.join("package.json");
+            // If this particular build target really resolves, preserve its
+            // result; the mapped source is the fallback on a fresh clone.
+            if self.resolve_module_path(&manifest, &built).is_none() {
+                out.push(specifier);
+            }
+        }
     }
 
     /// A specifier an import in `from_file` can use to reach `target`.
@@ -1510,7 +1924,7 @@ impl AccurateAnalyzer {
                 .is_some_and(|own| own.dir == package.dir);
             if !same_package {
                 if let Some(name) = &package.name {
-                    candidates = public_specifiers(name, &package, &forms)
+                    candidates = public_specifiers(name, &package, &forms, false)
                         .into_iter()
                         .map(|specifier| (specifier, true))
                         .collect();
@@ -1742,7 +2156,7 @@ impl AccurateAnalyzer {
             }
         };
         let (_, content) = self.cache.get(&path)?;
-        Some(DefinitionResult::new(location, content.to_string(), kind))
+        Some(DefinitionResult::new(location, content, kind))
     }
 
     /// Get the symbol cache (for testing/debugging).
@@ -1764,7 +2178,9 @@ impl AccurateAnalyzer {
         self.unreadable_files.write().clear();
         self.import_targets.write().clear();
         self.module_paths.write().clear();
+        self.declaration_files.write().clear();
         *self.workspace_packages.write() = None;
+        self.build_layouts.write().clear();
     }
 
     /// The type of the expression or declaration name at exactly this
@@ -1777,9 +2193,27 @@ impl AccurateAnalyzer {
         range: ByteRange,
     ) -> SemanticResult<Option<String>> {
         let Some(types) = self.types() else {
+            // Types were asked for and cannot be answered: an empty answer
+            // would read as "no type", and a codemod might act on it.
+            if let Some(reason) = self.types_unavailable.get() {
+                return Err(language_core::SemanticError::Unsupported {
+                    operation: "typeOf".to_string(),
+                    reason: reason.clone(),
+                });
+            }
             return Ok(None);
         };
         Ok(types.type_at(&self.canonical_path(file_path), content, range))
+    }
+
+    /// Why types are on but no checker answers (none found, or the wrong
+    /// version); `None` when types are off or a checker answers.
+    pub fn types_unavailable(&self) -> Option<String> {
+        if !self.types_enabled.load(Ordering::Relaxed) {
+            return None;
+        }
+        let _ = self.types();
+        self.types_unavailable.get().cloned()
     }
 
     /// Turn types on: the TypeScript 7 checker answers `typeInfo()` and
@@ -1793,23 +2227,31 @@ impl AccurateAnalyzer {
         self.types
             .get_or_init(|| {
                 let enabled = self.types_enabled.load(Ordering::Relaxed);
-                match TsTypes::discover(&self.workspace_root, enabled, Arc::clone(&self.type_texts)) {
+                match TsTypes::discover(&self.workspace_root, enabled, Arc::clone(&self.type_texts))
+                {
                     Ok(types) => Some(types),
                     Err(ts_api::NoChecker::Off) => None,
                     Err(ts_api::NoChecker::NotFound) => {
-                        log::warn!(
-                            "types: \"ts7\" is on but no TypeScript 7 checker was found: install \
-                             typescript@{}.x in the workspace or set CODEMOD_TS_API",
+                        let reason = format!(
+                            "no TypeScript 7 checker was found: install typescript@{}.x in the \
+                             target (npm install -D typescript@{}) or set CODEMOD_TS_API to its \
+                             tsc",
+                            ts_api::PINNED_VERSION,
                             ts_api::PINNED_VERSION
                         );
+                        log::warn!("types: {reason}");
+                        let _ = self.types_unavailable.set(reason);
                         None
                     }
                     Err(ts_api::NoChecker::WrongVersion { exe, version }) => {
-                        log::warn!(
-                            "types: {} is TypeScript {version}, this codemod speaks {}.x; types are off",
+                        let reason = format!(
+                            "{} is TypeScript {version}, and types need {}.x: install that \
+                             version in the target or set CODEMOD_TS_API to its tsc",
                             exe.display(),
                             ts_api::PINNED_VERSION
                         );
+                        log::warn!("types: {reason}");
+                        let _ = self.types_unavailable.set(reason);
                         None
                     }
                 }
@@ -1849,13 +2291,13 @@ impl AccurateAnalyzer {
         let Some(name_start) = Self::member_name_start(&content, flow, call) else {
             return Vec::new();
         };
-        let offsets: Vec<u32> = flow
-            .calls
-            .iter()
-            .filter(|c| !c.is_jsx)
-            .filter_map(|c| Self::member_name_start(&content, flow, c))
-            .collect();
-        types.prefetch(path, &content, &offsets);
+        types.prefetch(path, &content, || {
+            flow.calls
+                .iter()
+                .filter(|c| !c.is_jsx)
+                .filter_map(|c| Self::member_name_start(&content, flow, c))
+                .collect()
+        });
         types.declarations_at(path, &content, name_start)
     }
 
@@ -1977,33 +2419,48 @@ impl AccurateAnalyzer {
         ))
     }
 
-    /// The names `module` exports explicitly (`export *` forwards names it
-    /// does not list).
-    fn export_names(&self, module: &Path) -> Vec<String> {
-        let _ = self.ensure_indexed(module);
-        let Some((symbols, _)) = self.cache.get(module) else {
-            return Vec::new();
-        };
-        let mut names: Vec<String> = symbols
-            .exports
-            .iter()
-            .filter(|e| e.name != "*")
-            .map(|e| {
-                if e.is_default {
-                    "default".to_string()
-                } else {
-                    e.name.clone()
+    /// Candidate public names, including names reached through star barrels.
+    /// The caller still resolves each name, so explicit overrides and
+    /// ambiguous star exports get the same treatment as named imports.
+    fn export_names(&self, module: &Path, follow_stars: bool) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut visited = HashSet::new();
+        let mut pending = vec![module.to_path_buf()];
+        while let Some(path) = pending.pop() {
+            let path = self.canonical_path(&path);
+            if !visited.insert(path.clone()) {
+                continue;
+            }
+            let _ = self.ensure_indexed(&path);
+            let Some((symbols, _)) = self.cache.get(&path) else {
+                continue;
+            };
+            for export in &symbols.exports {
+                match export.name.as_str() {
+                    "*" => {
+                        if !follow_stars {
+                            continue;
+                        }
+                        if let Some(target) = export
+                            .re_export_from
+                            .as_ref()
+                            .and_then(|source| self.resolve_module_path(&path, source))
+                        {
+                            pending.push(target);
+                        }
+                    }
+                    "default" | EXPORT_EQUALS if path != module => {}
+                    _ => names.push(export.name.clone()),
                 }
-            })
-            .collect();
+            }
+        }
         names.sort();
         names.dedup();
         names
     }
 
     /// What the public entry modules of the package in `dir` export: the
-    /// modules its `exports` (without patterns) or, without `exports`, its
-    /// `main`/`module`/`source` name.
+    /// modules its `exports` or, without `exports`, its legacy entry fields name.
     fn package_exports(&self, package: &PackageInfo) -> Arc<PackageExports> {
         if let Some(found) = self.package_exports.read().get(&package.dir) {
             return Arc::clone(found);
@@ -2014,14 +2471,78 @@ impl AccurateAnalyzer {
             None => targets.extend(package.entries.iter().map(String::as_str)),
         }
         let manifest = package.dir.join("package.json");
+        let layout = self.build_layout(&package.dir);
         let mut modules: Vec<PathBuf> = targets
             .iter()
-            .filter(|target| !target.contains('*') && !target.ends_with(".d.ts"))
+            .filter(|target| !target.contains('*'))
             .filter_map(|target| {
+                let source_module = || {
+                    let source = workspace_packages::source_of_build_target(
+                        &package.dir,
+                        target,
+                        layout.as_ref(),
+                    )?;
+                    self.resolve_module_path(&manifest, &format!("./{source}"))
+                };
+                if target.ends_with(".d.ts") {
+                    // A legacy `types` entry can be the only way to find a
+                    // source barrel (e.g. `main` names a bundled index.cjs.js).
+                    // Follow the source, not the declarations themselves.
+                    return if package.exports.is_none() && layout.is_some() {
+                        source_module()
+                    } else {
+                        None
+                    };
+                }
                 let relative = format!("./{}", target.trim_start_matches("./"));
                 self.resolve_module_path(&manifest, &relative)
+                    .or_else(source_module)
             })
             .collect();
+        if !self.resolver.is_2_1_compatible() {
+            let aliases = self.package_source_aliases(package);
+            if aliases.root {
+                if let Some(module) = package
+                    .name
+                    .as_ref()
+                    .and_then(|name| self.resolve_module_path(&manifest, name))
+                {
+                    if module.starts_with(&package.dir) {
+                        modules.push(module);
+                    }
+                }
+            }
+            let mut source_patterns: Vec<String> = export_targets(package)
+                .into_iter()
+                .filter(|(subpath, target)| subpath.contains('*') && target.contains('*'))
+                .filter_map(|(_, target)| {
+                    let source =
+                        workspace_packages::source_target(&package.dir, target, layout.as_ref())?;
+                    Some(
+                        normalize_lexically(&package.dir.join(source))
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                    )
+                })
+                .collect();
+            source_patterns.extend(aliases.wildcards);
+            if !source_patterns.is_empty() {
+                // Wildcard entry modules can themselves be barrels. Look for
+                // source matches rather than walking the unbuilt output dir.
+                let _ = self.index_workspace_files();
+                modules.extend(self.walk_files().into_iter().filter(|file| {
+                    if !file.starts_with(&package.dir) {
+                        return false;
+                    }
+                    let forms = specifier_forms(&file.to_string_lossy().replace('\\', "/"));
+                    source_patterns.iter().any(|pattern| {
+                        forms
+                            .iter()
+                            .any(|form| wildcard_capture(pattern, form).is_some())
+                    })
+                }));
+            }
+        }
         modules.sort();
         modules.dedup();
         let mut found = Vec::new();
@@ -2030,7 +2551,7 @@ impl AccurateAnalyzer {
             if specifiers.is_empty() {
                 continue;
             }
-            for name in self.export_names(&module) {
+            for name in self.export_names(&module, !self.resolver.is_2_1_compatible()) {
                 if let Some((file, range)) = self.export_lands_on(&module, &name) {
                     for specifier in &specifiers {
                         found.push((file.clone(), range, format!("{specifier}#{name}")));
@@ -2058,8 +2579,7 @@ impl AccurateAnalyzer {
             .filter(|(file, range, _)| file == path && *range == name_range)
             .map(|(_, _, label)| label.clone())
             .collect();
-        // Its own file, imported directly; also names an entry module
-        // forwards with `export *`, which the table does not list.
+        // Its own file, imported directly.
         if let Some(own) = self.cache.export_name_at(path, name_range) {
             for specifier in self.public_specifiers_of(path) {
                 labels.push(format!("{specifier}#{own}"));
@@ -2095,11 +2615,28 @@ impl FlowHost for AccurateAnalyzer {
         true
     }
 
+    fn refine_guarded_returns(&self) -> bool {
+        !self.resolver.is_2_1_compatible()
+    }
+
+    fn contextual_callbacks(&self) -> bool {
+        !self.resolver.is_2_1_compatible()
+    }
+
+    fn fluent_receiver_chains(&self) -> bool {
+        !self.resolver.is_2_1_compatible()
+    }
+
     fn canonical(&self, path: &Path) -> PathBuf {
         self.canonical_path(path)
     }
 
     fn flow(&self, path: &Path) -> Option<Arc<FileFlow>> {
+        // A query reaches every file through here: when the process is
+        // stopping, it ends at the next file instead of finishing.
+        if language_core::analyses_stopping() {
+            return None;
+        }
         let _ = self.ensure_indexed_with(path, true);
         let hash = self.cache.content_hash(path)?;
         self.flows
@@ -2177,7 +2714,7 @@ impl FlowHost for AccurateAnalyzer {
         let Ok(module) = self.resolve_module(specifier, from) else {
             return Vec::new();
         };
-        let names = self.export_names(&self.canonical(&module));
+        let names = self.export_names(&self.canonical(&module), false);
         if names.len() > 64 {
             return Vec::new();
         }
@@ -2192,7 +2729,7 @@ impl FlowHost for AccurateAnalyzer {
         // indexing parse.
         self.flow_everywhere.store(true, Ordering::Relaxed);
         let _ = self.index_workspace_files();
-        self.cache.files()
+        self.walk_files()
     }
 
     fn import_parse_error(&self, from: &Path, specifier: &str) -> Option<UnparsedFile> {
@@ -2229,7 +2766,16 @@ impl FlowHost for AccurateAnalyzer {
         let Some(fact) = flow.functions.get(function as usize) else {
             return Vec::new();
         };
-        let Some(name_range) = fact.name_range else {
+        let entry_binding = if self.resolver.is_2_1_compatible() {
+            None
+        } else {
+            self.cache.entry_function_binding(path, fact.range)
+        };
+        let Some(name_range) = entry_binding
+            .as_ref()
+            .map(|(range, _)| *range)
+            .or(fact.name_range)
+        else {
             return Vec::new();
         };
         let mut found = self.export_entry_points(path, name_range);
@@ -2245,7 +2791,10 @@ impl FlowHost for AccurateAnalyzer {
                 &rules,
                 &FunctionEntry {
                     file: &file,
-                    name: fact.name.as_deref(),
+                    name: entry_binding
+                        .as_ref()
+                        .map(|(_, name)| name.as_str())
+                        .or(fact.name.as_deref()),
                     exports: &exports,
                     decorators: flow
                         .decorators
@@ -2433,6 +2982,13 @@ fn member_after(content: &str, end: u32) -> Option<(String, ByteRange)> {
 }
 
 /// The name an import binding asks its source module for.
+/// `.d.ts`, `.d.mts` or `.d.cts`: declarations, never a module's source.
+fn is_declaration_file(path: &str) -> bool {
+    [".d.ts", ".d.mts", ".d.cts"]
+        .iter()
+        .any(|ext| path.ends_with(ext))
+}
+
 fn import_export_name(import: &ImportedSymbol) -> &str {
     if import.is_default {
         "default"
@@ -2455,7 +3011,26 @@ impl std::fmt::Debug for AccurateAnalyzer {
 
 /// Shared `oxc_resolver` settings used by both the physical- and
 /// VFS-backed resolver pairs. Kept in one place so the two variants
-/// behave identically for everything except filesystem access.
+/// behave identically for everything except filesystem access. Without
+/// `alias`, as codemod 2.1 resolved (2.1 compatibility mode).
+fn resolve_options(alias: bool) -> ResolveOptions {
+    let options = default_resolve_options();
+    if alias {
+        options
+    } else {
+        ResolveOptions {
+            extension_alias: Vec::new(),
+            // 2.1 did not try `.mts`/`.cts` for an extensionless specifier.
+            extensions: options
+                .extensions
+                .into_iter()
+                .filter(|ext| ext != ".mts" && ext != ".cts")
+                .collect(),
+            ..options
+        }
+    }
+}
+
 fn default_resolve_options() -> ResolveOptions {
     ResolveOptions {
         extensions: vec![
@@ -2702,22 +3277,6 @@ fn side_effect_imports(content: &str) -> Vec<(ByteRange, String)> {
     out
 }
 
-/// `a/./b/../c` as `a/c`, without touching the filesystem (a `paths` or
-/// `exports` pattern holds a `*` and does not exist on disk).
-fn normalize_lexically(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
-}
-
 /// Forms of a file a specifier can name: with its extension, without it,
 /// its directory when it is an index file, and the `.js` output name of a
 /// TypeScript file.
@@ -2756,12 +3315,56 @@ struct PackageInfo {
     entries: Vec<String>,
 }
 
+#[derive(Default)]
+struct PackageSourceAliases {
+    root: bool,
+    wildcards: Vec<String>,
+}
+
+/// TypeScript paths and package subpaths use a single `*`, which may
+/// include directory separators but cannot match an empty package subpath.
+fn wildcard_capture<'a>(pattern: &str, value: &'a str) -> Option<&'a str> {
+    let (head, tail) = pattern.split_once('*')?;
+    if tail.contains('*') {
+        return None;
+    }
+    let captured = value.strip_prefix(head)?.strip_suffix(tail)?;
+    (!captured.is_empty()).then_some(captured)
+}
+
+/// An exact export or a more specific wildcard shadows a broad export.
+/// Include blocked (null) exports when deciding which key wins.
+fn package_pattern_is_selected(package: &PackageInfo, pattern: &str, concrete: &str) -> bool {
+    let Some(map) = package
+        .exports
+        .as_ref()
+        .and_then(|exports| exports.as_object())
+    else {
+        return false;
+    };
+    let concrete = format!(".{concrete}");
+    let pattern = format!(".{pattern}");
+    let precedence = |key: &str| {
+        key.split_once('*')
+            .map(|(prefix, _)| (prefix.len(), key.len()))
+    };
+    !map.contains_key(&concrete)
+        && !map.keys().any(|other| {
+            precedence(other) > precedence(&pattern) && wildcard_capture(other, &concrete).is_some()
+        })
+}
+
 /// The specifiers a package makes public that could name one of `forms` (the
 /// target with and without extension): the bare name, and each `exports`
 /// subpath, with `*` patterns matched against the target. Without `exports`
 /// only the bare name (its `main`) is public. Candidates are checked by
 /// resolving them afterwards.
-fn public_specifiers(name: &str, package: &PackageInfo, forms: &[String]) -> Vec<String> {
+fn public_specifiers(
+    name: &str,
+    package: &PackageInfo,
+    forms: &[String],
+    skip_root_wildcard: bool,
+) -> Vec<String> {
     let mut out = vec![name.to_string()];
     let Some(exports @ serde_json::Value::Object(map)) = &package.exports else {
         return out;
@@ -2773,6 +3376,9 @@ fn public_specifiers(name: &str, package: &PackageInfo, forms: &[String]) -> Vec
         vec![(".", exports)]
     };
     for (key, value) in entries {
+        if skip_root_wildcard && key == "./*" {
+            continue;
+        }
         let Some(subpath) = key.strip_prefix('.') else {
             continue;
         };
@@ -2796,6 +3402,32 @@ fn public_specifiers(name: &str, package: &PackageInfo, forms: &[String]) -> Vec
                 _ => {}
             }
         }
+    }
+    out
+}
+
+/// Each `exports` subpath (`""` for `"."`, `"/button"`) with every target
+/// it names.
+fn export_targets(package: &PackageInfo) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    let entries: Vec<(&str, &serde_json::Value)> = match &package.exports {
+        Some(exports @ serde_json::Value::Object(map)) => {
+            if map.keys().any(|k| k.starts_with('.')) {
+                map.iter().map(|(k, v)| (k.as_str(), v)).collect()
+            } else {
+                vec![(".", exports)]
+            }
+        }
+        Some(exports @ serde_json::Value::String(_)) => vec![(".", exports)],
+        _ => Vec::new(),
+    };
+    for (key, value) in entries {
+        let Some(subpath) = key.strip_prefix('.') else {
+            continue;
+        };
+        let mut targets = Vec::new();
+        string_leaves(value, &mut targets);
+        out.extend(targets.into_iter().map(|target| (subpath, target)));
     }
     out
 }
@@ -2969,6 +3601,29 @@ console.log(PI);
     }
 
     #[test]
+    fn a_definition_in_a_js_file_with_jsx_is_found() {
+        let dir = TempDir::new().unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let content = "const Local = () => null;\nexport default <Local />;\n";
+        for name in ["index.js", "index.jsx"] {
+            let file_path = dir.path().join(name);
+            fs::write(&file_path, content).unwrap();
+            let start = content.rfind("Local").unwrap() as u32;
+            let definition = analyzer
+                .get_definition(
+                    &file_path,
+                    content,
+                    ByteRange::new(start, start + 5),
+                    DefinitionOptions::default(),
+                )
+                .unwrap_or_else(|e| panic!("{name}: {e}"))
+                .unwrap_or_else(|| panic!("{name}: no definition"));
+            assert_eq!(definition.location.name, "Local", "{name}");
+            assert_eq!(definition.location.range.start, 6, "{name}");
+        }
+    }
+
+    #[test]
     fn test_accurate_find_references_local() {
         let dir = TempDir::new().unwrap();
         let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
@@ -3096,6 +3751,32 @@ console.log(x);
         } else {
             assert!(result.is_none());
         }
+    }
+
+    /// Types turned on with no checker to answer: typeOf says so instead of
+    /// answering nothing, which read as "no floating promises".
+    #[test]
+    fn types_on_without_a_checker_is_an_error() {
+        if std::env::var_os("CODEMOD_TS_API").is_some() {
+            return;
+        }
+        let workspace = create_test_workspace();
+        let analyzer = AccurateAnalyzer::new(workspace.path().to_path_buf());
+        analyzer.enable_types();
+        let file_path = workspace.path().join("utils.ts");
+        let content = fs::read_to_string(&file_path).unwrap();
+        let pi_pos = content.find("PI").unwrap() as u32;
+
+        let error = analyzer
+            .get_type(&file_path, &content, ByteRange::new(pi_pos, pi_pos + 2))
+            .unwrap_err();
+
+        let message = error.to_string();
+        assert!(
+            message.starts_with("typeOf: no TypeScript 7 checker was found"),
+            "{message}"
+        );
+        assert!(message.contains("CODEMOD_TS_API"), "{message}");
     }
 
     #[test]
@@ -3453,6 +4134,96 @@ console.log(x);
     }
 
     #[test]
+    fn project_references_resolve_unbuilt_workspace_packages() {
+        let dir = TempDir::new().unwrap();
+        let app = "import { serve } from '@demo/server/node';\nexport function run() { return serve(); }\n";
+        let implementation = "export function serve() { return 1; }\n";
+        for (path, source) in [
+            (
+                "tsconfig.json",
+                r#"{
+                    // A solution config, not a package-manager workspace.
+                    "files": [],
+                    "references": [{ "path": "./apps/web" }],
+                }"#,
+            ),
+            (
+                "apps/web/tsconfig.json",
+                r#"{ "references": [{ "path": "../../packages/server/tsconfig.build.json" }] }"#,
+            ),
+            ("apps/web/src/main.ts", app),
+            (
+                "packages/server/package.json",
+                r#"{ "name": "@demo/server", "exports": { "./node": {
+                    "types": "./lib/node/main.d.ts", "node": "./lib/node/main.js"
+                } } }"#,
+            ),
+            (
+                "packages/server/tsconfig.build.json",
+                r#"{ "compilerOptions": { "composite": true } }"#,
+            ),
+            (
+                "packages/server/src/node/main.ts",
+                "export { serve } from './impl';\n",
+            ),
+            ("packages/server/src/node/impl.ts", implementation),
+            (
+                "packages/unlinked/package.json",
+                r#"{ "name": "@demo/unlinked", "main": "./index.ts" }"#,
+            ),
+            (
+                "packages/unlinked/index.ts",
+                "export const notLinked = true;",
+            ),
+        ] {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, source).unwrap();
+        }
+        let main = dir.path().join("apps/web/src/main.ts");
+        let target = dir.path().join("packages/server/src/node/impl.ts");
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let call_at = app.find("serve()").unwrap() as u32;
+        let definition =
+            followed_definition(&analyzer, &main, app, ByteRange::new(call_at, call_at + 5))
+                .expect("definition of referenced package export");
+        assert_eq!(
+            definition.location.file_path,
+            target.canonicalize().unwrap()
+        );
+        assert_eq!(definition.location.range, range_of(implementation, "serve"));
+
+        let callers = analyzer
+            .call_graph(
+                &target,
+                implementation,
+                range_of(implementation, "serve"),
+                CallGraphOptions {
+                    direction: language_core::CallGraphDirection::Callers,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let sites: Vec<_> = callers
+            .files
+            .iter()
+            .flat_map(|file| &file.entries)
+            .filter_map(|entry| entry.call_site.as_ref())
+            .collect();
+        assert_eq!(sites.len(), 1);
+        assert_eq!(sites[0].0, main.canonicalize().unwrap());
+        assert!(analyzer
+            .resolve_module_path(&main, "@demo/unlinked")
+            .is_none());
+
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert!(compat
+            .resolve_module_path(&main, "@demo/server/node")
+            .is_none());
+    }
+
+    #[test]
     fn test_reexport_cycle_terminates() {
         let dir = TempDir::new().unwrap();
         fs::write(dir.path().join("a.ts"), "export * from './b';\n").unwrap();
@@ -3737,6 +4508,629 @@ console.log(x);
         }
     }
 
+    /// Each reference to `name` outside `file`, as `file:text`, sorted.
+    fn references_outside(
+        analyzer: &AccurateAnalyzer,
+        path: &Path,
+        source: &str,
+        name: &str,
+    ) -> Vec<String> {
+        let result = analyzer
+            .find_references(path, source, range_of(source, name))
+            .unwrap();
+        let mut found: Vec<String> = result
+            .files
+            .iter()
+            .filter(|f| f.file_path != path)
+            .flat_map(|f| {
+                let file = f
+                    .file_path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string();
+                f.locations.iter().map(move |l| {
+                    format!(
+                        "{file}:{}",
+                        &f.content[l.range.start as usize..l.range.end as usize]
+                    )
+                })
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// `export const Jwt = { sign }` (hono): `Jwt.sign(...)` uses `sign`
+    /// through the shorthand, and a rename that missed it broke every call.
+    #[test]
+    fn references_follow_object_literal_shorthand() {
+        let dir = TempDir::new().unwrap();
+        let jwt = dir.path().join("jwt.ts");
+        let source = "export const sign = (x: string) => x;\n";
+        fs::write(&jwt, source).unwrap();
+        fs::write(
+            dir.path().join("index.ts"),
+            "import { sign } from './jwt';\nexport const Jwt = { sign, other: 1 };\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("use.ts"),
+            "import { Jwt } from './index';\nJwt.sign('a');\nJwt.other;\nexport const s = Jwt.sign;\n",
+        )
+        .unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        assert_eq!(
+            references_outside(&analyzer, &jwt, source, "sign"),
+            [
+                "index.ts:sign",
+                "index.ts:sign",
+                "use.ts:sign",
+                "use.ts:sign"
+            ]
+        );
+    }
+
+    /// `const { render } = await import('./lib')`, also through a helper
+    /// that returns the import: hono's tests load renderers this way.
+    #[test]
+    fn references_follow_destructured_dynamic_imports() {
+        let dir = TempDir::new().unwrap();
+        let lib = dir.path().join("lib.ts");
+        let source = "export const render = (x: string) => x;\nexport const other = 1;\n";
+        fs::write(&lib, source).unwrap();
+        fs::write(
+            dir.path().join("use.ts"),
+            "const load = () => import('./lib');\nasync function loader() { return import('./lib'); }\nexport async function a() {\n  const { render } = await import('./lib');\n  return render('a');\n}\nexport async function b() {\n  const { render: r, other } = await load();\n  return r('b') + other;\n}\nexport async function c() {\n  const { render } = await loader();\n  return render('c');\n}\n",
+        )
+        .unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        assert_eq!(
+            references_outside(&analyzer, &lib, source, "render"),
+            [
+                "use.ts:r",
+                "use.ts:render",
+                "use.ts:render",
+                "use.ts:render",
+                "use.ts:render",
+                "use.ts:render: r"
+            ]
+        );
+    }
+
+    #[test]
+    fn references_do_not_follow_rebound_dynamic_import_loaders() {
+        let dir = TempDir::new().unwrap();
+        let old = dir.path().join("old.mjs");
+        let source = "export let action = () => 'old';\naction = () => 'updated';\n";
+        fs::write(&old, source).unwrap();
+        fs::write(
+            dir.path().join("new.mjs"),
+            "export const action = () => 'new';\n",
+        )
+        .unwrap();
+
+        for (filename, declaration, write) in [
+            (
+                "plain.mjs",
+                "let load = () => import('./old.mjs');",
+                "load = next;",
+            ),
+            (
+                "nested.mjs",
+                "let load = () => import('./old.mjs');",
+                "function set() { load = next; } set();",
+            ),
+            (
+                "branch.mjs",
+                "let load = () => import('./old.mjs');",
+                "if (flag) load = next;",
+            ),
+            (
+                "logical.mjs",
+                "let load = () => import('./old.mjs');",
+                "load &&= next;",
+            ),
+            (
+                "array.mjs",
+                "let load = () => import('./old.mjs');",
+                "[load] = [next];",
+            ),
+            (
+                "object.mjs",
+                "let load = () => import('./old.mjs');",
+                "({ x: load } = { x: next });",
+            ),
+            (
+                "loop.mjs",
+                "var load = () => import('./old.mjs');",
+                "while (flag) { load = next; }",
+            ),
+            (
+                "for-of.mjs",
+                "var load = () => import('./old.mjs');",
+                "for (load of [next]) {}",
+            ),
+            (
+                "for-var-of.mjs",
+                "var load = () => import('./old.mjs');",
+                "for (var load of [next]) {}",
+            ),
+            (
+                "for-var-in.mjs",
+                "var load = () => import('./old.mjs');",
+                "for (var load in { next }) {}",
+            ),
+            (
+                "var.mjs",
+                "var load = () => import('./old.mjs');",
+                "var load = next;",
+            ),
+            (
+                "function.mjs",
+                "function load() { return import('./old.mjs'); }",
+                "load = next;",
+            ),
+            (
+                "live.mjs",
+                "export let load = () => import('./old.mjs');",
+                "load = next;",
+            ),
+            (
+                "typed.ts",
+                "let load: () => Promise<unknown> = () => import('./old.mjs');",
+                "load = next as typeof load;",
+            ),
+        ] {
+            fs::write(
+                dir.path().join(filename),
+                format!(
+                    "const next = () => import('./new.mjs');\n{declaration}\n{write}\nconst {{ action }} = await load();\naction();\n"
+                ),
+            )
+            .unwrap();
+        }
+        // A write to a same-named binding doesn't change the outer loader.
+        // The outer binding can be mutable and exported, as long as it isn't
+        // reassigned; likewise the module's ESM export remains a live binding.
+        fs::write(
+            dir.path().join("stable.mjs"),
+            "export let load = () => import('./old.mjs');\nfor (let load of []) { load = null; }\nfunction shadow(load = null) { load = null; }\nconst { action } = await load();\naction();\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("stable.ts"),
+            "var load = () => import('./old.mjs');\nvar load: typeof load;\nconst { action } = await load();\naction();\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("overload.ts"),
+            "function load(): Promise<unknown>;\nfunction load() { return import('./old.mjs'); }\nconst { action = () => 'fallback' } = await load();\naction();\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("live-import.mjs"),
+            "import { action } from './old.mjs';\naction();\n",
+        )
+        .unwrap();
+
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(
+            references_outside(&analyzer, &old, source, "action"),
+            [
+                "live-import.mjs:action",
+                "live-import.mjs:action",
+                "overload.ts:action",
+                "overload.ts:action = () => 'fallback'",
+                "stable.mjs:action",
+                "stable.mjs:action",
+                "stable.ts:action",
+                "stable.ts:action",
+            ]
+        );
+    }
+
+    #[test]
+    fn references_do_not_treat_promises_as_module_namespaces() {
+        let dir = TempDir::new().unwrap();
+        let lib = dir.path().join("lib.mjs");
+        let source = "export function action() {}\n";
+        fs::write(&lib, source).unwrap();
+        for (filename, code) in [
+            (
+                "promise.mjs",
+                "const { action = () => {} } = import('./lib.mjs');\naction();",
+            ),
+            (
+                "helper-promise.mjs",
+                "const load = () => import('./lib.mjs');\nconst { action = () => {} } = load();\naction();",
+            ),
+            (
+                "awaited.mjs",
+                "const load = async function () { return await import('./lib.mjs'); };\nconst { action } = await load();\naction();",
+            ),
+        ] {
+            fs::write(dir.path().join(filename), code).unwrap();
+        }
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(
+            references_outside(&analyzer, &lib, source, "action"),
+            ["awaited.mjs:action", "awaited.mjs:action"]
+        );
+    }
+
+    #[test]
+    fn references_do_not_follow_dynamic_imports_returned_by_generators() {
+        let dir = TempDir::new().unwrap();
+        let lib = dir.path().join("lib.mjs");
+        let source = "export function action() {}\n";
+        fs::write(&lib, source).unwrap();
+        for (filename, generator) in [
+            (
+                "generator.mjs",
+                "function* load() { return import('./lib.mjs'); }",
+            ),
+            (
+                "async-generator.mjs",
+                "const load = async function* () { return await import('./lib.mjs'); };",
+            ),
+        ] {
+            fs::write(
+                dir.path().join(filename),
+                format!("{generator}\nconst {{ action = () => {{}} }} = await load();\naction();"),
+            )
+            .unwrap();
+        }
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert!(references_outside(&analyzer, &lib, source, "action").is_empty());
+    }
+
+    /// The `export:` entry points of every function, as `file:label`.
+    fn export_entries(analyzer: &AccurateAnalyzer) -> Vec<String> {
+        let mut found: Vec<String> = analyzer
+            .all_entry_points()
+            .into_iter()
+            .flat_map(|function| {
+                let file = function
+                    .file_path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string();
+                function
+                    .entry_points
+                    .into_iter()
+                    .map(move |entry| format!("{file}:{}:{}", entry.kind, entry.label))
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// A single-package library (hono's shape): `exports` names build
+    /// output that is not there, an entry re-exports from another module,
+    /// and a parameter elsewhere has an export's name.
+    #[test]
+    fn package_entry_points_without_a_build_or_workspace_config() {
+        package_entry_points(false);
+    }
+
+    #[test]
+    fn package_entry_points_with_a_workspace_config() {
+        package_entry_points(true);
+    }
+
+    /// A `types` target (`dist/types/index.d.ts`) is where the declarations
+    /// of `src/index.ts` go, not build output of `src/types/index.ts`.
+    #[test]
+    fn a_declaration_target_is_not_a_source_twin() {
+        let dir = TempDir::new().unwrap();
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{ "name": "pkg", "exports": { ".": { "types": "./dist/types/index.d.ts", "default": "./dist/esm/index.js" } } }"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("src/types")).unwrap();
+        fs::write(
+            dir.path().join("src/index.ts"),
+            "export * from './types';\n",
+        )
+        .unwrap();
+        let types = dir.path().join("src/types/index.ts");
+        fs::write(&types, "export type Id = string;\n").unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        assert_eq!(
+            analyzer.public_specifiers_of(&dir.path().join("src/index.ts")),
+            ["pkg"]
+        );
+        assert_eq!(
+            analyzer.public_specifiers_of(&types),
+            Vec::<String>::new(),
+            "src/types/index.ts is not the package root"
+        );
+    }
+
+    #[test]
+    fn legacy_types_entry_follows_source_barrel() {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir(dir.path().join("src")).unwrap();
+        for (file, source) in [
+            (
+                "package.json",
+                r#"{ "name": "pkg", "main": "dist/index.cjs.js", "types": "dist/index.d.ts" }"#,
+            ),
+            (
+                "src/index.ts",
+                "export { named } from './named';\nexport * from './star';\nimport { local } from './local';\nexport { local as alias };\n",
+            ),
+            ("src/named.ts", "export function named() {}"),
+            ("src/star.ts", "export function star() {}"),
+            ("src/local.ts", "export function local() {}"),
+        ] {
+            fs::write(dir.path().join(file), source).unwrap();
+        }
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(
+            export_entries(&analyzer),
+            [
+                "local.ts:export:pkg#alias",
+                "named.ts:export:pkg#named",
+                "star.ts:export:pkg#star",
+            ]
+        );
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert!(export_entries(&compat).is_empty());
+    }
+
+    fn package_entry_points(workspace_config: bool) {
+        let dir = TempDir::new().unwrap();
+        if workspace_config {
+            fs::write(
+                dir.path().join("pnpm-workspace.yaml"),
+                "packages:\n  - '.'\n",
+            )
+            .unwrap();
+        }
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{ "name": "pkg", "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } } }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("tsconfig.json"),
+            r#"{ "compilerOptions": { "rootDir": "./src", "outDir": "./dist" } }"#,
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(
+            dir.path().join("src/index.ts"),
+            "function check(run: string) { return run.length }\nexport const run = () => check(\"x\")\nexport const stop = () => 0\nexport { viaBarrel } from './impl'\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("src/impl.ts"),
+            "export const viaBarrel = () => 1\nexport const internal = () => 2\n",
+        )
+        .unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+
+        assert_eq!(
+            export_entries(&analyzer),
+            [
+                "impl.ts:export:pkg#viaBarrel",
+                "index.ts:export:pkg#run",
+                "index.ts:export:pkg#stop"
+            ]
+        );
+    }
+
+    #[test]
+    fn package_entry_points_follow_star_barrels() {
+        let dir = TempDir::new().unwrap();
+        for (file, source) in [
+            ("package.json", r#"{ "name": "pkg", "exports": "./index.ts" }"#),
+            (
+                "index.ts",
+                "export * from './barrel'; export * from './other'; export { clash as picked } from './impl';",
+            ),
+            ("barrel.ts", "export * from './index'; export * from './impl';"),
+            (
+                "impl.ts",
+                "export function viaStar() {} export function clash() {} export default function hidden() {}",
+            ),
+            ("other.ts", "export function clash() {}"),
+        ] {
+            fs::write(dir.path().join(file), source).unwrap();
+        }
+
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(
+            export_entries(&analyzer),
+            ["impl.ts:export:pkg#picked", "impl.ts:export:pkg#viaStar"]
+        );
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert_eq!(export_entries(&compat), ["impl.ts:export:pkg#picked"]);
+    }
+
+    #[test]
+    fn package_entry_points_map_tsconfig_output_to_source() {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir(dir.path().join("source")).unwrap();
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{ "name": "pkg", "exports": "./distribution/index.js" }"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("source/index.ts"),
+            "export function fromSource() {}",
+        )
+        .unwrap();
+        for config in ["tsconfig.json", "tsconfig.dist.json"] {
+            let path = dir.path().join(config);
+            fs::write(
+                &path,
+                r#"{
+                    // Build options can live in the distribution config.
+                    "compilerOptions": { "rootDir": "./source", "outDir": "./distribution", },
+                }"#,
+            )
+            .unwrap();
+            let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+            assert_eq!(
+                export_entries(&analyzer),
+                ["index.ts:export:pkg#fromSource"]
+            );
+
+            let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+            compat.use_2_1_resolution();
+            assert!(export_entries(&compat).is_empty());
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn package_entry_points_expand_build_output_patterns() {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir_all(dir.path().join("src/utils")).unwrap();
+        for (file, source) in [
+            (
+                "package.json",
+                r#"{ "name": "pkg", "exports": { "./utils/*": "./dist/utils/*.js", "./utils/private": null } }"#,
+            ),
+            ("src/utils/url.ts", "export * from '../impl';"),
+            ("src/utils/private.ts", "export function hidden() {}"),
+            ("src/impl.ts", "export function getPath() {}"),
+        ] {
+            fs::write(dir.path().join(file), source).unwrap();
+        }
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(
+            export_entries(&analyzer),
+            ["impl.ts:export:pkg/utils/url#getPath"]
+        );
+
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert!(export_entries(&compat).is_empty());
+    }
+
+    #[test]
+    fn package_entry_points_label_the_overload_implementation() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("lib.ts");
+        let source = "export function freeze<T>(value: T): T;\nexport function freeze(value: unknown) { return value; }";
+        for (file, text) in [
+            (
+                "package.json",
+                r#"{ "name": "pkg", "exports": "./index.ts" }"#,
+            ),
+            ("index.ts", "export { freeze } from './lib';"),
+            ("lib.ts", source),
+        ] {
+            fs::write(dir.path().join(file), text).unwrap();
+        }
+
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let start = source.rfind("freeze").unwrap() as u32;
+        let entries = analyzer
+            .entry_points(&path, source, ByteRange::new(start, start + 6))
+            .unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.label.as_str())
+                .collect::<Vec<_>>(),
+            ["pkg#freeze"]
+        );
+        assert_eq!(export_entries(&analyzer), ["lib.ts:export:pkg#freeze"]);
+
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert!(export_entries(&compat).is_empty());
+    }
+
+    #[test]
+    fn package_entry_points_name_functions_under_parentheses_and_casts() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("index.ts");
+        let source = "type F = () => number;\nexport const cast = (() => 3) as F;\nexport const direct = () => 4;\nexport const grouped = (() => 5);\nexport const called = invoke(() => 6);\ndeclare function invoke(f: F): F;";
+        fs::write(
+            dir.path().join("package.json"),
+            r#"{ "name": "pkg", "exports": "./index.ts" }"#,
+        )
+        .unwrap();
+        fs::write(&path, source).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(
+            export_entries(&analyzer),
+            [
+                "index.ts:export:pkg#cast",
+                "index.ts:export:pkg#direct",
+                "index.ts:export:pkg#grouped"
+            ]
+        );
+        for binding in ["cast", "grouped"] {
+            let found = analyzer
+                .entry_points(&path, source, range_of(source, binding))
+                .unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].label, format!("pkg#{binding}"));
+        }
+
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert_eq!(export_entries(&compat), ["index.ts:export:pkg#direct"]);
+    }
+
+    #[test]
+    fn package_entry_points_follow_explicit_paths_for_root_wildcard() {
+        let dir = TempDir::new().unwrap();
+        fs::create_dir_all(dir.path().join("src/middleware")).unwrap();
+        for (file, text) in [
+            (
+                "package.json",
+                r#"{ "name": "pkg", "exports": { ".": "./index.js", "./*": "./*.js", "./private": null, "./middleware/*": null } }"#,
+            ),
+            (
+                "tsconfig.json",
+                r#"{ "compilerOptions": { "paths": { "pkg": ["./src/index.ts"], "pkg/*": ["./src/*.ts"], "internal/*": ["./src/middleware/*.ts"] } } }"#,
+            ),
+            ("src/index.ts", "export { launch } from './main';"),
+            ("src/main.ts", "export function launch() {}"),
+            ("src/middleware.ts", "export * from './middleware/storage';"),
+            ("src/middleware/storage.ts", "export function storage() {}"),
+            ("src/private.ts", "export function hidden() {}"),
+        ] {
+            fs::write(dir.path().join(file), text).unwrap();
+        }
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let source = "export function storage() {}";
+        let entries = analyzer
+            .entry_points(
+                &dir.path().join("src/middleware/storage.ts"),
+                source,
+                range_of(source, "storage"),
+            )
+            .unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].label, "pkg/middleware#storage");
+        let found = export_entries(&analyzer);
+        assert!(found
+            .iter()
+            .any(|entry| entry == "main.ts:export:pkg#launch"));
+        assert!(!found.iter().any(|entry| entry.starts_with("private.ts:")));
+
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert!(export_entries(&compat).is_empty());
+    }
+
     fn entry_names(result: &CallGraphResult) -> Vec<String> {
         result
             .files
@@ -3790,6 +5184,92 @@ console.log(x);
                 d.location.name
             )
         })
+    }
+
+    #[test]
+    fn definition_follows_unbuilt_own_package_root_export() {
+        for exports in [
+            r#"{".":{"node":"./dist/_entries/node.mjs","default":"./dist/_entries/generic.mjs"},"./blocked":null}"#,
+            r#"{".":"./dist/_entries/node.mjs","./blocked":null}"#,
+        ] {
+            let dir = TempDir::new().unwrap();
+            let root = dir.path();
+            fs::create_dir_all(root.join("src/_entries")).unwrap();
+            fs::create_dir(root.join("examples")).unwrap();
+            fs::write(
+                root.join("package.json"),
+                format!(r#"{{"name":"pkg","type":"module","exports":{exports}}}"#),
+            )
+            .unwrap();
+            for name in ["_entries/node", "_entries/generic", "blocked"] {
+                fs::write(
+                    root.join(format!("src/{name}.ts")),
+                    "export function serve() {}",
+                )
+                .unwrap();
+            }
+            let consumer = root.join("examples/main.mjs");
+            let source = "import { serve } from 'pkg';\nserve();";
+            fs::write(&consumer, source).unwrap();
+            let analyzer = AccurateAnalyzer::new(root.to_path_buf());
+            let start = source.rfind("serve").unwrap() as u32;
+            let def = followed_definition(
+                &analyzer,
+                &consumer,
+                source,
+                ByteRange::new(start, start + 5),
+            );
+            assert_eq!(landed(&def).as_deref(), Some("node.ts:serve"));
+            assert!(analyzer.resolve_module("pkg/blocked", &consumer).is_err());
+
+            fs::write(
+                root.join("examples/package.json"),
+                r#"{"name":"pkg-examples","private":true,"dependencies":{"pkg":"latest"}}"#,
+            )
+            .unwrap();
+            let nested = AccurateAnalyzer::new(root.to_path_buf());
+            let def =
+                followed_definition(&nested, &consumer, source, ByteRange::new(start, start + 5));
+            assert_eq!(landed(&def).as_deref(), Some("node.ts:serve"));
+
+            let mut compat = AccurateAnalyzer::new(root.to_path_buf());
+            compat.use_2_1_resolution();
+            assert!(compat.resolve_module("pkg", &consumer).is_err());
+
+            fs::write(
+                root.join("package.json"),
+                r#"{"name":"pkg","exports":{"node":null,"default":"./dist/_entries/generic.mjs"}}"#,
+            )
+            .unwrap();
+            let blocked = AccurateAnalyzer::new(root.to_path_buf());
+            assert!(blocked.resolve_module("pkg", &consumer).is_err());
+        }
+    }
+
+    #[test]
+    fn definition_resolves_namespace_members_through_star_exports() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("lib.ts"), "export function foo() {}").unwrap();
+        fs::write(dir.path().join("index.ts"), "export * from './lib';").unwrap();
+        let path = dir.path().join("use.ts");
+        let source = "import * as ns from './index';\nns.foo();\nns['foo']();\nfunction local(ns: any) { ns.foo(); }";
+        fs::write(&path, source).unwrap();
+
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        for (index, (start, _)) in source.match_indices("foo").enumerate() {
+            let range = ByteRange::new(start as u32, start as u32 + 3);
+            let query = |analyzer: &AccurateAnalyzer, resolve_external| {
+                analyzer
+                    .get_definition(&path, source, range, DefinitionOptions { resolve_external })
+                    .unwrap()
+            };
+            let expected = (index < 2).then(|| "lib.ts:foo".to_string());
+            assert_eq!(landed(&query(&analyzer, true)), expected);
+            assert!(query(&analyzer, false).is_none());
+            assert!(query(&compat, true).is_none());
+        }
     }
 
     /// `export =` and `import x = require()` go through the same re-export
@@ -3955,6 +5435,164 @@ console.log(x);
     fn range_of(source: &str, needle: &str) -> ByteRange {
         let start = source.find(needle).unwrap() as u32;
         ByteRange::new(start, start + needle.len() as u32)
+    }
+
+    #[test]
+    fn callers_specialize_conditional_factory_returns_for_known_arguments() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("factory.ts");
+        let source = "function impl(s: number) { return () => s; }\nexport const create = (s?: number) => (s ? impl(s) : impl);\nconst useThing = create(1);\nuseThing();\nObject.assign(useThing, {});\nconst returnedImpl = create();\nreturnedImpl(2);\ndeclare const maybe: number;\nconst unknown = create(maybe);\nunknown(3);\n";
+        fs::write(&path, source).unwrap();
+        let ask = |analyzer: &AccurateAnalyzer| {
+            let graph = analyzer
+                .call_graph(
+                    &path,
+                    source,
+                    range_of(source, "impl"),
+                    CallGraphOptions {
+                        direction: language_core::CallGraphDirection::Callers,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let mut calls: Vec<_> = graph
+                .files
+                .iter()
+                .flat_map(|file| &file.entries)
+                .filter_map(|entry| entry.call_site.as_ref())
+                .map(|(_, range)| &source[range.start as usize..range.end as usize])
+                .collect();
+            calls.sort_unstable();
+            calls
+        };
+
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(ask(&analyzer), ["impl(s)", "returnedImpl(2)", "unknown(3)"]);
+
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert!(ask(&compat).contains(&"useThing()"));
+    }
+
+    #[test]
+    fn callees_keep_both_branches_when_arguments_aliases_a_parameter() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("guarded.cjs");
+        let source = "function yes() { return 'yes'; }\nfunction no() { return 'no'; }\nfunction choose(enabled) { const write = (arguments[0] = true); return enabled ? yes : no; }\nmodule.exports = choose(false)();\n";
+        fs::write(&path, source).unwrap();
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        let graph = analyzer
+            .call_graph(
+                &path,
+                source,
+                range_of(source, "choose(false)()"),
+                CallGraphOptions::default(),
+            )
+            .unwrap();
+        let mut names: Vec<_> = graph
+            .files
+            .iter()
+            .flat_map(|file| &file.entries)
+            .filter(|entry| entry.resolved)
+            .filter_map(|entry| entry.name.as_deref())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["no", "yes"]);
+    }
+
+    #[test]
+    fn constructor_value_survives_a_same_named_type_alias() {
+        let dir = TempDir::new().unwrap();
+        let api = r#"
+import type { PublicApp } from "./types.ts";
+export const App = (() => {
+    class App { register(n: number) { return this; } }
+    return App;
+})() as unknown as { new (): PublicApp };
+export type App = PublicApp;
+"#;
+        let path = dir.path().join("api.ts");
+        fs::write(&path, api).unwrap();
+        fs::write(
+            dir.path().join("types.ts"),
+            "export declare class PublicApp { register(n: number): this; }",
+        )
+        .unwrap();
+        let consumer = dir.path().join("consumer.ts");
+        let source = "import { App } from './api.ts';\nconst app = new App();\napp.register(1);";
+        fs::write(&consumer, source).unwrap();
+        let ask = |analyzer: &AccurateAnalyzer| {
+            let def =
+                followed_definition(analyzer, &consumer, source, range_of(source, "register"));
+            let graph = analyzer
+                .call_graph(
+                    &path,
+                    api,
+                    range_of(api, "register"),
+                    CallGraphOptions {
+                        direction: language_core::CallGraphDirection::Callers,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            (
+                landed(&def),
+                graph.files.iter().map(|f| f.entries.len()).sum::<usize>(),
+            )
+        };
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(ask(&analyzer), (Some("api.ts:register".to_string()), 1));
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert_eq!(ask(&compat), (None, 0));
+    }
+
+    #[test]
+    fn callers_infer_inline_callback_parameter_types_from_methods() {
+        let dir = TempDir::new().unwrap();
+        let api = r#"
+export class App<T = {}> {
+    group<R>(path: string, run: (app: App<T>) => R): this;
+    group<R>(path: string, options: object, run: (app: App<T>) => R): this;
+    group(...args: unknown[]): this { return this; }
+    guard(run: (app: this) => unknown): this { return this; }
+    use(plugin: (app: App) => unknown): this { return this; }
+    decorate(name: string): App<T & { x: 1 }> { return this as any; }
+}
+"#;
+        let path = dir.path().join("api.ts");
+        fs::write(&path, api).unwrap();
+        fs::write(
+            dir.path().join("consumer.ts"),
+            r#"
+import { App } from "./api.ts";
+new App().group("/v1", app => app.decorate("a"));
+new App().guard(app => app.decorate("b"));
+new App().use(function (app) { app.decorate("c"); });
+new App().use(async app => app.decorate("d"));
+new App().group("/v1", app => app.decorate("e"), {}, "wrong arity");
+new App().group("/v1", (app: App) => app.decorate("explicit"));
+"#,
+        )
+        .unwrap();
+        let options = CallGraphOptions {
+            direction: language_core::CallGraphDirection::Callers,
+            ..Default::default()
+        };
+        let count = |analyzer: &AccurateAnalyzer| {
+            analyzer
+                .call_graph(&path, api, range_of(api, "decorate"), options)
+                .unwrap()
+                .files
+                .iter()
+                .map(|file| file.entries.len())
+                .sum::<usize>()
+        };
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(count(&analyzer), 5);
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert_eq!(count(&compat), 1);
     }
 
     /// forEachFile workers share one analyzer and may all ask callers() at
@@ -4686,5 +6324,42 @@ function other(o: any) { o.total; o.log(1); o.start; }
         // q.done() still resolves through the chain, and so does what it returns.
         assert_eq!(callers("done"), 1);
         assert_eq!(callers("finish"), 1);
+    }
+
+    #[test]
+    fn callers_follow_long_explicit_receiver_chains() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("builder.ts");
+        let chain: String = (1..=26).map(|n| format!("\n    .step({n})")).collect();
+        let source = format!(
+            "class Builder {{\n  step(n: number): this {{ return this; }}\n  finish() {{}}\n}}\n\
+             new Builder(){chain}.finish();\n\
+             new Builder().step(0).missing().finish();\n"
+        );
+        fs::write(&path, &source).unwrap();
+        let count = |analyzer: &AccurateAnalyzer, name| {
+            analyzer
+                .call_graph(
+                    &path,
+                    &source,
+                    range_of(&source, name),
+                    CallGraphOptions {
+                        direction: language_core::CallGraphDirection::Callers,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .files
+                .iter()
+                .map(|file| file.entries.len())
+                .sum::<usize>()
+        };
+        let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+        assert_eq!(count(&analyzer, "step"), 27);
+        assert_eq!(count(&analyzer, "finish"), 1);
+        let mut compat = AccurateAnalyzer::new(dir.path().to_path_buf());
+        compat.use_2_1_resolution();
+        assert_eq!(count(&compat, "step"), 10);
+        assert_eq!(count(&compat, "finish"), 0);
     }
 }

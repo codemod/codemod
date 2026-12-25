@@ -306,8 +306,22 @@ declare module "codemod:workflow" {
      */
     concurrency?: number;
     /**
-     * @deprecated Lookups from `"codemod/semantic"` always see the whole
-     * target. `root` is now `symbols(lang, { root })`, `entryPoints` is
+     * Which files lookups from `"codemod/semantic"` read when they need the
+     * whole target (`references()` of an export, call-graph callers,
+     * importers, entry points). `"workspace"` (the default): every file of
+     * the target. `"selection"`: only the step's files (`include`,
+     * `exclude` and `containing` applied), as the step starts; a use in
+     * any other file is not found. A file outside the selection is still
+     * read when a lookup resolves into it (an import's target). Keeps a step over a few files of a big repository from
+     * reading all of it. JavaScript, TypeScript and Python (Python's
+     * `references()` still searches the whole target); Rust loads whole
+     * crates either way.
+     * @experimental
+     */
+    semanticScope?: "workspace" | "selection";
+    /**
+     * @deprecated Lookups from `"codemod/semantic"` see the whole target
+     * (see `semanticScope`). `root` is now `symbols(lang, { root })`, `entryPoints` is
      * `entryPoints(lang, { rules })`, and importing `types` turns the
      * TypeScript 7 checker on. Still accepted; the step's log says it is
      * ignored.
@@ -1223,9 +1237,10 @@ declare module "codemod:workflow" {
 
   /**
    * Asks a person to pick one of `options`; the step's result is the option
-   * picked. Interactive runs ask; unattended runs (`--no-interactive`,
-   * `--control stdio`) take `default`, else the first option. Recorded like
-   * any step, so a resume does not ask again.
+   * picked. Interactive runs ask, starting on `default`; Ctrl-C there pauses
+   * the run, and a resume asks again. Unattended runs (`--no-interactive`,
+   * `--control stdio`) take `default`. Without one it is the first option.
+   * Recorded like any step, so a resume does not ask again once it is answered.
    *
    * @experimental
    * @example

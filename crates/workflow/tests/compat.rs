@@ -990,6 +990,157 @@ export default function transform(root: any, options: any) {
     }
 }
 
+/// 2.1 compatibility mode resolves modules as 2.1 did: `./flags.js` does
+/// not name `flags.ts`, so `references()` leaves out a file that imports
+/// it that way. (`remove-statsig-feature-flag@1.1.0` relies on it.)
+#[test]
+fn a_yaml_transform_s_references_resolve_modules_as_in_2_1() {
+    let h = Harness::new();
+    h.write("src/flags.ts", "export function wrapA() { return true; }\n");
+    h.write(
+        "src/caller.ts",
+        "import { wrapA } from \"./flags\";\nexport const a = wrapA();\n",
+    );
+    h.write(
+        "src/esm.ts",
+        "import { wrapA } from \"./flags.js\";\nexport const c = wrapA();\n",
+    );
+    let report = js_step(
+        &h,
+        r#"
+export default function transform(root: any) {
+  const name = root.root().find({ rule: { kind: "function_declaration" } }).field("name");
+  const files = name
+    .references()
+    .map((file: any) => file.root.filename().split(/[\\/]/).pop())
+    .sort();
+  return { edit: null, data: files };
+}
+"#,
+        "          include: [\"src/flags.ts\"]\n          semantic_analysis: workspace",
+    );
+    assert!(output(&report).is_ok(), "{:?}", report.ending);
+    let result = report.steps[0].result.as_ref().unwrap();
+    assert_eq!(result["outputs"], json!([["caller.ts"]]), "{result}");
+}
+
+/// 2.1 compatibility mode in `workflow run`, as in `jssg run`: a root a
+/// lookup gave (`references()`) can be written, and the next lookup sees
+/// the write, so two writes to one file both land.
+/// (`remove-statsig-feature-flag@1.1.0` failed with "root.write() is for
+/// files found through ... definition or .references".)
+#[test]
+fn a_yaml_transform_writes_files_its_references_found() {
+    let h = Harness::new();
+    h.write(
+        "src/flags.ts",
+        "export function wrapA() { return true; }\nexport function wrapB() { return true; }\n",
+    );
+    h.write(
+        "src/caller.ts",
+        "import { wrapA, wrapB } from \"./flags\";\nexport const a = wrapA() && wrapB() && wrapA();\n",
+    );
+    let report = js_step(
+        &h,
+        r#"
+export default function transform(root: any) {
+  const own = root.filename();
+  for (const fn of root.root().findAll({ rule: { kind: "function_declaration" } })) {
+    for (const file of fn.field("name").references()) {
+      if (file.root.filename() === own) continue;
+      const calls = file.nodes
+        .map((node: any) => node.parent())
+        .filter((call: any) => call?.kind() === "call_expression");
+      file.root.write(file.root.root().commitEdits(calls.map((call: any) => call.replace("true"))));
+    }
+  }
+  return null;
+}
+"#,
+        "          include: [\"src/flags.ts\"]\n          semantic_analysis: workspace",
+    );
+    assert!(output(&report).is_ok(), "{:?}", report.ending);
+    assert_eq!(
+        h.read("src/caller.ts"),
+        "import { wrapA, wrapB } from \"./flags\";\nexport const a = true && true && true;\n"
+    );
+}
+
+/// A 2.2 package published without `engine:` runs in 2.1 compatibility
+/// mode, but its code uses codemod/semantic, so modules resolve as in 2.2:
+/// a wrapper imported as `./verify.js` still has its callers in other
+/// files. (`@codemod/pqc-audit@2.0.1` lost an RSA key passed through a
+/// signing wrapper and an EdDSA key import behind a wrapper without it.)
+#[test]
+fn a_package_without_engine_that_uses_codemod_semantic_resolves_modules_as_in_2_2() {
+    let h = Harness::new();
+    h.write(
+        "src/rest.ts",
+        "import * as crypto from \"node:crypto\";\n\
+         export function signParams(content: string, privateKeyPem: string): string {\n\
+         \x20 const sign = crypto.createSign(\"RSA-SHA256\");\n\
+         \x20 sign.update(content, \"utf8\");\n\
+         \x20 return sign.sign(privateKeyPem, \"base64\");\n\
+         }\n",
+    );
+    h.write(
+        "test/rest.test.ts",
+        "import * as crypto from \"node:crypto\";\n\
+         import { signParams } from \"../src/rest.js\";\n\
+         const { privateKey } = crypto.generateKeyPairSync(\"rsa\", { modulusLength: 2048 });\n\
+         export const signature = signParams(\"a=1\", privateKey);\n",
+    );
+    h.write(
+        "src/verify.ts",
+        "import { createPublicKey } from \"node:crypto\";\n\
+         export function assertEd25519PublicKey(key: string): void {\n\
+         \x20 const publicKey = createPublicKey({ key: Buffer.from(key, \"base64\"), format: \"der\", type: \"spki\" });\n\
+         \x20 if (publicKey.asymmetricKeyType !== \"ed25519\") throw new Error(\"not Ed25519\");\n\
+         }\n",
+    );
+    h.write(
+        "src/install.ts",
+        "import { assertEd25519PublicKey } from \"./verify.js\";\n\
+         export function assertProviderKey(key: string): void {\n\
+         \x20 assertEd25519PublicKey(key);\n\
+         }\n",
+    );
+    // No engine: 2.1 compatibility mode, as a registry package without the marker.
+    h.bundle_file("codemod.yaml", "name: \"@example/audit\"\n");
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
+
+export default async function main() {
+  const found = await step(forEachFile({ include: ["src/rest.ts", "src/verify.ts"] }, (file) => {
+    const root = parse(file).root();
+    const { callers } = callGraph("typescript");
+    return root.findAll({ rule: { kind: "function_declaration" } }).map((fn) => [
+      fn.field("name").text(),
+      (callers.get(fn) ?? [])
+        .map(({ site }) => site.getRoot().filename().split(/[\\/]/).slice(-2).join("/") + ":" + (site.range().start.line + 1))
+        .sort(),
+    ]);
+  }));
+  if (found.failures.length) throw new Error(found.failures[0].error);
+  return Object.fromEntries(found.outputs.flat());
+}
+"#,
+        Value::Null,
+    );
+    let value = output(&report).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        value,
+        json!({
+            "signParams": ["test/rest.test.ts:4"],
+            "assertEd25519PublicKey": ["src/install.ts:3"],
+        }),
+        "{value}"
+    );
+}
+
 /// A transform that imports `types` gets the checker, whatever
 /// `semantic_analysis` says: `types(lang).typeOf` answers when a checker is
 /// around (`CODEMOD_TS_API`, set in CI).
@@ -1003,11 +1154,6 @@ export default function transform(root: any) {
 }
 "#;
     let checker = std::env::var("CODEMOD_TS_API").is_ok_and(|v| !v.is_empty() && v != "off");
-    let expected = if checker {
-        json!(["number"])
-    } else {
-        json!([null])
-    };
     for options in [
         "",
         "          semantic_analysis:\n            mode: workspace\n            types: none",
@@ -1019,9 +1165,19 @@ export default function transform(root: any) {
         );
         let step = format!("          include: [\"src/**/*.ts\"]\n{options}");
         let report = js_step(&h, transform, &step);
+        if !checker {
+            // Types are on with no checker: typeOf says so instead of
+            // answering nothing.
+            assert!(
+                format!("{:?}", report.ending).contains("no TypeScript 7 checker was found"),
+                "{options}: {:?}",
+                report.ending
+            );
+            continue;
+        }
         assert!(output(&report).is_ok(), "{options}: {:?}", report.ending);
         let result = report.steps[0].result.as_ref().unwrap();
-        assert_eq!(result["outputs"], expected, "{options}: {result}");
+        assert_eq!(result["outputs"], json!(["number"]), "{options}: {result}");
     }
 }
 

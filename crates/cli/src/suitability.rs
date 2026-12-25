@@ -3,6 +3,7 @@ use anyhow::{anyhow, Result};
 use log::debug;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub struct RegistrySearchRequest {
@@ -34,6 +35,7 @@ impl Default for RegistrySearchRequest {
 #[derive(Debug)]
 pub struct RegistrySearchResult {
     pub response: RegistrySearchResponse,
+    pub public_registry: bool,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -143,12 +145,51 @@ pub struct SearchCoverageSummary {
     pub missing_field_counts: BTreeMap<&'static str, usize>,
 }
 
+/// How long one search request may take, and how long connecting may take.
+/// Without them a stalled connect waited for the OS (about 75 s on macOS)
+/// before failing. A timeout is retried like any registry request.
+const SEARCH_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub async fn search_registry(request: RegistrySearchRequest) -> Result<RegistrySearchResult> {
     let storage = TokenStorage::new()?;
     let config = storage.load_config()?;
 
-    let registry_url = request.registry.unwrap_or(config.default_registry);
-    debug!("Searching packages in registry: {registry_url}");
+    let registry_url = request.registry.clone().unwrap_or(config.default_registry);
+    let token = storage
+        .get_auth_for_registry(&registry_url)
+        .ok()
+        .flatten()
+        .map(|auth| auth.tokens.access_token);
+    search_registry_at(&registry_url, token.as_deref(), request).await
+}
+
+/// Searches `registry_url` with the registry's retry policy: connection
+/// errors, timeouts and 5xx answers are retried three times (see
+/// `butterflow_core::registry::get_registry_with_retry`).
+async fn search_registry_at(
+    registry_url: &str,
+    token: Option<&str>,
+    request: RegistrySearchRequest,
+) -> Result<RegistrySearchResult> {
+    let client = butterflow_core::registry::registry_http_client()
+        .connect_timeout(SEARCH_CONNECT_TIMEOUT)
+        .timeout(SEARCH_TIMEOUT)
+        .build()?;
+    search_registry_with(&client, registry_url, token, request).await
+}
+
+/// [`search_registry_at`] with a given client (tests use short timeouts).
+async fn search_registry_with(
+    client: &reqwest::Client,
+    registry_url: &str,
+    token: Option<&str>,
+    request: RegistrySearchRequest,
+) -> Result<RegistrySearchResult> {
+    debug!(
+        "Searching packages in registry: {}",
+        butterflow_core::registry::redact_url(registry_url)
+    );
 
     let endpoint = format!("{registry_url}/api/v1/registry/search");
     let mut query_params: Vec<(&str, String)> = Vec::new();
@@ -172,31 +213,48 @@ pub async fn search_registry(request: RegistrySearchRequest) -> Result<RegistryS
     query_params.push(("page", page.to_string()));
     query_params.push(("limit", limit.to_string()));
 
-    let client = butterflow_core::registry::registry_http_client().build()?;
-    let mut reqwest_request = client.get(&endpoint).query(&query_params);
+    let (status, body) =
+        butterflow_core::registry::get_registry_with_retry(client, &endpoint, |builder| {
+            let builder = builder.query(&query_params);
+            match token {
+                Some(token) => builder.header("Authorization", format!("Bearer {token}")),
+                None => builder,
+            }
+        })
+        .await?;
 
-    if let Ok(Some(auth)) = storage.get_auth_for_registry(&registry_url) {
-        reqwest_request = reqwest_request.header(
-            "Authorization",
-            format!("Bearer {}", auth.tokens.access_token),
-        );
-    }
-
-    let response = reqwest_request.send().await?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let error_text = response.text().await.unwrap_or_default();
+    if !status.is_success() {
         return Err(anyhow!(
             "Search failed with status {}: {}",
             status,
-            error_text
+            error_body_excerpt(&body)
         ));
     }
 
-    let response_body: RegistrySearchResponse = response.json().await?;
+    let response_body: RegistrySearchResponse = serde_json::from_slice(&body)?;
     Ok(RegistrySearchResult {
         response: response_body,
+        public_registry: butterflow_core::registry::is_public_registry(registry_url),
     })
+}
+
+/// A registry's error body as shown to the user: it is untrusted text, so
+/// control characters (terminal escapes) are dropped, whitespace is folded
+/// and it is cut to 300 characters.
+fn error_body_excerpt(body: &[u8]) -> String {
+    const LIMIT: usize = 300;
+    let text = String::from_utf8_lossy(body);
+    let cleaned = text
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !c.is_control())
+        .collect::<String>();
+    let folded = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if folded.chars().count() > LIMIT {
+        format!("{}…", folded.chars().take(LIMIT).collect::<String>())
+    } else {
+        folded
+    }
 }
 
 fn pagination_from_size_from(size: u32, from: u32) -> (u32, u32) {
@@ -356,6 +414,149 @@ fn is_non_empty_list(value: Option<&Vec<String>>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the fake registry answers, request by request.
+    #[derive(Clone, Copy)]
+    enum Answer {
+        Status(u16),
+        /// Accept the request and never answer.
+        Stall,
+        Ok,
+    }
+
+    /// A registry that gives `answers` in order (then `Ok` with an empty
+    /// result). Gives its URL and the request heads it saw.
+    async fn fake_search_registry(
+        answers: Vec<Answer>,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let url = format!("http://{}", listener.local_addr().expect("address"));
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = std::sync::Arc::clone(&seen);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                // Read through the end of the head: one read may not hold it.
+                let mut head = Vec::new();
+                let mut buffer = [0u8; 1024];
+                while !head.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match stream.read(&mut buffer).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => head.extend_from_slice(&buffer[..read]),
+                    }
+                }
+                let attempt = {
+                    let mut seen = recorded.lock().expect("seen");
+                    seen.push(String::from_utf8_lossy(&head).to_string());
+                    seen.len()
+                };
+                let answer = answers.get(attempt - 1).copied().unwrap_or(Answer::Ok);
+                let (status, body) = match answer {
+                    Answer::Stall => {
+                        tokio::spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                            drop(stream);
+                        });
+                        continue;
+                    }
+                    Answer::Status(code) => {
+                        (format!("{code} Fault"), "fault \u{1b}[31mred".to_string())
+                    }
+                    Answer::Ok => (
+                        "200 OK".to_string(),
+                        r#"{"total":0,"packages":[]}"#.to_string(),
+                    ),
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        (url, seen)
+    }
+
+    #[tokio::test]
+    async fn search_retries_a_5xx_answer_with_query_and_auth() {
+        let (url, seen) = fake_search_registry(vec![Answer::Status(503)]).await;
+        let request = RegistrySearchRequest {
+            query: Some("legacy logger".to_string()),
+            ..Default::default()
+        };
+        let result = search_registry_at(&url, Some("tok-123"), request)
+            .await
+            .expect("search succeeds on the second try");
+        assert_eq!(result.response.total, 0);
+        let seen = seen.lock().expect("seen");
+        assert_eq!(seen.len(), 2);
+        for head in seen.iter() {
+            assert!(head.contains("q=legacy+logger"), "query sent: {head}");
+            assert!(
+                head.to_ascii_lowercase()
+                    .contains("authorization: bearer tok-123"),
+                "auth sent: {head}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn search_does_not_retry_a_4xx_answer() {
+        let (url, seen) = fake_search_registry(vec![Answer::Status(404)]).await;
+        let error = search_registry_at(&url, None, RegistrySearchRequest::default())
+            .await
+            .expect_err("404 fails");
+        assert_eq!(seen.lock().expect("seen").len(), 1);
+        let message = error.to_string();
+        assert!(message.contains("404"), "{message}");
+        // The body is shown without its terminal escape.
+        assert!(!message.contains('\u{1b}'), "{message:?}");
+    }
+
+    #[tokio::test]
+    async fn search_retries_a_stalled_answer_after_its_timeout() {
+        let (url, seen) = fake_search_registry(vec![Answer::Stall]).await;
+        let client = butterflow_core::registry::registry_http_client()
+            .timeout(std::time::Duration::from_millis(200))
+            .build()
+            .unwrap();
+        let result = search_registry_with(&client, &url, None, RegistrySearchRequest::default())
+            .await
+            .expect("second try answers");
+        assert_eq!(result.response.total, 0);
+        assert_eq!(seen.lock().expect("seen").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn search_reports_a_refused_connection_with_its_attempts() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = closed.local_addr().unwrap();
+        drop(closed);
+        // A custom registry URL with credentials in it: they never show.
+        let url = format!("http://alice:pa55@{address}");
+        let error = search_registry_at(&url, None, RegistrySearchRequest::default())
+            .await
+            .expect_err("nothing listens");
+        let message = error.to_string();
+        assert!(message.contains("4 attempts"), "{message}");
+        assert!(message.contains("/api/v1/registry/search"), "{message}");
+        assert!(
+            !message.contains("alice") && !message.contains("pa55"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn error_body_excerpt_is_plain_and_short() {
+        assert_eq!(
+            error_body_excerpt(b"bad\x1b[2J\r\nrequest"),
+            "bad[2J request"
+        );
+        assert_eq!(error_body_excerpt(&[b'x'; 400]).chars().count(), 301);
+    }
 
     fn sample_package() -> RegistrySearchPackage {
         RegistrySearchPackage {

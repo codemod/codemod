@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// A position in source code (0-indexed line and column).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -155,18 +156,23 @@ impl SymbolLocation {
 pub struct FileReferences {
     /// Path to the file
     pub file_path: PathBuf,
-    /// Source content of the file (needed to create SgRoot)
-    pub content: String,
+    /// Source content of the file (needed to create SgRoot). Shared with
+    /// the provider's copy: a large file is not copied per answer.
+    pub content: Arc<str>,
     /// Symbol locations within this file
     pub locations: Vec<SymbolLocation>,
 }
 
 impl FileReferences {
     /// Create a new file references entry.
-    pub fn new(file_path: PathBuf, content: String, locations: Vec<SymbolLocation>) -> Self {
+    pub fn new(
+        file_path: PathBuf,
+        content: impl Into<Arc<str>>,
+        locations: Vec<SymbolLocation>,
+    ) -> Self {
         Self {
             file_path,
-            content,
+            content: content.into(),
             locations,
         }
     }
@@ -262,8 +268,9 @@ impl DefinitionOptions {
 pub struct DefinitionResult {
     /// The symbol location
     pub location: SymbolLocation,
-    /// Source content of the file (needed to create SgRoot)
-    pub content: String,
+    /// Source content of the file (needed to create SgRoot). Shared with
+    /// the provider's copy: a large file is not copied per answer.
+    pub content: Arc<str>,
     /// The kind of definition (local, import, or external)
     pub kind: DefinitionKind,
     /// The name the definition is exported under from its module
@@ -275,10 +282,14 @@ pub struct DefinitionResult {
 
 impl DefinitionResult {
     /// Create a new definition result.
-    pub fn new(location: SymbolLocation, content: String, kind: DefinitionKind) -> Self {
+    pub fn new(
+        location: SymbolLocation,
+        content: impl Into<Arc<str>>,
+        kind: DefinitionKind,
+    ) -> Self {
         Self {
             location,
-            content,
+            content: content.into(),
             kind,
             export_name: None,
         }

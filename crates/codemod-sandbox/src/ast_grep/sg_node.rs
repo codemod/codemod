@@ -90,11 +90,112 @@ impl SgRootInner {
         ))
     }
 
+    /// The file this root was parsed from, as given.
+    pub(crate) fn filename(&self) -> Option<&str> {
+        self.filename.as_deref()
+    }
+
+    /// The file's path inside the target, when it has one.
+    pub(crate) fn relative_filename(&self) -> Option<&str> {
+        self.relative_filename.as_deref()
+    }
+
     pub(crate) fn text_id(&self) -> usize {
         *self
             .text_id
             .get_or_init(|| text_id_of(&document_source(&self.grep)) as u64) as usize
     }
+
+    /// Reconstruct a hosted input with the text it was parsed from, keeping
+    /// the step's provider attached so the normal snapshot checks apply.
+    #[cfg(feature = "native")]
+    pub(crate) fn with_hosted_source(self: Arc<Self>, text: String, lang: Lang) -> Arc<Self> {
+        if lang == *self.grep.lang() && text == document_source(&self.grep) {
+            return self;
+        }
+        Arc::new(Self {
+            grep: AstGrep::new(text, lang),
+            filename: self.filename.clone(),
+            relative_filename: self.relative_filename.clone(),
+            target_directory: self.target_directory.clone(),
+            canonical_filename: self.canonical_filename.clone(),
+            text_id: std::sync::OnceLock::new(),
+            rename_to: Mutex::new(None),
+            matched_snapshot: Mutex::new(None),
+            semantic_provider: self.semantic_provider.clone(),
+            current_file_path: self.current_file_path.clone(),
+            transformed_file: false,
+        })
+    }
+}
+
+/// Texts at least this long are kept as JS strings by [`large_text`].
+const LARGE_TEXT: usize = 64 * 1024;
+/// How many of them a runtime keeps, most recently used first.
+const LARGE_TEXTS_KEPT: usize = 8;
+
+/// JS strings this runtime made for large texts (a whole bundle's
+/// `root.source()` or `program.text()`). Code that reads one again and
+/// again, such as a memo checked against `program.text()` on every lookup,
+/// gets the same string back instead of the file converted afresh each
+/// call, which on a large file costs more than the lookup itself.
+#[derive(Default)]
+pub(crate) struct LargeTexts<'js>(std::cell::RefCell<Vec<LargeText<'js>>>);
+
+struct LargeText<'js> {
+    /// Held weakly so the address can't be reused by another root while
+    /// the entry exists; the tree itself is not kept alive.
+    root: std::sync::Weak<SgRootInner>,
+    /// Byte range, and whether it is `root.source()` rather than a node.
+    key: (usize, usize, bool),
+    text: rquickjs::String<'js>,
+}
+
+unsafe impl<'js> JsLifetime<'js> for LargeTexts<'js> {
+    type Changed<'to> = LargeTexts<'to>;
+}
+
+/// `text` (the text of `key` in `root`, which never changes) as a JS string,
+/// shared by every call while it stays among the last few large ones.
+fn large_text<'js>(
+    ctx: &Ctx<'js>,
+    root: &Arc<SgRootInner>,
+    key: (usize, usize, bool),
+    text: &str,
+) -> Result<rquickjs::String<'js>> {
+    if text.len() < LARGE_TEXT {
+        return rquickjs::String::from_str(ctx.clone(), text);
+    }
+    if let Some(cache) = ctx.userdata::<LargeTexts<'js>>() {
+        let mut entries = cache.0.borrow_mut();
+        if let Some(at) = entries
+            .iter()
+            .position(|entry| entry.key == key && entry.root.as_ptr() == Arc::as_ptr(root))
+        {
+            let entry = entries.remove(at);
+            let found = entry.text.clone();
+            entries.insert(0, entry);
+            return Ok(found);
+        }
+    }
+    let made = rquickjs::String::from_str(ctx.clone(), text)?;
+    if ctx.userdata::<LargeTexts<'js>>().is_none() {
+        // Fails only while the cache is borrowed, which it is not here.
+        let _ = ctx.store_userdata(LargeTexts::default());
+    }
+    if let Some(cache) = ctx.userdata::<LargeTexts<'js>>() {
+        let mut entries = cache.0.borrow_mut();
+        entries.insert(
+            0,
+            LargeText {
+                root: Arc::downgrade(root),
+                key,
+                text: made.clone(),
+            },
+        );
+        entries.truncate(LARGE_TEXTS_KEPT);
+    }
+    Ok(made)
 }
 
 /// [`SgRootInner::text_id`] of a tree parsed from `text`.
@@ -116,6 +217,12 @@ pub(crate) struct SgRootInner {
     canonical_filename: std::sync::OnceLock<String>,
     /// See [`SgRootInner::text_id`].
     text_id: std::sync::OnceLock<u64>,
+    /// The last provider snapshot found equal to this root's text, held so
+    /// its address can't be reused: a query on a large file then compares
+    /// one pointer instead of the whole text (see
+    /// [`SgRootInner::snapshot_mismatch`]).
+    #[cfg(feature = "native")]
+    matched_snapshot: Mutex<Option<Arc<str>>>,
     /// Optional semantic provider for symbol indexing (native only)
     #[cfg(feature = "native")]
     pub(crate) semantic_provider: Option<Arc<dyn SemanticProvider>>,
@@ -176,8 +283,9 @@ impl<'js> SgRootRjs<'js> {
             .unwrap_or_else(|| self.inner.filename.clone().unwrap_or_default()))
     }
 
-    pub fn source(&self) -> Result<String> {
-        Ok(document_source(&self.inner.grep).into_owned())
+    pub fn source(&self, ctx: Ctx<'js>) -> Result<rquickjs::String<'js>> {
+        let source = document_source(&self.inner.grep);
+        large_text(&ctx, &self.inner, (0, source.len(), true), &source)
     }
 
     /// Node builders for this root's language, printing in its file's style:
@@ -312,7 +420,17 @@ impl<'js> SgRootRjs<'js> {
                 .userdata::<crate::sandbox::engine::execution_engine::DryRunExecutionFlag>()
                 .map(|flag| flag.0)
                 .unwrap_or(false);
+            let path = std::path::Path::new(file_path);
+            // The run reports this write with its other changes.
+            let observe = |before: Option<String>, dry_run: bool| {
+                if let Some(files) =
+                    ctx.userdata::<crate::sandbox::engine::target_files::TargetFiles>()
+                {
+                    files.note_direct_write(path, before, &content, dry_run);
+                }
+            };
             if dry_run {
+                observe(std::fs::read_to_string(path).ok(), true);
                 return Ok(());
             }
 
@@ -332,18 +450,31 @@ impl<'js> SgRootRjs<'js> {
                 }
             }
 
-            let path = std::path::Path::new(file_path);
+            // 2.1 compatibility mode: as in 2.1, the provider takes the new
+            // text, so later `definition()`/`references()` in this step see
+            // the write (a codemod that writes one file twice builds on its
+            // first write rather than over it).
+            let compat = crate::ast_grep::compat::of(&ctx).is_some();
             // Answers describe the step's start: pin the old text before it
             // goes, so the rest of the step doesn't see this write.
-            if let Some(ref provider) = self.inner.semantic_provider {
-                let _ = provider.snapshot_content(path);
+            if !compat {
+                if let Some(ref provider) = self.inner.semantic_provider {
+                    let _ = provider.snapshot_content(path);
+                }
             }
+            let before = std::fs::read_to_string(path).ok();
             std::fs::write(path, &content).map_err(|e| {
                 Exception::throw_message(
                     &ctx,
                     &format!("Failed to write file '{}': {}", file_path, e),
                 )
             })?;
+            observe(before, false);
+            if compat {
+                if let Some(ref provider) = self.inner.semantic_provider {
+                    let _ = provider.notify_file_processed(path, &content);
+                }
+            }
 
             Ok(())
         }
@@ -677,10 +808,24 @@ impl SgRootInner {
     }
 
     #[cfg(feature = "native")]
-    fn snapshot_mismatch(&self, snapshot: &str, method: &str) -> Option<String> {
-        if *snapshot == *document_source(&self.grep) {
+    fn snapshot_mismatch(&self, snapshot: &Arc<str>, method: &str) -> Option<String> {
+        let mut matched = self
+            .matched_snapshot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // A provider hands back the same pinned text for the whole step:
+        // compare the text once, not on every query.
+        if matched
+            .as_ref()
+            .is_some_and(|known| Arc::ptr_eq(known, snapshot))
+        {
             return None;
         }
+        if **snapshot == *document_source(&self.grep) {
+            *matched = Some(Arc::clone(snapshot));
+            return None;
+        }
+        drop(matched);
         let name = self
             .relative_filename
             .as_deref()
@@ -785,6 +930,8 @@ impl<'js> SgRootRjs<'js> {
                     canonical_filename: std::sync::OnceLock::new(),
                     text_id: std::sync::OnceLock::new(),
                     #[cfg(feature = "native")]
+                    matched_snapshot: Mutex::new(None),
+                    #[cfg(feature = "native")]
                     semantic_provider: None,
                     #[cfg(feature = "native")]
                     current_file_path: None,
@@ -813,6 +960,8 @@ impl<'js> SgRootRjs<'js> {
                     canonical_filename: std::sync::OnceLock::new(),
                     text_id: std::sync::OnceLock::new(),
                     #[cfg(feature = "native")]
+                    matched_snapshot: Mutex::new(None),
+                    #[cfg(feature = "native")]
                     semantic_provider: None,
                     #[cfg(feature = "native")]
                     current_file_path: None,
@@ -838,6 +987,8 @@ impl<'js> SgRootRjs<'js> {
                 rename_to: Mutex::new(None),
                 canonical_filename: std::sync::OnceLock::new(),
                 text_id: std::sync::OnceLock::new(),
+                #[cfg(feature = "native")]
+                matched_snapshot: Mutex::new(None),
                 #[cfg(feature = "native")]
                 semantic_provider: None,
                 #[cfg(feature = "native")]
@@ -867,6 +1018,7 @@ impl<'js> SgRootRjs<'js> {
                 rename_to: Mutex::new(None),
                 canonical_filename: std::sync::OnceLock::new(),
                 text_id: std::sync::OnceLock::new(),
+                matched_snapshot: Mutex::new(None),
                 semantic_provider,
                 current_file_path,
                 transformed_file: false,
@@ -1049,41 +1201,28 @@ unsafe impl<'js> JsLifetime<'js> for SgNodeRjs<'js> {
     type Changed<'to> = SgNodeRjs<'to>;
 }
 
-/// Helper to find the tightest node containing a byte range.
+/// Helper to find the tightest node containing a byte range: from `root`,
+/// go into the first child containing it until a node matches it exactly or
+/// no child contains it.
 #[cfg(feature = "native")]
 fn find_node_at_range<'a>(
     root: &'a Node<'a, TSDoc>,
     start: usize,
     end: usize,
 ) -> Option<Node<'a, TSDoc>> {
-    let mut current = root.clone();
-
-    // traverse down to find the tightest node containing the range
+    let mut current = root.get_inner_node();
     loop {
-        let mut found_child = None;
-        for child in current.children() {
-            let child_range = child.range();
-            if child_range.start <= start && child_range.end >= end {
-                // This child contains our range, go deeper
-                found_child = Some(child);
-                break;
-            }
-        }
-
-        match found_child {
+        match first_child_containing(current, start, end) {
             Some(child) => {
-                // check if this child exactly matches or is tighter
-                let child_range = child.range();
-                if child_range.start == start && child_range.end == end {
-                    return Some(child);
+                if child.start_byte() == start && child.end_byte() == end {
+                    return Some(root.root().adopt(child));
                 }
                 current = child;
             }
             None => {
                 // no child contains the range, current is the tightest
-                let current_range = current.range();
-                if current_range.start <= start && current_range.end >= end {
-                    return Some(current);
+                if current.start_byte() <= start && current.end_byte() >= end {
+                    return Some(root.root().adopt(current));
                 }
                 return None;
             }
@@ -1091,10 +1230,50 @@ fn find_node_at_range<'a>(
     }
 }
 
+/// The first child of `node` whose range contains `start..end`.
+///
+/// Children are in order and do not overlap, so their ends never decrease:
+/// the ones ending before `start` come first, and tree-sitter skips them
+/// without making a node for each. That matters in a bundle, where one
+/// function body can hold thousands of statements and every semantic answer
+/// is turned back into a node this way.
+#[cfg(feature = "native")]
+fn first_child_containing(
+    node: tree_sitter::Node<'_>,
+    start: usize,
+    end: usize,
+) -> Option<tree_sitter::Node<'_>> {
+    let mut cursor = node.walk();
+    // Lands on the first child ending after `start - 1`, that is at or
+    // after `start`. With `start` 0 every child is a candidate.
+    let landed = if start == 0 {
+        cursor.goto_first_child()
+    } else {
+        cursor.goto_first_child_for_byte(start - 1).is_some()
+    };
+    if !landed {
+        return None;
+    }
+    loop {
+        let child = cursor.node();
+        if child.start_byte() > start {
+            return None;
+        }
+        if child.end_byte() >= end {
+            return Some(child);
+        }
+        if !cursor.goto_next_sibling() {
+            return None;
+        }
+    }
+}
+
 #[methods]
 impl<'js> SgNodeRjs<'js> {
-    pub fn text(&self) -> Result<String> {
-        Ok(self.inner_node.text().to_string())
+    pub fn text(&self, ctx: Ctx<'js>) -> Result<rquickjs::String<'js>> {
+        let text = self.inner_node.text();
+        let range = self.inner_node.range();
+        large_text(&ctx, &self.root, (range.start, range.end, false), &text)
     }
 
     pub fn is(&self, kind: String) -> Result<bool> {
@@ -1666,11 +1845,12 @@ impl<'js> SgNodeRjs<'js> {
                 language_core::ByteRange::new(byte_range.start as u32, byte_range.end as u32);
 
             let get = |path: &std::path::Path, range| {
-                provider
-                    .get_definition(path, range, def_options)
-                    .map_err(|e| {
-                        Exception::throw_message(&ctx, &format!("Failed to get definition: {}", e))
-                    })
+                super::compat::symbol_query(&ctx, || {
+                    provider.get_definition(path, range, def_options)
+                })
+                .map_err(|e| {
+                    Exception::throw_message(&ctx, &format!("Failed to get definition: {}", e))
+                })
             };
             let mut found = get(&file_path, range)?;
             // `follow`: a use of an imported name lands on its import binding
@@ -1756,7 +1936,8 @@ impl<'js> SgNodeRjs<'js> {
             let range =
                 language_core::ByteRange::new(byte_range.start as u32, byte_range.end as u32);
 
-            match provider.find_references(&file_path, range) {
+            match super::compat::symbol_query(&ctx, || provider.find_references(&file_path, range))
+            {
                 Ok(refs_result) => {
                     let result_array = rquickjs::Array::new(ctx.clone())?;
 
@@ -1814,13 +1995,16 @@ impl<'js> SgNodeRjs<'js> {
                                 &file_refs.content,
                                 &ranges,
                             );
-                            let grep = AstGrep::new(text, lang);
+                            let grep = parses::parse(&file_refs.file_path, &text, lang);
 
                             if let Ok(new_root) = SgRootRjs::try_new_with_semantic(
                                 grep,
                                 Some(file_refs.file_path.to_string_lossy().to_string()),
                                 self.root.semantic_provider.clone(),
-                                self.root.current_file_path.clone(),
+                                self.root
+                                    .current_file_path
+                                    .clone()
+                                    .or_else(|| self.root.filename.clone()),
                                 self.root.target_directory.as_deref(),
                             ) {
                                 file_obj.set("root", new_root.clone())?;
@@ -2053,6 +2237,10 @@ impl<'js> SgNodeRjs<'js> {
             match provider.get_type(&file_path, range) {
                 Ok(Some(type_str)) => type_str.into_js(&ctx),
                 Ok(None) => Ok(Value::new_null(ctx)),
+                // Says itself what to change.
+                Err(e @ language_core::SemanticError::Unsupported { .. }) => {
+                    Err(Exception::throw_message(&ctx, &e.to_string()))
+                }
                 Err(e) => Err(Exception::throw_message(
                     &ctx,
                     &format!("Failed to get type: {}", e),
@@ -2183,6 +2371,11 @@ mod flow_hop_cache_tests {
     }
 }
 
+/// The roots one semantic answer's nodes share, by file; `None` for a file
+/// that could not be parsed.
+#[cfg(feature = "native")]
+type AnswerRoots = std::collections::HashMap<std::path::PathBuf, Option<Arc<SgRootInner>>>;
+
 /// The queries behind `dataflow`, `callees` and `callers`.
 impl<'js> SgNodeRjs<'js> {
     #[cfg(feature = "native")]
@@ -2268,13 +2461,15 @@ impl<'js> SgNodeRjs<'js> {
 
         drop(cache);
         let engine_us = started.map(|start| start.elapsed().as_micros());
-        let mut roots = Vec::new();
+        let mut roots = AnswerRoots::new();
         let mut steps = Vec::new();
         for (file_index, file) in flow.files.iter().enumerate() {
             if file.steps.is_empty() {
                 continue;
             }
-            let Some(root) = self.root_for(&mut roots, &file.file_path, &file.content) else {
+            let Some(root) = self.root_for(&mut roots, &file.file_path, || {
+                Some(file.content.to_string())
+            }) else {
                 continue;
             };
             for (step_index, step) in file.steps.iter().enumerate() {
@@ -2403,10 +2598,12 @@ impl<'js> SgNodeRjs<'js> {
                 .iter()
                 .map(|file| (file.file_path.as_path(), file.content.as_str()))
                 .collect();
-            let mut roots = Vec::new();
+            let mut roots = AnswerRoots::new();
             let mut entries = Vec::new();
             for file in &graph.files {
-                let Some(root) = self.root_for(&mut roots, &file.file_path, &file.content) else {
+                let Some(root) =
+                    self.root_for(&mut roots, &file.file_path, || Some(file.content.clone()))
+                else {
                     continue;
                 };
                 for entry in &file.entries {
@@ -2435,11 +2632,9 @@ impl<'js> SgNodeRjs<'js> {
                 // member is declared (a library `.d.ts`, an interface).
                 if let Some(declaration) = &entry.declaration {
                     let found = (|| {
-                        let content = match contents.get(declaration.file_path.as_path()) {
-                            Some(content) => (*content).to_string(),
-                            None => std::fs::read_to_string(&declaration.file_path).ok()?,
-                        };
-                        let root = self.root_for(&mut roots, &declaration.file_path, &content)?;
+                        let root = self.root_for(&mut roots, &declaration.file_path, || {
+                            text_of(&contents, &declaration.file_path)
+                        })?;
                         let node = Self::node_in(&root, declaration.range)?;
                         Some((node, root))
                     })();
@@ -2459,21 +2654,15 @@ impl<'js> SgNodeRjs<'js> {
                 }
 
                 let call_site = entry.call_site.as_ref().and_then(|(path, call_range)| {
-                    let content = match contents.get(path.as_path()) {
-                        Some(content) => (*content).to_string(),
-                        None => std::fs::read_to_string(path).ok()?,
-                    };
-                    let root = self.root_for(&mut roots, path, &content)?;
+                    let root = self.root_for(&mut roots, path, || text_of(&contents, path))?;
                     let node = Self::node_in(&root, *call_range)?;
                     Some((node, root))
                 });
                 if !callees {
                     let callee = entry.callee.as_ref().and_then(|callee| {
-                        let content = match contents.get(callee.file_path.as_path()) {
-                            Some(content) => (*content).to_string(),
-                            None => std::fs::read_to_string(&callee.file_path).ok()?,
-                        };
-                        let root = self.root_for(&mut roots, &callee.file_path, &content)?;
+                        let root = self.root_for(&mut roots, &callee.file_path, || {
+                            text_of(&contents, &callee.file_path)
+                        })?;
                         let node = Self::node_in(&root, callee.range)?;
                         Some((node, root, callee.name.clone()))
                     });
@@ -2613,7 +2802,7 @@ impl<'js> SgNodeRjs<'js> {
         let file_path = std::path::PathBuf::from(filename);
         let snapshot = provider.snapshot_content(&file_path);
         if let Some(message) = snapshot
-            .as_deref()
+            .as_ref()
             .and_then(|text| self.root.snapshot_mismatch(text, method))
         {
             return Err(message);
@@ -2630,33 +2819,41 @@ impl<'js> SgNodeRjs<'js> {
     /// The root for a file a semantic answer points into: this node's root
     /// for its own file, otherwise one parsed from `content` and kept in
     /// `roots`, so every node of the answer in that file shares it.
+    /// `content` is read only for a file `roots` does not have yet: an
+    /// answer can name the same large file thousands of times.
     fn root_for(
         &self,
-        roots: &mut Vec<(std::path::PathBuf, Arc<SgRootInner>)>,
+        roots: &mut AnswerRoots,
         file_path: &std::path::Path,
-        content: &str,
+        content: impl FnOnce() -> Option<String>,
     ) -> Option<Arc<SgRootInner>> {
         let own = self.root.filename.as_ref().is_some_and(|name| {
-            let own_path = std::path::Path::new(name);
-            own_path == file_path || own_path.canonicalize().is_ok_and(|p| p == file_path)
+            std::path::Path::new(name) == file_path
+                || std::path::Path::new(self.root.canonical_filename()) == file_path
         });
         if own {
             return Some(Arc::clone(&self.root));
         }
-        if let Some((_, root)) = roots.iter().find(|(path, _)| path == file_path) {
-            return Some(Arc::clone(root));
+        if let Some(root) = roots.get(file_path) {
+            return root.clone();
         }
-        let lang = Lang::from_str(&detect_language_from_path(file_path)).ok()?;
-        let root = SgRootRjs::try_new_with_semantic(
-            parses::parse(file_path, content, lang),
-            Some(file_path.to_string_lossy().to_string()),
-            self.root.semantic_provider.clone(),
-            self.root.current_file_path.clone(),
-            self.root.target_directory.as_deref(),
-        )
-        .ok()?;
-        roots.push((file_path.to_path_buf(), Arc::clone(&root.inner)));
-        Some(root.inner)
+        let root = (|| {
+            let lang = Lang::from_str(&detect_language_from_path(file_path)).ok()?;
+            let root = SgRootRjs::try_new_with_semantic(
+                parses::parse(file_path, &content()?, lang),
+                Some(file_path.to_string_lossy().to_string()),
+                self.root.semantic_provider.clone(),
+                self.root
+                    .current_file_path
+                    .clone()
+                    .or_else(|| self.root.filename.clone()),
+                self.root.target_directory.as_deref(),
+            )
+            .ok()?;
+            Some(root.inner)
+        })();
+        roots.insert(file_path.to_path_buf(), root.clone());
+        root
     }
 
     /// The exception for a failed query: a query that does not apply to this
@@ -2784,6 +2981,45 @@ impl<'js> SgNodeRjs<'js> {
         Some(Self::from_match(&self.root, node.into()))
     }
 
+    /// Python: the name of the attribute this node is (`run` of `s.run`) or
+    /// calls (`run` of `s.run()`).
+    pub(crate) fn python_attribute(&self) -> Option<Self> {
+        let node = self.inner_node.get_node();
+        let node = if node.kind() == "call" {
+            node.field("function")?
+        } else {
+            node.clone()
+        };
+        if node.kind() != "attribute" {
+            return None;
+        }
+        let name = node.field("attribute")?;
+        Some(Self::from_match(&self.root, name.into()))
+    }
+
+    /// The Python static method declared by this function or its name.
+    pub(crate) fn python_static_method(&self) -> Option<Self> {
+        let node = self.inner_node.get_node();
+        let function = if node.kind() == "identifier" {
+            let parent = node.parent()?;
+            if parent.field("name")?.range() != node.range() {
+                return None;
+            }
+            parent
+        } else {
+            node.clone()
+        };
+        if function.kind() != "function_definition" {
+            return None;
+        }
+        let decorated = function.parent()?;
+        (decorated.kind() == "decorated_definition"
+            && decorated
+                .children()
+                .any(|child| child.kind() == "decorator" && child.text().trim() == "@staticmethod"))
+        .then(|| Self::from_match(&self.root, function.into()))
+    }
+
     /// The nearest function around this node, or the node itself when it is one.
     pub(crate) fn enclosing_function(&self) -> Option<Self> {
         const FUNCTIONS: &[&str] = &[
@@ -2796,6 +3032,9 @@ impl<'js> SgNodeRjs<'js> {
             "method_definition",
             "function_definition",
             "lambda",
+            // Rust
+            "function_item",
+            "closure_expression",
         ];
         if FUNCTIONS.contains(&&*self.inner_node.kind()) {
             return Some(self.clone());
@@ -2897,6 +3136,18 @@ pub(crate) fn root_for_text(
     Some(root.inner)
 }
 
+/// A file's text as a call graph answer gave it, or else as it is on disk.
+#[cfg(feature = "native")]
+fn text_of(
+    contents: &std::collections::HashMap<&std::path::Path, &str>,
+    path: &std::path::Path,
+) -> Option<String> {
+    match contents.get(path) {
+        Some(content) => Some((*content).to_string()),
+        None => std::fs::read_to_string(path).ok(),
+    }
+}
+
 /// The text of another file for a root the transform may edit and write,
 /// with `ranges` (into `snapshot`, the text answers describe) moved onto it.
 /// Answers describe the step's start, but a root built from that text would
@@ -2976,12 +3227,15 @@ fn definition_value<'js>(
             std::slice::from_ref(&range),
         );
         range = ranges[0];
-        let grep = AstGrep::new(text, lang);
+        let grep = parses::parse(&loc.file_path, &text, lang);
         match SgRootRjs::try_new_with_semantic(
             grep,
             Some(loc.file_path.to_string_lossy().to_string()),
             own_root.semantic_provider.clone(),
-            own_root.current_file_path.clone(),
+            own_root
+                .current_file_path
+                .clone()
+                .or_else(|| own_root.filename.clone()),
             own_root.target_directory.as_deref(),
         ) {
             Ok(new_root) => new_root.inner,
@@ -3394,6 +3648,127 @@ mod splice_tests {
         for edit in [(2, 4, String::new()), (12, 30, String::new())] {
             let error = splice_edits("a = 1;", 10, vec![edit]).unwrap_err();
             assert!(error.contains("outside this node"), "{error}");
+        }
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod large_text_tests {
+    use super::SgRootRjs;
+
+    /// Large texts are handed back from a cache: each root still gets its
+    /// own text, the same one on every call, for nodes and `source()`.
+    #[test]
+    fn each_root_gets_its_own_large_text() {
+        let runtime = rquickjs::Runtime::new().unwrap();
+        let context = rquickjs::Context::full(&runtime).unwrap();
+        // Same length, different text: only the root tells them apart.
+        let text = |name: &str| {
+            (0..20_000)
+                .map(|i| format!("{name}{i};\n"))
+                .collect::<String>()
+        };
+        let (a, b) = (text("a"), text("b"));
+        assert!(a.len() > super::LARGE_TEXT);
+        context.with(|ctx| {
+            for (name, source) in [("a", &a), ("b", &b)] {
+                let root =
+                    SgRootRjs::try_new("javascript".into(), source.clone(), None, None).unwrap();
+                ctx.globals().set(name, root).unwrap();
+            }
+            ctx.globals().set("A", a.clone()).unwrap();
+            ctx.globals().set("B", b.clone()).unwrap();
+            let checks: Vec<bool> = ctx
+                .eval(
+                    r#"[
+                        a.root().text() === A,
+                        b.root().text() === B,
+                        a.root().text() === A,
+                        a.source() === A,
+                        b.source() === B,
+                        a.root().child(0).text() === A.slice(0, A.indexOf(";") + 1),
+                        a.root().text() !== b.root().text(),
+                    ]"#,
+                )
+                .unwrap();
+            assert_eq!(checks, vec![true; 7]);
+        });
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod find_node_at_range_tests {
+    use super::{find_node_at_range, AstGrep, Lang, Node, TSDoc};
+    use std::str::FromStr;
+
+    /// The scan `find_node_at_range` replaced: every child of every level.
+    fn by_scanning<'a>(
+        root: &'a Node<'a, TSDoc>,
+        start: usize,
+        end: usize,
+    ) -> Option<Node<'a, TSDoc>> {
+        let mut current = root.clone();
+        loop {
+            let found = current.children().find(|child| {
+                let range = child.range();
+                range.start <= start && range.end >= end
+            });
+            match found {
+                Some(child) => {
+                    let range = child.range();
+                    if range.start == start && range.end == end {
+                        return Some(child);
+                    }
+                    current = child;
+                }
+                None => {
+                    let range = current.range();
+                    return (range.start <= start && range.end >= end).then_some(current);
+                }
+            }
+        }
+    }
+
+    /// Same node as the scan for every node's range, empty ranges at every
+    /// node boundary and a few ranges no node has, on a bundle-shaped file
+    /// (one function with thousands of statements, minified lines).
+    #[test]
+    fn finds_the_node_the_scan_found() {
+        let mut source = String::from("(function(){\n");
+        for i in 0..400 {
+            source.push_str(&format!(
+                "var a{i}=function(x){{return x+{i}}};a{i}(/*c*/{i});"
+            ));
+            if i % 150 == 0 {
+                source.push('\n');
+            }
+        }
+        source.push_str("})();\n");
+        let grep = AstGrep::new(source.as_str(), Lang::from_str("javascript").unwrap());
+        let root = grep.root();
+        let mut ranges = Vec::new();
+        // Every fifth node keeps the slow scan's run short.
+        for node in root.dfs().step_by(5) {
+            let range = node.range();
+            ranges.push((range.start, range.end));
+            ranges.push((range.start, range.start));
+            ranges.push((range.end, range.end));
+            ranges.push((range.start + 1, range.end));
+        }
+        ranges.push((0, 0));
+        ranges.push((source.len(), source.len()));
+        ranges.push((0, source.len() + 1));
+        for (start, end) in ranges {
+            if start > end {
+                continue;
+            }
+            let fast = find_node_at_range(&root, start, end);
+            let slow = by_scanning(&root, start, end);
+            assert_eq!(
+                fast.map(|node| node.get_inner_node().id()),
+                slow.map(|node| node.get_inner_node().id()),
+                "{start}..{end}"
+            );
         }
     }
 }

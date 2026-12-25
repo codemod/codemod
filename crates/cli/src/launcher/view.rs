@@ -111,6 +111,8 @@ pub enum Action {
     Exit,
     /// Run the dry run's workflow again, for real.
     Apply,
+    /// Ctrl-C while the run is stopping: quit without waiting for it.
+    ForceQuit,
 }
 
 pub struct RunView {
@@ -237,8 +239,10 @@ impl RunView {
                 self.log(None, notice.clone());
                 self.experimental_notices.push(notice);
             }
-            Event::Compat { package } if self.own_workflow => {
-                let notice = crate::compat_notice(&package);
+            Event::Compat {
+                package, pinned, ..
+            } if self.own_workflow => {
+                let notice = crate::compat_notice(&package, pinned);
                 self.log(None, notice.clone());
                 self.experimental_notices.push(notice);
             }
@@ -267,7 +271,7 @@ impl RunView {
                     step.total = total;
                 }
             }
-            Event::StepLog { at, line } => self.log(Some(at.position), line),
+            Event::StepLog { at, line, .. } => self.log(Some(at.position), line),
             Event::RunLog { line, .. } => self.log(None, line),
             Event::StepAgent {
                 at: StepAt { position, .. },
@@ -411,11 +415,12 @@ impl RunView {
         });
     }
 
-    /// A `choose(...)` step's question.
+    /// A `choose(...)` step's question, starting on option `selected`.
     pub fn ask_choice(
         &mut self,
         question: String,
         options: Vec<String>,
+        selected: usize,
         reply: Sender<Option<String>>,
     ) {
         self.modal = Some(Modal::Agent {
@@ -427,7 +432,7 @@ impl RunView {
                     available: true,
                 })
                 .collect(),
-            selected: 0,
+            selected,
             reply,
             question: Some(question),
         });
@@ -601,6 +606,8 @@ impl RunView {
                     }
                     if !self.stopping {
                         self.confirm_stop(None);
+                    } else if ctrl_c {
+                        return Action::ForceQuit;
                     }
                     return Action::None;
                 }
@@ -700,6 +707,8 @@ mod tests {
     fn only_an_own_workflow_shows_the_upgrade_hint() {
         let compat = || Event::Compat {
             package: "@nodejs/x".into(),
+            pinned: false,
+            published: true,
         };
         let mut registry = RunView::new("demo", false);
         registry.apply(compat());
@@ -711,7 +720,7 @@ mod tests {
         own.apply(compat());
         assert_eq!(
             own.experimental_notices,
-            [crate::compat_notice("@nodejs/x")]
+            [crate::compat_notice("@nodejs/x", false)]
         );
     }
 
@@ -744,7 +753,7 @@ mod tests {
 
         // A choose(...) step's list is withdrawn like an approval.
         let (reply, _answer) = channel();
-        view.ask_choice("Which one?".into(), vec!["a".into()], reply);
+        view.ask_choice("Which one?".into(), vec!["a".into()], 0, reply);
         view.withdraw_approval();
         assert!(view.modal.is_none());
     }
@@ -771,10 +780,12 @@ mod tests {
         view.apply(Event::StepLog {
             at: StepAt::top(1),
             line: "renamed 2× in a.ts".into(),
+            stdout: false,
         });
         view.apply(Event::RunLog {
             step: None,
             line: "hello\n  world\n".into(),
+            stdout: false,
         });
 
         assert_eq!(view.run_id.as_deref(), Some("run-1"));
@@ -899,6 +910,7 @@ mod tests {
             step_name: None,
             parent_step_id: None,
             parent_step_name: None,
+            sensitive: false,
         };
         let recorded = vec![diff("a.ts", "0"), diff("b.ts", "1")];
         view.add_recorded_diffs(&recorded[..1]);
@@ -1022,6 +1034,19 @@ mod tests {
         assert_eq!(answer.try_recv().unwrap(), Decision::Deferred);
         assert!(view.modal.is_none());
         assert!(view.stopping);
+    }
+
+    #[test]
+    fn ctrl_c_while_stopping_asks_to_quit_now() {
+        let mut view = RunView::new("demo", false);
+        started(&mut view);
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(view.key(ctrl_c), Action::None);
+        assert_eq!(view.key(ctrl_c), Action::Stop);
+        assert!(view.stopping);
+        assert_eq!(view.key(ctrl_c), Action::ForceQuit);
+        // `q` doesn't: only Ctrl-C escalates.
+        assert_eq!(view.key(key(KeyCode::Char('q'))), Action::None);
     }
 
     #[test]

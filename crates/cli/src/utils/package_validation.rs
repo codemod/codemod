@@ -576,6 +576,11 @@ const EXECUTABLE_TASKS: &[&str] = &[
     "codemod",
     "agent",
     "shard",
+    "http",
+    "dependencyGraph",
+    "branch",
+    "commit",
+    "pullRequest",
 ];
 
 fn inspect_typescript(workflow_path: &Path) -> Result<codemod_workflow::Inspection> {
@@ -1136,5 +1141,27 @@ nodes:
         assert!(error
             .to_string()
             .contains("does not define runnable behavior"));
+    }
+
+    /// A workflow.ts whose steps are an `http` call and an approval (corpus
+    /// v2demo2-08, as `workflow upgrade` leaves it) runs: validate accepts it.
+    #[test]
+    fn validate_package_behavior_structure_accepts_an_http_workflow() {
+        let temp_dir = tempdir().unwrap();
+        let mut manifest = manifest_with("example");
+        manifest.workflow = Some("workflow.ts".to_string());
+        fs::write(
+            temp_dir.path().join("workflow.ts"),
+            r#"import { approval, http, step } from "codemod/workflow";
+export default async function main({ params }: { params: { url: string } }) {
+  const response = await step("Notify once", http(params.url, { method: "POST", json: { ready: true } }));
+  await step(approval("Continue after notifying?"));
+  return response.skipped ? null : response.json;
+}
+"#,
+        )
+        .unwrap();
+
+        validate_package_behavior_structure(temp_dir.path(), &manifest).unwrap();
     }
 }

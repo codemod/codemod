@@ -46,7 +46,7 @@ pub(crate) fn lexical<T>(query: impl FnOnce() -> T) -> T {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct ReceiverContext {
+pub(crate) struct ReceiverContext {
     method_file: PathBuf,
     method: u32,
     instance_file: PathBuf,
@@ -64,6 +64,12 @@ impl ReceiverContext {
 
     fn matches(&self, path: &Path, function: Option<u32>) -> bool {
         path == self.method_file && function == Some(self.method)
+    }
+
+    /// The receiver context lookups on this thread resolve under, whichever
+    /// function it is for: part of what a call resolves to.
+    pub(crate) fn active() -> Option<Self> {
+        RECEIVER.with(|ctx| ctx.borrow().clone())
     }
 
     pub(super) fn current(path: &Path, function: Option<u32>) -> Option<Self> {

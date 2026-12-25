@@ -51,7 +51,7 @@ impl Ws {
         let location = &found.location;
         let text = &found.content[location.range.start as usize..location.range.end as usize];
         match location.kind {
-            SymbolKind::Namespace => assert_eq!(text, found.content),
+            SymbolKind::Namespace => assert_eq!(text, &*found.content),
             _ => assert_eq!(text, location.name),
         }
         Some(format!(

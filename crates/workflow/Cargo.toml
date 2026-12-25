@@ -26,6 +26,7 @@ ignore = { workspace = true }
 oxc = { version = "0.99.0", features = ["transformer", "codegen", "semantic"] }
 rquickjs = { version = "0.11", default-features = false, features = ["loader", "macro", "classes", "properties", "futures"] }
 regex = { workspace = true }
+percent-encoding = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
@@ -36,5 +37,10 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 uuid = { workspace = true }
 
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
+language-core = { workspace = true }
+language-rust = { workspace = true }
 tempfile = { workspace = true }

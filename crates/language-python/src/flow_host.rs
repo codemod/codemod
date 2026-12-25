@@ -7,15 +7,16 @@
 //! them are unresolved.
 
 use crate::entry_points::BuiltinEntryPoints;
-use crate::flow::build_file_flow;
+use crate::flow::build_file_flow_with_resolution;
 use crate::ty::TySession;
 use language_core::{
-    ByteRange, CallGraphOptions, CallGraphResult, EntryPoint, EntryPointRule, FileSnapshot,
-    FlowEdgeKind, FlowNodeKind, FlowOptions, FlowResult, FunctionEntry, FunctionRef,
-    MutationOptions, MutationsResult, SemanticResult, UnparsedFile,
+    ByteRange, CallGraphOptions, CallGraphResult, DefinitionKind, DefinitionOptions,
+    DefinitionResult, EntryPoint, EntryPointRule, FileSnapshot, FlowEdgeKind, FlowNodeKind,
+    FlowOptions, FlowResult, FunctionEntry, FunctionRef, MutationOptions, MutationsResult,
+    SemanticResult, SymbolKind, SymbolLocation, UnparsedFile,
 };
 use language_flow::query::{self, CallerIndexSlot, FlowHost, QueryKind};
-use language_flow::{CallFact, CalleeFact, FileFlow};
+use language_flow::{Accessor, CallFact, CalleeFact, FileFlow, MemberAccess};
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -64,6 +65,10 @@ pub struct PyFlow {
     /// ty, for types and member calls the values leave unresolved.
     /// Workspace scope on a real file system only.
     ty: Option<TySession>,
+    pub(crate) resolution_2_1: bool,
+    /// The `.py` files whole-workspace lookups read when not every one
+    /// under the root: a step's selection. Canonical, sorted.
+    pub(crate) selection: Option<Vec<PathBuf>>,
     /// The importers table of the module queries.
     pub(crate) modules: crate::modules::PyModules,
     /// Packaging, `__main__` and framework entry points.
@@ -81,6 +86,69 @@ impl std::fmt::Debug for PyFlow {
     }
 }
 
+/// What a references query starts from (see [`PyFlow::method_or_member_at`]).
+pub(crate) enum MethodOrMember {
+    /// A method's name: its file and the name's range.
+    Method(PathBuf, ByteRange),
+    /// A member access, which lands where its definition does.
+    Member,
+}
+
+fn self_member_declaration(
+    flow: &FileFlow,
+    access: &MemberAccess,
+) -> Option<(ByteRange, SymbolKind)> {
+    // Check the receiver binding, not its spelling: a static method can
+    // take a parameter named `self`, and a closure can capture the real one.
+    let receiver = access.receiver as usize;
+    if flow.nodes[receiver].kind != FlowNodeKind::This {
+        return None;
+    }
+    let [(binding, FlowEdgeKind::Read)] = &flow.in_edges[receiver] else {
+        return None;
+    };
+    let method = flow.nodes[*binding as usize].function?;
+    let class = flow.functions[method as usize].class_node?;
+    let is_classmethod = |method| {
+        flow.decorators
+            .get(&method)
+            .is_some_and(|names| names.iter().any(|name| &**name == "classmethod"))
+    };
+    let fields = flow
+        .class_fields
+        .get(&class)
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, node)| (name == &access.name).then_some(&flow.nodes[*node as usize]));
+
+    // A class-body declaration takes precedence over writes to the slot.
+    if let Some(field) = fields.clone().find(|field| field.binding) {
+        return Some((field.range, SymbolKind::Property));
+    }
+    for (name, function) in flow.class_methods.get(&class).into_iter().flatten() {
+        let function = &flow.functions[*function as usize];
+        if name == &access.name && function.accessor != Some(Accessor::Set) {
+            let kind = if function.accessor == Some(Accessor::Get) {
+                SymbolKind::Property
+            } else {
+                SymbolKind::Method
+            };
+            return Some((function.name_range?, kind));
+        }
+    }
+
+    // The definition API returns one location. Like ty's lookup through a
+    // typed instance, use the first assignment, not all reaching stores.
+    fields
+        .filter(|field| field.kind == FlowNodeKind::Member)
+        .filter(|field| {
+            // `cls.x` can't see an attribute assigned only on instances.
+            !is_classmethod(method) || field.function.is_some_and(is_classmethod)
+        })
+        .min_by_key(|field| field.range.start)
+        .map(|field| (field.range, SymbolKind::Property))
+}
+
 impl PyFlow {
     pub fn new(root: Option<PathBuf>) -> Self {
         PyFlow {
@@ -90,6 +158,8 @@ impl PyFlow {
             entry_point_rules: RwLock::default(),
             snapshot: None,
             ty: None,
+            resolution_2_1: false,
+            selection: None,
             modules: Default::default(),
             builtin: BuiltinEntryPoints::default(),
             pytest_paths: RwLock::default(),
@@ -136,7 +206,7 @@ impl PyFlow {
         if same {
             return;
         }
-        let cached = match build_file_flow(content) {
+        let cached = match build_file_flow_with_resolution(content, self.resolution_2_1) {
             Ok(flow) => Cached::Parsed {
                 content: content.into(),
                 flow: Arc::new(flow),
@@ -172,6 +242,204 @@ impl PyFlow {
             query::applicable(self, path, range, QueryKind::Callers)?;
         }
         Ok(query::call_graph(self, path, range, options))
+    }
+
+    /// Fill in member definitions that ty missed. Keep the existing call
+    /// resolution for `self.m()` and calls on annotated locals. A bare
+    /// `self.x` or `cls.x` instead names a member of its lexical class.
+    pub(crate) fn member_definition(
+        &self,
+        path: &Path,
+        content: &str,
+        range: ByteRange,
+        options: DefinitionOptions,
+    ) -> Option<DefinitionResult> {
+        self.update(path, content);
+        let path = self.canonical(path);
+        let flow = self.flow(&path)?;
+        let access = flow
+            .member_accesses
+            .iter()
+            .find(|access| access.name_range == range || access.range == range)?;
+        let (target, range, kind) = self.member_landing(&path, &flow, content, access)?;
+        let definition_kind = if target == path {
+            DefinitionKind::Local
+        } else if options.resolve_external {
+            DefinitionKind::External
+        } else {
+            return None;
+        };
+        let target_content = if target == path {
+            content.to_string()
+        } else {
+            self.content(&target)?.to_string()
+        };
+        let name = target_content.get(range.start as usize..range.end as usize)?;
+        let location = SymbolLocation::new(target, range, kind, name.to_string());
+        Some(DefinitionResult::new(
+            location,
+            target_content,
+            definition_kind,
+        ))
+    }
+
+    /// Where [`Self::member_definition`] puts a member access of the file at
+    /// `path` (canonical, with facts `flow` built from `content`): the
+    /// declaring file, the declaration's name range and its kind.
+    fn member_landing(
+        &self,
+        path: &Path,
+        flow: &Arc<FileFlow>,
+        content: &str,
+        access: &MemberAccess,
+    ) -> Option<(PathBuf, ByteRange, SymbolKind)> {
+        let call = flow.calls.iter().find(|call| {
+            access.range.is_within(&call.range)
+                && matches!(&call.callee, CalleeFact::Member { object, property }
+                    if *object == access.receiver && *property == access.name)
+        });
+        let Some(call) = call else {
+            let (range, kind) = self_member_declaration(flow, access)?;
+            let member = content.get(access.range.start as usize..access.range.end as usize)?;
+            // Modeled calls like `.delay()` can carry only the receiver
+            // as their callee. Don't change their definition lookup.
+            if flow.calls.iter().any(|call| {
+                matches!(call.callee, CalleeFact::Node(node) if node == access.receiver)
+                    && call.callee_text.as_ref() == member
+                    && access.range.is_within(&call.range)
+            }) {
+                return None;
+            }
+            return Some((path.to_path_buf(), range, kind));
+        };
+        let targets = query::call_targets(self, path, flow, call);
+        let [(target, function, _)] = targets.as_slice() else {
+            return None;
+        };
+        let target_flow = self.flow(target)?;
+        let method = target_flow.functions.get(*function as usize)?;
+        if method.class_node.is_none()
+            || method.accessor.is_some()
+            || method.name.as_ref() != Some(&access.name)
+        {
+            return None;
+        }
+        Some((target.clone(), method.name_range?, SymbolKind::Method))
+    }
+
+    /// The method of a class whose name is at `range` of the file at
+    /// `path`, or whose name a member access at `range` names: where the
+    /// references of [`Self::member_uses`] start. None for anything else.
+    pub(crate) fn method_or_member_at(
+        &self,
+        path: &Path,
+        content: &str,
+        range: ByteRange,
+    ) -> Option<MethodOrMember> {
+        self.update(path, content);
+        let path = self.canonical(path);
+        let flow = self.flow(&path)?;
+        if flow
+            .functions
+            .iter()
+            .any(|f| f.class_node.is_some() && f.name_range == Some(range))
+        {
+            return Some(MethodOrMember::Method(path, range));
+        }
+        flow.member_accesses
+            .iter()
+            .any(|access| access.name_range == range || access.range == range)
+            .then_some(MethodOrMember::Member)
+    }
+
+    /// The member accesses in the workspace (every Python file under the
+    /// root, whatever the selection, like ty's references) that
+    /// [`Self::member_definition`] puts on the method named at
+    /// `name_range` of `target`: `self.m()`, `cls.m()`, `super().m()`
+    /// and the like, which ty's references leave out. Each as (file, range
+    /// of the member's name). Empty when `target` declares no method there.
+    pub(crate) fn member_uses(
+        &self,
+        target: &Path,
+        name_range: ByteRange,
+    ) -> Vec<(PathBuf, ByteRange)> {
+        let target = self.canonical(target);
+        let Some(target_flow) = self.flow(&target) else {
+            return Vec::new();
+        };
+        let Some(name) = target_flow
+            .functions
+            .iter()
+            .find(|f| f.class_node.is_some() && f.name_range == Some(name_range))
+            .and_then(|f| f.name.clone())
+        else {
+            return Vec::new();
+        };
+        let files = match &self.root {
+            Some(root) => self.python_files_under(root),
+            None => self.files.read().keys().cloned().collect(),
+        };
+        let mut found = Vec::new();
+        for file in files {
+            // Only files that spell the name build facts.
+            if !self.text(&file).is_some_and(|text| text.contains(&*name)) {
+                continue;
+            }
+            let (Some(flow), Some(content)) = (self.flow(&file), self.content(&file)) else {
+                continue;
+            };
+            for access in flow.member_accesses.iter().filter(|a| a.name == name) {
+                if self
+                    .member_landing(&file, &flow, &content, access)
+                    .is_some_and(|(at, range, _)| range == name_range && at == target)
+                {
+                    found.push((file.clone(), access.name_range));
+                }
+            }
+        }
+        found
+    }
+
+    /// A file's text, without building its facts.
+    fn text(&self, path: &Path) -> Option<Arc<str>> {
+        if let Some(Cached::Parsed { content, .. }) = self.files.read().get(path) {
+            return Some(Arc::clone(content));
+        }
+        match &self.snapshot {
+            Some(snapshot) => snapshot
+                .get_or_read(path, || std::fs::read_to_string(path))
+                .ok(),
+            None => std::fs::read_to_string(path).ok().map(Into::into),
+        }
+    }
+
+    /// Every `.py` file under `root`, outside the skipped directories:
+    /// canonical, sorted.
+    fn python_files_under(&self, root: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if kind.is_dir() {
+                    if !SKIPPED_DIRS.contains(&name.as_ref()) && !name.starts_with('.') {
+                        stack.push(path);
+                    }
+                } else if kind.is_file() && name.ends_with(".py") {
+                    found.push(self.canonical(&path));
+                }
+            }
+        }
+        found.sort();
+        found
     }
 
     /// Why the function at `range` is called from outside the workspace's
@@ -438,7 +706,7 @@ impl PyFlow {
                 .ok()?,
             None => std::fs::read_to_string(path).ok()?.into(),
         };
-        let cached = match build_file_flow(&content) {
+        let cached = match build_file_flow_with_resolution(&content, self.resolution_2_1) {
             Ok(flow) => Cached::Parsed {
                 content,
                 flow: Arc::new(flow),
@@ -711,33 +979,13 @@ impl FlowHost for PyFlow {
     }
 
     fn workspace_files(&self) -> Vec<PathBuf> {
+        if let Some(files) = &self.selection {
+            return files.clone();
+        }
         let Some(root) = &self.root else {
             return self.files.read().keys().cloned().collect();
         };
-        let mut found = Vec::new();
-        let mut stack = vec![root.clone()];
-        while let Some(dir) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let Ok(kind) = entry.file_type() else {
-                    continue;
-                };
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                if kind.is_dir() {
-                    if !SKIPPED_DIRS.contains(&name.as_ref()) && !name.starts_with('.') {
-                        stack.push(path);
-                    }
-                } else if kind.is_file() && name.ends_with(".py") {
-                    found.push(self.canonical(&path));
-                }
-            }
-        }
-        found.sort();
-        found
+        self.python_files_under(root)
     }
 
     fn import_parse_error(&self, from: &Path, specifier: &str) -> Option<UnparsedFile> {

@@ -1,8 +1,8 @@
 // `codemod/ast-grep` in Node.js and Bun, backed by the native addon: the same
 // SgRoot and SgNode methods, matchers and languages as in the engine.
 //
-// Roots parsed here have no semantic provider: `codemod/semantic`'s
-// analyses and queries throw (runtime/semantic.mts).
+// `codemod/semantic` answers for nodes of these roots through the step's
+// analysis in the addon (runtime/semantic.mts).
 
 import { readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join as joinPath, relative } from "node:path";
@@ -38,6 +38,8 @@ let builderInstalled = false;
  * `getRoot()` and `definition()` have it too. The builders are the engine's
  * (`builders.ts` in codemod-sandbox, copied in by scripts/build.mjs).
  */
+export { parseNative as parseRoot };
+
 function parseNative(
   language: string,
   text: string,
@@ -47,6 +49,7 @@ function parseNative(
   const root = addon().parse(language, text, filename, relativeFilename);
   if (!builderInstalled && isRecord(root)) {
     builderInstalled = true;
+    installCompatOverlaps(root);
     Object.defineProperty(Object.getPrototypeOf(root), "builder", {
       configurable: true,
       get(this: NativeRoot) {
@@ -59,6 +62,28 @@ function parseNative(
     });
   }
   return root;
+}
+
+/**
+ * In a run in 2.1 compatibility mode, `commitEdits` keeps the first of two
+ * overlapping edits unless told otherwise, as the CLI's runtime does
+ * (`overlaps_option` in crates/codemod-sandbox). Installed on the addon's
+ * `SgNode` prototype once.
+ */
+function installCompatOverlaps(root: Record<string, unknown>): void {
+  const node = (root as { root?: () => unknown }).root?.();
+  const prototype = isRecord(node) ? Object.getPrototypeOf(node) : undefined;
+  const commit = prototype?.commitEdits;
+  if (typeof commit !== "function") return;
+  prototype.commitEdits = function commitEdits(this: unknown, edits: unknown, options?: unknown) {
+    const compat = context.getStore()?.run.compat === true;
+    const given = isRecord(options) && options.overlaps !== undefined;
+    if (!compat || given) return commit.call(this, edits, options);
+    return commit.call(this, edits, {
+      ...(isRecord(options) ? options : {}),
+      overlaps: "first-wins",
+    });
+  };
 }
 
 /**
@@ -107,7 +132,26 @@ export function parse(source: unknown, second?: unknown): unknown {
   const filename = real(isAbsolute(path) || !target ? path : joinPath(target, path));
   const inTarget = target ? relative(real(target), filename) : path;
   const outside = inTarget.startsWith("..") || isAbsolute(inTarget);
-  return parseNative(language, source.text, filename, outside ? undefined : inTarget);
+  return noteSyntaxErrors(
+    parseNative(language, source.text, filename, outside ? undefined : inTarget),
+    path,
+  );
+}
+
+/**
+ * Records `path` in the step's `syntaxErrors` when `root`'s tree has errors,
+ * for the step's log (as the CLI's runtime does).
+ */
+function noteSyntaxErrors(root: unknown, path: string): unknown {
+  const step = context.getStore()?.step;
+  if (
+    step &&
+    isRecord(root) &&
+    (root as { _jssgHasSyntaxErrors(): boolean })._jssgHasSyntaxErrors()
+  ) {
+    step.syntaxErrors.add(path);
+  }
+  return root;
 }
 
 /** A path with links resolved; as given when it does not exist. */
@@ -127,7 +171,10 @@ export function parseAsync(source: unknown, second?: unknown): unknown {
 export function parseFile(language: string, path: string): unknown {
   const store = context.getStore();
   if (store && !store.files) throw new Error("parseFile() requires a workflow callback");
-  return parseNative(language, store?.files?.read(path) ?? readFileSync(path, "utf8"), path);
+  return noteSyntaxErrors(
+    parseNative(language, store?.files?.read(path) ?? readFileSync(path, "utf8"), path),
+    path,
+  );
 }
 
 /** The numeric id of a named node kind, for `{ kind: id }` matchers. */

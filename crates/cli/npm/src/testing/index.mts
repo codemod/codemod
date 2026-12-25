@@ -55,7 +55,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { EngineEvent } from "../runtime/addon.mts";
+import type { Addon, EngineEvent } from "../runtime/addon.mts";
 import type { WorkflowModule as HostWorkflowModule } from "../runtime/host.mts";
 
 const require = createRequire(import.meta.url);
@@ -146,7 +146,9 @@ export interface RunWorkflowOptions {
    * Where the workflow runs. `"node"` (the default for TypeScript workflows):
    * in this process. `"quickjs"`: with the codemod CLI, in the sandboxed
    * runtime `codemod run` uses, where capabilities are enforced. YAML
-   * workflows always run with the CLI.
+   * workflows always run with the CLI, and so, by default, do workflows that
+   * import `codemod/deps` (directly or from a local
+   * module), which the Node.js host does not have yet.
    */
   host?: "node" | "quickjs";
   /** The workflow file, when `workflow` is the module itself. */
@@ -210,7 +212,11 @@ export interface WorkflowRun {
   readonly ok: boolean;
   /** What the workflow returned, or gave `fail()`. */
   readonly output: JsonValue | null;
-  /** The exit code the workflow gave `fail()` (2 by default); `null` when it did not call it. */
+  /**
+   * The exit code the workflow gave `fail()` (2 by default), or 2 for a run
+   * that succeeded with files failed in its steps, as the CLI exits; `null`
+   * otherwise.
+   */
   readonly exitCode: number | null;
   /** Why the run failed. */
   readonly error: string | null;
@@ -462,7 +468,114 @@ async function inProcess(
     throw new Error(`cannot run ${toPath(workflow)}: ${messageOf(error)}`);
   }
   // YAML workflows run in the engine.
-  return /\.m?[jt]s$/.test(path);
+  if (!/\.m?[jt]s$/.test(path)) return false;
+  // So do workflows that use what only the engine has (dependency graphs),
+  // unless Node was asked for.
+  if (options.host === undefined && needsTheEngine(path, addon())) return false;
+  return true;
+}
+
+/**
+ * Modules the Node.js host has no implementation of yet: a workflow that
+ * imports one runs with the CLI by default.
+ */
+const ENGINE_ONLY = /^codemod[/:]deps$/;
+
+/** Whether a workflow, or a local module it imports, imports an engine-only module. */
+function needsTheEngine(entry: string, native: Addon): boolean {
+  const seen = new Set<string>();
+  const queue = [resolve(entry)];
+  while (queue.length && seen.size < 500) {
+    const file = queue.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    let text;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    const language = native.languageFromPath(file);
+    if (!language) continue;
+    const parsed = native.parse(language, text) as { root(): ImportNode };
+    for (const specifier of importsOf(parsed.root())) {
+      if (ENGINE_ONLY.test(specifier)) return true;
+      if (!specifier.startsWith("./") && !specifier.startsWith("../")) continue;
+      const local = localModule(resolve(dirname(file), specifier));
+      if (local) queue.push(local);
+    }
+  }
+  return false;
+}
+
+/** What {@link importsOf} reads of the addon's syntax nodes. */
+interface ImportNode {
+  kind(): string;
+  text(): string;
+  isNamed(): boolean;
+  children(): ImportNode[];
+  field(name: string): ImportNode | null;
+  findAll(matcher: unknown): ImportNode[];
+}
+
+const LOADS_A_MODULE = {
+  rule: {
+    any: ["import_statement", "import_require_clause", "export_statement", "call_expression"].map(
+      (kind) => ({ kind }),
+    ),
+  },
+};
+
+/**
+ * The specifiers of a module's static imports, dynamic imports and re-exports.
+ * Type-only ones are gone when the module runs, so they don't count.
+ */
+function importsOf(module: ImportNode): string[] {
+  const found: string[] = [];
+  for (const node of module.findAll(LOADS_A_MODULE)) {
+    const source = node.kind() === "call_expression" ? importedByCall(node) : node.field("source");
+    if (source && !isTypeOnly(node)) found.push(source.text().slice(1, -1));
+  }
+  return found;
+}
+
+/** The string `import("...")` or `require("...")` is called with. */
+function importedByCall(call: ImportNode): ImportNode | undefined {
+  if (!/^(?:import|require)$/.test(call.field("function")?.text() ?? "")) return undefined;
+  const first = call
+    .field("arguments")
+    ?.children()
+    .find((child) => child.isNamed());
+  return first?.kind() === "string" ? first : undefined;
+}
+
+/** `import type`, `export type`, or a list with `type` before every name. */
+function isTypeOnly(node: ImportNode): boolean {
+  const marked = (item: ImportNode) => item.children().some((child) => child.kind() === "type");
+  if (marked(node)) return true;
+  const clause = node
+    .children()
+    .find((child) => child.kind() === "import_clause" || child.kind() === "export_clause");
+  const lists = clause?.kind() === "import_clause" ? clause.children() : clause ? [clause] : [];
+  if (
+    lists.some((list) => list.isNamed() && !/^(?:named_imports|export_clause)$/.test(list.kind()))
+  )
+    return false;
+  const names = lists.flatMap((list) => list.children().filter((child) => child.isNamed()));
+  return names.length > 0 && names.every(marked);
+}
+
+const MODULE_EXTENSIONS = [".ts", ".mts", ".cts", ".tsx", ".js", ".mjs", ".cjs", ".jsx"];
+
+/** The file a relative import names, as TypeScript resolves it. */
+function localModule(path: string): string | undefined {
+  const candidates = [
+    path,
+    // `./a.js` may name `./a.ts`.
+    ...MODULE_EXTENSIONS.map((ext) => path.replace(/\.[cm]?jsx?$/, "") + ext),
+    ...MODULE_EXTENSIONS.map((ext) => join(path, `index${ext}`)),
+  ];
+  return candidates.find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
 }
 
 async function runInProcess(
@@ -704,7 +817,8 @@ function codemodBinary(): string {
  * The fixtures in a directory: each subdirectory with `input/` and
  * `expected/` directories, or `input.<ext>` and `expected.<ext>` files (the
  * layouts `codemod jssg test` reads), and optionally `params.json`. Groups of
- * fixtures may be nested.
+ * fixtures may be nested, and the directory may itself be the only fixture.
+ * Throws when it holds no fixtures, so a suite never passes with no tests.
  * @experimental
  */
 export function fixtures(dir: PathLike): Fixture[] {
@@ -713,14 +827,47 @@ export function fixtures(dir: PathLike): Fixture[] {
     throw new Error(`no fixtures directory at ${root}`);
   }
   const found: Fixture[] = [];
-  // The fixtures directory may itself hold `input/` and `expected/`.
+  // The fixtures directory may itself hold `input/` and `expected/`, or
+  // `input.<ext>` and `expected.<ext>`.
   if (isDir(join(root, "input"))) {
     found.push(
       fixture(basename(root), root, join(root, "input"), join(root, "expected"), readParams(root)),
     );
+  } else {
+    const input = inputFileIn(root);
+    if (input !== undefined) {
+      found.push(
+        fixture(
+          basename(root),
+          root,
+          input,
+          join(root, `expected${extname(input)}`),
+          readParams(root),
+        ),
+      );
+    }
   }
   collect(root, root, found);
+  // A suite with no cases passes while testing nothing.
+  if (!found.length) {
+    throw new Error(
+      `no fixtures in ${root}: put each case in its own directory, with input/ and expected/ directories or input.<ext> and expected.<ext> files`,
+    );
+  }
   return found;
+}
+
+/** The `input.<ext>` file in a directory, if it has one. */
+function inputFileIn(dir: string): string | undefined {
+  const [inputFile, ...more] = readdirSync(dir).filter(
+    (file) => basename(file, extname(file)) === "input" && statSync(join(dir, file)).isFile(),
+  );
+  if (more.length) {
+    throw new Error(
+      `${dir} has more than one input file; use input/ and expected/ directories instead`,
+    );
+  }
+  return inputFile === undefined ? undefined : join(dir, inputFile);
 }
 
 function isDir(path: string): boolean {
@@ -741,16 +888,8 @@ function collect(root: string, dir: string, found: Fixture[]): void {
       found.push(fixture(name, sub, join(sub, "input"), join(sub, "expected"), params));
       continue;
     }
-    const [inputFile, ...more] = readdirSync(sub).filter(
-      (file) => basename(file, extname(file)) === "input" && statSync(join(sub, file)).isFile(),
-    );
-    if (more.length) {
-      throw new Error(
-        `${sub} has more than one input file; use input/ and expected/ directories instead`,
-      );
-    }
-    if (inputFile !== undefined) {
-      const input = join(sub, inputFile);
+    const input = inputFileIn(sub);
+    if (input !== undefined) {
       found.push(fixture(name, sub, input, join(sub, `expected${extname(input)}`), params));
       continue;
     }

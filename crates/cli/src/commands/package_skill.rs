@@ -1,7 +1,7 @@
 use crate::commands::harness_adapter::{
     install_package_skill_bundle_with_runtime, install_restart_hint,
-    package_skill_install_requires_force_with_runtime, resolve_adapter_with_runtime,
-    runtime_paths_for_execution, skill_root_hint_for_scope,
+    package_skill_install_dir_with_runtime, package_skill_install_requires_force_with_runtime,
+    resolve_adapter_with_runtime, runtime_paths_for_execution, skill_root_hint_for_scope,
     upsert_skill_discovery_guides_with_runtime, Harness, HarnessAdapterError, InstallRequest,
     InstallScope, InstalledSkill, OutputFormat, SkillPackageInstallSpec,
 };
@@ -25,7 +25,7 @@ use butterflow_core::config::{
     DeferredInteractionError, InstallSkillExecutionRequest, InstallSkillExecutor, SelectionPrompt,
     SelectionPromptCallback, SelectionPromptOption,
 };
-use butterflow_core::registry::RegistryError;
+use butterflow_core::registry::{display_package_name, RegistryError};
 use butterflow_core::structured_log::OutputFormat as WorkflowOutputFormat;
 use butterflow_models::step::{InstallSkillHarness, InstallSkillScope};
 use codemod_telemetry::send_event::BaseEvent;
@@ -210,7 +210,13 @@ async fn execute_install_package_skill(
             &runtime_paths,
         )?;
         if overwrite_required {
-            force = prompt_for_overwrite_confirmation()?;
+            let skill_dir = package_skill_install_dir_with_runtime(
+                resolved_adapter.harness,
+                selected_scope,
+                &package,
+                &runtime_paths,
+            )?;
+            force = prompt_for_overwrite_confirmation(&[skill_dir])?;
             if !force {
                 return Ok(PackageSkillInstallExecution {
                     rendered_output: KEPT_EXISTING_SKILL_FILES.to_string(),
@@ -236,6 +242,8 @@ async fn execute_install_package_skill(
         &InstallRequest {
             scope: selected_scope,
             force,
+            replace_mcp_entry: false,
+            unattended: false,
         },
         &runtime_paths,
     )?;
@@ -385,6 +393,7 @@ fn resolve_requested_harness(
             });
     }
 
+    let _exit = crate::utils::prompt::ExitWithTerminal::new();
     Select::new("Choose harness:", options)
         .with_starting_cursor(starting_cursor)
         .prompt()
@@ -439,6 +448,7 @@ fn resolve_requested_scope(
             });
     }
 
+    let _exit = crate::utils::prompt::ExitWithTerminal::new();
     Select::new("Choose install scope:", options)
         .with_starting_cursor(starting_cursor)
         .prompt()
@@ -631,7 +641,9 @@ fn emit_install_output(rendered_output: &str) {
 fn render_install_output_logs(output: &PackageSkillInstallOutput) -> String {
     let mut rendered = format!(
         "Installed package skill `{}` for `{}` ({})",
-        output.package_id, output.harness, output.scope
+        display_package_name(&output.package_id, None),
+        output.harness,
+        output.scope
     );
     rendered.push('\n');
 
@@ -673,7 +685,9 @@ fn render_install_output_logs(output: &PackageSkillInstallOutput) -> String {
 fn render_install_output_table(output: &PackageSkillInstallOutput) -> String {
     let mut rendered = format!(
         "Package: {}\nHarness: {}\nScope: {}\n",
-        output.package_id, output.harness, output.scope
+        display_package_name(&output.package_id, None),
+        output.harness,
+        output.scope
     );
     if output.installed.is_empty() {
         rendered.push_str("No skills were installed.\n");
@@ -987,9 +1001,10 @@ fn unsupported_skill_install_error(
 
     match behavior_shape {
         PackageBehaviorShape::WorkflowOnly => format!(
-            "Package `{package_id}` at {} does not provide skill behavior (detected `{}`). Run it with `codemod run {package_id}`.",
+            "Package `{package_id}` at {} does not provide skill behavior (detected `{}`). Run it with `codemod run {}`.",
             package_dir.display(),
             behavior_shape.as_str(),
+            display_package_name(package_id, None),
         ),
         PackageBehaviorShape::Missing => format!(
             "Package `{package_id}` at {} does not provide workflow or skill behavior (detected `{}`). Add `{}` for skill installs or `workflow.yaml` for executable runs.",

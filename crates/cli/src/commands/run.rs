@@ -12,7 +12,7 @@ use crate::CLI_VERSION;
 use anyhow::{anyhow, Result};
 use butterflow_core::diff::{generate_unified_diff, DiffConfig, DiffMetadata};
 use butterflow_core::registry::{RegistryError, RegistryPackageMetadata};
-use butterflow_core::report::{convert_diffs, ExecutionReport};
+use butterflow_core::report::ExecutionReport;
 use butterflow_core::structured_log::OutputFormat;
 use butterflow_core::utils::generate_execution_id;
 use clap::Args;
@@ -115,6 +115,9 @@ pub struct Command {
     #[arg(long)]
     report: bool,
 
+    #[command(flatten)]
+    share: crate::utils::report_prompt::ShareFlags,
+
     /// Write provider-reported nested LLM usage JSON to this path
     #[arg(long, value_name = "PATH")]
     llm_usage_output: Option<PathBuf>,
@@ -216,7 +219,7 @@ pub async fn handler(
         progress(format!(
             "{} 🔍 Resolving package from registry: {} ...",
             style("[1/2]").bold().dim(),
-            registry_url
+            butterflow_core::registry::redact_url(&registry_url)
         ));
     }
     let resolved_package = match registry_client
@@ -230,17 +233,48 @@ pub async fn handler(
     {
         Ok(package) => package,
         Err(RegistryError::LegacyPackage { package }) => {
+            // `package` is the name the registry found: a bare name may have
+            // resolved to the official scope, so codemod 1.x gets the full one.
             info!("Package {package} is legacy, running npx codemod@legacy");
+            let shown =
+                butterflow_core::registry::display_package_name(&package, Some(&registry_url));
             progress(format!(
                 "{}",
-                style(format!("⚠️ Package {package} is legacy")).yellow()
+                style(format!("⚠️ Package {shown} is legacy")).yellow()
             ));
+            // The legacy subprocess can exit 0 when fetching fails. Only
+            // start it after acquiring a local package (including recipe children).
+            let backend = std::env::var("CODEMOD_LEGACY_BACKEND_URL")
+                .unwrap_or_else(|_| "https://backend.codemod.com".into());
+            let select_recipe = |names: Vec<String>| {
+                if names.is_empty()
+                    || args.dry_run
+                    || jsonl
+                    || !crate::utils::interactive::is_interactive(args.flags.no_interactive)
+                {
+                    return Ok(names);
+                }
+                let _exit = crate::utils::prompt::ExitWithTerminal::new();
+                inquire::MultiSelect::new("Select the codemods to run:", names)
+                    .prompt()
+                    .map_err(|error| RegistryError::InvalidLegacySource(error.to_string()))
+            };
+            let local = match registry_client
+                .download_legacy_package(&backend, &package, select_recipe)
+                .await
+            {
+                Ok(local) => local,
+                Err(error) => {
+                    send_failure_event(&telemetry, &args.package, "legacy registry error").await;
+                    return Err(error.into());
+                }
+            };
             progress(format!(
                 "{} 🏁 Running codemod: {}",
                 style("[2/2]").bold().dim(),
-                args.package,
+                shown,
             ));
-            return run_legacy_codemod(args, disable_analytics).await;
+            return run_legacy_codemod(args, &local.package_dir, disable_analytics);
         }
         Err(e) => {
             let error_msg = format!("Registry error: {}", e);
@@ -257,10 +291,19 @@ pub async fn handler(
     let canonical_codemod_name =
         telemetry_codemod_name(resolved_package.registry_metadata.as_ref(), &args.package);
 
+    if resolved_package.shadows_unscoped {
+        progress(format!(
+            "{}",
+            style(butterflow_core::registry::shadow_notice(
+                &resolved_package.spec
+            ))
+            .yellow()
+        ));
+    }
     progress(format!(
         "{} 🏁 Running codemod: {}",
         style("[2/2]").bold().dim(),
-        args.package,
+        shown_package_name(&args.package, &resolved_package, &registry_url),
     ));
 
     let target_path = args
@@ -400,6 +443,7 @@ pub async fn handler(
         },
     })
     .await;
+    super::run_telemetry::send_notice_events(&telemetry, &run_telemetry).await;
     let run_result = if is_yaml {
         v1_delegate::with_refusal_hint(run_result, &args.package)
     } else {
@@ -441,6 +485,9 @@ pub async fn handler(
     };
     let duration_ms = outcome.duration.as_millis();
     let dry_run = outcome.dry_run;
+    if crate::utils::prompt::cancelled() {
+        return outcome.result();
+    }
 
     if let Some(usage_error) = llm_usage_output_error {
         let error_msg = "Workflow completed but failed to write LLM usage".to_string();
@@ -489,11 +536,10 @@ pub async fn handler(
         }
     }
 
-    if crate::utils::report_prompt::should_show_report(
-        args.report,
-        flags.no_interactive,
-        files_modified,
-    ) {
+    let show_report =
+        args.share
+            .should_show_report(args.report, flags.no_interactive, files_modified);
+    if show_report || args.share.share {
         let report = ExecutionReport::build(
             args.package.clone(),
             Some(resolved_package.version.clone()),
@@ -504,7 +550,9 @@ pub async fn handler(
             files_modified,
             files_unmodified,
             files_with_errors,
-            convert_diffs(&outcome.summary.diffs(), &target_path.display().to_string()),
+            outcome
+                .summary
+                .report_diffs(&target_path.display().to_string()),
         )
         .with_registry_link_url(Some(
             crate::utils::registry_link::registry_link_url_for_resolved_package(
@@ -513,7 +561,13 @@ pub async fn handler(
             ),
         ));
 
-        crate::report_server::serve_report(report).await?;
+        crate::utils::report_prompt::share_and_show(
+            report,
+            outcome.report.redactor.clone(),
+            &args.share,
+            show_report,
+        )
+        .await?;
     }
 
     // Some files failed: exit code 2, after the summary.
@@ -537,6 +591,9 @@ async fn run_on_v1(
         spec.version = Some(resolved.version.clone());
         butterflow_core::registry::format_package_spec(&spec)
     };
+    if let Some(refusal) = v1_delegate::share_refusal(&args.share) {
+        return Err(anyhow!("{refusal}"));
+    }
     let interactive = crate::utils::interactive::is_interactive(args.flags.no_interactive);
     // codemod 1.x asks nothing before a step runs: the trust decision this
     // version makes for a registry package is made here.
@@ -681,6 +738,7 @@ fn prompt_workflow_selection(
         .collect();
     let default_idx = entries.iter().position(|e| e.default).unwrap_or(0);
 
+    let _exit = crate::utils::prompt::ExitWithTerminal::new();
     let selected = inquire::Select::new("Select a workflow to run:", labels.clone())
         .with_starting_cursor(default_idx)
         .prompt()
@@ -700,18 +758,21 @@ fn missing_workflow_error(package_id: &str, workflow_path: &Path) -> anyhow::Err
     )
 }
 
-pub async fn run_legacy_codemod_with_raw_args(raw_args: &[String]) -> Result<()> {
-    let mut cmd = if cfg!(target_os = "windows") {
+fn legacy_command() -> ProcessCommand {
+    if cfg!(target_os = "windows") {
         let mut cmd = ProcessCommand::new("cmd");
-        cmd.args(["/C", "npx", "codemod@legacy"]);
-        cmd.args(raw_args);
+        cmd.args(["/C", "npx", "--yes", "codemod@legacy"]);
         cmd
     } else {
         let mut cmd = ProcessCommand::new("npx");
-        cmd.arg("codemod@legacy");
-        cmd.args(raw_args);
+        cmd.args(["--yes", "codemod@legacy"]);
         cmd
-    };
+    }
+}
+
+fn run_legacy_codemod_with_raw_args(raw_args: &[String]) -> Result<()> {
+    let mut cmd = legacy_command();
+    cmd.args(raw_args);
 
     let is_non_interactive = raw_args.iter().any(|arg| arg == "--no-interactive");
 
@@ -762,13 +823,31 @@ pub async fn run_legacy_codemod_with_raw_args(raw_args: &[String]) -> Result<()>
     Ok(())
 }
 
-async fn run_legacy_codemod(args: &Command, disable_analytics: bool) -> Result<()> {
+/// What `Running codemod:` shows: the path for a local package, else the
+/// name the registry resolved. Only the public registry may show a short
+/// name, and a shadow notice always accompanies the explicit official name.
+fn shown_package_name(
+    requested: &str,
+    resolved: &butterflow_core::registry::ResolvedPackage,
+    registry_url: &str,
+) -> String {
+    if resolved.registry_metadata.is_none() {
+        requested.to_string()
+    } else {
+        butterflow_core::registry::display_package_spec(
+            &resolved.spec,
+            (!resolved.shadows_unscoped).then_some(registry_url),
+        )
+    }
+}
+
+fn run_legacy_codemod(args: &Command, package_dir: &Path, disable_analytics: bool) -> Result<()> {
     // If dry-run mode, use JSON output and generate diffs ourselves
     if args.dry_run {
-        return run_legacy_codemod_with_diff(args, disable_analytics).await;
+        return run_legacy_codemod_with_diff(args, package_dir, disable_analytics);
     }
 
-    let mut legacy_args = vec![args.package.clone()];
+    let mut legacy_args = vec![package_dir.to_string_lossy().into_owned()];
     if let Some(target_path) = args.target_path.as_ref() {
         legacy_args.push("--target".to_string());
         legacy_args.push(target_path.to_string_lossy().to_string());
@@ -782,12 +861,16 @@ async fn run_legacy_codemod(args: &Command, disable_analytics: bool) -> Result<(
     if disable_analytics {
         legacy_args.push("--no-telemetry".to_string());
     }
-    run_legacy_codemod_with_raw_args(&legacy_args).await
+    run_legacy_codemod_with_raw_args(&legacy_args)
 }
 
 /// Run legacy codemod in dry-run mode with diff output
-async fn run_legacy_codemod_with_diff(args: &Command, disable_analytics: bool) -> Result<()> {
-    let mut legacy_args = vec![args.package.clone()];
+fn run_legacy_codemod_with_diff(
+    args: &Command,
+    package_dir: &Path,
+    disable_analytics: bool,
+) -> Result<()> {
+    let mut legacy_args = vec![package_dir.to_string_lossy().into_owned()];
     if let Some(target_path) = args.target_path.as_ref() {
         legacy_args.push("--target".to_string());
         legacy_args.push(target_path.to_string_lossy().to_string());
@@ -804,17 +887,8 @@ async fn run_legacy_codemod_with_diff(args: &Command, disable_analytics: bool) -
     }
 
     // Build command
-    let mut cmd = if cfg!(target_os = "windows") {
-        let mut cmd = ProcessCommand::new("cmd");
-        cmd.args(["/C", "npx", "codemod@legacy"]);
-        cmd.args(&legacy_args);
-        cmd
-    } else {
-        let mut cmd = ProcessCommand::new("npx");
-        cmd.arg("codemod@legacy");
-        cmd.args(&legacy_args);
-        cmd
-    };
+    let mut cmd = legacy_command();
+    cmd.args(&legacy_args);
 
     // Capture output
     cmd.env("CI", "true")
@@ -836,6 +910,11 @@ async fn run_legacy_codemod_with_diff(args: &Command, disable_analytics: bool) -
     if !stderr.is_empty() {
         let filtered_stderr = strip_ansi_codes(&stderr);
         eprint!("{}", filtered_stderr);
+    }
+
+    if !output.status.success() {
+        eprint!("{}", strip_ansi_codes(&stdout));
+        return Err(legacy_command_error(output.status.code()));
     }
 
     // Try to find JSON array in stdout (it may have other output before it)
@@ -898,10 +977,6 @@ async fn run_legacy_codemod_with_diff(args: &Command, disable_analytics: bool) -
         if !filtered_stdout.is_empty() {
             print!("{}", filtered_stdout);
         }
-    }
-
-    if !output.status.success() {
-        return Err(legacy_command_error(output.status.code()));
     }
 
     Ok(())

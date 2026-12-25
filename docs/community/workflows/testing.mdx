@@ -239,7 +239,7 @@ To test against the runtime `codemod run` uses, pass `host: "quickjs"`:
 const run = await runWorkflow("workflow.ts", { target: fixture.input, host: "quickjs" });
 ```
 
-YAML workflows always run with the CLI.
+YAML workflows always run with the CLI. So, by default, do TypeScript workflows that import `codemod/deps` (themselves or from a local module, such as a callback in `src/scripts/`), since the Node.js host doesn't have it yet. Pass `host: "node"` to run them in your test process anyway. `codemod/semantic` runs on both hosts.
 
 ### What a run returns
 
@@ -250,7 +250,7 @@ YAML workflows always run with the CLI.
 | `status` | `"succeeded"`, `"failed"`, `"canceled"`, `"paused"`, `"rejected"`, `"awaiting-approval"`, or `"stopped"` |
 | `ok` | Whether the run succeeded, or stopped at its `until` step |
 | `output`, `error` | What the workflow returned (or gave `fail()`), and why it failed |
-| `exitCode` | The exit code the workflow gave `fail()` (2 by default); `null` when it did not call it |
+| `exitCode` | The exit code the workflow gave `fail()` (2 by default), or 2 for a run that succeeded with files failed in its steps, as the CLI exits; `null` otherwise |
 | `files` | Every file after the run, by path |
 | `changes` | Files the run wrote or created, with their text; `null` for files it removed |
 | `steps`, `step(label)` | Each step's label, status (`"succeeded"`, `"partial"` when some of its files failed, or `"failed"`), result and error, and whether it was `given` |
@@ -272,7 +272,7 @@ YAML workflows always run with the CLI.
 | `workflowName` | | Which workflow to run when `codemod.yaml` declares several |
 | `keep` | `false` | Keep the temporary directory (`run.dir`) to inspect it |
 | `signal` | | An `AbortSignal` that stops the run |
-| `host` | `"node"` | Where a TypeScript workflow runs: `"node"` (this process) or `"quickjs"` (the CLI's sandboxed runtime) |
+| `host` | `"node"` | Where a TypeScript workflow runs: `"node"` (this process) or `"quickjs"` (the CLI's sandboxed runtime). Without it, workflows that import `codemod/deps` run with the CLI |
 | `path` | | The workflow file, when you pass the workflow module itself |
 
 ## How test runs differ from real runs

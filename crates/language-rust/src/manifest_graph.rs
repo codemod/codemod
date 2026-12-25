@@ -10,7 +10,12 @@ use std::path::{Path, PathBuf};
 
 use crate::workspace::{abs, SKIPPED_DIRS};
 
-pub(crate) fn project(manifest: &Path, sysroot: Option<&Sysroot>) -> Option<ProjectJson> {
+pub(crate) fn project(
+    manifest: &Path,
+    sysroot: Option<&Sysroot>,
+    extended: bool,
+    nested_target: Option<&Path>,
+) -> Option<ProjectJson> {
     let start = manifest.parent()?.canonicalize().ok()?;
     let (root, workspace) = workspace_for(&start)?;
     let base = abs(&root)?;
@@ -26,7 +31,8 @@ pub(crate) fn project(manifest: &Path, sysroot: Option<&Sysroot>) -> Option<Proj
     let mut packages = BTreeMap::new();
     while let Some(dir) = todo.pop() {
         if dir.to_str().is_none()
-            || !dir.starts_with(&root)
+            || !(dir.starts_with(&root)
+                || nested_target.is_some_and(|scope| dir.starts_with(scope)))
             || excluded.iter().any(|path| dir.starts_with(path))
             || !seen.insert(dir.clone())
         {
@@ -36,8 +42,19 @@ pub(crate) fn project(manifest: &Path, sysroot: Option<&Sysroot>) -> Option<Proj
         let Some(mut package) = read(&path) else {
             continue;
         };
-        let owning_workspace =
-            (dir != root && workspace.workspace.is_some()).then_some((&workspace, root.as_path()));
+        // A nested workspace can refer to a sibling package by path. Read
+        // its inherited fields from its own workspace, not the nested one.
+        let other_workspace = (!dir.starts_with(&root))
+            .then(|| workspace_for(&dir))
+            .flatten();
+        let owning_workspace = if dir.starts_with(&root) {
+            (dir != root && workspace.workspace.is_some()).then_some((&workspace, root.as_path()))
+        } else {
+            other_workspace
+                .as_ref()
+                .filter(|(owner, manifest)| *owner != dir && manifest.workspace.is_some())
+                .map(|(owner, manifest)| (manifest, owner.as_path()))
+        };
         if package.package.is_none()
             || package
                 .complete_from_path_and_workspace(&path, owning_workspace)
@@ -45,11 +62,17 @@ pub(crate) fn project(manifest: &Path, sysroot: Option<&Sysroot>) -> Option<Proj
         {
             continue;
         }
-        // Cargo also includes unlisted path dependencies inside the workspace.
+        // Follow explicit local edges, not every package in the parent workspace.
         todo.extend(
             package
                 .dependencies
                 .values()
+                .chain(
+                    extended
+                        .then(|| package.dev_dependencies.values())
+                        .into_iter()
+                        .flatten(),
+                )
                 .filter_map(|dep| dep.detail())
                 .filter_map(|dep| dir.join(dep.path.as_ref()?).canonicalize().ok()),
         );
@@ -62,6 +85,14 @@ pub(crate) fn project(manifest: &Path, sysroot: Option<&Sysroot>) -> Option<Proj
     let mut targets = Vec::new();
     for (dir, manifest) in &packages {
         let pkg = manifest.package();
+        let cfg: Vec<_> = if extended {
+            default_features(manifest)
+                .into_iter()
+                .map(|name| format!("feature={name:?}"))
+                .collect()
+        } else {
+            Vec::new()
+        };
         for (target, kind) in products(manifest) {
             let Some(name) = target.name.as_ref() else {
                 continue;
@@ -81,6 +112,7 @@ pub(crate) fn project(manifest: &Path, sysroot: Option<&Sysroot>) -> Option<Proj
                 "root_module": source,
                 "edition": target.edition.unwrap_or_else(|| pkg.edition()).to_string(),
                 "is_workspace_member": true,
+                "cfg": cfg,
                 "is_proc_macro": target.proc_macro || target.crate_type.iter().any(|t| t == "proc-macro"),
                 "build": {"label": name, "build_file": dir.join("Cargo.toml"), "target_kind": kind},
                 "env": {"CARGO_MANIFEST_DIR": dir, "CARGO_PKG_NAME": pkg.name()},
@@ -97,7 +129,14 @@ pub(crate) fn project(manifest: &Path, sysroot: Option<&Sysroot>) -> Option<Proj
                 deps.insert(name.clone(), Some(*id));
             }
         }
-        for (key, dep) in &manifest.dependencies {
+        // In the manifest fallback, examples, benchmarks and integration
+        // tests are separate targets. Never expose their dev-deps to the
+        // production library or binaries.
+        let dev_deps = (extended && kind == "test")
+            .then_some(&manifest.dev_dependencies)
+            .into_iter()
+            .flatten();
+        for (key, dep) in manifest.dependencies.iter().chain(dev_deps) {
             let Some(dep) = dep.detail().filter(|dep| !dep.optional) else {
                 continue;
             };
@@ -147,6 +186,23 @@ pub(crate) fn project(manifest: &Path, sysroot: Option<&Sysroot>) -> Option<Proj
     }))
     .ok()?;
     Some(ProjectJson::new(None, &base, data))
+}
+
+/// Cargo enables the `default` feature and the local features it names,
+/// transitively. `dep:` entries and `dep/feature` enable pieces of another
+/// crate, not same-named cfgs here. Never turn on an unrelated cfg merely
+/// because its source file is available.
+fn default_features(manifest: &Manifest) -> BTreeSet<&str> {
+    let mut todo = vec!["default"];
+    let mut enabled = BTreeSet::new();
+    while let Some(name) = todo.pop() {
+        if let Some(members) = manifest.features.get(name) {
+            if enabled.insert(name) {
+                todo.extend(members.iter().map(String::as_str));
+            }
+        }
+    }
+    enabled
 }
 
 fn products(manifest: &Manifest) -> impl Iterator<Item = (&Product, &'static str)> {

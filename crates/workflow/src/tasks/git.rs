@@ -51,6 +51,7 @@ pub(crate) fn branch(task: &TaskContext<'_>, request: Branch) -> TaskResult {
     if let Some(result) = skipped(task) {
         return result;
     }
+    task.run.before_write(None)?;
     block_on(git_ops::checkout_branch(&request.name, &task.run.target)).map_err(git_error)?;
     Ok(TaskOutcome::new(json!({ "branch": request.name })))
 }
@@ -70,6 +71,7 @@ pub(crate) fn commit(task: &TaskContext<'_>, request: Commit) -> TaskResult {
     if let Some(result) = skipped(task) {
         return result;
     }
+    task.run.before_write(None)?;
     let committed = block_on(git_ops::commit(
         &request.message,
         &request.add,
@@ -115,6 +117,7 @@ pub(crate) fn pull_request(task: &TaskContext<'_>, request: PullRequest) -> Task
             )))
         }
     }
+    task.run.before_write(None)?;
     block_on(git_ops::push_branch(&branch, target)).map_err(git_error)?;
     let url = block_on(git_ops::create_pull_request(
         &request.title,

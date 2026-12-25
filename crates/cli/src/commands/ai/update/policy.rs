@@ -911,8 +911,12 @@ pub(in crate::commands::ai) fn resolve_default_registry_source(
     if let Ok(registry_url) = std::env::var("CODEMOD_REGISTRY_URL") {
         let normalized = registry_url.trim();
         if !normalized.is_empty() {
-            let parsed = url::Url::parse(normalized)
-                .map_err(|error| format!("invalid CODEMOD_REGISTRY_URL `{normalized}`: {error}"))?;
+            let parsed = url::Url::parse(normalized).map_err(|error| {
+                format!(
+                    "invalid CODEMOD_REGISTRY_URL `{}`: {error}",
+                    butterflow_core::registry::redact_url(normalized)
+                )
+            })?;
             return Ok(format!("registry:{parsed}"));
         }
     }
@@ -927,8 +931,12 @@ pub(in crate::commands::ai) fn resolve_default_registry_source(
         return Err("default registry is empty".to_string());
     }
 
-    let parsed = url::Url::parse(registry_url)
-        .map_err(|error| format!("invalid default registry URL `{registry_url}`: {error}"))?;
+    let parsed = url::Url::parse(registry_url).map_err(|error| {
+        format!(
+            "invalid default registry URL `{}`: {error}",
+            butterflow_core::registry::redact_url(registry_url)
+        )
+    })?;
     Ok(format!("registry:{parsed}"))
 }
 

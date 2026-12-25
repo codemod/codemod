@@ -151,3 +151,14 @@ jssg_test! {
     targets: ["service.ts"],
     scope: ts7,
 }
+
+// `this.router.match(...)` on an interface-typed field (set from a parameter,
+// or only declared and set by a subclass, as in hono): callees reach each
+// implementation by type, and callers of an implementation list the call.
+jssg_test! {
+    name: types_through_an_interface_field,
+    fixture: "typescript/type_callees",
+    codemod: "ts_types_field.js",
+    targets: ["app.ts", "base-app.ts"],
+    scope: ts7,
+}

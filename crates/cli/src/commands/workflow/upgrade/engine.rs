@@ -67,6 +67,8 @@ pub(super) async fn handler(args: &Command, telemetry: crate::TelemetrySenderMut
             // Written for this engine; it has no codemod.yaml to say so, and
             // the compatibility notice would tell the user to upgrade it.
             compat: Some(false),
+            // print_outcome below says what the output means.
+            show_output: false,
             // The Rust upgrade never checked for uncommitted changes.
             allow_dirty: true,
             ..flags.settings(Default::default(), registry, &telemetry)
@@ -82,7 +84,7 @@ pub(super) async fn handler(args: &Command, telemetry: crate::TelemetrySenderMut
 /// The target to run on, and for a workflow file its path in it: the file's
 /// package (the nearest directory up with a codemod.yaml), else its directory.
 fn target_of(path: &Path) -> (PathBuf, Option<String>) {
-    if path.is_dir() {
+    if !path.is_symlink() && path.is_dir() {
         return (path.to_path_buf(), None);
     }
     let parent = path.parent().unwrap_or(Path::new("/"));
@@ -90,6 +92,8 @@ fn target_of(path: &Path) -> (PathBuf, Option<String>) {
         .ancestors()
         .find(|dir| dir.join("codemod.yaml").is_file())
         .unwrap_or(parent);
+    // Give every named file to the planner, which refuses symlinks before
+    // deciding whether the file needs conversion.
     let relative = path
         .strip_prefix(package)
         .unwrap_or(path)
@@ -121,12 +125,13 @@ fn print_outcome(ending: &Ending, target: &Path, dry_run: bool) {
         Ending::Succeeded(output) => {
             let upgraded = output["upgraded"].as_array().cloned().unwrap_or_default();
             let modules = output["modules"].as_array().cloned().unwrap_or_default();
-            let engine_set = output["engine"]
-                .as_array()
-                .is_some_and(|set| set.iter().any(|p| p["engine"].is_string()));
-            let changed = modules
-                .iter()
-                .any(|file| file["changes"].as_array().is_some_and(|c| !c.is_empty()));
+            let engine_set = output["engine"].as_array().is_some_and(|set| {
+                set.iter()
+                    .any(|p| p["engine"].is_string() || p["incomplete"].as_bool() == Some(true))
+            });
+            let changed = modules.iter().any(|file| {
+                !strings(&file["changes"]).is_empty() || !strings(&file["todos"]).is_empty()
+            });
             if upgraded.is_empty() && !changed && !engine_set {
                 println!(
                     "Nothing to upgrade: no workflow.yaml, and no imports of codemod modules that moved, in {}",
@@ -154,6 +159,25 @@ fn print_outcome(ending: &Ending, target: &Path, dry_run: bool) {
             super::types_hint(target);
         }
         Ending::FailedWithOutput { output, .. } => {
+            if let Some(unreadable) = output["unreadable"]
+                .as_array()
+                .filter(|files| !files.is_empty())
+            {
+                for file in unreadable {
+                    eprintln!(
+                        "{} {} cannot be upgraded: {}",
+                        style("✗").red(),
+                        file["path"].as_str().unwrap_or_default(),
+                        file["error"].as_str().unwrap_or("could not read the file"),
+                    );
+                }
+                let upgraded = output["upgraded"].as_array().map_or(&[][..], Vec::as_slice);
+                for package in upgraded {
+                    print_package(package, upgraded.len() > 1);
+                }
+                print_modules(output["modules"].as_array().map_or(&[][..], Vec::as_slice));
+                print_engine(&output["engine"]);
+            }
             for blocked in output["blocked"].as_array().into_iter().flatten() {
                 eprintln!(
                     "{} {} cannot be upgraded:",
@@ -242,6 +266,11 @@ fn print_engine(engine: &Value) {
                 } else {
                     ""
                 }
+            );
+        } else if package["incomplete"].as_bool() == Some(true) {
+            println!(
+                "  {} {name}: some files could not be upgraded; engine unchanged. Fix the errors and rerun upgrade",
+                style("!").yellow(),
             );
         } else if let Some(todos) = package["compat"].as_u64().filter(|n| *n > 0) {
             println!(

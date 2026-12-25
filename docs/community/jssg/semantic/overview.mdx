@@ -58,9 +58,14 @@ import { callGraph, dataflow, mutations, symbols } from "codemod/semantic";
   `codemod workflow upgrade` moves the imports and rewrites the method calls.
 </Note>
 
+## What's improved in 2.3.0
+
+- **Python:** `entryPoints` finds FastAPI routes on routers created from workspace subclasses of `APIRouter`, including indirect subclasses. `symbols().definition` and `symbols().references` resolve the attribute in `service.run` or `service.run()`, rather than the receiver. In 2.1 compatibility mode, `node.definition()` is unchanged.
+- **Rust:** `callGraph` sees calls inside macro arguments. `symbols().references` follows chained `use` and `pub use` aliases across files. `entryPoints` lists public re-exports from private modules using the shortest public path. `join` with `anchor: "function"` finds the surrounding function or closure.
+
 ## When to enable it
 
-Pattern matching alone is not enough when **symbol origin** matters. In a `workflow.ts` `forEachFile` callback (or a legacy YAML `js-ast-grep` step), call `symbols(lang)` on roots made with `parse(file)`: the lookups see the whole target, and run only when you ask. Check symbol origin before you ship if any of these are true:
+Pattern matching alone is not enough when **symbol origin** matters. In a `workflow.ts` `forEachFile` callback (or a legacy YAML `js-ast-grep` step), call `symbols(lang)` on roots made with `parse(file)`: the lookups see the whole target by default, and run only when you ask. Check symbol origin before you ship if any of these are true:
 
 | Risk | Example | What to do |
 | --- | --- | --- |
@@ -119,18 +124,19 @@ export default async function main() {
 }
 ```
 
-In a workflow, every lookup sees the whole target, and is built the first time a step asks. Roots
+In a workflow, lookups see the whole target by default, and are built the first time a step asks. Roots
 that the callback parses with `parse(file)` get the analysis. `symbols(lang, { root })` narrows
-`symbols` answers to files under a directory of the target. With `codemod jssg run`, lookups answer
+`symbols` answers to files under a directory of the target. For a `forEachFile` step that already
+filters a large target, [set `semanticScope: "selection"`](/community/workflows/reference#limit-semantic-lookups-to-selected-files)
+to bound supported lookups to the selected files. With `codemod jssg run`, lookups answer
 inside one file unless you pass `--semantic-workspace <dir>`.
 
 <Note>
   The queries **throw** instead of answering "nothing" when they cannot run: semantic analysis is
   off, the file is not one the analysis covers, the root was parsed from a string, or the codemod
-  runs on the Node.js host (`codemod/host`, `codemod/testing`'s default) or in WebAssembly. An empty
-  answer would read as "no callers" or "no sources", and a codemod might act on it. Unknown options
-  throw too, so a typo cannot silently change an answer. On the Node.js host, test with
-  `{ host: "quickjs" }`.
+  runs in WebAssembly. An empty answer would read as "no callers" or "no sources", and a codemod
+  might act on it. Unknown options throw too, so a typo cannot silently change an answer. On the
+  Node.js host (`codemod/host`, `codemod/testing`'s default), the analyses answer as in the CLI.
 
   A query on a node it does not apply to throws a `TypeError` that names the node's kind and what
   to ask instead: `dataflow(lang)` on a statement or declaration, `mutations()` on
@@ -149,9 +155,9 @@ the step started. A step sees the edits of the steps before it, the same in a re
 run, and never its own: a callback that writes a file does not change what the next callback in the
 same step is told about it. To ask about an edit, ask in the next step.
 
-A root parsed from text the step produced (`parse({ path, text: edited })` after an edit) does not
-match what the answers describe, so a query on it throws `… changed in this step`, instead of
-pointing at the wrong code.
+A root parsed from text the step produced (`parse({ path, text: edited })`) does
+not match what the answers describe. A lookup on that text throws `… changed in this step` even
+if the edit left the queried node at the same byte offsets.
 
 ## Analysis Modes
 
@@ -191,7 +197,7 @@ Workspace-wide analysis that resolves cross-file imports and finds references ac
 
 ### Via Workflow Configuration (Recommended)
 
-The recommended way to use semantic analysis is a `workflow.ts`: call `parse(file)` in a `forEachFile` callback and ask `symbols(lang)` about its nodes. Nothing to turn on: the lookups see the whole target, and run only when asked.
+The recommended way to use semantic analysis is a `workflow.ts`: call `parse(file)` in a `forEachFile` callback and ask `symbols(lang)` about its nodes. Nothing to turn on: the lookups see the whole target by default, and run only when asked.
 
 <CodeGroup>
 ```ts workflow.ts
@@ -248,7 +254,7 @@ Lookups answer only with files inside the target, also when a symbolic link insi
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t /path/to/target
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t /path/to/target
 ```
 
 <ParamField path="-w, --workflow" type="PATH">
@@ -271,13 +277,13 @@ For quick testing or simple use cases, you can also use the `JSSG` CLI directly:
 <Tab title="jssg run">
 ```bash
 # File scope (default)
-npx codemod@next jssg run ./scripts/codemod.ts \
+npx codemod jssg run ./scripts/codemod.ts \
   --language tsx \
   --target /path/to/target
 
 # Workspace scope
 
-npx codemod@next jssg run ./scripts/codemod.ts \
+npx codemod jssg run ./scripts/codemod.ts \
  --language tsx \
  --target /path/to/target \
  --semantic-workspace /path/to/target
@@ -292,10 +298,10 @@ Enable workspace-wide semantic analysis using the provided path as the workspace
 <Tab title="jssg test">
 ```bash
 # File scope (default)
-npx codemod@next jssg test ./scripts/codemod.ts --language tsx
+npx codemod jssg test ./scripts/codemod.ts --language tsx
 
 # Workspace scope
-npx codemod@next jssg test ./scripts/codemod.ts \
+npx codemod jssg test ./scripts/codemod.ts \
   --language tsx \
   --semantic-workspace
 ```
@@ -326,10 +332,20 @@ The same methods and lookups work on `.py` files, with `"python"` as the languag
   for return annotations (`def get_repo() -> OrderRepository`), annotated class attributes and
   `self.x = x` assigned in a method. `self.method()`, `super().method()` and `Class()` (its
   `__init__`) resolve too. `types("python").typeOf` answers the annotation as written.
+  For `def make(cls: type[T]) -> T`, a call like `make(OrderRepository).find()` resolves
+  `find` on the class supplied at that call site.
+  When direct symbol lookup fails on a method call, `definition` uses the call graph if it
+  identifies exactly one target. `references` of a method include the uses `definition` resolves to it this
+  way (`self.m()`, `cls.m()`, `super().m()`), except in 2.1 compatibility mode.
 - f-strings, `%` and `.format()` derive from their parts, so a request value is followed into
   `cursor.execute(f"…")` or SQLAlchemy's `text(f"…")`.
 - A decorator is a call of the decorator with the function: `@app.get("/")` and `@shared_task`
-  show up as `callback` callers. `task.delay(…)` and `task.apply_async(…)` call the task.
+  show up as `callback` callers. The built-in `@classmethod`, `@staticmethod` and `@property`
+  show up as `decorator` callers instead: they install the method, they don't call it (see
+  [Call graph](/community/jssg/semantic/call-graph)). `task.delay(…)` and `task.apply_async(…)`
+  call the task.
+  The graph also includes calls written in annotation expressions, such as `Field(...)` in
+  `Annotated[int, Field(...)]`. This does not imply Python evaluates the annotation eagerly.
 - `mutations()` knows the list, dict and set methods that change their receiver (`append`,
   `update`, …), and `setattr`/`delattr`.
 
@@ -350,22 +366,34 @@ The same lookups work on `.rs` files, with `"rust"` as the language. Rust is ans
 [rust-analyzer](https://rust-analyzer.github.io/)'s own crates, run inside the CLI without compiling
 the project.
 
-- **Loading.** In workspace scope the Cargo workspace at the target is loaded with
-  `cargo metadata --offline`. If Cargo cannot resolve the workspace, the engine reads local
+- **Loading.** In workspace scope the engine loads the Cargo workspace at the target and any
+  nested Cargo workspaces with `cargo metadata --offline`. Files in a nested workspace are resolved
+  in that workspace's crate graph. If Cargo cannot resolve a workspace, the engine reads local
   manifests so calls and references can still cross crates through unconditional, non-optional
-  path dependencies inside the workspace. If the checkout's toolchain is unavailable, the
+  path dependencies inside the target, including dependencies from a nested workspace to a sibling
+  package and dev-dependencies for examples, benchmarks, and integration tests.
+  If the checkout's toolchain is unavailable, the
   fallback can use Rust standard library sources (`rust-src`) from an installed toolchain
   to resolve calls like `client.connect().await?` and `Builder::new()?.build()`. If the toolchain
   binaries aren't on `PATH`, set `RUSTC` to the installed compiler to locate those sources.
-  This fallback does not resolve registry or Git dependencies or select Cargo features. Without a
+  The fallback keeps the manifest's default local features active, but does not resolve registry or
+  Git dependencies. Use `--verbose` to see when offline Cargo resolution falls back to local source.
+  Run `cargo fetch` in that workspace if you need answers that depend on missing crates. Without a
   `Cargo.toml`, each `.rs` file stands alone.
   Build scripts are not run and procedural macros (derives, attribute macros) are not expanded,
   so code they generate is not seen.
+- **Reuse across steps.** Later steps that analyze the same Rust workspace can reuse the
+  rust-analyzer workspace instead of loading the Cargo project and standard library again.
+  Codemod rereads source text from disk, so routine edits don't force a full reload. It reloads
+  when the set of `.rs` files changes or when a tracked `Cargo.toml`, `Cargo.lock`,
+  `rust-toolchain`, or `rust-toolchain.toml` changes. Reuse is automatic for workspace-scope
+  analysis in the same process; overlapping steps don't share the same loaded workspace.
 - **Calls** resolve through `use`, by the receiver's type, and through qualified paths such
   as `<Card as Pay>::pay(...)`. When Rust analysis selects a concrete implementation, the call
   points to that implementation. When it only resolves the trait item (for example, `item.pay()`
   with `item: &dyn Pay`, `&impl Pay`, or a type parameter bounded by `Pay`), the graph includes
-  possible implementations in the workspace, with `via: "type"`. These edges do not identify
+  possible implementations in the workspace, including impls declared inside a function, with
+  `via: "type"`. These edges do not identify
   which implementation runs. For an unresolved receiver type such as `type Key<E> = <E as Env>::Key`,
   the candidates are limited to types bound to that associated item by known implementations.
   This also works through nested projections on non-generic traits. A function passed as a
@@ -429,13 +457,16 @@ it models and says where it stops. Build automatic rewrites only on complete ans
 | Values from outside the module: parameters, imports, globals, `this` | `boundary: true` on the step |
 | Calls it cannot resolve (libraries, builtins, dynamic calls) | No `callees` edge. Flow treats the result as derived from the arguments, so taint is not lost |
 | Order of execution | Flow-insensitive: both values of a `let` assigned twice are sources. `mutations({ after })` uses text order plus "same loop" |
-| Heap: `o.p = x`, then `o.p` read elsewhere | `uses` reports the write (`via: "store"`) and stops |
+| Heap: `o.p = x`, then `o.p` read elsewhere | `uses` reports the write (`via: "store"`) and stops there; `calls` links it to reads of the same member |
+| Heap: `o.p = x` or `o["p"] = x`, then `o` passed whole (`log(o)`) | `uses` also steps to the variable `o` (`via: "store"`), and goes on from it: every use of `o` counts, before and after the write |
 | Closures: a callback that reads `x` | Not a flow edge. A mutation inside a nested function is `deferred` and always counts as "after" |
 | Control dependence: `c ? a : b` | `a` and `b` are sources, `c` is not |
 | Whether an unknown method mutates | `confidence: "maybe"` |
 | Callbacks handed to unknown code | Assumed called: `via: "callback"`. Can be a false edge |
+| A function a function returns (a middleware factory's `return async (c, next) => ...`) | Not a `callees` edge of the factory: nothing calls it in the workspace. A dead-code walk from `entryPoints` stops there, so functions only a returned closure calls look dead. Add the returned functions to the start, or flag rather than delete |
 | Namespace members (`ns.fn` stored or passed as a value) | `symbols(lang).references` finds `ns.fn` uses through `import * as ns`; check it alongside `callers` before deleting |
-| Files that do not parse | Their calls are not in the call graph; asking about one throws |
+| Files that do not parse | Their calls are not in the call graph (`callers`/`callees` results list them in `unparsed`); asking about one throws |
+| Files the syntax tree only partly reads (the parser recovered from an error, sometimes on code the compiler accepts) | Code inside the error is invisible to patterns and to the nodes lookups return. The step's log names each such file once: `1 file has syntax errors; patterns and lookups may miss code in it: src/types.ts`. Covers files a step's code parses with `parse(file)` or `parseFile()` |
 | Edits during a run | Every answer describes the workspace when the step started: a step sees earlier steps' edits, never its own. A query on a root parsed from text the step produced throws |
 | Callers from outside the workspace | `callers` lists call sites only. Package exports and declared rules are in `entryPoints(lang)` |
 | Types (with `types` imported) | `via: "type"` edges trust the declared type: a value cast with `as` or typed `any` is followed as declared, or not at all |
@@ -452,7 +483,7 @@ it models and says where it stops. Build automatic rewrites only on complete ans
 - `mutations` and `dataflow(lang)` touch one file: facts are built the first time a query
   touches it and cached by content.
 - `callees` builds facts only for the files it reaches, and so does a `crawl()` over it.
-- The first `callers` query in a step (and `references` in workspace scope) walks the whole
+- By default, the first `callers` query in a step (and `references` in workspace scope) walks the whole
   workspace once, in parallel, and keeps a table for the rest of the step. Each step that asks
   builds its own, so a run that asks `callers` in many steps pays this once per step. Measured on a 2,500-file, 13 MB
   workspace: about a second for that first query, then well under a millisecond per query. At

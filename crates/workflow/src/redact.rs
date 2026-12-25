@@ -212,6 +212,8 @@ struct Secret {
     value: String,
     /// The value as it appears inside a JSON string.
     escaped: String,
+    /// Common percent-encoded spellings, for reports only.
+    url_encoded: Vec<String>,
     /// Searched for in text (long enough).
     searched: bool,
 }
@@ -223,11 +225,20 @@ pub struct Redactor {
     inner: RwLock<Inner>,
 }
 
+impl std::fmt::Debug for Redactor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Redactor").finish_non_exhaustive()
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     /// Longest value first, so a secret containing another is replaced
     /// whole.
     secrets: Vec<Secret>,
+    /// Extra spellings and fragments searched only in reports, never for
+    /// building markers that resume needs to fill in.
+    report_values: BTreeMap<String, String>,
     /// Parameters the workflow marks secret: replaced in the run's
     /// recorded parameters by name, whatever their value.
     params: BTreeSet<String>,
@@ -236,7 +247,97 @@ struct Inner {
     key: Option<Vec<u8>>,
 }
 
+fn escaped_json_string(value: &str) -> String {
+    serde_json::to_string(value)
+        .map(|quoted| quoted[1..quoted.len() - 1].to_string())
+        .unwrap_or_else(|_| value.to_string())
+}
+
+fn url_spellings(value: &str) -> Vec<String> {
+    use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+    const URI: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'~');
+    const JS_URI: &AsciiSet = &URI
+        .remove(b'!')
+        .remove(b'\'')
+        .remove(b'(')
+        .remove(b')')
+        .remove(b'*');
+    const FORM: &AsciiSet = &URI.add(b'~').remove(b'*');
+    let mut spellings = Vec::new();
+    for (set, form) in [(URI, false), (JS_URI, false), (FORM, true)] {
+        if let Cow::Owned(encoded) = Cow::from(utf8_percent_encode(value, set)) {
+            let encoded = if form {
+                encoded.replace("%20", "+")
+            } else {
+                encoded
+            };
+            if !spellings.contains(&encoded) {
+                spellings.push(encoded);
+            }
+        }
+    }
+    spellings
+}
+
 impl Inner {
+    fn add_report_leaves(&mut self, source: &str, value: &Value) {
+        match value {
+            Value::String(text) => {
+                if text.len() >= MIN_SECRET_LEN {
+                    self.add_report_value(source, text);
+                    self.add_report_line(source, text);
+                }
+                if text.contains('\n') {
+                    for line in text
+                        .lines()
+                        .filter(|line| line.trim().len() >= MIN_FRAGMENT_LEN)
+                    {
+                        self.add_report_value(source, line);
+                    }
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    self.add_report_leaves(source, item);
+                }
+            }
+            Value::Object(fields) => {
+                for value in fields.values() {
+                    self.add_report_leaves(source, value);
+                }
+            }
+            // Keys and non-string leaves are often common schema terms
+            // or scalars, not standalone credentials. The whole structure
+            // still gets redacted as usual.
+            _ => {}
+        }
+    }
+
+    fn add_report_value(&mut self, source: &str, value: &str) {
+        for spelling in [value.to_string(), escaped_json_string(value)]
+            .into_iter()
+            .chain(url_spellings(value))
+        {
+            self.report_values
+                .entry(spelling)
+                .or_insert_with(|| source.to_string());
+        }
+    }
+
+    /// A diff includes the line ending as syntax, not as part of its
+    /// searchable content. A single line with a trailing newline counts as
+    /// a whole secret, not a fragment of a multi-line secret.
+    fn add_report_line(&mut self, source: &str, value: &str) {
+        let line = value.trim_end_matches(['\r', '\n']);
+        if line != value && line.len() >= min_len(source) && !line.contains(['\r', '\n']) {
+            self.add_report_value(source, line);
+        }
+    }
+
     fn add(&mut self, source: &str, value: &str, min_len: usize) {
         if value.is_empty() {
             return;
@@ -254,14 +355,12 @@ impl Inner {
             secret.searched |= value.len() >= min_len;
             return;
         }
-        let escaped = serde_json::to_string(value)
-            .map(|quoted| quoted[1..quoted.len() - 1].to_string())
-            .unwrap_or_else(|_| value.to_string());
         self.secrets.push(Secret {
             source: source.to_string(),
             also: Vec::new(),
             value: value.to_string(),
-            escaped,
+            escaped: escaped_json_string(value),
+            url_encoded: url_spellings(value),
             searched: value.len() >= min_len,
         });
     }
@@ -313,6 +412,7 @@ impl Redactor {
     pub fn add(&self, source: &str, value: &str) {
         let mut inner = self.write();
         inner.add(source, value, min_len(source));
+        inner.add_report_line(source, value);
         if value.contains('\n') {
             for (index, line) in value.split('\n').enumerate() {
                 let line = line.strip_suffix('\r').unwrap_or(line);
@@ -324,6 +424,13 @@ impl Redactor {
         inner
             .secrets
             .sort_by_key(|secret| std::cmp::Reverse(secret.value.len()));
+    }
+
+    /// Know a credential fragment for report and feedback copies only.
+    pub(crate) fn add_report_secret(&self, source: &str, value: &str) {
+        if value.len() >= min_len(source) {
+            self.write().add_report_value(source, value);
+        }
     }
 
     /// Know the values of the environment variables `sources` name
@@ -349,11 +456,7 @@ impl Redactor {
     pub fn add_params(&self, names: &[String], params: &Value) {
         for name in names {
             self.write().params.insert(name.clone());
-            match params.get(name) {
-                Some(Value::String(value)) => self.add(&format!("param.{name}"), value),
-                Some(Value::Null) | None => {}
-                Some(other) => self.add(&format!("param.{name}"), &other.to_string()),
-            }
+            self.add_param_value(&format!("param.{name}"), params.get(name));
         }
     }
 
@@ -365,11 +468,17 @@ impl Redactor {
     /// are and a resume does not ask for them.
     pub fn add_nested_params(&self, scope: &str, names: &[String], params: &Value) {
         for name in names {
-            let source = format!("nested.{scope}.param.{name}");
-            match params.get(name) {
-                Some(Value::String(value)) => self.add(&source, value),
-                Some(Value::Null) | None => {}
-                Some(other) => self.add(&source, &other.to_string()),
+            self.add_param_value(&format!("nested.{scope}.param.{name}"), params.get(name));
+        }
+    }
+
+    fn add_param_value(&self, source: &str, value: Option<&Value>) {
+        match value {
+            Some(Value::String(text)) => self.add(source, text),
+            Some(Value::Null) | None => {}
+            Some(value) => {
+                self.add(source, &value.to_string());
+                self.write().add_report_leaves(source, value);
             }
         }
     }
@@ -392,6 +501,58 @@ impl Redactor {
     /// `text` with every known secret replaced by its marker.
     pub fn text<'t>(&self, text: &'t str) -> Cow<'t, str> {
         self.replace(text, |secret| &secret.value)
+    }
+
+    /// A report is display only. Match both whole secrets and the strings
+    /// inside structured secret params, including common encodings, without
+    /// introducing restore markers.
+    pub fn report_text<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        let inner = self.read();
+        let needles = inner
+            .secrets
+            .iter()
+            .filter(|secret| secret.searched)
+            .flat_map(|secret| {
+                std::iter::once(secret.value.as_str())
+                    .chain((secret.escaped != secret.value).then_some(secret.escaped.as_str()))
+                    .chain(secret.url_encoded.iter().map(String::as_str))
+                    .map(|form| (form, secret.source.as_str()))
+            })
+            .chain(
+                inner
+                    .report_values
+                    .iter()
+                    .map(|(value, source)| (value.as_str(), source.as_str())),
+            );
+        let mut matches = Vec::new();
+        for (value, source) in needles {
+            let advance = value.chars().next().map_or(1, char::len_utf8);
+            let mut from = 0;
+            while let Some(at) = text[from..].find(value) {
+                let start = from + at;
+                matches.push((start, start + value.len(), source));
+                // Search for overlaps even when the same value repeats.
+                from = start + advance;
+            }
+        }
+        if matches.is_empty() {
+            return Cow::Borrowed(text);
+        }
+        matches.sort_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
+        let mut out = String::with_capacity(text.len());
+        let mut copied = 0;
+        let mut matches = matches.into_iter().peekable();
+        while let Some((start, mut end, source)) = matches.next() {
+            while let Some(&(_, next_end, _)) = matches.peek().filter(|&&(next, _, _)| next < end) {
+                end = end.max(next_end);
+                matches.next();
+            }
+            out.push_str(&text[copied..start]);
+            out.push_str(&marker(source));
+            copied = end;
+        }
+        out.push_str(&text[copied..]);
+        Cow::Owned(out)
     }
 
     /// Like [`Self::text`], for JSON text (a step's key): secrets are
@@ -947,10 +1108,15 @@ impl Redactor {
                 label: t(label),
                 kind,
             },
-            Event::StepLog { at, line } => Event::StepLog { at, line: t(line) },
-            Event::RunLog { line, step } => Event::RunLog {
+            Event::StepLog { at, line, stdout } => Event::StepLog {
+                at,
+                line: t(line),
+                stdout,
+            },
+            Event::RunLog { line, step, stdout } => Event::RunLog {
                 line: t(line),
                 step,
+                stdout,
             },
             Event::StepAgent {
                 at,
@@ -1318,6 +1484,51 @@ pub(crate) fn missing_for_resume(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn report_covers_overlapping_matches_and_keeps_line_endings_out_of_markers() {
+        let redactor = Redactor::new();
+        redactor.add("env.API_TOKEN", "prefix-KEYQ");
+        redactor.add("param.token", "KEYQ-long-rest-9931");
+        redactor.add("param.repeat", "abab");
+        redactor.add("param.line", "pw12345\r\n");
+        redactor.add("param.short", "q/z\n");
+        assert_eq!(
+            redactor.report_text("prefix-KEYQ-long-rest-9931! ababab"),
+            "[redacted:env.API_TOKEN]! [redacted:param.repeat]"
+        );
+        assert_eq!(
+            redactor.report_text("// pw12345"),
+            "// [redacted:param.line]"
+        );
+        assert_eq!(redactor.report_text("// q/z"), "// q/z");
+        assert_eq!(
+            redactor.value_of("param.line").as_deref(),
+            Some("pw12345\r\n")
+        );
+    }
+
+    #[test]
+    fn report_spellings_are_only_for_display_and_keep_the_minimum_length() {
+        let redactor = Redactor::new();
+        let leaf = r#"fixture /"'\value+24680"#;
+        let short = "q/z";
+        redactor.add_params(
+            &["token".to_string()],
+            &serde_json::json!({ "token": { "leaves": [leaf, short] } }),
+        );
+        for form in [
+            leaf,
+            r#"fixture /\"'\\value+24680"#,
+            "fixture%20%2F%22%27%5Cvalue%2B24680",
+            "fixture%20%2F%22'%5Cvalue%2B24680",
+            "fixture+%2F%22%27%5Cvalue%2B24680",
+        ] {
+            assert_eq!(redactor.report_text(form), "[redacted:param.token]");
+            assert_eq!(redactor.text(form), form);
+        }
+        assert_eq!(redactor.report_text("q/z q%2Fz"), "q/z q%2Fz");
+    }
+
     use super::*;
 
     const SENTINEL: &str = "SENTINEL-not-a-real-token-1234";

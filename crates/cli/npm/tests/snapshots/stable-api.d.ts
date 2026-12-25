@@ -366,7 +366,9 @@ declare module "codemod:files" {
     export interface Files {
         read(path: string): string;
         exists(path: string): boolean;
-        list(glob: string): string[];
+        list(glob: string, options?: {
+            includeIgnored?: boolean;
+        }): string[];
         create(path: string, text: string): void;
     }
     export const files: Readonly<Files>;
@@ -919,10 +921,12 @@ declare module "codemod/protocol" {
     } & StepAt) | ({
         event: "step_log";
         line: string;
+        stdout?: true;
     } & StepAt) | {
         event: "run_log";
         line: string;
         step: string | null;
+        stdout?: true;
     } | ({
         event: "step_agent";
         agent: string;

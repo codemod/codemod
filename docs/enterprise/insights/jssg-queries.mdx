@@ -49,7 +49,7 @@ export default codemod;
 
 Select **Metric → console.calls** and your repositories, then preview a table grouped by repository. A file with two calls emits 2; a file without a call emits 0. This source analyzes code without changing it. Use a plain [ast-grep query](/enterprise/insights/ast-grep-queries) when a syntax count is all you need; JSSG becomes useful when the metric needs additional logic.
 
-Each query analyzes its declared language. Package-backed queries execute the selected workflow step, not an entire multi-step workflow; do not depend on files produced by a different step. Queries combined in one widget must use the same group-by dimensions. See [metrics in Insights](/community/jssg/metrics#insights) for package compatibility limits.
+Each query analyzes its declared language. Package-backed queries execute the selected workflow step, not an entire multi-step workflow; do not depend on files produced by a different step. Queries combined in one widget must use the same group-by dimensions.
 
 ## Related
 

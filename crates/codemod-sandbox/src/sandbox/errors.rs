@@ -23,6 +23,11 @@ pub enum ResolverError {
     #[error("Module resolution failed:\nCannot resolve {name} from {base}")]
     ResolutionFailed { base: String, name: String },
 
+    /// A `package.json` (or `tsconfig.json`) on the way is not valid JSON,
+    /// so the import could not be resolved even when its file exists.
+    #[error("invalid JSON at {path}: {message}")]
+    InvalidJson { path: String, message: String },
+
     #[error("Invalid module path: {path}")]
     InvalidPath { path: String },
 

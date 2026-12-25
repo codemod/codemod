@@ -20,6 +20,68 @@ use serde_json::{json, Value};
 
 const TOKEN: &str = "SENTINEL-param-token-0001";
 
+#[test]
+fn structured_report_secrets_do_not_change_stored_params_or_resume() {
+    let store_dir = tempfile::tempdir().unwrap();
+    let store: Arc<dyn RunStore> = Arc::new(LocalStore::new(store_dir.path()));
+    let h = Harness::with(Arc::clone(&store), Arc::new(FixtureInteraction));
+    let input = json!({ "config": { "tokens": [TOKEN, "q7z"], "enabled": true } });
+    let source = r#"
+import { step, approval, forEachFile } from "codemod/workflow";
+interface Params {
+  /** @secret */
+  config: { tokens: string[]; enabled: boolean };
+}
+export default async function main({ params }: { params: Params }) {
+  await step("First write", forEachFile("*.ts", (file) => {
+    file.write(file.text + "// " + params.config.tokens[0] + "\n");
+  }));
+  await step(approval("continue"));
+  return params.config.enabled && params.config.tokens[0].length;
+}
+"#;
+    h.write("a.ts", "const a = 1;\n");
+    let report = h.start(source, input.clone());
+    assert!(matches!(
+        report.ending,
+        codemod_workflow::Ending::AwaitingApproval(_)
+    ));
+    assert_eq!(
+        report.redactor.report_text(TOKEN),
+        "[redacted:param.config]"
+    );
+    assert_eq!(h.read("a.ts"), format!("const a = 1;\n// {TOKEN}\n"));
+    let stored = store.get_run(&report.run.id).unwrap().unwrap();
+    assert_eq!(
+        stored.params,
+        json!({ "config": "[redacted:param.config]" })
+    );
+
+    // A fresh engine accepts the original structured value and replays the
+    // completed step without writing the file again. Leaf markers never
+    // become values a resume tries to substitute back into a step.
+    let resumed = Engine::new(
+        Arc::clone(&store),
+        Arc::new(CollectEvents::default()),
+        Arc::new(NonInteractive { approve_all: true }),
+        Services::default(),
+    )
+    .resume_with(
+        &report.run.id,
+        ResumeOptions {
+            params: input.as_object().unwrap().clone(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(output(&resumed).unwrap(), json!(TOKEN.len()));
+    assert_eq!(h.read("a.ts"), format!("const a = 1;\n// {TOKEN}\n"));
+    assert_eq!(
+        resumed.redactor.report_text(TOKEN),
+        "[redacted:param.config]"
+    );
+}
+
 /// Everything a run left in its store directory, and every event it
 /// reported (also what JSONL output and the journal are made of).
 fn recorded(store_dir: &Path) -> String {

@@ -32,6 +32,15 @@ use std::sync::Arc;
 /// Most steps or call-graph entries one query returns.
 const RESULT_LIMIT: usize = 50_000;
 
+/// A target visible to `callers` but not an executable callee, such as the
+/// signature implemented by a method at a call site.
+pub struct CallerAlias {
+    pub call_index: u32,
+    pub target_path: PathBuf,
+    pub target_function: u32,
+    pub via: CallEdgeKind,
+}
+
 /// What the queries need from an analyzer.
 pub trait FlowHost: Sync {
     /// The path files are cached under.
@@ -93,6 +102,18 @@ pub trait FlowHost: Sync {
     fn parameter_inputs(&self) -> bool {
         false
     }
+    /// Whether to specialize a parameter-guarded return for a known argument.
+    fn refine_guarded_returns(&self) -> bool {
+        false
+    }
+    /// Whether declared method signatures contextually type inline callbacks.
+    fn contextual_callbacks(&self) -> bool {
+        false
+    }
+    /// Whether directly nested receiver calls may use the fluent-chain budget.
+    fn fluent_receiver_chains(&self) -> bool {
+        false
+    }
     /// Workspace field sites, for providers that resolve field declarations.
     fn field_index(&self) -> Option<&crate::FieldIndexSlot> {
         None
@@ -129,6 +150,11 @@ pub trait FlowHost: Sync {
         _call: &CallFact,
     ) -> Option<Vec<(PathBuf, u32, CallEdgeKind)>> {
         None
+    }
+    /// Additional targets to index for `callers` in this file, not for forward
+    /// call resolution or interprocedural data flow.
+    fn caller_aliases(&self, _path: &Path) -> Vec<CallerAlias> {
+        Vec::new()
     }
     /// Why the function at index `function` of `path` is called from outside
     /// the workspace's code: its package exports it, or a rule on the
@@ -722,6 +748,20 @@ pub(crate) fn origins(
         // `q: QueryBuilder`, `declare const knex: Knex`.
         if let Some(ty) = flow.value_types.get(&current) {
             declared_origins(host, path, flow, ty, None, out);
+        } else if host.contextual_callbacks() && !flow.rebound_bindings.contains(&current) {
+            if let Some(&(call, argument)) = flow.callback_parameters.get(&current) {
+                if let Some(parameter) = node.index {
+                    contextual_callback_origins(
+                        host,
+                        path,
+                        flow,
+                        &flow.calls[call as usize],
+                        argument,
+                        parameter as usize,
+                        out,
+                    );
+                }
+            }
         }
         // `await import("./m")`, `import("./m").then((ns) => …)`: the
         // module's namespace (the promise of it stands for it too:
@@ -907,6 +947,88 @@ fn declared_origins(
             }
         }
     }
+}
+
+/// Use the written function type of an inline callback's argument slot.
+/// This is a type hint only, not a value-flow edge or a call to the callback.
+fn contextual_callback_origins(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    call: &CallFact,
+    argument: usize,
+    parameter: usize,
+    out: &mut Vec<Origin>,
+) {
+    thread_local! {
+        static DEPTH: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    }
+    struct Restore(u8);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DEPTH.set(self.0);
+        }
+    }
+    let depth = DEPTH.get();
+    if depth >= 3 {
+        return;
+    }
+    // A receiver can itself depend on the callback parameter being resolved.
+    let _restore = Restore(DEPTH.replace(depth + 1));
+    let mut callees = Vec::new();
+    callee_origins(host, path, flow, &call.callee, &mut callees);
+    let Some(Origin::Node(target, target_flow, function)) = callees.first() else {
+        return;
+    };
+    if !callees
+        .iter()
+        .all(|c| matches!(c, Origin::Node(file, _, node) if file == target && node == function))
+    {
+        return;
+    }
+    let Some(signatures) = target_flow.callback_signatures.get(function) else {
+        return;
+    };
+    let mut types = signatures
+        .iter()
+        .filter(|s| (s.min_args..=s.max_args).contains(&call.args.len()))
+        .filter_map(|s| s.callbacks.iter().find(|(i, _)| *i == argument))
+        .map(|(_, types)| types.get(parameter).and_then(Option::as_ref));
+    // Only signatures with a written function type give contextual types.
+    // If those overloads disagree, don't choose between them.
+    let Some(Some(ty)) = types.next() else {
+        return;
+    };
+    if !types.all(|other| other == Some(ty)) {
+        return;
+    }
+    let this = if ty.contains(&TypeName::This) {
+        let CalleeFact::Member { object, .. } = &call.callee else {
+            return;
+        };
+        let owners = member_owners(host, path, flow, *object);
+        let Some(owner) = owners.owners.first().filter(|first| {
+            !owners.partial
+                && owners.owners.iter().all(|owner| {
+                    owner.path == first.path
+                        && owner.node == first.node
+                        && owner.is_static == first.is_static
+                })
+        }) else {
+            return;
+        };
+        Some(
+            if owner.is_static || owner.flow.nodes[owner.node as usize].kind == FlowNodeKind::Object
+            {
+                Origin::Node(owner.path.clone(), Arc::clone(&owner.flow), owner.node)
+            } else {
+                Origin::Instance(owner.path.clone(), Arc::clone(&owner.flow), owner.node)
+            },
+        )
+    } else {
+        None
+    };
+    declared_origins(host, target, target_flow, ty, this.as_ref(), out);
 }
 
 /// Type aliases of aliases are followed this deep at most.
@@ -1220,14 +1342,21 @@ fn declared_targets(
     found
 }
 
-/// Calls whose returns are being followed nest at most this deep.
+/// Non-syntactic hops through returned values (factories, aliases, etc.).
 const MAX_RETURN_DEPTH: usize = 8;
+/// Absolute stack bound even when following a chain of explicit receivers.
+const MAX_CHAIN_DEPTH: usize = 32;
 
 type ReturnKey = (PathBuf, u32, Option<ReceiverContext>);
 
+struct ReturnFrame {
+    key: ReturnKey,
+    non_chain_depth: usize,
+}
+
 thread_local! {
     /// The calls returned_origins is resolving, on this thread.
-    static RETURNS_IN_PROGRESS: std::cell::RefCell<Vec<ReturnKey>> =
+    static RETURNS_IN_PROGRESS: std::cell::RefCell<Vec<ReturnFrame>> =
         const { std::cell::RefCell::new(Vec::new()) };
     /// The targets of the calls returned_origins resolved in the walk under
     /// way on this thread.
@@ -1272,7 +1401,9 @@ fn returned_origins(
     }
     // Resolving the call starts a fresh receiver walk, which can come back
     // here through chains of factories or construct signatures. Don't
-    // reenter a call on the stack or go deeper than MAX_RETURN_DEPTH.
+    // reenter a call on the stack. A receiver that is itself a call,
+    // `x.f().g()`, walks strictly into the source expression; give those
+    // links their own budget without deepening general return searches.
     let key = (
         path.to_path_buf(),
         call_node,
@@ -1280,10 +1411,29 @@ fn returned_origins(
     );
     let entered = RETURNS_IN_PROGRESS.with(|calls| {
         let mut calls = calls.borrow_mut();
-        if calls.len() >= MAX_RETURN_DEPTH || calls.contains(&key) {
+        let mut non_chain_depth = calls.last().map_or(1, |parent| parent.non_chain_depth + 1);
+        if host.fluent_receiver_chains() {
+            if let Some(parent) = calls.last().filter(|parent| parent.key.0 == path) {
+                if let Some(&id) = flow.call_by_node.get(&parent.key.1) {
+                    if matches!(
+                        flow.calls[id as usize].callee,
+                        CalleeFact::Member { object, .. } if object == call_node
+                    ) {
+                        non_chain_depth = parent.non_chain_depth;
+                    }
+                }
+            }
+        }
+        if non_chain_depth > MAX_RETURN_DEPTH
+            || calls.len() >= MAX_CHAIN_DEPTH
+            || calls.iter().any(|frame| frame.key == key)
+        {
             false
         } else {
-            calls.push(key.clone());
+            calls.push(ReturnFrame {
+                key: key.clone(),
+                non_chain_depth,
+            });
             true
         }
     });
@@ -1310,7 +1460,7 @@ fn returned_origins(
         }
     };
     for invocation in targets {
-        let (target_path, target, _, _, _) = &invocation;
+        let (target_path, target, _, bound, argument_mode) = &invocation;
         let Some(target_flow) = host.flow(target_path) else {
             continue;
         };
@@ -1318,11 +1468,66 @@ fn returned_origins(
             ReceiverContext::of_invocation(host, path, flow, call, &target_flow, &invocation)
                 .map(ReceiverContext::enter);
         let function_node = target_flow.functions[*target as usize].node;
+        if let Some(&position) = target_flow.instance_return_parameters.get(&function_node) {
+            // `make(Subclass)` returns a Subclass, not an instance of T's
+            // upper bound. Use the actual argument at this invocation.
+            let target = crate::summary::Target {
+                path: target_path.clone(),
+                flow: Arc::clone(&target_flow),
+                function: *target,
+                via: invocation.2,
+                bound: bound.args.clone(),
+                mode: *argument_mode,
+            };
+            if let Some(landing) = crate::summary::Summaries::new(host).landing(flow, call, &target)
+            {
+                for (argument, lands) in landing.args {
+                    if lands != crate::summary::Lands::Param(position) {
+                        continue;
+                    }
+                    let mut classes = Vec::new();
+                    origins(
+                        host,
+                        path,
+                        flow,
+                        argument,
+                        &mut HashSet::new(),
+                        &mut classes,
+                    );
+                    for class in classes {
+                        if let Origin::Node(path, flow, node) = class {
+                            if flow.nodes[node as usize].kind == FlowNodeKind::Class {
+                                out.push(Origin::Instance(path, flow, node));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let mut returned: Vec<u32> = target_flow.in_edges[function_node as usize]
             .iter()
             .filter(|(_, edge)| *edge == FlowEdgeKind::Return)
             .map(|(value, _)| *value)
             .collect();
+        if host.refine_guarded_returns()
+            && *argument_mode == ArgumentMode::Direct
+            && bound.args.as_ref().is_some_and(Vec::is_empty)
+            && call.arg_names.is_empty()
+        {
+            if let Some(guard) = target_flow.guarded_returns.get(&function_node) {
+                let truthy = match call.args.get(guard.parameter) {
+                    Some(argument) => flow.argument_truthiness.get(argument).copied(),
+                    None => Some(false), // an omitted, non-defaulted parameter is undefined
+                };
+                if let Some(truthy) = truthy {
+                    for value in &mut returned {
+                        if *value == guard.expression {
+                            *value = if truthy { guard.yes } else { guard.no };
+                        }
+                    }
+                }
+            }
+        }
         // `def get_repo() -> Repo`: what the declared return type may be.
         if let Some(&declared) = target_flow.annotations.get(&function_node) {
             returned.push(declared);
@@ -1345,7 +1550,7 @@ fn returned_origins(
     }
     let walk_done = RETURNS_IN_PROGRESS.with(|calls| {
         let mut calls = calls.borrow_mut();
-        calls.retain(|k| k != &key);
+        calls.pop();
         calls.is_empty()
     });
     // What a call resolves to inside a walk depends on the calls that walk
@@ -1992,6 +2197,16 @@ pub(crate) fn member_owners(
     flow: &Arc<FileFlow>,
     receiver: u32,
 ) -> Owners {
+    collect_member_owners(host, path, flow, receiver, false)
+}
+
+fn collect_member_owners(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    receiver: u32,
+    distinguish_class: bool,
+) -> Owners {
     let mut receivers = Vec::new();
     origins(
         host,
@@ -2017,8 +2232,8 @@ pub(crate) fn member_owners(
                     // Python reaches a class through `self` and annotations
                     // (`repo: Repo`), meaning its instances; and an instance
                     // reads the class's attributes. One slot either way.
-                    let is_static =
-                        flow.nodes[node as usize].kind == FlowNodeKind::Class && !flow.bound_self;
+                    let is_static = flow.nodes[node as usize].kind == FlowNodeKind::Class
+                        && (distinguish_class || !flow.bound_self);
                     owners.push(Owner {
                         path,
                         flow,
@@ -2750,9 +2965,14 @@ fn callback_targets_local(
             }
         }
     }
+    let via = if flow.descriptor_decorators.contains(&call.range) {
+        CallEdgeKind::Decorator
+    } else {
+        CallEdgeKind::Callback
+    };
     functions
         .into_iter()
-        .map(|(path, function)| (path, function, CallEdgeKind::Callback))
+        .map(|(path, function)| (path, function, via))
         .collect()
 }
 
@@ -2887,6 +3107,88 @@ fn parameter_may_be_called(host: &dyn FlowHost, path: &Path, function: u32, posi
         }
     }
     false
+}
+
+/// Resolve a Python property read to the getter that runs. Access on the
+/// class itself returns the descriptor; ordinary attributes do not call code.
+fn getter_targets(
+    host: &dyn FlowHost,
+    path: &Path,
+    flow: &Arc<FileFlow>,
+    read: &CallFact,
+) -> Vec<(PathBuf, u32, CallEdgeKind)> {
+    let CalleeFact::Member { object, property } = &read.callee else {
+        return Vec::new();
+    };
+    let receiver = &flow.nodes[*object as usize];
+    let owners = if receiver.kind == FlowNodeKind::This {
+        if flow
+            .decorators
+            .get(&receiver.function.unwrap_or(u32::MAX))
+            .is_some_and(|names| names.iter().any(|name| &**name == "classmethod"))
+        {
+            return Vec::new();
+        }
+        flow.class_of(receiver.function)
+            .map(|node| Owner {
+                path: path.to_path_buf(),
+                flow: Arc::clone(flow),
+                node,
+                is_static: false,
+            })
+            .into_iter()
+            .collect()
+    } else {
+        collect_member_owners(host, path, flow, *object, true).owners
+    };
+
+    let mut found = Vec::new();
+    for owner in owners.into_iter().filter(|owner| !owner.is_static) {
+        find_getter(host, owner, property, &mut found, 0);
+    }
+    found.sort_unstable_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+    found.dedup();
+    found
+}
+
+fn find_getter(
+    host: &dyn FlowHost,
+    owner: Owner,
+    property: &str,
+    found: &mut Vec<(PathBuf, u32, CallEdgeKind)>,
+    depth: u32,
+) {
+    let Owner {
+        path, flow, node, ..
+    } = owner;
+    if let Some(function) = method_of(&flow, node, property) {
+        if flow.functions[function as usize].accessor == Some(Accessor::Get) {
+            found.push((path, function, CallEdgeKind::Getter));
+        }
+        return;
+    }
+    if depth == MAX_CLASS_DEPTH
+        || flow
+            .class_fields
+            .get(&node)
+            .is_some_and(|fields| fields.iter().any(|(name, _)| &**name == property))
+    {
+        return;
+    }
+    for (path, flow, node) in parent_classes(host, &path, &flow, node) {
+        find_getter(
+            host,
+            Owner {
+                path,
+                flow,
+                node,
+                is_static: false,
+            },
+            property,
+            found,
+            depth + 1,
+        );
+    }
 }
 
 fn unresolved_kind(call: &CallFact) -> CallEdgeKind {
@@ -3101,9 +3403,7 @@ pub fn call_graph(
                 return CallGraphResult::default();
             };
             let enclosing = flow.function_at(range);
-            let calls_inside = flow
-                .calls
-                .iter()
+            let calls_inside = graph_calls(&flow)
                 .any(|call| call.function == enclosing && call.range.is_within(&range));
             // `export const f = () => {}` as a whole statement: f.
             if !calls_inside {
@@ -3209,6 +3509,11 @@ fn is_whole_module(host: &dyn FlowHost, path: &Path, range: ByteRange) -> bool {
     last > first && range.start as usize <= first && range.end as usize >= last
 }
 
+/// Graph indices name explicit calls first, then implicit getter sites.
+fn graph_calls(flow: &FileFlow) -> impl Iterator<Item = &CallFact> {
+    flow.calls.iter().chain(&flow.getter_reads)
+}
+
 /// The call at range, with the function it is made from: the call or `new`
 /// expression itself, or for JSX the element, its opening tag or its name.
 fn call_at(host: &dyn FlowHost, path: &Path, range: ByteRange) -> Option<(Option<u32>, u32)> {
@@ -3217,18 +3522,21 @@ fn call_at(host: &dyn FlowHost, path: &Path, range: ByteRange) -> Option<(Option
         .exact(range)
         .and_then(|node| flow.call_by_node.get(&node).copied())
         .or_else(|| {
-            flow.calls
-                .iter()
-                .position(|call| {
+            graph_calls(&flow)
+                .enumerate()
+                .find(|(index, call)| {
                     // The opening tag starts with the element; the tag name
                     // right after its `<`.
-                    call.is_jsx
-                        && range.is_within(&call.range)
-                        && (range.start == call.range.start || range.start == call.range.start + 1)
+                    (*index >= flow.calls.len() && call.range == range)
+                        || (call.is_jsx
+                            && range.is_within(&call.range)
+                            && (range.start == call.range.start
+                                || range.start == call.range.start + 1))
                 })
-                .map(|index| index as u32)
+                .map(|(index, _)| index as u32)
         })?;
-    Some((flow.calls[found as usize].function, found))
+    let call = graph_calls(&flow).nth(found as usize)?;
+    Some((call.function, found))
 }
 
 /// Walk from start. With first, the first step takes only some calls of the
@@ -3274,7 +3582,7 @@ fn callees(
             }
         }
         let first_step = if depth == 0 { first } else { None };
-        for (index, call) in flow.calls.iter().enumerate() {
+        for (index, call) in graph_calls(&flow).enumerate() {
             let wanted = match first_step {
                 None => true,
                 Some(FirstStep::Call(only)) => index as u32 == only,
@@ -3283,11 +3591,22 @@ fn callees(
             if call.function != function || !wanted {
                 continue;
             }
-            let invocations = invocations(host, &path, &flow, call, true);
+            let getter = index >= flow.calls.len();
+            let invocations = if getter {
+                Vec::new()
+            } else {
+                invocations(host, &path, &flow, call, true)
+            };
             let mut targets: Vec<_> = invocations
                 .iter()
                 .map(|(p, f, via, _, _)| (p.clone(), *f, *via))
                 .collect();
+            if getter {
+                targets = getter_targets(host, &path, &flow, call);
+                if targets.is_empty() {
+                    continue;
+                }
+            }
             // No workspace function: a declaration it lands on (a `.d.ts`
             // method, a `declare function`), where the walk stops.
             let declared = if targets.is_empty() {
@@ -3407,6 +3726,7 @@ pub struct CallerIndex {
     /// By called function (file id, function index): calling file id, call
     /// index, how.
     calls_of: FxHashMap<(u32, u32), Vec<CallSiteRef>>,
+    caller_aliases: FxHashMap<(u32, u32), Vec<CallSiteRef>>,
     /// Files by id: the workspace files in path order, then files only
     /// called into.
     paths: Vec<PathBuf>,
@@ -3434,6 +3754,7 @@ impl CallerIndex {
             sites: HashMap::new(),
             contents: HashMap::new(),
             calls_of: FxHashMap::default(),
+            caller_aliases: FxHashMap::default(),
             paths: Vec::new(),
             file_ids: HashMap::new(),
             unresolved_members: HashMap::new(),
@@ -3457,13 +3778,14 @@ impl CallerIndex {
                 };
                 let (calls, unresolved) = receiver::lexical(|| file_calls(host, &file, &flow));
                 let sites = FileSites::of(&flow);
-                Some((file, sites, content, calls, unresolved))
+                let aliases = host.caller_aliases(&file);
+                Some((file, sites, content, calls, unresolved, aliases))
             })
             .collect();
         for (file, ..) in &contributions {
             index.file_id(file);
         }
-        for (file, sites, content, calls, unresolved) in contributions {
+        for (file, sites, content, calls, unresolved, aliases) in contributions {
             let file_id = index.file_ids[&file];
             for (name, call_index) in unresolved {
                 index
@@ -3482,6 +3804,14 @@ impl CallerIndex {
                     .entry((target_file, target))
                     .or_default()
                     .push((file_id, call_index, via));
+            }
+            for alias in aliases {
+                let target_file = index.file_id(&alias.target_path);
+                index
+                    .caller_aliases
+                    .entry((target_file, alias.target_function))
+                    .or_default()
+                    .push((file_id, alias.call_index, alias.via));
             }
             index.sites.insert(file.clone(), sites);
             index.contents.insert(file, content);
@@ -3529,6 +3859,14 @@ impl CallerIndex {
             }
         }
         out
+    }
+
+    fn alias_calls_to(&self, key: &FunctionKey) -> &[CallSiteRef] {
+        self.file_ids
+            .get(&key.0)
+            .zip(key.1)
+            .and_then(|(file, function)| self.caller_aliases.get(&(*file, function)))
+            .map_or(&[], Vec::as_slice)
     }
 
     fn resolve_typed(&self, host: &dyn FlowHost, name: &Name) {
@@ -3607,7 +3945,7 @@ impl FileSites {
                 .iter()
                 .map(|f| (f.range, f.name.clone()))
                 .collect(),
-            calls: flow.calls.iter().map(|c| (c.range, c.function)).collect(),
+            calls: graph_calls(flow).map(|c| (c.range, c.function)).collect(),
         }
     }
 }
@@ -3624,7 +3962,13 @@ fn file_calls(
 ) -> (Vec<(FunctionKey, u32, CallEdgeKind)>, Vec<(Name, u32)>) {
     let mut calls = Vec::new();
     let mut unresolved = Vec::new();
-    for (call_index, call) in flow.calls.iter().enumerate() {
+    for (call_index, call) in graph_calls(flow).enumerate() {
+        if call_index >= flow.calls.len() {
+            for (target_path, target, via) in getter_targets(host, file, flow, call) {
+                calls.push(((target_path, Some(target)), call_index as u32, via));
+            }
+            continue;
+        }
         let mut targets = call_targets_untyped(host, file, flow, call);
         if targets.is_empty()
             && !call.is_jsx
@@ -3739,7 +4083,10 @@ fn visit_call_sites(
     let mut current_file = None;
     let mut current_flow = None;
     for (file_id, call_index, via) in index.calls_to(host, &key) {
-        if via == CallEdgeKind::Callback {
+        if matches!(
+            via,
+            CallEdgeKind::Callback | CallEdgeKind::Decorator | CallEdgeKind::Getter
+        ) {
             continue;
         }
         let site = &index.paths[file_id as usize];
@@ -3816,7 +4163,11 @@ fn callers(
         if options.max_depth.is_some_and(|max| depth >= max) {
             continue;
         }
-        for (file_id, call_index, via) in index.calls_to(host, &key).iter() {
+        for (file_id, call_index, via) in index
+            .calls_to(host, &key)
+            .iter()
+            .chain(index.alias_calls_to(&key))
+        {
             if !reported.insert((*file_id, *call_index)) {
                 continue;
             }
@@ -3995,7 +4346,10 @@ impl<'h> Walk<'h> {
         };
         let mut sites = Vec::new();
         for (file_id, call_index, via) in index.calls_to(self.host, &key).iter() {
-            if matches!(via, CallEdgeKind::Callback) {
+            if matches!(
+                via,
+                CallEdgeKind::Callback | CallEdgeKind::Decorator | CallEdgeKind::Getter
+            ) {
                 continue;
             }
             let path = index.paths[*file_id as usize].clone();

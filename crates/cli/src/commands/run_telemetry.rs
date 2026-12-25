@@ -61,7 +61,7 @@ pub(super) fn telemetry_package_name(name: &str) -> String {
         // `C:...` on Windows.
         || name.as_bytes().get(1) == Some(&b':');
     if local {
-        "local package".to_string()
+        crate::run_notices::LOCAL_PACKAGE.to_string()
     } else {
         name.to_string()
     }
@@ -227,6 +227,31 @@ impl CodemodRunTelemetry {
         }
     }
 
+    /// One event per package the run ran in 2.1 compatibility mode
+    /// (`codemodCompatMode`) and per deprecated API it used
+    /// (`codemodDeprecatedApi`), with the run's package and version, so we
+    /// can see which published codemods still need an upgrade.
+    pub(super) fn notice_events(&self, notices: &crate::run_notices::Notices) -> Vec<BaseEvent> {
+        let mut events = Vec::new();
+        for package in &notices.compat {
+            let mut properties = self.common_properties();
+            properties.insert("compatPackage".to_string(), telemetry_package_name(package));
+            events.push(BaseEvent {
+                kind: "codemodCompatMode".to_string(),
+                properties,
+            });
+        }
+        for api in &notices.deprecated {
+            let mut properties = self.common_properties();
+            properties.insert("api".to_string(), api.clone());
+            events.push(BaseEvent {
+                kind: "codemodDeprecatedApi".to_string(),
+                properties,
+            });
+        }
+        events
+    }
+
     fn legacy_executed_event(
         &self,
         stats: Option<CodemodRunStats>,
@@ -246,6 +271,19 @@ impl CodemodRunTelemetry {
 
 pub(super) async fn send_event(telemetry: &TelemetrySenderMutex, event: BaseEvent) {
     telemetry.send_event_logged(event, None).await;
+}
+
+/// The run's compatibility-mode and deprecated-API events (see
+/// [`CodemodRunTelemetry::notice_events`]), for the notices recorded since
+/// the last call. With analytics off the sender drops them.
+pub(super) async fn send_notice_events(
+    telemetry: &TelemetrySenderMutex,
+    run_telemetry: &CodemodRunTelemetry,
+) {
+    let notices = crate::run_notices::take();
+    for event in run_telemetry.notice_events(&notices) {
+        send_event(telemetry, event).await;
+    }
 }
 
 pub(super) async fn send_started_event(
@@ -367,6 +405,10 @@ mod tests {
     use codemod_telemetry::send_event::{PartialTelemetrySenderOptions, TelemetrySender};
     use std::sync::{Arc, Mutex};
 
+    /// The notices are process-wide: tests that record and take them run
+    /// one at a time.
+    static NOTICES_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     struct RecordingTelemetrySender {
         events: Arc<Mutex<Vec<String>>>,
     }
@@ -411,12 +453,113 @@ mod tests {
                 },
                 ending,
                 steps,
+                redactor: Default::default(),
             },
             summary: Default::default(),
             duration: std::time::Duration::ZERO,
             dry_run: false,
             format: butterflow_core::structured_log::OutputFormat::Text,
         }
+    }
+
+    /// A run that used compatibility mode or a deprecated API says which,
+    /// with its package and version; a local package's path is not sent.
+    #[test]
+    fn compat_mode_and_deprecated_apis_are_sent_with_the_package() {
+        let _guard = NOTICES_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::run_notices::take();
+        let events = [
+            codemod_workflow::events::Event::Compat {
+                package: "@nodejs/slow-buffer".into(),
+                pinned: false,
+                published: true,
+            },
+            codemod_workflow::events::Event::Compat {
+                package: "/Users/me/private/pkg".into(),
+                pinned: false,
+                published: false,
+            },
+            codemod_workflow::events::Event::Deprecated {
+                api: "SgNode#definition".into(),
+                instead: "symbols(lang).definition".into(),
+            },
+        ];
+        for event in &events {
+            crate::run_notices::record(event);
+        }
+        let run = CodemodRunTelemetry::new(
+            "@nodejs/slow-buffer".into(),
+            "1.2.0".into(),
+            "exec".into(),
+            None,
+            false,
+        );
+
+        let sent = run.notice_events(&crate::run_notices::take());
+
+        let summary: Vec<(String, String, String, String)> = sent
+            .iter()
+            .map(|event| {
+                let detail = event
+                    .properties
+                    .get("compatPackage")
+                    .or_else(|| event.properties.get("api"))
+                    .cloned()
+                    .unwrap_or_default();
+                (
+                    event.kind.clone(),
+                    event.properties["codemodName"].clone(),
+                    event.properties["packageVersion"].clone(),
+                    detail,
+                )
+            })
+            .collect();
+        let row = |kind: &str, detail: &str| {
+            (
+                kind.to_string(),
+                "@nodejs/slow-buffer".to_string(),
+                "1.2.0".to_string(),
+                detail.to_string(),
+            )
+        };
+        assert_eq!(
+            summary,
+            [
+                row("codemodCompatMode", "@nodejs/slow-buffer"),
+                row("codemodCompatMode", "local package"),
+                row("codemodDeprecatedApi", "SgNode#definition"),
+            ]
+        );
+        // Taken once.
+        assert_eq!(crate::run_notices::take(), Default::default());
+    }
+
+    /// A local package's codemod.yaml name (`acme-internal-billing-migration`)
+    /// is as private as its path: only a package from the registry is named.
+    #[test]
+    fn local_package_name_not_sent_in_compat_event() {
+        let event = codemod_workflow::events::Event::Compat {
+            package: "acme-internal-billing-migration".into(),
+            pinned: false,
+            published: false,
+        };
+        let _guard = NOTICES_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::run_notices::take();
+        crate::run_notices::record(&event);
+        let run = CodemodRunTelemetry::new(
+            "local package".into(),
+            "local".into(),
+            "exec".into(),
+            None,
+            false,
+        );
+
+        let sent = run.notice_events(&crate::run_notices::take());
+
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].kind, "codemodCompatMode");
+        assert_eq!(sent[0].properties["compatPackage"], "local package");
+        assert!(!format!("{sent:?}").contains("acme-internal"));
     }
 
     #[test]

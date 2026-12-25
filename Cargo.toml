@@ -39,7 +39,7 @@ repository = "https://github.com/codemod/codemod"
 homepage = "https://github.com/codemod/codemod"
 license = "Apache-2.0"
 rust-version = "1.76"
-version = "2.2.1"
+version = "2.3.0"
 edition = "2021"
 
 [workspace.dependencies]
@@ -98,6 +98,7 @@ object = { version = "0.32", default-features = false, features = [
   "read_core",
 ] }
 regex = "1.10"
+percent-encoding = "2.3"
 reqwest = { version = "0.12", default-features = false, features = [
   "rustls-tls-native-roots",
   "http2",

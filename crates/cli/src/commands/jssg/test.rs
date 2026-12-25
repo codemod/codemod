@@ -1,10 +1,11 @@
 use anyhow::Result;
 use clap::Args;
 use codemod_sandbox::sandbox::engine::{CodemodOutput, JssgExecutionOptions};
+use codemod_sandbox::v1_metrics::{MetricsContext, MetricsData};
 use codemod_telemetry::send_event::BaseEvent;
 use language_core::SemanticProvider;
-use semantic_factory::LazySemanticProvider;
-use std::collections::{HashMap, HashSet};
+use semantic_factory::{LazySemanticProvider, SemanticConfig};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -48,6 +49,10 @@ struct SharedDataState {
     path: PathBuf,
     /// A file stopped early (an error, a timeout): the data is incomplete.
     skip_snapshot: bool,
+    /// 2.1 compatibility mode: what codemod 1.x's `codemod:metrics` counted,
+    /// by the `metrics.json` 1.x checked it against (next to the inputs of
+    /// one directory).
+    v1_metrics: BTreeMap<PathBuf, MetricsContext>,
 }
 
 /// What each case's files returned as `data`, by the case's root.
@@ -58,7 +63,7 @@ pub struct Command {
     /// Path to the codemod file to test
     pub codemod_file: String,
 
-    /// Test directory containing test fixtures (default: tests)
+    /// Test directory containing test fixtures (default: tests, or tests/fixtures for init packages)
     pub test_directory: Option<String>,
 
     /// Language to process (can be specified in config file)
@@ -150,6 +155,148 @@ pub struct Command {
     pub compat: Option<String>,
 }
 
+/// Keep the original `tests` default if it already has direct cases. Use
+/// `tests/fixtures` for packages with the layout `codemod init` writes.
+fn default_test_directory(root: &Path) -> PathBuf {
+    let tests = Path::new("tests");
+    let fixtures = tests.join("fixtures");
+    if root.join(&fixtures).is_dir() && !has_direct_cases(&root.join(tests)) {
+        fixtures
+    } else {
+        tests.to_path_buf()
+    }
+}
+
+fn has_direct_cases(tests: &Path) -> bool {
+    let Ok(cases) = std::fs::read_dir(tests) else {
+        // Let the runner report an unreadable suite, rather than falling back.
+        return true;
+    };
+    cases.flatten().any(|case| {
+        let dir = case.path();
+        (dir.join("input").is_dir() && dir.join("expected").is_dir())
+            || std::fs::read_dir(dir).is_ok_and(|files| {
+                files.flatten().any(|file| {
+                    let path = file.path();
+                    path.file_stem().is_some_and(|stem| stem == "input")
+                        && path.extension().is_some()
+                        && path.is_file()
+                })
+            })
+    })
+}
+
+/// A 2.x workflow file rather than a transform or a callback.
+///
+/// Not by its name: 1.x packages (nodejs/userland-migrations) keep their
+/// transform in `src/workflow.ts` and test it with `jssg test`. A 2.x
+/// workflow imports `step` or `forEachFile` from `codemod/workflow`, which
+/// never loaded as a transform.
+fn is_workflow_file(path: &Path) -> bool {
+    std::fs::read_to_string(path)
+        .is_ok_and(|text| codemod_workflow::build::imports_workflow_steps(path, &text))
+}
+
+/// The language when neither `--language` nor a test config names one: the
+/// one language the transform's codemod.yaml targets, else the one the
+/// test inputs' extensions agree on.
+fn infer_language(codemod_path: &Path, test_directory: &Path) -> Option<String> {
+    let start = std::fs::canonicalize(codemod_path).unwrap_or_else(|_| codemod_path.to_path_buf());
+    for dir in start.ancestors().skip(1) {
+        if let Ok(text) = std::fs::read_to_string(dir.join("codemod.yaml")) {
+            let yaml: serde_yaml::Value = serde_yaml::from_str(&text).unwrap_or_default();
+            let languages: Vec<&str> = yaml
+                .get("targets")
+                .and_then(|targets| targets.get("languages"))
+                .and_then(serde_yaml::Value::as_sequence)
+                .map(|list| list.iter().filter_map(serde_yaml::Value::as_str).collect())
+                .unwrap_or_default();
+            if let [language] = languages.as_slice() {
+                return Some(language.to_string());
+            }
+            break;
+        }
+        if dir.join(".git").exists() {
+            break;
+        }
+    }
+    let mut found = std::collections::BTreeSet::new();
+    collect_input_languages(test_directory, 0, &mut found);
+    match found.len() {
+        1 => found.into_iter().next(),
+        _ => None,
+    }
+}
+
+/// The languages of the test inputs under `dir`, by extension: `input.<ext>`
+/// files and the files in `input/` directories.
+fn collect_input_languages(
+    dir: &Path,
+    depth: usize,
+    found: &mut std::collections::BTreeSet<String>,
+) {
+    if depth > 6 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_input = path.file_stem().is_some_and(|stem| stem == "input");
+        if path.is_dir() {
+            if is_input {
+                collect_file_languages(&path, 0, found);
+            } else {
+                collect_input_languages(&path, depth + 1, found);
+            }
+        } else if is_input {
+            add_language(&path, found);
+        }
+    }
+}
+
+fn collect_file_languages(
+    dir: &Path,
+    depth: usize,
+    found: &mut std::collections::BTreeSet<String>,
+) {
+    if depth > 6 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_file_languages(&path, depth + 1, found);
+        } else {
+            add_language(&path, found);
+        }
+    }
+}
+
+fn add_language(path: &Path, found: &mut std::collections::BTreeSet<String>) {
+    let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
+        return;
+    };
+    // The extension map lists `.ts` and `.js` under more than one parser.
+    let javascript_family = match extension {
+        "ts" | "mts" | "cts" => Some("typescript"),
+        "tsx" => Some("tsx"),
+        "js" | "mjs" | "cjs" | "jsx" => Some("javascript"),
+        _ => None,
+    };
+    if let Some(language) = javascript_family {
+        found.insert(language.to_string());
+    } else if let Some(language) =
+        codemod_sandbox::sandbox::engine::language_data::get_language_from_extension(extension)
+    {
+        found.insert(language.to_string());
+    }
+}
+
 async fn send_failure_event(
     telemetry: &TelemetrySenderMutex,
     error_category: &str,
@@ -192,15 +339,29 @@ async fn handler_impl(args: &Command) -> Result<()> {
     }
 
     let current_dir = std::env::current_dir()?;
-    let base_config = TestConfig::load_hierarchical(&current_dir, None)?;
+    let mut base_config = TestConfig::load_hierarchical(&current_dir, None)?;
 
-    let test_directory = PathBuf::from(args.test_directory.as_deref().unwrap_or("tests"));
+    if is_workflow_file(codemod_path) {
+        anyhow::bail!(
+            "{} is a workflow, not a transform: test it with codemod/testing (npm test in a package from codemod init), or pass a forEachFile callback file with --callback",
+            codemod_path.display()
+        );
+    }
 
+    let test_directory = match args.test_directory.as_deref() {
+        Some(dir) => PathBuf::from(dir),
+        None => default_test_directory(Path::new(".")),
+    };
+
+    // Every case falls back to it, as to a language in the test config.
+    if args.language.is_none() && base_config.language.is_none() {
+        base_config.language = infer_language(codemod_path, &test_directory);
+    }
     let global_config = ResolvedTestConfig::resolve(args, &base_config, None)?;
 
     let default_language_str = global_config.language.as_ref().ok_or_else(|| {
         anyhow::anyhow!(
-            "Language must be specified either via --language argument or in a config file"
+            "cannot tell the language of the tests: pass --language (for example -l typescript), list one language in codemod.yaml's targets.languages, or set language in a test.config.json"
         )
     })?;
 
@@ -234,7 +395,10 @@ async fn handler_impl(args: &Command) -> Result<()> {
         super::RuntimeEventOutput::stderr()
     } else {
         super::RuntimeEventOutput::stdout()
-    };
+    }
+    .for_package(codemod_workflow::api_compat::script_package_name(
+        codemod_path,
+    ));
 
     let script_base_dir = codemod_path
         .parent()
@@ -256,6 +420,9 @@ async fn handler_impl(args: &Command) -> Result<()> {
     let resolver = Arc::new(OxcResolver::new(script_base_dir, tsconfig_path)?);
 
     let compat = super::compat_mode(args.compat.as_deref(), codemod_path);
+    // A transform that uses codemod/semantic (2.2's), itself or through what
+    // it imports, keeps 2.2's resolution.
+    let resolution_2_1 = compat && !codemod_workflow::api_compat::reaches_semantic(codemod_path);
     let codemod_path_clone = codemod_path.to_path_buf();
     let base_config_clone = base_config.clone();
     let args_clone = args.clone();
@@ -305,6 +472,14 @@ async fn handler_impl(args: &Command) -> Result<()> {
                 // early (an error, a timeout), the case's data is not checked.
                 let collection =
                     DataCollection::start(shared_data.clone(), test_case_root, data_path)?;
+                // 2.1 compatibility mode: codemod 1.x's `codemod:metrics`
+                // counts across the files next to each other, checked as 1.x
+                // did against the `metrics.json` there.
+                let v1_metrics = if compat {
+                    Some(collection.v1_metrics(test_case_dir.join("metrics.json"))?)
+                } else {
+                    None
+                };
                 let per_test_config =
                     match TestConfig::load_hierarchical(test_case_dir, Some(current_dir.as_path()))
                     {
@@ -334,8 +509,12 @@ async fn handler_impl(args: &Command) -> Result<()> {
                 // and pre-index all files (matching jssg run behavior).
                 let semantic_provider = if test_config.semantic_workspace {
                     if let Some(ref ws_root) = workspace_root {
+                        // 2.1 compatibility mode resolves modules as 2.1 did.
                         let provider: Arc<dyn SemanticProvider> =
-                            Arc::new(LazySemanticProvider::workspace_scope(ws_root.clone()));
+                            Arc::new(LazySemanticProvider::new(
+                                SemanticConfig::workspace_scope(ws_root.clone())
+                                    .with_2_1_resolution(resolution_2_1),
+                            ));
                         for entry in walkdir::WalkDir::new(ws_root)
                             .into_iter()
                             .filter_map(|e| e.ok())
@@ -398,8 +577,10 @@ async fn handler_impl(args: &Command) -> Result<()> {
                     };
                     execute_codemod_with_quickjs_compat(
                         options,
-                        compat.then_some(codemod_sandbox::ApiCompat {
+                        compat.then(|| codemod_sandbox::ApiCompat {
                             workspace: test_config.semantic_workspace,
+                            root: None,
+                            metrics: v1_metrics.clone(),
                         }),
                     )
                     .await
@@ -417,6 +598,21 @@ async fn handler_impl(args: &Command) -> Result<()> {
                     data.map(|data| (file_name, data)),
                     execution_result.is_err(),
                 )?;
+                // As 1.x: a directory case's counts so far are also a
+                // `metrics.json` next to the file in the output tree, which
+                // the case's expected/ tree may list. Files run one after
+                // another, so the last one leaves the folder's totals.
+                if let (Some(metrics), Some(_), true) =
+                    (&v1_metrics, &workspace_root, execution_result.is_ok())
+                {
+                    write_v1_metrics_output(
+                        metrics,
+                        &input_path
+                            .parent()
+                            .unwrap_or(input_path.as_path())
+                            .join("metrics.json"),
+                    )?;
+                }
 
                 runtime_event_output.flush(&runtime_event_buffer);
 
@@ -469,8 +665,25 @@ fn data_case_hook(shared_data: SharedData, update_snapshots: bool) -> CaseHook<'
         if case.stopped_early || state.skip_snapshot {
             return None;
         }
+        // Codemod 1.x's metrics.json first: a 1.x package's tests check it.
+        let mut metrics_checked = false;
+        for (path, metrics) in &state.v1_metrics {
+            // A package that never imports `codemod:metrics` may have a
+            // metrics.json of its own among its inputs.
+            if !metrics.loaded() {
+                continue;
+            }
+            let data = metrics.get_all();
+            if data.is_empty() && !path.exists() {
+                continue;
+            }
+            metrics_checked = true;
+            if let Err(error) = handle_metrics_snapshot(&data, path, update_snapshots) {
+                return Some((format!("{}: metrics.json", case.name), Err(error)));
+            }
+        }
         if state.entries.is_empty() && !state.path.exists() {
-            return None;
+            return metrics_checked.then(|| (format!("{}: metrics.json", case.name), Ok(())));
         }
         let snapshot = PendingDataSnapshot {
             entries: state.entries,
@@ -579,12 +792,26 @@ impl DataCollection {
                 entries: Vec::new(),
                 path: data_path,
                 skip_snapshot: false,
+                v1_metrics: BTreeMap::new(),
             });
         Ok(Self {
             shared,
             case,
             finished: false,
         })
+    }
+
+    /// Where this file's codemod 1.x `codemod:metrics` counts go: shared
+    /// with the case's other files checked against the same `metrics.json`.
+    fn v1_metrics(&self, snapshot: PathBuf) -> Result<MetricsContext> {
+        let mut shared = self
+            .shared
+            .lock()
+            .map_err(|_| anyhow::anyhow!("shared data lock poisoned"))?;
+        let state = shared
+            .get_mut(&self.case)
+            .ok_or_else(|| anyhow::anyhow!("test case data missing"))?;
+        Ok(state.v1_metrics.entry(snapshot).or_default().clone())
     }
 
     fn finish(
@@ -656,6 +883,73 @@ fn handle_data_snapshot(snapshot: &PendingDataSnapshot, update_snapshots: bool) 
     Ok(())
 }
 
+/// Codemod 1.x's metrics snapshot, as 1.x's `jssg test` checked it: written
+/// when missing, a mismatch or a stale snapshot fails the case, and
+/// `--update-snapshots` rewrites or removes it.
+fn handle_metrics_snapshot(
+    metrics: &MetricsData,
+    path: &Path,
+    update_snapshots: bool,
+) -> Result<()> {
+    if metrics.is_empty() {
+        if path.exists() {
+            if update_snapshots {
+                std::fs::remove_file(path)?;
+            } else {
+                anyhow::bail!(
+                    "Metrics snapshot exists at {} but the codemod counted no metrics. \
+                     Run with --update-snapshots to remove the stale snapshot.",
+                    path.display()
+                );
+            }
+        }
+        return Ok(());
+    }
+    let actual = metrics_to_canonical_json(metrics)?;
+    if !path.exists() {
+        std::fs::write(path, &actual)?;
+        return Ok(());
+    }
+    let expected = normalize_line_endings(&std::fs::read_to_string(path)?);
+    let actual = normalize_line_endings(&actual);
+    if expected != actual {
+        if update_snapshots {
+            std::fs::write(path, &actual)?;
+        } else {
+            anyhow::bail!(
+                "Metrics mismatch:\n--- expected\n+++ actual\n{}",
+                generate_data_diff(&expected, &actual)
+            );
+        }
+    }
+    Ok(())
+}
+
+/// 1.x's `metrics.json`: `{ name: [{ cardinality, count }] }`, entries by
+/// their labels, as canonical JSON (RFC 8785) printed readably.
+fn metrics_to_canonical_json(metrics: &MetricsData) -> Result<String> {
+    let value = serde_json::to_value(metrics)?;
+    let canonical = String::from_utf8(serde_json_canonicalizer::to_vec(&value)?)?;
+    let reparsed: serde_json::Value = serde_json::from_str(&canonical)?;
+    Ok(serde_json::to_string_pretty(&reparsed)?)
+}
+
+/// 1.x's `metrics.json` in a directory case's output tree: the counts of a
+/// transform that imported `codemod:metrics`, or no file when it counted
+/// nothing.
+fn write_v1_metrics_output(metrics: &MetricsContext, path: &Path) -> Result<()> {
+    if !metrics.loaded() {
+        return Ok(());
+    }
+    let data = metrics.get_all();
+    if !data.is_empty() {
+        std::fs::write(path, metrics_to_canonical_json(&data)?)?;
+    } else if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
 fn normalize_line_endings(content: &str) -> String {
     content.replace("\r\n", "\n").replace('\r', "\n")
 }
@@ -663,6 +957,17 @@ fn normalize_line_endings(content: &str) -> String {
 fn classify_and_sanitize_error(error_message: &str) -> (&'static str, String) {
     if error_message.contains("Data mismatch:") {
         return ("data_mismatch", "Data snapshot mismatch".to_string());
+    }
+
+    if error_message.contains("Metrics mismatch:") {
+        return ("metrics_mismatch", "Metrics snapshot mismatch".to_string());
+    }
+
+    if error_message.contains("Metrics snapshot exists at") {
+        return (
+            "stale_metrics_snapshot",
+            "Stale metrics snapshot".to_string(),
+        );
     }
 
     if error_message.contains("Data snapshot exists at") {
@@ -723,10 +1028,168 @@ fn generate_data_diff(expected: &str, actual: &str) -> String {
 mod tests {
     use super::{
         classify_and_sanitize_error, data_case_hook, data_file_name, data_to_canonical_json,
-        generate_data_diff, handle_data_snapshot, normalize_line_endings, DataCollection,
-        PendingDataSnapshot, SharedData,
+        default_test_directory, generate_data_diff, handle_data_snapshot, infer_language,
+        is_workflow_file, normalize_line_endings, DataCollection, PendingDataSnapshot, SharedData,
     };
     use serde_json::json;
+
+    /// `-l` can be left out for a package from `codemod init`: its
+    /// codemod.yaml targets one language, and its fixtures have its extension.
+    #[test]
+    fn the_language_comes_from_codemod_yaml_or_the_fixtures() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("src/scripts")).unwrap();
+        std::fs::create_dir_all(root.join("tests/fixtures/basic")).unwrap();
+        std::fs::write(root.join("src/scripts/x.ts"), "export default () => {}").unwrap();
+        std::fs::write(root.join("tests/fixtures/basic/input.tsx"), "a").unwrap();
+        let script = root.join("src/scripts/x.ts");
+        let fixtures = root.join("tests/fixtures");
+
+        // From the fixtures' extensions, without a codemod.yaml.
+        assert_eq!(infer_language(&script, &fixtures).as_deref(), Some("tsx"));
+        // `.ts` is TypeScript every time, though the parsers' extension
+        // lists give it to tsx too.
+        std::fs::create_dir_all(root.join("ts-only/a")).unwrap();
+        std::fs::create_dir_all(root.join("ts-only/b")).unwrap();
+        std::fs::write(root.join("ts-only/a/input.ts"), "a").unwrap();
+        std::fs::write(root.join("ts-only/b/input.ts"), "a").unwrap();
+        for _ in 0..20 {
+            assert_eq!(
+                infer_language(&script, &root.join("ts-only")).as_deref(),
+                Some("typescript")
+            );
+        }
+
+        // codemod.yaml's one target language wins.
+        std::fs::write(
+            root.join("codemod.yaml"),
+            "name: x\ntargets:\n  languages: [\"typescript\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            infer_language(&script, &fixtures).as_deref(),
+            Some("typescript")
+        );
+
+        // Two languages and mixed fixtures: no guess.
+        std::fs::write(
+            root.join("codemod.yaml"),
+            "name: x\ntargets:\n  languages: [\"typescript\", \"python\"]\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("tests/fixtures/py/input")).unwrap();
+        std::fs::write(root.join("tests/fixtures/py/input/a.py"), "a").unwrap();
+        assert_eq!(infer_language(&script, &fixtures), None);
+
+        assert_eq!(
+            default_test_directory(root),
+            std::path::Path::new("tests/fixtures")
+        );
+        // By what it imports, not its name: 1.x packages keep their
+        // transform in src/workflow.ts.
+        let transform = root.join("src/workflow.ts");
+        std::fs::write(
+            &transform,
+            "import type { SgRoot } from \"codemod:ast-grep\";\nexport default function transform(root: SgRoot) { return null; }\n",
+        )
+        .unwrap();
+        assert!(!is_workflow_file(&transform));
+        let workflow = root.join("workflow.ts");
+        std::fs::write(
+            &workflow,
+            "import {\n  forEachFile,\n  step,\n} from \"codemod/workflow\";\nexport default async function main() {}\n",
+        )
+        .unwrap();
+        assert!(is_workflow_file(&workflow));
+        let callback = root.join("cb.ts");
+        std::fs::write(
+            &callback,
+            "import type { FileCallback } from \"codemod/workflow\";\nconst cb: FileCallback = () => {};\nexport default cb;\n",
+        )
+        .unwrap();
+        assert!(!is_workflow_file(&callback));
+        assert!(!is_workflow_file(&script));
+    }
+
+    #[test]
+    fn only_static_named_value_imports_are_workflow_hints() {
+        let dir = tempdir().unwrap();
+        for (name, source, expected) in [
+            (
+                "line.ts",
+                r#"// import { step } from "codemod/workflow";"#,
+                false,
+            ),
+            (
+                "block.ts",
+                r#"/* import { forEachFile } from "codemod/workflow"; */"#,
+                false,
+            ),
+            (
+                "string.ts",
+                r#"const text = 'import { step } from "codemod/workflow";';"#,
+                false,
+            ),
+            (
+                "template.ts",
+                r#"const text = `import { step } from "codemod/workflow";`;"#,
+                false,
+            ),
+            (
+                "type.ts",
+                r#"import type { step } from "codemod/workflow";"#,
+                false,
+            ),
+            (
+                "inline.ts",
+                r#"import { type step, commitChanges as forEachFile } from "codemod/workflow";"#,
+                false,
+            ),
+            (
+                "export.ts",
+                r#"export { step } from "codemod/workflow";"#,
+                false,
+            ),
+            (
+                "dynamic.mjs",
+                r#"const { step } = await import("codemod/workflow");"#,
+                false,
+            ),
+            (
+                "require.cjs",
+                r#"const { step } = require("codemod/workflow");"#,
+                false,
+            ),
+            ("side-effect.js", r#"import "codemod/workflow";"#, false),
+            (
+                "namespace.js",
+                r#"import * as flow from "codemod/workflow";"#,
+                false,
+            ),
+            (
+                "other.js",
+                r#"import { forEachFile } from "./helpers.js";"#,
+                false,
+            ),
+            (
+                "named.ts",
+                r#"import { type FileCallback, step as from } from "codemod/workflow";"#,
+                true,
+            ),
+            (
+                "mixed.tsx",
+                r#"import /* workflow */ defaultImport, { forEachFile as files } from 'codemod:workflow'; const jsx = <div />;"#,
+                true,
+            ),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, source).unwrap();
+            assert_eq!(is_workflow_file(&path), expected, "{source}");
+        }
+    }
+
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use tempfile::tempdir;

@@ -377,6 +377,24 @@ pub fn unattended_refusal(local: bool, interactive: bool, approved: bool) -> Opt
     })
 }
 
+/// Why a run on codemod 1.x refuses `--share`, `--share-code` or
+/// `--no-share-code`: 1.x can't share a report, and its changes don't come
+/// back to this version to share.
+pub fn share_refusal(share: &crate::utils::report_prompt::ShareFlags) -> Option<String> {
+    let flag = if share.share {
+        "--share"
+    } else if share.share_code {
+        "--share-code"
+    } else if share.no_share_code {
+        "--no-share-code"
+    } else {
+        return None;
+    };
+    Some(format!(
+        "{flag} doesn't work with codemod {V1_VERSION} (--v1 or CODEMOD_V1): it can't share a report. Use --report to open one locally, or run the package without --v1"
+    ))
+}
+
 /// Where the sha512 of the cached binary is recorded, when the download it
 /// came from matched the pinned hash.
 fn recorded_hash_path(binary: &Path) -> PathBuf {
@@ -565,6 +583,39 @@ mod tests {
     fn engine(files: &[(&str, &str)], workflow: &str, asks: RunAsks) -> Result<Engine> {
         let dir = package(files);
         detect(dir.path(), &dir.path().join(workflow), &asks)
+    }
+
+    #[test]
+    fn share_flags_are_refused_on_v1() {
+        use crate::utils::report_prompt::ShareFlags;
+        assert_eq!(share_refusal(&ShareFlags::default()), None);
+        for (flags, named) in [
+            (
+                ShareFlags {
+                    share: true,
+                    ..Default::default()
+                },
+                "--share ",
+            ),
+            (
+                ShareFlags {
+                    share_code: true,
+                    ..Default::default()
+                },
+                "--share-code ",
+            ),
+            (
+                ShareFlags {
+                    no_share_code: true,
+                    ..Default::default()
+                },
+                "--no-share-code ",
+            ),
+        ] {
+            let refusal = share_refusal(&flags).unwrap();
+            assert!(refusal.starts_with(named), "{refusal}");
+            assert!(refusal.contains("--report"));
+        }
     }
 
     #[test]

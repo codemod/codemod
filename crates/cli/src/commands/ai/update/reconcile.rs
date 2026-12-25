@@ -3,7 +3,8 @@ use super::types::{
     ReconcileDecisionStatus, UpdatePolicyContext, UpdatePolicyMode, CURRENT_CLI_VERSION,
 };
 use crate::commands::harness_adapter::{
-    Harness, ManagedComponentSnapshot, ManagedStateWriteResult, ManagedStateWriteStatus,
+    compare_skill_versions, managed_version_parts, Harness, ManagedComponentKind,
+    ManagedComponentSnapshot, ManagedStateWriteResult, ManagedStateWriteStatus,
 };
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -135,7 +136,12 @@ fn reconcile_component(
         remote_component.version.trim().is_empty(),
     ) {
         (Some(local_version), false) => {
-            match compare_semver_like(local_version, remote_component.version.trim()) {
+            let comparison = if local_component.kind == ManagedComponentKind::Skill {
+                compare_skill_versions(local_version, &remote_component.version)
+            } else {
+                compare_semver_like(local_version, remote_component.version.trim())
+            };
+            match comparison {
                 Some(Ordering::Equal) => ComponentReconcileDecision {
                     id: local_component.id.clone(),
                     kind: local_component.kind.as_str().to_string(),
@@ -303,26 +309,9 @@ fn cli_version_compatibility(
 }
 
 fn compare_semver_like(left: &str, right: &str) -> Option<Ordering> {
-    let left = parse_semver_like(left)?;
-    let right = parse_semver_like(right)?;
+    let (left, _) = managed_version_parts(left)?;
+    let (right, _) = managed_version_parts(right)?;
     Some(left.cmp(&right))
-}
-
-fn parse_semver_like(value: &str) -> Option<(u64, u64, u64)> {
-    let core = value.trim().split(['-', '+']).next()?.trim();
-    if core.is_empty() {
-        return None;
-    }
-
-    let mut parts = core.split('.');
-    let major = parts.next()?.parse::<u64>().ok()?;
-    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
-    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-
-    Some((major, minor, patch))
 }
 
 pub(in crate::commands::ai) fn update_policy_behavior(

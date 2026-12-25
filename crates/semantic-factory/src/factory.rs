@@ -41,6 +41,9 @@ impl SemanticFactory {
     pub fn create(language: &str, config: SemanticConfig) -> Option<Arc<dyn SemanticProvider>> {
         let walker = config.walker;
         let types = config.types == SemanticTypes::Ts7;
+        let resolution_2_1 = config.resolution_2_1;
+        let selection = config.selection.clone();
+        let selection = selection.as_deref().map(Vec::as_slice);
         match language.to_lowercase().as_str() {
             // JavaScript/TypeScript family
             "javascript" | "typescript" | "js" | "ts" | "jsx" | "tsx" | "mjs" | "cjs" => {
@@ -74,31 +77,38 @@ impl SemanticFactory {
                             }
                         },
                     }
-                    .with_types(types),
+                    .with_types(types)
+                    .with_2_1_resolution(resolution_2_1)
+                    .with_selection(selection),
                 ))
             }
             // Python
-            "python" | "py" => Some(Arc::new(match (&config.scope, config.fs_root) {
-                (SemanticScope::FileScope, None) => RuffSemanticProvider::file_scope(),
-                (SemanticScope::FileScope, Some(fs_root)) => {
-                    RuffSemanticProvider::file_scope_with_fs(fs_root)
+            "python" | "py" => Some(Arc::new(
+                match (&config.scope, config.fs_root) {
+                    (SemanticScope::FileScope, None) => RuffSemanticProvider::file_scope(),
+                    (SemanticScope::FileScope, Some(fs_root)) => {
+                        RuffSemanticProvider::file_scope_with_fs(fs_root)
+                    }
+                    (SemanticScope::WorkspaceScope { root }, None) => {
+                        RuffSemanticProvider::workspace_scope(root.clone()).with_types(types)
+                    }
+                    (SemanticScope::WorkspaceScope { root }, Some(fs_root)) => {
+                        RuffSemanticProvider::workspace_scope_with_fs(root.clone(), fs_root)
+                    }
                 }
-                (SemanticScope::WorkspaceScope { root }, None) => {
-                    RuffSemanticProvider::workspace_scope(root.clone()).with_types(types)
-                }
-                (SemanticScope::WorkspaceScope { root }, Some(fs_root)) => {
-                    RuffSemanticProvider::workspace_scope_with_fs(root.clone(), fs_root)
-                }
-            })),
+                .with_2_1_resolution(resolution_2_1)
+                .with_selection(selection),
+            )),
             // Rust: rust-analyzer reads the Cargo project from disk, so a
             // virtual filesystem has no Rust analysis.
             "rust" | "rs" => match (&config.scope, config.fs_root) {
-                (SemanticScope::FileScope, None) => {
-                    Some(Arc::new(RaSemanticProvider::file_scope()))
-                }
-                (SemanticScope::WorkspaceScope { root }, None) => {
-                    Some(Arc::new(RaSemanticProvider::workspace_scope(root.clone())))
-                }
+                (SemanticScope::FileScope, None) => Some(Arc::new(
+                    RaSemanticProvider::file_scope().with_2_1_resolution(resolution_2_1),
+                )),
+                (SemanticScope::WorkspaceScope { root }, None) => Some(Arc::new(
+                    RaSemanticProvider::workspace_scope(root.clone())
+                        .with_2_1_resolution(resolution_2_1),
+                )),
                 (_, Some(_)) => {
                     log::debug!("Rust semantic analysis needs the real filesystem");
                     None

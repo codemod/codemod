@@ -54,9 +54,16 @@ pub use engine::{
     LoadedWorkflow, ResumeOptions, RunReport, StartRequest, StopHandle, StopMode, CODEMOD_VERSION,
 };
 pub use failure_telemetry::{failure_from_ending, sanitize_reason, FailureReport};
-pub use hosted::{HostedRun, OpenRequest, SelectedFiles};
+pub use hosted::{HostedRun, HostedSemantic, OpenRequest, SelectedFiles, SemanticRequest};
 pub use js::orchestrator_version;
 pub use run::{Ending, RunError, TestPlan};
+
+/// Whether `code` imports `types` from `codemod/semantic`, which turns the
+/// TypeScript 7 checker on for a `forEachFile` step. Tools that run a
+/// callback outside a step (`codemod/testing`) use it to match.
+pub fn imports_semantic_types(code: &str) -> bool {
+    tasks::isolate::imported_analyses(code).contains(&"types")
+}
 pub mod api_compat;
 
 /// Services tasks call into, supplied by the host application.
@@ -97,20 +104,71 @@ pub struct Services {
 /// What a run changed, for reports.
 #[derive(Default)]
 pub struct Summary {
-    diffs: Mutex<Vec<FileDiff>>,
+    // In-memory only. Keep the original paths and text until the report
+    // can use every secret the run learned, including in later steps.
+    diffs: Mutex<Vec<(FileDiff, Arc<redact::Redactor>)>>,
+    /// Paths that hold what was in a file that may hold secrets: moved
+    /// from `.env` (or from a path moved from one) in an earlier step. A
+    /// diff of one is never shared, whichever step makes it.
+    sensitive_paths: Mutex<std::collections::HashSet<String>>,
     pub stats: ExecutionStats,
 }
 
 impl Summary {
-    pub fn diffs(&self) -> Vec<FileDiff> {
-        self.diffs.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    /// Records that `to` now holds `from`'s text: when `from` may hold
+    /// secrets (by name, or moved from such a file), so does `to`.
+    pub(crate) fn note_move(&self, from: &str, to: &str) {
+        let mut sensitive = self
+            .sensitive_paths
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if butterflow_core::report::is_sensitive_share_path(from) || sensitive.contains(from) {
+            sensitive.insert(to.to_string());
+        }
     }
 
-    pub(crate) fn add_diff(&self, diff: FileDiff) {
+    /// Whether `path` holds text moved from a file that may hold secrets.
+    pub(crate) fn holds_moved_secrets(&self, path: &str) -> bool {
+        self.sensitive_paths
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(path)
+    }
+
+    pub fn diffs(&self) -> Vec<FileDiff> {
         self.diffs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push(diff);
+            .iter()
+            .map(|(diff, redactor)| {
+                let mut diff = diff.clone();
+                for text in [&mut diff.diff_text, &mut diff.path]
+                    .into_iter()
+                    .chain(&mut diff.step_name)
+                    .chain(&mut diff.parent_step_name)
+                {
+                    if let std::borrow::Cow::Owned(redacted) = redactor.report_text(text) {
+                        *text = redacted;
+                    }
+                }
+                diff
+            })
+            .collect()
+    }
+
+    /// Build the local/remote report's diff payload. The caller must redact
+    /// the resulting report with the run's redactor before showing or
+    /// sharing it. Path normalization and grouping use the real names.
+    pub fn report_diffs(&self, target: &str) -> butterflow_core::report::ReportDiffs {
+        let diffs = self.diffs.lock().unwrap_or_else(|e| e.into_inner());
+        butterflow_core::report::convert_diffs(diffs.iter().map(|(diff, _)| diff), target)
+    }
+
+    pub(crate) fn add_diff(&self, diff: FileDiff, redactor: Arc<redact::Redactor>) {
+        self.diffs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((diff, redactor));
     }
 
     pub(crate) fn add_modified(&self, count: usize) {

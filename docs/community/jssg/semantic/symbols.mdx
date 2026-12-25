@@ -47,6 +47,8 @@ covers private members (`this.#value`), `accessor` fields and TypeScript paramet
 (`constructor(private value: number)`). A getter and setter pair, or a method's overloads, count
 as one member. A member overridden in a subclass is a separate declaration. An access whose
 receiver can't be resolved, such as `x.value` on an `any`, is never matched by name.
+For a namespace import such as `import * as ns from "./api"`, `definition.get()` on `ns.fn`
+follows that module's exports and re-exports to the declaration of `fn`.
 
 Without `types`, a member of a call's result is also found from what the callee is declared to
 return: a return type, a callable interface, a method returning `this`, or a `declare class`.
@@ -54,6 +56,10 @@ Imports read a package's `.d.ts` (its `types` entry, or `index.d.ts` beside `ind
 `knex(config)("users").whereRaw(sql)` and `new Model(doc).save()` resolve to the `whereRaw` and
 `save` declarations, and `callGraph` gives an edge to that signature, where a walk stops since it
 has no body. A return type of `any`, a type parameter, or overloads that disagree give nothing.
+
+For Python, `definition` and `references` can also follow a simple class
+factory in the same file. For example, if `Svc.make()` is an unannotated class method that
+returns `cls(...)` directly, `s = Svc.make(1)` followed by `s.run()` resolves to `Svc.run`.
 
 ```ts
 interface DefinitionEdge<M> {
@@ -149,6 +155,14 @@ import it through barrels, plus the source-side name of each named re-export (`a
 `export { a as b } from "./a"`). An `export *` is followed but has no edge of its own. On a name
 inside a re-export, it answers for the declaration being re-exported.
 
+Two more kinds of use are found. A name destructured from a dynamic import
+(`const { a } = await import("./a")`, also through a local helper such as
+`const load = () => import("./a")`) counts as a named import. If the helper binding can be
+reassigned, Codemod leaves out those cross-file references rather than assuming which module it
+loads. A use in object-literal shorthand
+(`export const api = { a }`) is also the property `a`, so `api.a` in other files is a reference
+too, and a rename that replaces every reference renames the property with it.
+
 <Note>
   When a symbol comes from an import that can't be followed (for example,
   `import x from "some-external-module"`), `definition.get()` returns one edge with
@@ -157,11 +171,17 @@ inside a re-export, it answers for the declaration being re-exported.
 </Note>
 
 **Python.** Use `symbols("python")`. Definitions and references work the same way, with the
-same edge shape. In workspace scope they resolve across modules.
+same edge shape. In workspace scope they resolve across modules, including absolute imports like
+`from pkg.util import helper` when the package lives under `src/pkg`. References to a static method
+include calls through `self` when the call graph resolves them to that method. References also include explicit re-exports such
+as `from .mod import f as f` and the `from` imports that use them. If `from pkg.util import helper` loads the submodule, a later
+`pkg.util.helper()` use in that file resolves to the same symbol.
 
 **Rust.** Use `symbols("rust")`. In workspace scope the Cargo workspace is loaded, so a name
 resolves across modules and crates (`use crate::tax::vat`, a dependency's item), and
-`references` includes the `use` items that import it. When you query a method call such as
+`references` includes the `use` items that import it. For calls contributed by expanded
+declarative macros, references point to the written name in the macro template, not each
+invocation. When you query a method call such as
 `key.sign(msg)`, the lookup uses `sign`, not `key`. A trait-dispatched call can resolve to the
 trait declaration, including when the receiver's type is an alias for an associated type.
 Use `callGraph("rust")` to find possible implementation bodies, including candidates
@@ -256,6 +276,8 @@ if (def?.nameNode && defFile.filename() !== root.filename()) {
 
 `root.write()` is for jssg transforms (`codemod jssg run`, or a `workflow.yaml` step). In a `workflow.ts` `forEachFile` callback it throws: each file changes itself with `file.write(text)`.
 
+In 2.1 compatibility mode, `codemod jssg run --dry-run` previews these cross-file edits without writing them. Both `--report` and `--share` include them in the run's changes.
+
 ## Rewrite imports: module resolution
 
 In workspace scope, from `codemod/semantic`. `file` is a path (absolute, or relative to the target),
@@ -268,6 +290,12 @@ a workflow file, an SgRoot, or a node in one; `root` is an SgRoot or a node in o
 | `symbols(lang).specifierFor(file, modal.root, { like: "@/ui" })` | A specifier `file` can import the target with, in the style of `like` (relative or alias, `.js` or not), checked by resolving it: `"@/ui/modal"` |
 | `publicSpecifiers(root)` | The specifiers other packages import this file with: its package name when it is the entry (`main`, or `exports["."]`), and `exports` subpaths. Empty for private files |
 | `hasTopLevelEffects(root)` | Whether importing the module runs code: a top-level call, an `import "./x"` side-effect import, or a top-level write to an object member |
+
+Imports of a package's own name can resolve through its `exports` to source, even before the
+exported build files exist. This also works for a private examples package that declares its
+enclosing package as a dependency, when no installed copy resolves.
+TypeScript can also resolve a sibling package by name or exported subpath from `tsconfig.json`
+project references, even when the root `package.json` has no `workspaces` field.
 
 `specifierFor` keeps to a workspace package's public API: for a file in another package it only
 offers that package's name and its `exports` subpaths (without `exports`, only the name), never a
@@ -339,74 +367,52 @@ export function Dashboard({ events }) {
 
 </CodeGroup>
 
-**Workflow:**
+**Workflow:** the first step finds the declaration and every reference to it, and returns them as
+node keys. The second renames the nodes with those keys, each in its own file. A name that only
+happens to be `formatDate` (a local, another module's function) has a different key and stays.
 
-<CodeGroup>
-```typescript scripts/rename-format-date.ts
-import { symbols } from "codemod:semantic";
-
-export default function transform(root) {
-  const rootNode = root.root();
-  const currentFile = root.filename();
-  const { references } = symbols("typescript");
-
-  // Find the function declaration we want to rename
-  const funcDeclName = rootNode.find({
-    rule: {
-      pattern: "formatDate",
-      inside: {
-        pattern: "export function formatDate($$$PARAMS) { $$$BODY }",
-        stopBy: {
-          kind: "export_statement",
-        },
-      },
-    },
-  });
-
-  if (!funcDeclName) return null;
-
-  // Find all references across the workspace, grouped by file
-  const editsByFile = new Map(); // filename -> { file, edits }
-  for (const { node } of references.get(funcDeclName) ?? []) {
-    const file = node.getRoot();
-    const entry = editsByFile.get(file.filename()) ?? { file, edits: [] };
-    entry.edits.push(node.replace("formatDateTime"));
-    editsByFile.set(file.filename(), entry);
-  }
-
-  // Write changes to other files
-  for (const [filename, { file, edits }] of editsByFile) {
-    if (filename === currentFile) continue;
-    file.write(file.root().commitEdits(edits));
-  }
-
-  return rootNode.commitEdits(editsByFile.get(currentFile)?.edits ?? []);
-}
+```typescript workflow.ts
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+import { forEachFile, step } from "codemod/workflow";
 
 export default async function main() {
+  const found = await step(
+    "Find formatDate and its references",
+    forEachFile({ include: "src/utils/date.ts", language: "typescript" }, (file) => {
+      const name = parse(file)
+        .root()
+        .find({ rule: { kind: "identifier", regex: "^formatDate$", inside: { kind: "function_declaration" } } });
+      if (!name) return undefined;
+      const references = symbols("typescript").references.get(name) ?? [];
+      // An import's edge is the whole `import { formatDate }` specifier: rename its name.
+      const nodes = references.map(({ node }) =>
+        node.kind() === "import_specifier" ? node.field("name") : node,
+      );
+      return [name, ...nodes].map((node) => node?.key());
+    }),
+  );
+  // Captured values cross into callbacks as JSON: an array of keys.
+  const keys = found.outputs.flat();
+
   await step(
-    "Rename formatDate",
-    forEachFile(
-      { include: "**/*.{ts,tsx}", language: "tsx" },
-      (file) => {
-        const root = parse(file).root();
-        const edits = root
-          .findAll({ rule: { kind: "identifier", regex: "^formatDate$" } })
-          .filter(isDateUtil)
-          .map((node) => node.replace("formatDateTime"));
-        if (edits.length > 0) file.write(root.commitEdits(edits));
-      },
-    ),
+    "Rename to formatDateTime",
+    forEachFile({ include: "src/**/*.{ts,tsx}", language: "tsx" }, (file) => {
+      const root = parse(file).root();
+      const edits = root
+        .findAll({ rule: { kind: "identifier", regex: "^formatDate$" } })
+        .filter((node) => keys.includes(node.key()))
+        .map((node) => node.replace("formatDateTime"));
+      if (edits.length > 0) file.write(root.commitEdits(edits));
+    }),
   );
 }
 ```
 
-</CodeGroup>
-
-**Run the workflow:**
+**Run the workflow** from the project's root (the globs are relative to the target):
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./src
+npx codemod workflow run -w ./workflow.ts
 ```
 
 **Result:**
@@ -568,7 +574,7 @@ export default async function main() {
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t ./
 ```
 
 **Output:**
@@ -690,7 +696,7 @@ export default async function main() {
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./src
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t ./src
 ```
 
 **Output:**
@@ -794,7 +800,7 @@ export default function transform(root) {
 **Run it** with workspace-wide semantic analysis:
 
 ```bash
-npx codemod@next jssg run scripts/rename-constant.ts ./src --language typescript --semantic-workspace ./src
+npx codemod jssg run scripts/rename-constant.ts ./src --language typescript --semantic-workspace ./src
 ```
 
 **Result:**

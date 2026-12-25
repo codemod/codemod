@@ -132,12 +132,18 @@ impl ModuleDef for RuntimeModule {
 
 /// The APIs that were stable in 2.0 and moved in 2.1, and what to use
 /// instead. They keep working in 2.x; a run notes the first use of each.
+/// Also codemod 1.x's `codemod/metrics`, which 2.0 removed and 2.1
+/// compatibility mode gives back (`crate::v1_metrics`).
 pub const DEPRECATED: &[(&str, &str)] = &[
     ("codemod/main", "codemod/ast-grep"),
     ("codemod/langs/*", "codemod/ast-grep/langs/*"),
     (
         "files.create",
         "commitChanges([createFile(path, text)]) from codemod/files + codemod/workflow",
+    ),
+    (
+        "codemod/metrics",
+        "return { edit, data } from the transform and add the counts up in the workflow (https://docs.codemod.com/community/jssg/metrics)",
     ),
 ];
 
@@ -171,6 +177,21 @@ pub fn experimental(ctx: &Ctx<'_>, api: &'static str) {
         });
     }
 }
+
+/// A warning about how the analysis answers (not the codemod's own
+/// output): the host shows each one once per run, in the step's log.
+pub fn notice(ctx: &Ctx<'_>, message: String) {
+    if let Some(hooks) = ctx.userdata::<RuntimeHooksContext>() {
+        hooks.emit(RuntimeEvent {
+            kind: RuntimeEventKind::Warn,
+            message,
+            meta: Some(NOTICE_META.to_string()),
+        });
+    }
+}
+
+/// The `meta` of a [`notice`].
+pub const NOTICE_META: &str = "notice";
 
 fn runtime_hooks_context<'js>(ctx: &Ctx<'js>) -> Result<RuntimeHooksContext> {
     ctx.userdata::<RuntimeHooksContext>()

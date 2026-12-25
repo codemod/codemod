@@ -40,6 +40,12 @@ impl ConfinedProvider {
         resolve(path).is_some_and(|path| path.starts_with(&self.root))
     }
 
+    /// [`Self::contains`] before there is a provider: `root` is the
+    /// target, canonical.
+    pub fn contains_path(root: &Path, path: &Path) -> bool {
+        resolve(path).is_some_and(|path| path.starts_with(root))
+    }
+
     fn refuse(&self, path: &Path) -> SemanticError {
         SemanticError::FileRead {
             path: path.to_path_buf(),
@@ -119,6 +125,10 @@ impl SemanticProvider for ConfinedProvider {
             return Err(self.refuse(file_path));
         }
         self.inner.get_type(file_path, range)
+    }
+
+    fn types_unavailable(&self, file_path: &Path) -> Option<String> {
+        self.inner.types_unavailable(file_path)
     }
 
     fn notify_file_processed(&self, file_path: &Path, content: &str) -> SemanticResult<()> {

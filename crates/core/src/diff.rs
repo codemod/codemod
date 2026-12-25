@@ -53,6 +53,25 @@ pub struct FileDiff {
     pub parent_step_id: Option<String>,
     /// Parent step name used for report grouping
     pub parent_step_name: Option<String>,
+    /// Never share this diff's text: a revision of the file holds a private
+    /// key (a hunk can show key lines without the BEGIN or END line that
+    /// gives them away), or the file was renamed from or to a path that
+    /// may hold secrets. Its path and counts are still shared.
+    pub sensitive: bool,
+}
+
+/// Whether `text` holds a private key block (`-----BEGIN ... PRIVATE KEY-----`).
+pub fn contains_private_key(text: &str) -> bool {
+    text.match_indices("-----BEGIN").any(|(at, _)| {
+        // The label: the rest of the line, at most a header's length.
+        let rest = &text[at..];
+        let end = rest
+            .char_indices()
+            .take_while(|(i, c)| *i < 80 && *c != '\n')
+            .last()
+            .map_or(0, |(i, c)| i + c.len_utf8());
+        rest[..end].contains("PRIVATE KEY")
+    })
 }
 
 /// Optional workflow metadata associated with a generated diff.
@@ -183,6 +202,7 @@ pub fn generate_unified_diff(
         step_name: metadata.step_name,
         parent_step_id: metadata.parent_step_id,
         parent_step_name: metadata.parent_step_name,
+        sensitive: contains_private_key(original) || contains_private_key(modified),
     }
 }
 

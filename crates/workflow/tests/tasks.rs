@@ -2725,12 +2725,17 @@ export default async function main() {
         Value::Null,
     );
     let checker = std::env::var("CODEMOD_TS_API").is_ok_and(|v| !v.is_empty() && v != "off");
-    let checked = if checker {
-        json!(["number"])
+    if checker {
+        assert_eq!(output(&report).unwrap(), json!(["number"]));
     } else {
-        json!([null])
-    };
-    assert_eq!(output(&report).unwrap(), checked);
+        // Types are on and no checker answers: typeOf says so instead of
+        // answering nothing.
+        assert!(
+            format!("{:?}", report.ending).contains("no TypeScript 7 checker was found"),
+            "{:?}",
+            report.ending
+        );
+    }
 }
 
 /// Semantic analysis reads only the target: `symbols(lang, { root })`
@@ -4092,4 +4097,66 @@ export default async function main() {
         )),
         "{events:?}"
     );
+}
+
+/// Moving a file that may hold secrets (`server.pem`) to an ordinary name
+/// shows its old lines in the diff: the diff is marked so a shared report
+/// withholds it, in a real run and a dry run.
+#[test]
+fn a_move_from_a_sensitive_path_marks_the_diff() {
+    let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step(forEachFile("server.pem", (file) => {
+    file.write(file.text.replace("hunter2", "hunter3"));
+    file.rename("server.txt");
+  }));
+}
+"#;
+    for dry in [false, true] {
+        let h = Harness::new();
+        h.write("server.pem", "password=hunter2\n");
+        let report = if dry {
+            h.dry_run(source)
+        } else {
+            h.start(source, Value::Null)
+        };
+        output(&report).unwrap();
+        let diffs = h.summary.diffs();
+        assert_eq!(diffs.len(), 1, "dry: {dry}");
+        assert_eq!(diffs[0].path, "server.txt");
+        assert!(diffs[0].sensitive, "dry: {dry}");
+    }
+}
+
+/// A file moved from a sensitive path in one step and edited in a later
+/// one: the later diff shows the old file's lines, and is marked too.
+#[test]
+fn a_file_moved_from_a_sensitive_path_stays_sensitive_in_later_steps() {
+    let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Move", forEachFile("server.pem", (file) => { file.rename("conf/server.txt"); }));
+  await step("Move again", forEachFile("conf/server.txt", (file) => { file.rename("server.cfg"); }));
+  await step("Edit", forEachFile("server.cfg", (file) => {
+    file.write(file.text.replace("hunter2", "hunter3"));
+  }));
+}
+"#;
+    for dry in [false, true] {
+        let h = Harness::new();
+        h.write("server.pem", "password=hunter2\nport=1\n");
+        let report = if dry {
+            h.dry_run(source)
+        } else {
+            h.start(source, Value::Null)
+        };
+        output(&report).unwrap();
+        let diffs = h.summary.diffs();
+        let edit = diffs
+            .iter()
+            .find(|diff| diff.path == "server.cfg")
+            .unwrap_or_else(|| panic!("dry: {dry}: {diffs:?}"));
+        assert!(edit.sensitive, "dry: {dry}");
+    }
 }

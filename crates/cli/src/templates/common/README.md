@@ -2,14 +2,17 @@
 
 {description}
 
-## Installation
+## Run
+
+Run it on a Git repository, so you can review and undo its changes with `git diff`:
 
 ```bash
-# Install from registry
-codemod run {name}
+# From the registry, once published
+npx codemod {name} --target path/to/repo
 
-# Or run locally
-codemod workflow run -w {workflow}
+# Or from this directory: a dry run first, then for real
+codemod workflow run -w {workflow} --target path/to/repo --dry-run
+codemod workflow run -w {workflow} --target path/to/repo
 ```
 
 ## Usage

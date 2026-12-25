@@ -454,6 +454,30 @@ fn include_router_prefixes_go_before_the_route() {
 }
 
 #[test]
+fn a_router_made_from_a_workspace_subclass_of_api_router_is_a_receiver() {
+    let files: &[(&str, &str)] = &[
+        ("app/__init__.py", ""),
+        (
+            "app/routers.py",
+            "from fastapi import APIRouter\n\nclass UserRouter(APIRouter):\n    pass\n\nclass AdminRouter(UserRouter):\n    pass\n",
+        ),
+        (
+            "app/users.py",
+            "from app.routers import UserRouter, AdminRouter\n\nrouter = UserRouter(prefix=\"/users\")\nadmin = AdminRouter(prefix=\"/admin\")\n\n@router.get(\"/{user_id}\")\ndef get_user(user_id: int):\n    pass\n\n@admin.delete(\"/{user_id}\")\nasync def delete_user(user_id: int):\n    pass\n",
+        ),
+    ];
+    let (dir, provider) = workspace(files);
+    assert_eq!(
+        entry_points_with(&provider, &dir, "app/users.py", "get_user"),
+        ["http GET /users/{user_id}"]
+    );
+    assert_eq!(
+        entry_points_with(&provider, &dir, "app/users.py", "delete_user"),
+        ["http DELETE /admin/{user_id}"]
+    );
+}
+
+#[test]
 fn add_api_route_registers_an_http_entry_point() {
     let found = entry_points(
         &[(
@@ -506,6 +530,35 @@ fn a_router_from_a_module_that_is_not_fastapi_is_not_a_receiver() {
 }
 
 // ---- Flask ----------------------------------------------------------------
+
+#[test]
+fn flask_classes_in_a_src_layout_register_routes_like_installed_flask() {
+    let (dir, provider) = workspace(&[
+        ("src/flask/__init__.py", "from .app import Flask as Flask\nfrom .blueprints import Blueprint as Blueprint\n"),
+        ("src/flask/app.py", "class Flask: pass\n"),
+        ("src/flask/blueprints.py", "class Blueprint: pass\n"),
+        ("examples/app.py", "from flask import Flask, Blueprint\nfrom .unrelated import Flask as Other\n\napp = Flask(__name__)\nbp = Blueprint('auth', __name__)\nmock = Other()\n\n@app.route('/')\ndef index(): pass\n\n@bp.route('/login', methods=['POST'])\ndef login(): pass\n\n@mock.route('/mock')\ndef mock_route(): pass\n"),
+        ("examples/unrelated.py", "class Flask: pass\n"),
+    ]);
+    assert_eq!(
+        entry_points_with(&provider, &dir, "examples/app.py", "index"),
+        ["http GET /"]
+    );
+    assert_eq!(
+        entry_points_with(&provider, &dir, "examples/app.py", "login"),
+        ["http POST /login"]
+    );
+    assert_eq!(
+        entry_points_with(&provider, &dir, "examples/app.py", "mock_route"),
+        NO_ENTRY_POINTS
+    );
+
+    let compat = provider.with_2_1_resolution(true);
+    assert_eq!(
+        entry_points_with(&compat, &dir, "examples/app.py", "index"),
+        NO_ENTRY_POINTS
+    );
+}
 
 #[test]
 fn a_blueprint_route_is_prefixed_by_the_blueprints_url_prefix() {

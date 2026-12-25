@@ -1,13 +1,16 @@
 /// Fallback registry base used when the configured base is missing or blank.
 pub const FALLBACK_REGISTRY_BASE: &str = "https://app.codemod.com";
 
-/// Normalize a registry base URL, falling back when empty/blank.
-pub fn normalize_registry_base(registry_base: &str) -> &str {
-    let trimmed = registry_base.trim().trim_end_matches('/');
+/// Normalize a registry base URL, falling back when empty/blank. The
+/// result is a link for a browser and a report: a configured base's user
+/// info, query and fragment (credentials, tokens) are dropped.
+pub fn normalize_registry_base(registry_base: &str) -> String {
+    let redacted = crate::registry::redact_url(registry_base.trim());
+    let trimmed = redacted.trim_end_matches('/');
     if trimmed.is_empty() {
-        FALLBACK_REGISTRY_BASE
+        FALLBACK_REGISTRY_BASE.to_string()
     } else {
-        trimmed
+        trimmed.to_string()
     }
 }
 
@@ -139,6 +142,22 @@ mod tests {
         assert_eq!(
             resolve_registry_link_url("https://app.codemod.com", Some("debarrel"), None),
             "https://app.codemod.com/registry/debarrel"
+        );
+    }
+
+    #[test]
+    fn credentials_in_the_base_are_not_linked() {
+        assert_eq!(
+            resolve_registry_link_url(
+                "https://bob:s3cret@reg.example.com/?token=abc#x",
+                None,
+                None
+            ),
+            "https://reg.example.com/registry"
+        );
+        assert_eq!(
+            resolve_registry_link_url("https://tok@reg.example.com/", Some("debarrel"), None),
+            "https://reg.example.com/registry/debarrel"
         );
     }
 

@@ -10,17 +10,32 @@ use language_core::{ByteRange, SymbolKind};
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
     Argument, Declaration, ExportDefaultDeclarationKind, ExportNamedDeclaration, Expression,
-    ImportDeclaration, ImportDeclarationSpecifier, ModuleDeclaration, Statement,
+    ImportDeclaration, ImportDeclarationSpecifier, ModuleDeclaration, ModuleExportName, Statement,
     TSExportAssignment, TSModuleReference,
 };
+use oxc::ast::AstKind;
 use oxc::parser::Parser;
 use oxc::semantic::{Scoping, SemanticBuilder, SymbolFlags};
 use oxc::span::{GetSpan, SourceType, Span};
 use std::path::Path;
 
+/// How to parse `file_path`, by its extension. JavaScript files (`.js`,
+/// `.mjs`, `.cjs`) are parsed with JSX on, as ast-grep's JavaScript grammar
+/// does: React projects often keep components in `.js` files. TypeScript
+/// keeps the extension's choice, since in `.ts` `<T>(x) => x` is a generic
+/// arrow function, not JSX.
+pub(crate) fn source_type_for(file_path: &Path) -> SourceType {
+    let source_type = SourceType::from_path(file_path).unwrap_or_default();
+    if source_type.is_javascript() {
+        source_type.with_jsx(true)
+    } else {
+        source_type
+    }
+}
+
 /// Parse a JavaScript/TypeScript file and extract semantic information.
 pub fn parse_and_analyze(file_path: &Path, content: &str) -> Result<FileSymbols, JsSemanticError> {
-    analyze(file_path, content, false).map(|(symbols, _)| symbols)
+    analyze(file_path, content, false, false).map(|(symbols, _)| symbols)
 }
 
 /// Parse a file once for its symbols and, when `with_flow` is set, its
@@ -29,11 +44,12 @@ pub fn analyze(
     file_path: &Path,
     content: &str,
     with_flow: bool,
+    legacy_syntax: bool,
 ) -> Result<(FileSymbols, Option<FileFlow>), JsSemanticError> {
     let allocator = Allocator::default();
 
     // Determine source type from file extension
-    let source_type = SourceType::from_path(file_path).unwrap_or_default();
+    let source_type = source_type_for(file_path);
 
     // Parse the source
     let parser_return = Parser::new(&allocator, content, source_type).parse();
@@ -87,6 +103,23 @@ pub fn analyze(
             symbol_id: symbol_id.index() as u32,
         });
 
+        // TypeScript overload signatures and their implementation share
+        // one OXC binding. Package exports name that binding; an entry point
+        // should label the executable body, without moving symbol answers.
+        if source_type.is_typescript() {
+            for redeclaration in scoping.symbol_redeclarations(symbol_id) {
+                if let AstKind::Function(function) =
+                    semantic.nodes().kind(redeclaration.declaration)
+                {
+                    if function.body.is_some() {
+                        file_symbols
+                            .entry_function_bindings
+                            .insert(span_to_byte_range(function.span), symbol_id.index() as u32);
+                    }
+                }
+            }
+        }
+
         // Extract references for this symbol
         for reference_id in scoping.get_resolved_reference_ids(symbol_id) {
             let reference = scoping.get_reference(*reference_id);
@@ -123,19 +156,23 @@ pub fn analyze(
                     extract_imports(import_decl, &mut file_symbols);
                 }
                 ModuleDeclaration::ExportNamedDeclaration(export_decl) => {
-                    extract_named_exports(export_decl, &mut file_symbols);
+                    extract_named_exports(export_decl, &mut file_symbols, scoping);
                 }
                 ModuleDeclaration::ExportDefaultDeclaration(export_decl) => {
                     let range = span_to_byte_range(export_decl.span);
                     let local_symbol_id = match &export_decl.declaration {
-                        ExportDefaultDeclarationKind::Identifier(id) => {
-                            // Find the symbol ID for this identifier
-                            file_symbols
-                                .symbols
-                                .iter()
-                                .find(|s| s.name == id.name.as_str())
-                                .map(|s| s.symbol_id)
-                        }
+                        ExportDefaultDeclarationKind::Identifier(id) => id
+                            .reference_id
+                            .get()
+                            .and_then(|reference| scoping.get_reference(reference).symbol_id())
+                            .map(|symbol| symbol.index() as u32)
+                            .or_else(|| {
+                                file_symbols
+                                    .symbols
+                                    .iter()
+                                    .find(|s| s.name == id.name.as_str())
+                                    .map(|s| s.symbol_id)
+                            }),
                         // `export default function Name() {}` / `class Name {}`:
                         // the default export is that binding, so uses through
                         // default imports are its references.
@@ -202,8 +239,189 @@ pub fn analyze(
         }
     }
 
-    let flow = with_flow.then(|| facts_from_semantic(&semantic, content));
+    if source_type.is_typescript() {
+        // Parentheses and type assertions do not stop the initializer from
+        // being the exported binding's function. Record its binding only
+        // for entry-point queries; call graph names and symbol spans are
+        // unchanged.
+        for node in semantic.nodes().iter() {
+            let AstKind::VariableDeclarator(declaration) = node.kind() else {
+                continue;
+            };
+            let (Some(binding), Some(init)) =
+                (declaration.id.get_binding_identifier(), &declaration.init)
+            else {
+                continue;
+            };
+            let function = init.get_inner_expression();
+            if function.span() != init.span()
+                && matches!(
+                    function,
+                    Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+                )
+            {
+                file_symbols.entry_function_bindings.insert(
+                    span_to_byte_range(function.span()),
+                    binding.symbol_id().index() as u32,
+                );
+            }
+        }
+    }
+
+    file_symbols.dynamic_imports = destructured_dynamic_imports(&semantic);
+
+    let flow = with_flow.then(|| facts_from_semantic(&semantic, content, legacy_syntax));
     Ok((file_symbols, flow))
+}
+
+/// `const { a, b: c } = await import("./m")`, also through a local helper
+/// such as `const load = () => import("./m")` (`await load()`): each
+/// destructured name binds that export of the module, as a named import does.
+fn destructured_dynamic_imports(semantic: &oxc::semantic::Semantic) -> Vec<ImportedSymbol> {
+    use oxc::ast::ast::{BindingPatternKind, FunctionBody};
+    use oxc::ast::AstKind;
+
+    /// The module a returned `import("m")` loads.
+    fn returned_import(body: &FunctionBody, expression: bool) -> Option<String> {
+        let returned = match body.statements.as_slice() {
+            [Statement::ExpressionStatement(statement)] if expression => &statement.expression,
+            [Statement::ReturnStatement(statement)] => statement.argument.as_ref()?,
+            _ => return None,
+        };
+        imported_module(returned)
+    }
+    fn imported_module(expression: &Expression) -> Option<String> {
+        match expression.without_parentheses() {
+            Expression::ImportExpression(import) => match &import.source {
+                Expression::StringLiteral(source) => Some(source.value.to_string()),
+                _ => None,
+            },
+            Expression::AwaitExpression(inner) => imported_module(&inner.argument),
+            _ => None,
+        }
+    }
+
+    let scoping = semantic.scoping();
+    // Local helpers that only return `import("m")`, by binding.
+    let mut loaders: std::collections::HashMap<oxc::semantic::SymbolId, String> =
+        std::collections::HashMap::new();
+    for node in semantic.nodes().iter() {
+        let (id, module) = match node.kind() {
+            AstKind::VariableDeclarator(decl) => {
+                let BindingPatternKind::BindingIdentifier(id) = &decl.id.kind else {
+                    continue;
+                };
+                let module = match decl.init.as_ref().map(|init| init.without_parentheses()) {
+                    Some(Expression::ArrowFunctionExpression(arrow)) => {
+                        returned_import(&arrow.body, arrow.expression)
+                    }
+                    Some(Expression::FunctionExpression(function)) if !function.generator => {
+                        function
+                            .body
+                            .as_ref()
+                            .and_then(|body| returned_import(body, false))
+                    }
+                    _ => None,
+                };
+                (&**id, module)
+            }
+            // Calling a generator returns an iterator, not its return value.
+            AstKind::Function(function) if !function.generator => {
+                let Some(id) = &function.id else { continue };
+                let module = function
+                    .body
+                    .as_ref()
+                    .and_then(|body| returned_import(body, false));
+                (id, module)
+            }
+            _ => continue,
+        };
+        if let (Some(symbol), Some(module)) = (id.symbol_id.get(), module) {
+            // This is a binding-level inference, not a reaching-definitions
+            // analysis. Even writes in another scope or branch may change the
+            // helper before a call. A `var` redeclaration (including in a
+            // `for...of` head) can also write without an OXC write reference.
+            if scoping
+                .get_resolved_references(symbol)
+                .any(|r| r.is_write())
+                || scoping.symbol_redeclarations(symbol).iter().any(|decl| {
+                    if decl.span == id.span {
+                        return false;
+                    }
+                    let nodes = semantic.nodes();
+                    match nodes.kind(decl.declaration) {
+                        // TypeScript overload signatures only declare types.
+                        AstKind::Function(function) => function.body.is_some(),
+                        // A bare `var x;` doesn't assign to x, except in a
+                        // loop head where x receives each key or value.
+                        AstKind::VariableDeclarator(other) => {
+                            other.init.is_some()
+                                || matches!(
+                                    nodes.parent_kind(nodes.parent_id(decl.declaration)),
+                                    AstKind::ForInStatement(_) | AstKind::ForOfStatement(_)
+                                )
+                        }
+                        _ => true,
+                    }
+                })
+            {
+                continue;
+            }
+            loaders.insert(symbol, module);
+        }
+    }
+
+    let mut imports = Vec::new();
+    for node in semantic.nodes().iter() {
+        let AstKind::VariableDeclarator(decl) = node.kind() else {
+            continue;
+        };
+        let BindingPatternKind::ObjectPattern(object) = &decl.id.kind else {
+            continue;
+        };
+        let Some(init) = &decl.init else { continue };
+        // `import()` and the helpers above return promises. Destructuring a
+        // promise itself doesn't read from the module namespace.
+        let Expression::AwaitExpression(awaited) = init.without_parentheses() else {
+            continue;
+        };
+        let init = awaited.argument.without_parentheses();
+        let module = match init {
+            Expression::ImportExpression(_) => imported_module(init),
+            Expression::CallExpression(call) if call.arguments.is_empty() => {
+                match call.callee.without_parentheses() {
+                    Expression::Identifier(callee) => callee
+                        .reference_id
+                        .get()
+                        .and_then(|reference| scoping.get_reference(reference).symbol_id())
+                        .and_then(|symbol| loaders.get(&symbol).cloned()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let Some(module) = module else { continue };
+        for property in &object.properties {
+            let leaf = match &property.value.kind {
+                BindingPatternKind::AssignmentPattern(assignment) => &assignment.left.kind,
+                other => other,
+            };
+            let (BindingPatternKind::BindingIdentifier(local), Some(key)) =
+                (leaf, property.key.static_name())
+            else {
+                continue;
+            };
+            imports.push(ImportedSymbol {
+                local_name: local.name.to_string(),
+                imported_name: Some(key.to_string()),
+                module_specifier: module.clone(),
+                range: span_to_byte_range(property.span),
+                is_default: false,
+                is_namespace: false,
+            });
+        }
+    }
+    imports
 }
 
 /// `export = x` as an export named [`EXPORT_EQUALS`]: `x` is the local
@@ -316,7 +534,24 @@ fn extract_imports(import_decl: &ImportDeclaration, file_symbols: &mut FileSymbo
 }
 
 /// Extract named export information.
-fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mut FileSymbols) {
+/// The symbol a declaration binds at `span`; by name only when no symbol is
+/// there. A name alone could find a parameter or a nested local of the same
+/// name declared earlier in the file.
+fn declared_symbol(file_symbols: &FileSymbols, name: &str, span: Span) -> Option<u32> {
+    let range = span_to_byte_range(span);
+    file_symbols
+        .symbols
+        .iter()
+        .find(|s| s.range == range)
+        .or_else(|| file_symbols.symbols.iter().find(|s| s.name == name))
+        .map(|s| s.symbol_id)
+}
+
+fn extract_named_exports(
+    export_decl: &ExportNamedDeclaration,
+    file_symbols: &mut FileSymbols,
+    scoping: &Scoping,
+) {
     let range = span_to_byte_range(export_decl.span);
     let re_export_from = export_decl.source.as_ref().map(|s| s.value.to_string());
 
@@ -330,11 +565,23 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
         let local_symbol_id = if re_export_from.is_some() {
             None
         } else {
-            file_symbols
-                .symbols
-                .iter()
-                .find(|s| s.name == local_name)
-                .map(|s| s.symbol_id)
+            // The binding the name refers to here, not the first symbol
+            // with that name.
+            let resolved = match &spec.local {
+                ModuleExportName::IdentifierReference(id) => id
+                    .reference_id
+                    .get()
+                    .and_then(|reference| scoping.get_reference(reference).symbol_id())
+                    .map(|symbol| symbol.index() as u32),
+                _ => None,
+            };
+            resolved.or_else(|| {
+                file_symbols
+                    .symbols
+                    .iter()
+                    .find(|s| s.name == local_name)
+                    .map(|s| s.symbol_id)
+            })
         };
 
         file_symbols.exports.push(ExportedSymbol {
@@ -354,13 +601,9 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
         match decl {
             Declaration::VariableDeclaration(var_decl) => {
                 for declarator in &var_decl.declarations {
-                    if let Some(name) = declarator.id.get_identifier_name() {
-                        let name_str = name.to_string();
-                        let local_symbol_id = file_symbols
-                            .symbols
-                            .iter()
-                            .find(|s| s.name == name_str)
-                            .map(|s| s.symbol_id);
+                    if let Some(id) = declarator.id.get_binding_identifier() {
+                        let name_str = id.name.to_string();
+                        let local_symbol_id = declared_symbol(file_symbols, &name_str, id.span);
 
                         file_symbols.exports.push(ExportedSymbol {
                             name: name_str,
@@ -378,11 +621,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             Declaration::FunctionDeclaration(func_decl) => {
                 if let Some(id) = &func_decl.id {
                     let name = id.name.to_string();
-                    let local_symbol_id = file_symbols
-                        .symbols
-                        .iter()
-                        .find(|s| s.name == name)
-                        .map(|s| s.symbol_id);
+                    let local_symbol_id = declared_symbol(file_symbols, &name, id.span);
 
                     file_symbols.exports.push(ExportedSymbol {
                         name,
@@ -399,11 +638,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             Declaration::ClassDeclaration(class_decl) => {
                 if let Some(id) = &class_decl.id {
                     let name = id.name.to_string();
-                    let local_symbol_id = file_symbols
-                        .symbols
-                        .iter()
-                        .find(|s| s.name == name)
-                        .map(|s| s.symbol_id);
+                    let local_symbol_id = declared_symbol(file_symbols, &name, id.span);
 
                     file_symbols.exports.push(ExportedSymbol {
                         name,
@@ -419,11 +654,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             }
             Declaration::TSTypeAliasDeclaration(type_alias) => {
                 let name = type_alias.id.name.to_string();
-                let local_symbol_id = file_symbols
-                    .symbols
-                    .iter()
-                    .find(|s| s.name == name)
-                    .map(|s| s.symbol_id);
+                let local_symbol_id = declared_symbol(file_symbols, &name, type_alias.id.span);
 
                 file_symbols.exports.push(ExportedSymbol {
                     name,
@@ -438,11 +669,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             }
             Declaration::TSInterfaceDeclaration(interface_decl) => {
                 let name = interface_decl.id.name.to_string();
-                let local_symbol_id = file_symbols
-                    .symbols
-                    .iter()
-                    .find(|s| s.name == name)
-                    .map(|s| s.symbol_id);
+                let local_symbol_id = declared_symbol(file_symbols, &name, interface_decl.id.span);
 
                 file_symbols.exports.push(ExportedSymbol {
                     name,
@@ -457,11 +684,7 @@ fn extract_named_exports(export_decl: &ExportNamedDeclaration, file_symbols: &mu
             }
             Declaration::TSEnumDeclaration(enum_decl) => {
                 let name = enum_decl.id.name.to_string();
-                let local_symbol_id = file_symbols
-                    .symbols
-                    .iter()
-                    .find(|s| s.name == name)
-                    .map(|s| s.symbol_id);
+                let local_symbol_id = declared_symbol(file_symbols, &name, enum_decl.id.span);
 
                 file_symbols.exports.push(ExportedSymbol {
                     name,
@@ -498,6 +721,36 @@ pub fn find_references_in_file(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn javascript_files_parse_jsx_like_ast_grep() {
+        let content = "const Local = () => null;\nexport default <Local />;\n";
+        for name in ["page.js", "page.mjs", "page.cjs", "page.jsx"] {
+            let symbols = parse_and_analyze(Path::new(name), content)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let local = symbols.symbols.iter().find(|s| s.name == "Local");
+            assert!(local.is_some(), "{name}");
+            assert!(
+                build_file_flow_ok(name, content),
+                "{name}: value flow should parse too"
+            );
+        }
+    }
+
+    fn build_file_flow_ok(name: &str, content: &str) -> bool {
+        crate::dataflow::build_file_flow(Path::new(name), content).is_ok()
+    }
+
+    #[test]
+    fn typescript_keeps_generic_arrows_and_refuses_jsx() {
+        let generic = "const id = <T,>(x: T) => x;\nconst id2 = <T>(x: T): T => x;\n";
+        assert!(parse_and_analyze(Path::new("id.ts"), generic).is_ok());
+        assert!(parse_and_analyze(Path::new("id.mts"), generic).is_ok());
+        // In `.ts`, `<Local />` is not JSX.
+        let jsx = "const Local = () => null;\nexport default <Local />;\n";
+        assert!(parse_and_analyze(Path::new("page.ts"), jsx).is_err());
+        assert!(parse_and_analyze(Path::new("page.tsx"), jsx).is_ok());
+    }
 
     #[test]
     fn test_parse_simple_function() {

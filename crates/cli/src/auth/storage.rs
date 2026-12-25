@@ -13,7 +13,7 @@ use crate::auth::types::{AuthTokens, UserInfo};
 /// keep their own keys in the same file (`agent` and `decisionModel`, read by
 /// `user_settings` and by `ask` of `codemod/ai`), so keys this struct does not name
 /// are kept as they are when it is saved.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     // Defaulted to empty, not to `Config::default()`: the file may hold only
@@ -29,13 +29,69 @@ pub struct Config {
     pub other: serde_json::Map<String, serde_json::Value>,
 }
 
+/// Registry URLs may carry credentials (`https://user:token@host`): Debug
+/// output shows them without.
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let redact = butterflow_core::registry::redact_url;
+        f.debug_struct("Config")
+            .field("default_registry", &redact(&self.default_registry))
+            .field(
+                "registries",
+                &self
+                    .registries
+                    .iter()
+                    .map(|(url, config)| (redact(url), config))
+                    .collect::<std::collections::BTreeMap<_, _>>(),
+            )
+            .field("anonymous_feedback", &self.anonymous_feedback)
+            .field("other", &self.other)
+            .finish()
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self::with_default_registry(RegistryConfig::default().default_registry.to_string())
     }
 }
 
+/// Where codemod's config folder goes: the platform's config folder, else
+/// (on a Windows runner or service account without one) `%APPDATA%`,
+/// `%LOCALAPPDATA%`, `%USERPROFILE%\\AppData\\Roaming`, then `~/.config`.
+fn config_base(
+    platform: Option<PathBuf>,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let set = |name: &str| {
+        env(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    platform
+        .or_else(|| set("APPDATA"))
+        .or_else(|| set("LOCALAPPDATA"))
+        .or_else(|| set("USERPROFILE").map(|profile| profile.join("AppData").join("Roaming")))
+        .or_else(|| home.map(|home| home.join(".config")))
+}
+
 impl Config {
+    /// The config when there is nowhere to keep one: the default registry
+    /// (or `CODEMOD_REGISTRY_URL`), nobody logged in.
+    pub fn without_storage(env: Option<&HashMap<String, String>>) -> Self {
+        let from_env = match env {
+            Some(vars) => vars.get("CODEMOD_REGISTRY_URL").cloned(),
+            None => std::env::var("CODEMOD_REGISTRY_URL").ok(),
+        };
+        Self::with_default_registry(
+            from_env
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| RegistryConfig::default().default_registry),
+        )
+    }
+
     fn with_default_registry(registry_url: String) -> Self {
         let mut registries = HashMap::new();
 
@@ -70,7 +126,7 @@ pub struct AnonymousFeedbackConfig {
     pub consented_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct RegistryAuthConfig {
     pub auth_url: String,
     pub token_url: String,
@@ -78,11 +134,36 @@ pub struct RegistryAuthConfig {
     pub scopes: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+impl std::fmt::Debug for RegistryAuthConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let redact = butterflow_core::registry::redact_url;
+        f.debug_struct("RegistryAuthConfig")
+            .field("auth_url", &redact(&self.auth_url))
+            .field("token_url", &redact(&self.token_url))
+            .field("client_id", &self.client_id)
+            .field("scopes", &self.scopes)
+            .finish()
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct StoredAuth {
     pub tokens: AuthTokens,
     pub user: UserInfo,
     pub registry: String,
+}
+
+impl std::fmt::Debug for StoredAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredAuth")
+            .field("tokens", &self.tokens)
+            .field("user", &self.user)
+            .field(
+                "registry",
+                &butterflow_core::registry::redact_url(&self.registry),
+            )
+            .finish()
+    }
 }
 
 pub struct TokenStorage {
@@ -91,10 +172,16 @@ pub struct TokenStorage {
 
 impl TokenStorage {
     pub fn new() -> Result<Self> {
-        let config_dir = config_dir()
-            .context("Could not determine config directory")?
-            .join("codemod");
-        Self::with_config_dir(config_dir)
+        let base = config_base(
+            config_dir(),
+            |name| std::env::var_os(name),
+            dirs::home_dir(),
+        )
+        .context(
+            "Could not find a folder to keep codemod's login and settings in: \
+                 set APPDATA (Windows) or HOME",
+        )?;
+        Self::with_config_dir(base.join("codemod"))
     }
 
     pub fn with_config_dir(config_dir: PathBuf) -> Result<Self> {
@@ -429,6 +516,42 @@ fn write_auth_file(path: &std::path::Path, content: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn config_base_falls_back_when_the_platform_has_no_config_folder() {
+        use std::ffi::OsString;
+        use std::path::PathBuf;
+        let vars = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| OsString::from(value))
+            }
+        };
+        let home = Some(PathBuf::from("/home/u"));
+        let base = |platform: Option<&str>, env: &'static [(&'static str, &'static str)]| {
+            super::config_base(platform.map(PathBuf::from), vars(env), home.clone())
+        };
+        assert_eq!(
+            base(Some("/cfg"), &[("APPDATA", "/a")]),
+            Some(PathBuf::from("/cfg"))
+        );
+        assert_eq!(
+            base(None, &[("APPDATA", "/a"), ("LOCALAPPDATA", "/l")]),
+            Some(PathBuf::from("/a"))
+        );
+        assert_eq!(
+            base(None, &[("APPDATA", ""), ("LOCALAPPDATA", "/l")]),
+            Some(PathBuf::from("/l"))
+        );
+        assert_eq!(
+            base(None, &[("USERPROFILE", "/p")]),
+            Some(PathBuf::from("/p").join("AppData").join("Roaming"))
+        );
+        assert_eq!(base(None, &[]), Some(PathBuf::from("/home/u/.config")));
+        assert_eq!(super::config_base(None, vars(&[]), None), None);
+    }
+
     use super::*;
     use crate::auth::types::{AuthTokens, UserInfo};
     use std::collections::HashSet;

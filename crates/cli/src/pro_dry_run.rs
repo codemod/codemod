@@ -52,6 +52,7 @@ fn wait_for_any_key() {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return;
     }
+    let _exit = crate::utils::prompt::ExitWithTerminal::new();
     if enable_raw_mode().is_err() {
         return;
     }

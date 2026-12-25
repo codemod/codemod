@@ -30,10 +30,18 @@ importing `types` turns on the checker too. Nodes match by syntax node (`key()`)
 Built-in lookups are answered node by node and can't be listed: `size`, `keys()` and `for...of`
 throw. Like every answer, they describe the workspace when the step started.
 
+A built-in lookup is for one language family: `get(node)` on a node of another throws a
+`TypeError`. In `crawl()`, each node is asked only of the lookups for its language, so one crawl
+can cross languages, for example
+`crawl([callGraph("python").callers, lookup(routeToClient), callGraph("tsx").callers], start)`.
+
 ### Edges you know: `lookup()`
 
 When you know edges the analysis can't see, build a lookup from `[from, to, meta?]` pairs. Both ends
-must be nodes; the error names the edge that is not. It lists its edges like a Map.
+must be nodes; the error names the edge that is not. It lists its edges like a Map. In the step that
+builds the lookup, you can use nodes from `parse(lang, text)` even if the text isn't backed by a file.
+Each returned node keeps the grammar it was parsed with, even when you parse the same text
+with different grammars such as `typescript` and `tsx`.
 
 ```ts
 const renders = lookup(pages.map((page) => [page, layoutOf(page), { via: "layout" }]));
@@ -47,6 +55,7 @@ name is equal: a tRPC call to its procedure, `emit("x")` to `on("x")`, a Django 
 
 ```ts
 const procedures = join({
+  language: "tsx",
   from: { find: "trpc.$R.$P.$M($$$)", anchor: "function", on: "$P" }, // the edge starts at the calling function
   to: { find: { rule: { pattern: { context: "({ $P: publicProcedure.$M($$$) })", selector: "pair" } } }, on: "$P" },
   meta: { via: "trpc" },
@@ -55,19 +64,27 @@ procedures.get(Profile);
 // [{ node: <getUser: publicProcedure.query(...)>, site: <trpc.user.getUser.useQuery()>, name: "getUser", via: "trpc" }]
 ```
 
-`find` is a pattern, or a rule as `findAll()` takes. `anchor: "function"` puts the edge on the
-function around the match instead of the match.
+`language` is required: one join matches in one language's files. To connect two languages (a TS
+client to a Python route), join or `lookup()` each side and [crawl](#walk-the-workspace-lookups-join-and-crawl)
+over both. `find` is a pattern, or a rule as `findAll()` takes. With
+`pattern: { context, selector }`, only the selected node has to match: the rest of `context` only
+says how to parse it, so `({ queryKey: [$K], queryFn: $F })` with `selector: "pair"` matches every
+`queryKey` pair, including one in `invalidateQueries({ queryKey: [...] })`. Add `inside` or `has`
+to the rule when the surroundings matter. `anchor: "function"` puts the edge on the function around
+the match instead of the match.
 
 Two captures join when they name the same thing. Where both resolve (an imported function, a
 variable), that means the same declaration, so two files that each register their own `handler`
 don't get crossed; where either doesn't (a string like an event name, a property the analysis can't
 follow), it means the same text. Results get more precise with [types](/community/jssg/semantic/types#the-typescript-7-checker)
 on: a tRPC client's `trpc.user.getUser` resolves only through the checker, so without it procedures
-join by name. To choose, pass `by`:
+join by name. In Rust, the default only falls back to text for two unresolved **literals**, not
+for names. That keeps same-named functions in inactive modules or files outside the crate from
+joining by accident. To choose, pass `by`:
 
 | `by` | Joins when |
 | --- | --- |
-| (left out) | Both resolve to the same declaration; otherwise the text is equal |
+| (left out) | Both resolve to the same declaration, or equal text where resolution failed for either capture (Rust: both must be unresolved literals) |
 | `"text"` | The text is equal |
 | `symbols("typescript").definition`, or any lookup | Both resolve, through it, to the same node; the rest are dropped |
 
@@ -84,7 +101,7 @@ so it can't be returned or captured: ask for it inside the step or callback that
 result a lookup again:
 
 ```ts
-const routes = await step(() => join({ /* ... */ }));          // a lookup, as JSON
+const routes = await step(() => join({ language: "tsx", /* ... */ }));          // a lookup, as JSON
 const reached = await step(() => crawl([lookup(routes), callees], startKey));
 
 await step(forEachFile({ language: "typescript" }, (file) => {

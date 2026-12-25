@@ -6,6 +6,49 @@ mod common;
 use common::{output, Harness};
 use serde_json::{json, Value};
 
+#[test]
+fn static_method_references_include_calls_through_self() {
+    let h = Harness::new();
+    h.write(
+        "service.py",
+        r#"class Service:
+    @staticmethod
+    def helper():
+        return 1
+
+    def run(self):
+        return self.helper()
+
+class Other:
+    def helper(self):
+        return 2
+
+    def run(self):
+        return self.helper()
+
+Service.helper()
+"#,
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "service.py" }, (file) => {
+    const root = parse(file).root();
+    const name = root.find({ rule: { kind: "function_definition", has: { field: "name", regex: "^helper$" } } }).field("name");
+    const refs = symbols("python").references.get(name) ?? [];
+    return refs.map(({ node }) => node.range().start.line + 1).sort((a, b) => a - b);
+  }));
+  return found.outputs;
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(output(&report).unwrap(), json!([[3, 7, 16]]));
+}
+
 fn shop() -> Harness {
     let h = Harness::new();
     h.write(
@@ -517,4 +560,123 @@ fn references_follow_an_import_alias() {
         refs.iter().any(|r| r == "plain.py:2:connect"),
         "references of the alias should include the other importers: {refs:?}"
     );
+}
+
+#[test]
+fn definition_and_references_of_an_attribute_or_method_call_are_the_attributes() {
+    let h = Harness::new();
+    h.write("app/__init__.py", "from .core import compute\n");
+    h.write(
+        "app/core.py",
+        "def compute(x):\n    return x\n\nclass Service:\n    def run(self):\n        pass\n",
+    );
+    h.write(
+        "app/main.py",
+        "from app.core import Service\nfrom app import core\n\ns = Service()\ns.run()\nr = s.run\ncore.compute(1)\n",
+    );
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+function where(n) {
+  return `${n.getRoot().filename().split("/").pop()}:${n.range().start.line + 1}:${n.text()}`;
+}
+export default async function main() {
+  const found = await step(forEachFile({ include: "app/main.py" }, (file) => {
+    const { definition, references } = symbols("python");
+    const root = parse(file).root();
+    const def = (node) => (definition.get(node) ?? []).map((e) => where(e.node));
+    return {
+      attribute: def(root.find("r = s.run").field("right")),
+      call: def(root.find("s.run()")),
+      module: def(root.find("core.compute(1)")),
+      name: def(root.find("s.run()").field("function").field("object")),
+      refs: (references.get(root.find("s.run()")) ?? []).map((e) => where(e.node)).sort(),
+    };
+  }));
+  return found.outputs[0];
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(
+        output(&report).unwrap(),
+        json!({
+            "attribute": ["core.py:5:run"],
+            "call": ["core.py:5:run"],
+            "module": ["core.py:1:compute"],
+            "name": ["main.py:4:s"],
+            "refs": ["core.py:5:run", "main.py:5:run", "main.py:6:run"],
+        })
+    );
+}
+
+const SELF_USES: &str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph, symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "pkg/svc.py" }, (file) => {
+    const at = (n) => `${n.range().start.line + 1}:${n.range().start.column + 1}`;
+    const root = parse(file).root();
+    const ids = root.findAll({ rule: { kind: "identifier", regex: "^compute$" } });
+    const decl = ids.find((n) => n.range().start.line === 4);
+    const { definition, references } = symbols("python");
+    const refs = (n) => (references.get(n) ?? []).map((e) => at(e.node)).sort();
+    return {
+      ofDecl: refs(decl),
+      callers: (callGraph("python").callers.get(decl.parent()) ?? []).map((e) => at(e.site)).sort(),
+      uses: ids
+        .filter((n) => n !== decl && n.range().start.line !== 13)
+        .map((n) => ({ use: at(n), definition: (definition.get(n) ?? []).map((e) => at(e.node)), references: refs(n) })),
+    };
+  }));
+  if (found.failures.length) throw new Error(found.failures[0].error);
+  return found.outputs[0];
+}
+"#;
+
+fn service() -> Harness {
+    let h = Harness::new();
+    h.write("pkg/__init__.py", "");
+    h.write(
+        "pkg/svc.py",
+        "class Service:\n    def run(self, v):\n        return self.compute(v)\n\n    def compute(self, v):\n        return v + 1\n\n    @classmethod\n    def build(cls):\n        return cls.compute(None, 1)\n\n\nclass Child(Service):\n    def compute(self, v):\n        return super().compute(v) * 2\n\n\ndef entry(s: Service):\n    return s.compute(1)\n",
+    );
+    h
+}
+
+/// A rename built on `references` reaches every use `definition` resolves:
+/// `self.compute`, `cls.compute` and `super().compute` too, from the
+/// declaration and from each use.
+#[test]
+fn method_references_include_self_cls_and_super_uses() {
+    let report = service().start(SELF_USES, Value::Null);
+    let out = output(&report).unwrap_or_else(|e| panic!("{e}"));
+    let all = json!(["19:14", "3:21", "5:9", "10:20", "15:24"]);
+    let mut sorted: Vec<String> = serde_json::from_value(all).unwrap();
+    sorted.sort();
+    assert_eq!(out["ofDecl"], json!(sorted), "{out}");
+    for found in out["uses"].as_array().unwrap() {
+        assert_eq!(found["definition"], json!(["5:9"]), "{found}");
+        assert_eq!(found["references"], json!(sorted), "{found}");
+    }
+    for site in ["3:16", "10:16", "15:16", "19:12"] {
+        assert!(
+            out["callers"].as_array().unwrap().iter().any(|s| s == site),
+            "{site} missing from callers: {out}"
+        );
+    }
+}
+
+/// 2.1 compatibility mode answers `references` as 2.2.1 did: ty's own,
+/// without the `self.`, `cls.` and `super()` uses.
+#[test]
+fn method_references_in_2_1_mode_stay_as_they_were() {
+    let h = service();
+    h.bundle_file("codemod.yaml", "name: \"@example/refs\"\n");
+    let report = h.start(SELF_USES, Value::Null);
+    let out = output(&report).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(out["ofDecl"], json!(["19:14", "5:9"]), "{out}");
 }
