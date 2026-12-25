@@ -156,6 +156,9 @@ pub(crate) fn ask_until<T: Send + 'static>(
                 // reader while it might still consume keystrokes.
                 ABANDONED.store(true, Ordering::SeqCst);
                 restore_abandoned();
+                if !lost_terminal && !stop {
+                    stop_once_terminal_is_lost();
+                }
             }
             break if lost_terminal || stop {
                 Some(Err(InquireError::OperationCanceled))
@@ -173,6 +176,18 @@ pub(crate) fn ask_until<T: Send + 'static>(
     };
     signal.abort();
     result
+}
+
+/// The run goes on after a question its step gave up on, but the abandoned
+/// reader keeps a core busy from the moment the terminal is gone, and nothing
+/// can end it. Stop the run then, as at an open question.
+fn stop_once_terminal_is_lost() {
+    std::thread::spawn(|| {
+        while !terminal_lost() {
+            std::thread::sleep(CHECK_INTERVAL);
+        }
+        cancel_session(true);
+    });
 }
 
 /// For prompts outside a workflow run (`init`, installing skills, the menu):

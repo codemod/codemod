@@ -1068,3 +1068,124 @@ export default async function main() {
         assert!(!fixture.target.join("used").exists(), "{loss:?}");
     }
 }
+
+/// Wait for an exit, however the process ended, but not with success.
+fn expect_end(run: &mut Run, scenario: &str) {
+    let deadline = Instant::now() + WAIT;
+    let status = loop {
+        if let Some(status) = run.child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "{scenario}: CLI didn't exit");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(!status.success(), "{scenario}: {status}");
+}
+
+/// A registry with one package, `@x/pro`, that may only be dry run.
+fn pro_registry() -> String {
+    use sha2::{Digest, Sha256};
+    let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
+        Vec::new(),
+        flate2::Compression::default(),
+    ));
+    for (path, content) in [
+        ("codemod.yaml", "schema_version: '1.0'\nname: '@x/pro'\nversion: '1.0.0'\ndescription: d\nauthor: a\nlicense: MIT\nengine: '2.2'\nworkflow: workflow.ts\n"),
+        ("workflow.ts", WRITE),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        archive
+            .append_data(&mut header, path, content.as_bytes())
+            .unwrap();
+    }
+    let archive = archive.into_inner().unwrap().finish().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let base = url.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut request = Vec::new();
+            let mut buffer = [0; 1024];
+            while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                match stream.read(&mut buffer) {
+                    Ok(count) if count > 0 => request.extend_from_slice(&buffer[..count]),
+                    _ => break,
+                }
+            }
+            let request = String::from_utf8_lossy(&request);
+            let path = request.split(' ').nth(1).unwrap_or_default();
+            let body = if path.starts_with("/file") {
+                archive.clone()
+            } else if path.contains("/download") {
+                serde_json::json!({
+                    "download_url": format!("{base}/file.tgz"),
+                    "expires_at": "2099-01-01T00:00:00Z",
+                    "dry_run_only": true,
+                })
+                .to_string()
+                .into_bytes()
+            } else {
+                let version = serde_json::json!({
+                    "version": "1.0.0", "description": "d", "size": archive.len(),
+                    "checksum": format!("{:x}", Sha256::digest(&archive)),
+                });
+                serde_json::json!({
+                    "id": "1", "name": "pro", "scope": "@x", "is_legacy": false, "access": "pro",
+                    "latest_version": "1.0.0", "versions": { "1.0.0": version },
+                })
+                .to_string()
+                .into_bytes()
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
+        }
+    });
+    url
+}
+
+/// "Press any key" waits for a key only while there is a keyboard.
+#[test]
+fn the_pro_notice_ends_with_the_terminal() {
+    let registry = pro_registry();
+    for loss in LOSSES {
+        let fixture = Fixture::new(WRITE);
+        let mut command = fixture.command();
+        command
+            .args(["@x/pro", "--target", "target", "--allow-dirty"])
+            .env("CODEMOD_REGISTRY_URL", &registry)
+            .env("NO_PROXY", "127.0.0.1");
+        let mut run = loss.start(command);
+        run.expect_prompt("Press any key");
+        loss.happen(&mut run);
+        expect_end(&mut run, &format!("the Pro notice, {loss:?}"));
+        assert_eq!(fixture.text(), "const a = 1;\n");
+    }
+}
+
+/// A question given up on because its step ran out of time still reads the
+/// keyboard. Once the terminal is gone that read never blocks again, so the
+/// run ends there instead of keeping a core busy to its end.
+#[test]
+fn a_question_past_its_step_timeout_ends_with_the_terminal() {
+    let fixture = Fixture::new(&workflow_of(
+        r#"await step("Ask", choose("Which one?", ["a", "b"]), { timeout: "500ms" });
+  await step("Busy", shell("echo $$ > busy.pid; exec sleep 20"));"#,
+    ));
+    let mut run = start(
+        run_of(&fixture, &["--allow-dirty", "--approve=shell"]),
+        false,
+    );
+    run.expect_prompt("Which one?");
+    run.expect_prompt("the question is closed");
+    let pid = fixture.pid("target/busy.pid");
+    run.hangup();
+    run.expect_exit(130, "after a step timeout");
+    assert_reaped(pid);
+}
