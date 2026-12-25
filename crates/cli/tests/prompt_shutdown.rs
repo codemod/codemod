@@ -242,6 +242,15 @@ impl Fixture {
         }
     }
 
+    fn pid_of(&self, run: &mut Run, path: &str) -> libc::pid_t {
+        let deadline = Instant::now() + WAIT;
+        while !fs::read_to_string(self.root.path().join(path)).is_ok_and(|s| s.ends_with('\n')) {
+            assert!(Instant::now() < deadline, "{path} was not written");
+            drain(run.master(), &mut Vec::new());
+        }
+        self.pid(path)
+    }
+
     fn text(&self) -> String {
         fs::read_to_string(self.target.join("a.ts")).unwrap()
     }
@@ -427,7 +436,7 @@ export default async function main() {
     command.arg("--approve=shell");
     let mut run = spawn(command, Some(&slave), &slave, master, false, false);
     run.expect_prompt("May the workflow continue?");
-    let pid = fixture.pid("target/busy.pid");
+    let pid = fixture.pid_of(&mut run, "target/busy.pid");
     run.hangup();
     run.expect_exit(130, "hangup with a parallel command");
     assert!(!fixture.target.join("unexpectedly-approved").exists());
@@ -693,7 +702,7 @@ fn a_run_stopped_during_a_step_does_not_offer_its_report() {
             // Nothing may open a browser, should the server start.
             command.args(report).env("PATH", "/usr/bin:/bin");
             let mut run = loss.start(command);
-            let pid = fixture.pid("target/busy.pid");
+            let pid = fixture.pid_of(&mut run, "target/busy.pid");
             loss.happen(&mut run);
             let output = last_words(&mut run, 130, &scenario);
             assert_ended_without_asking(&output, loss, &scenario);
@@ -756,7 +765,7 @@ fn a_person_is_still_offered_the_report() {
         run_of(&fixture, &["--allow-dirty", "--approve=shell"]),
         true,
     );
-    fixture.pid("target/busy.pid");
+    fixture.pid_of(&mut run, "target/busy.pid");
     run.master().write_all(b"\x03").unwrap();
     run.expect_prompt(REPORT);
     run.master().write_all(b"\x03").unwrap();
@@ -799,6 +808,9 @@ fn prompts_outside_a_run_end_with_the_terminal() {
                     Instant::now() < deadline,
                     "{question} {loss:?}: CLI didn't exit"
                 );
+                if run.master.is_some() {
+                    drain(run.master(), &mut Vec::new());
+                }
                 std::thread::sleep(Duration::from_millis(20));
             };
             assert!(!status.success(), "{question} {loss:?}: {status}");
@@ -818,7 +830,7 @@ fn closing_the_terminal_during_a_step_cancels_the_run() {
     {
         let _ = fs::remove_file(fixture.target.join("busy.pid"));
         let mut run = loss.start(run_of(&fixture, &["--allow-dirty", "--approve=shell"]));
-        let pid = fixture.pid("target/busy.pid");
+        let pid = fixture.pid_of(&mut run, "target/busy.pid");
         loss.happen(&mut run);
         run.expect_exit(130, &format!("during a step: {loss:?}"));
         assert_reaped(pid);
@@ -1325,7 +1337,7 @@ fn a_question_past_its_step_timeout_ends_with_the_terminal() {
     );
     run.expect_prompt("Which one?");
     run.expect_prompt("the question is closed");
-    let pid = fixture.pid("target/busy.pid");
+    let pid = fixture.pid_of(&mut run, "target/busy.pid");
     run.hangup();
     run.expect_exit(130, "after a step timeout");
     assert_reaped(pid);
