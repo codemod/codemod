@@ -53,7 +53,7 @@ Full list: the 2.3.0 entry in the [CLI 2.0 changelog](https://docs.codemod.com/c
 - **`workflow list` in text mode has no exit-code column.** A partial run shows as `partial` there; `workflow list --format json` and `workflow status` show the exit code.
 - **A batch can run its callbacks twice.** With `concurrency`, when callbacks' shared commits edit one place in a file, or delete a file and put another at its path, the batch runs again one callback at a time. Those callbacks and their `ask()` calls run, and are billed, twice.
 - **Stale text in a dry run after a non-text move.** In a dry run, a file that is not text moved over a source file leaves the old text in semantic lookups.
-- **The local report server can outlive a stop signal.** With `--report` in a terminal, the open report server ignores `SIGTERM`, `SIGHUP` and a closed terminal; stop it with Ctrl-C. With `--no-interactive --report`, it still starts after `SIGTERM` stopped the run.
-- **Exit code `101` after losing the terminal, in narrow cases.** If the terminal closes without a hangup signal during a step and the run then ends normally, the CLI can exit `101` with `--report` or `codemod <package>`. The run itself is saved correctly.
-- **Filtering a `choose()` list loses the default.** If you type a filter and erase it, the highlight is on the first option, not on the `default`.
+- **An open report page ignores stop signals.** A report page opened with `--report` in a terminal still ignores `SIGTERM`, `SIGHUP` and a closed terminal; stop it with Ctrl-C.
+- **The exit code can be wrong after the terminal closes.** In rare cases the CLI then exits with `101`, though the run is saved correctly.
+- **Stopping at prompts was tested only on Linux, with debug builds.** macOS, Windows and release builds are untested.
 - **Step log write failures are not reported.** A workflow can exit successfully even when writing its step log failed. Check the log is there if you rely on it.
