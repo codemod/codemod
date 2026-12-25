@@ -3,6 +3,7 @@ pub(crate) mod cli_command;
 pub(crate) mod env_paths;
 pub(crate) mod interactive;
 pub(crate) mod manifest;
+pub(crate) mod output;
 pub(crate) mod package_validation;
 pub(crate) mod path_safety;
 pub(crate) mod prompt;

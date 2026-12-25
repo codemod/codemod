@@ -841,8 +841,7 @@ where
         stop.stop();
         let terminal = std::io::stderr().is_terminal();
         if terminal {
-            let _ = writeln!(
-                std::io::stderr(),
+            tell!(
                 "\n{}",
                 style("Stopping the run... press Ctrl-C again to quit now.").yellow()
             );
@@ -1168,7 +1167,7 @@ impl Renderer {
     fn line(&self, text: String) {
         if self.multi.is_hidden() {
             // No terminal to draw on (piped or redirected): plain lines.
-            let _ = writeln!(std::io::stderr(), "{text}");
+            tell!("{text}");
         } else {
             let _ = self.multi.println(text);
         }
@@ -1178,11 +1177,10 @@ impl Renderer {
     /// a dry run's diff go to stdout, so they can be piped or redirected.
     fn out(&self, text: String) {
         if self.multi.is_hidden() {
-            let _ = writeln!(std::io::stdout(), "{text}");
+            crate::utils::output::out(format_args!("{text}"));
         } else {
-            self.multi.suspend(|| {
-                let _ = writeln!(std::io::stdout(), "{text}");
-            });
+            self.multi
+                .suspend(|| crate::utils::output::out(format_args!("{text}")));
         }
     }
 
@@ -1489,10 +1487,7 @@ impl TerminalInteraction {
         self.renderer.suspend(|| {
             let answer = crate::utils::prompt::ask_until(prompt, || ask.is_some_and(Ask::stopped));
             if answer.is_none() {
-                let _ = writeln!(
-                    std::io::stderr(),
-                    "\nThe step was stopped; the question is closed."
-                );
+                tell!("\nThe step was stopped; the question is closed.");
             }
             answer
         })

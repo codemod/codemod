@@ -17,6 +17,7 @@ const EXIT_HANGUP: i32 = 129;
 static RUNTIME: OnceLock<Handle> = OnceLock::new();
 static READER: Mutex<()> = Mutex::new(());
 static ABANDONED: AtomicBool = AtomicBool::new(false);
+static ASKED: AtomicBool = AtomicBool::new(false);
 static SESSION_STOPPED: AtomicBool = AtomicBool::new(false);
 static TERMINAL_LOST: AtomicBool = AtomicBool::new(false);
 static WORKFLOW_STOP: Mutex<Option<StopHandle>> = Mutex::new(None);
@@ -52,6 +53,17 @@ pub(crate) fn lost() -> bool {
 
 pub(crate) fn cancelled() -> bool {
     SESSION_STOPPED.load(Ordering::SeqCst)
+}
+
+/// Resolves on Ctrl-C and, once a question has listened for them, on SIGTERM
+/// and SIGHUP: those then no longer end the process by themselves. Without a
+/// question (an unattended run) they keep doing what they did.
+pub(crate) async fn stop_requested_after_asking() {
+    if ASKED.load(Ordering::SeqCst) {
+        crate::workflow_exec::stop_requested().await;
+    } else {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 fn cancel_session(lost_terminal: bool) {
@@ -125,6 +137,7 @@ pub(crate) fn ask_until<T: Send + 'static>(
         Ok(listener) => listener,
         Err(error) => return Some(Err(error.into())),
     };
+    ASKED.store(true, Ordering::SeqCst);
     let signal = runtime.spawn({
         let stopped = Arc::clone(&stopped);
         async move {

@@ -7,12 +7,11 @@ use std::io::{self, IsTerminal, Write};
 use std::sync::Arc;
 
 /// `eprintln!` for what is written while a run ends: a terminal that has gone
-/// away must not turn stopping into a panic.
+/// away must not turn stopping into a panic (see `utils::output`).
 macro_rules! tell {
-    ($($arg:tt)*) => {{
-        use std::io::Write as _;
-        let _ = writeln!(std::io::stderr(), $($arg)*);
-    }};
+    ($($arg:tt)*) => {
+        $crate::utils::output::err(format_args!($($arg)*))
+    };
 }
 
 mod agent_log_renderer;
@@ -514,27 +513,28 @@ fn main() {
 
 #[tokio::main]
 async fn tokio_main() {
+    utils::output::init();
     utils::prompt::init();
     let result = run_cli().await;
     utils::prompt::restore_abandoned();
     if let Err(error) = result {
         if let Some(failed) = error.downcast_ref::<workflow_exec::FinishedWithFailedFiles>() {
             if !failed.quiet {
-                let _ = writeln!(io::stderr(), "\n{}", console::style(failed).yellow().bold());
+                tell!("\n{}", console::style(failed).yellow().bold());
             }
             exit_with_code(workflow_exec::EXIT_FAILED_FILES);
         }
         if let Some(waiting) = error.downcast_ref::<workflow_exec::WaitingForInput>() {
             // The text output already showed the question and the command.
             if waiting.quiet {
-                let _ = writeln!(io::stderr(), "{waiting}");
+                tell!("{waiting}");
             }
             exit_with_code(workflow_exec::EXIT_WAITING);
         }
         if let Some(step @ codemod_workflow::EngineError::InterruptedStep { .. }) =
             error.downcast_ref::<codemod_workflow::EngineError>()
         {
-            let _ = writeln!(io::stderr(), "{step}");
+            tell!("{step}");
             exit_with_code(workflow_exec::EXIT_WAITING);
         }
         if let Some(failed) = error.downcast_ref::<workflow_exec::FailedByWorkflow>() {

@@ -6,7 +6,6 @@ use hyper::header::{CONTENT_TYPE, HOST, ORIGIN};
 use hyper::service::{make_service_fn, service_fn};
 use hyper::{Body, HeaderMap, Method, Request, Response, Server, StatusCode};
 use std::convert::Infallible;
-use std::io::Write as _;
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1406,11 +1405,8 @@ pub async fn serve_report(report: ExecutionReport, redactor: Arc<Redactor>) -> R
                 eprintln!("Report server error: {e}");
             }
         }
-        // Not only Ctrl-C: once a prompt or a run has listened for SIGTERM and
-        // SIGHUP, they no longer end the process by themselves.
-        _ = crate::workflow_exec::stop_requested() => {
-            // A hangup can take stdout away too.
-            let _ = writeln!(std::io::stdout(), "\nReport server shutting down.");
+        _ = crate::utils::prompt::stop_requested_after_asking() => {
+            crate::utils::output::out(format_args!("\nReport server shutting down."));
         }
     }
     // An agent drafting feedback runs on a blocking thread, which the
