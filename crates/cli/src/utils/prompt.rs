@@ -77,6 +77,12 @@ pub(crate) fn cancel_session(lost_terminal: bool) {
     }
 }
 
+/// The person left a question that cannot be left unanswered: pause the run,
+/// as a signal there does.
+pub(crate) fn stop_run() {
+    cancel_session(false);
+}
+
 fn terminal_lost() -> bool {
     // A revoked device can fail the tty ioctl as well as report a hangup.
     // Never look for a second input device (crossterm may open /dev/tty).

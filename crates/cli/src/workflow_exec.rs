@@ -1545,12 +1545,25 @@ impl Interaction for TerminalInteraction {
         let message = message.to_owned();
         let options = options.to_vec();
         let cursor = options.iter().position(|o| o == default).unwrap_or(0);
-        self.until_stopped(Some(ask), move || {
-            inquire::Select::new(&message, options)
+        // The prompt's own result is kept apart from "cannot ask any more".
+        let answer = self.until_stopped(Some(ask), move || {
+            Ok(inquire::Select::new(&message, options)
                 .with_starting_cursor(cursor)
-                .prompt()
-        })
-        .and_then(|answer| answer.ok())
+                .prompt())
+        });
+        match answer {
+            Some(Ok(Ok(answer))) => Some(answer),
+            // Ctrl-C, or Ctrl-D and Esc: the person left without an answer.
+            // As Ctrl-C does elsewhere in a run, that pauses it.
+            Some(Ok(Err(
+                inquire::InquireError::OperationInterrupted
+                | inquire::InquireError::OperationCanceled,
+            ))) => {
+                crate::utils::prompt::stop_run();
+                None
+            }
+            _ => None,
+        }
     }
 
     fn choose_agent(&self, choices: &[AgentChoice]) -> Option<String> {

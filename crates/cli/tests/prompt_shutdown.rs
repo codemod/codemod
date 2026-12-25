@@ -919,6 +919,7 @@ const UP_ENTER: &str = "\x1b[A\r";
 const DOWN_ENTER: &str = "\x1b[B\r";
 const CTRL_C: &str = "\x03";
 const CTRL_D: &str = "\x04";
+const ESC: &str = "\x1b";
 
 /// Answer `question` with `keys`; returns what the run printed after that.
 fn answer(body: &str, question: &str, args: &[&str], keys: &str, status: i32) -> String {
@@ -985,19 +986,6 @@ fn choose_scrolls_a_long_list_to_the_default() {
     for (keys, option) in [(ENTER, "option-31"), (UP_ENTER, "option-30")] {
         let output = answer(body, "option-31", &["--allow-dirty"], keys, 0);
         assert_picked(&output, option, keys);
-    }
-}
-
-#[test]
-fn leaving_choose_still_takes_the_default_and_says_so() {
-    let body = format!("{CHOOSE} return picked;");
-    for keys in [CTRL_C, CTRL_D] {
-        let output = answer(&body, "Which one?", &["--allow-dirty"], keys, 0);
-        assert_picked(&output, "zebra", keys);
-        assert!(
-            output.contains("nobody answered, using 'zebra'"),
-            "{output}"
-        );
     }
 }
 
@@ -1341,4 +1329,56 @@ fn a_question_past_its_step_timeout_ends_with_the_terminal() {
     run.hangup();
     run.expect_exit(130, "after a step timeout");
     assert_reaped(pid);
+}
+
+/// Leaving the question is not an answer: the run is paused, nothing after
+/// the question runs, and a resume asks it again.
+#[test]
+fn leaving_choose_pauses_the_run() {
+    let source = workflow_of(&format!(
+        r#"{CHOOSE}
+  console.log("GOT " + picked);
+  await step("Use", shell(`echo ${{picked}} > used`));"#
+    ));
+    for keys in [CTRL_C, CTRL_D, ESC] {
+        let fixture = Fixture::new(&source);
+        let used = fixture.target.join("used");
+        let args = ["--allow-dirty", "--approve=shell"];
+        let mut run = start(run_of(&fixture, &args), true);
+        run.expect_prompt("Which one?");
+        run.master().write_all(keys.as_bytes()).unwrap();
+        let mut output = run.expect_exit(130, &format!("choose, {keys:?}"));
+        for _ in 0..3 {
+            drain(run.master(), &mut output);
+        }
+        let output = String::from_utf8_lossy(&output);
+        assert!(output.contains("workflow resume --id"), "{output}");
+        assert!(!output.contains("nobody answered"), "{output}");
+        assert!(!output.contains("GOT"), "{output}");
+        assert!(!used.exists(), "{keys:?}");
+
+        let mut run = resume(&fixture, &["--approve=shell"]);
+        run.expect_prompt("Which one?");
+        assert!(!used.exists(), "{keys:?}: resumed past the question");
+        run.master().write_all(ENTER.as_bytes()).unwrap();
+        run.expect_exit(0, &format!("resumed after {keys:?}"));
+        assert_eq!(fs::read_to_string(&used).unwrap(), "zebra\n");
+    }
+}
+
+/// After a question its step gave up on, nothing more can be asked in this
+/// process. That is nobody answering, not somebody leaving: the run goes on.
+#[test]
+fn a_choice_that_cannot_be_asked_takes_the_default() {
+    let fixture = Fixture::new(&workflow_of(
+        r#"await step("First", choose("Which one?", ["a", "b"]), { timeout: "500ms" });
+  return await step("Second", choose("And now?", ["c", "zebra"], { default: "zebra" }));"#,
+    ));
+    let mut run = start(run_of(&fixture, &["--allow-dirty"]), true);
+    run.expect_prompt("Which one?");
+    let mut output = run.expect_exit(0, "a choice after a step timeout");
+    for _ in 0..3 {
+        drain(run.master(), &mut output);
+    }
+    assert_picked(&String::from_utf8_lossy(&output), "zebra", "none");
 }

@@ -28,6 +28,7 @@ Full list: the 2.3.0 entry in the [CLI 2.0 changelog](https://docs.codemod.com/c
 - No more crash when a filename with multibyte characters is cut short in progress output.
 - On Linux, closing the terminal at a prompt no longer leaves the CLI running at full CPU, and `SIGHUP`, `SIGTERM` and `SIGINT` end it there. A run stops with exit code `130`, approves nothing and records no answer, so `workflow resume` asks again. This is untested on macOS and Windows.
 - A `choose()` prompt starts on the workflow's `default`, so Enter picks it. It started on the first option.
+- Ctrl-C, Ctrl-D or Esc at a `choose()` prompt pauses the run with exit code `130`, and `workflow resume` asks again. It used to take the default and go on. In the launcher, Ctrl-C still asks you to confirm.
 - As in 2.2.1, deleting a file in one `forEachFile` callback makes room for another callback to rename its file onto that path, at any `concurrency`. A rename cannot overwrite a file that stays.
 - The Node.js host (`runWorkflow`, `codemod/testing`) commits a step's file changes through the same checks as the CLI, so clashes fail there too.
 - A run that finishes with failed files is recorded as such: its record keeps exit code `2`, and `workflow status` and `workflow list` show it as `partial`. Before, the process exited `2` while the saved run said `succeeded`.
