@@ -484,6 +484,9 @@ pub async fn handler(
     };
     let duration_ms = outcome.duration.as_millis();
     let dry_run = outcome.dry_run;
+    if crate::utils::prompt::cancelled() {
+        return outcome.result();
+    }
 
     if let Some(usage_error) = llm_usage_output_error {
         let error_msg = "Workflow completed but failed to write LLM usage".to_string();

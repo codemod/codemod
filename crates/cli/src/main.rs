@@ -500,24 +500,27 @@ fn main() {
 
 #[tokio::main]
 async fn tokio_main() {
-    if let Err(error) = run_cli().await {
+    utils::prompt::init();
+    let result = run_cli().await;
+    utils::prompt::restore_abandoned();
+    if let Err(error) = result {
         if let Some(failed) = error.downcast_ref::<workflow_exec::FinishedWithFailedFiles>() {
             if !failed.quiet {
-                eprintln!("\n{}", console::style(failed).yellow().bold());
+                let _ = writeln!(io::stderr(), "\n{}", console::style(failed).yellow().bold());
             }
             exit_with_code(workflow_exec::EXIT_FAILED_FILES);
         }
         if let Some(waiting) = error.downcast_ref::<workflow_exec::WaitingForInput>() {
             // The text output already showed the question and the command.
             if waiting.quiet {
-                eprintln!("{waiting}");
+                let _ = writeln!(io::stderr(), "{waiting}");
             }
             exit_with_code(workflow_exec::EXIT_WAITING);
         }
         if let Some(step @ codemod_workflow::EngineError::InterruptedStep { .. }) =
             error.downcast_ref::<codemod_workflow::EngineError>()
         {
-            eprintln!("{step}");
+            let _ = writeln!(io::stderr(), "{step}");
             exit_with_code(workflow_exec::EXIT_WAITING);
         }
         if let Some(failed) = error.downcast_ref::<workflow_exec::FailedByWorkflow>() {
@@ -530,9 +533,10 @@ async fn tokio_main() {
         {
             exit_with_code(workflow_exec::EXIT_INTERRUPTED);
         }
-        if error
-            .downcast_ref::<workflow_exec::WorkflowFailureAlreadyReported>()
-            .is_none()
+        if !utils::prompt::lost()
+            && error
+                .downcast_ref::<workflow_exec::WorkflowFailureAlreadyReported>()
+                .is_none()
             && error.downcast_ref::<NoCommandAlreadyReported>().is_none()
         {
             diagnostics::render_anyhow_error(&error);

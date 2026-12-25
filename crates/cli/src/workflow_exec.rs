@@ -780,7 +780,6 @@ fn engine(
             approvals: settings.approvals(),
             renderer: Arc::clone(&renderer),
             prompt_lock: Arc::clone(&prompt_lock),
-            abandoned: Arc::default(),
         }),
     };
     // Whether an ask() call may send files where it would is asked in the
@@ -831,6 +830,7 @@ where
     F: FnOnce(&Engine) -> Result<RunReport, codemod_workflow::EngineError> + Send + 'static,
 {
     let stop = engine.stop_handle();
+    let _prompt_scope = crate::utils::prompt::WorkflowPromptScope::new(stop.clone());
     let (sender, receiver) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
         let _ = sender.send(run(&engine));
@@ -841,7 +841,8 @@ where
         stop.stop();
         let terminal = std::io::stderr().is_terminal();
         if terminal {
-            eprintln!(
+            let _ = writeln!(
+                std::io::stderr(),
                 "\n{}",
                 style("Stopping the run... press Ctrl-C again to quit now.").yellow()
             );
@@ -915,25 +916,41 @@ async fn second_stop_request() {
 /// or hung up on (a supervisor, a closed terminal). The run then ends as
 /// canceled and can be resumed, instead of being left marked as running.
 pub(crate) async fn stop_requested() {
+    match stop_listener() {
+        Ok(listener) => listener.await,
+        Err(_) => {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
+}
+
+/// Register synchronously, so a prompt can subscribe before changing
+/// terminal modes. All CLI stop listeners use the same Tokio handlers.
+pub(crate) fn stop_listener() -> std::io::Result<impl std::future::Future<Output = ()>> {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
-        let (Ok(mut terminate), Ok(mut hangup)) = (
-            signal(SignalKind::terminate()),
-            signal(SignalKind::hangup()),
-        ) else {
-            let _ = tokio::signal::ctrl_c().await;
-            return;
-        };
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = terminate.recv() => {}
-            _ = hangup.recv() => {}
-        }
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        let mut terminate = signal(SignalKind::terminate())?;
+        let mut hangup = signal(SignalKind::hangup())?;
+        Ok(async move {
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = terminate.recv() => {}
+                _ = hangup.recv() => {}
+            }
+        })
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = tokio::signal::ctrl_c().await;
+        let mut interrupt = tokio::signal::windows::ctrl_c()?;
+        let mut ctrl_break = tokio::signal::windows::ctrl_break()?;
+        Ok(async move {
+            tokio::select! {
+                _ = interrupt.recv() => {}
+                _ = ctrl_break.recv() => {}
+            }
+        })
     }
 }
 
@@ -943,7 +960,7 @@ pub(crate) fn print_ending(
     resumable: bool,
     show_output: bool,
 ) {
-    if format == OutputFormat::Jsonl {
+    if format == OutputFormat::Jsonl || crate::utils::prompt::lost() {
         return;
     }
     let run = &outcome.report.run;
@@ -1107,7 +1124,7 @@ impl Renderer {
     fn line(&self, text: String) {
         if self.multi.is_hidden() {
             // No terminal to draw on (piped or redirected): plain lines.
-            eprintln!("{text}");
+            let _ = writeln!(std::io::stderr(), "{text}");
         } else {
             let _ = self.multi.println(text);
         }
@@ -1117,9 +1134,11 @@ impl Renderer {
     /// a dry run's diff go to stdout, so they can be piped or redirected.
     fn out(&self, text: String) {
         if self.multi.is_hidden() {
-            println!("{text}");
+            let _ = writeln!(std::io::stdout(), "{text}");
         } else {
-            self.multi.suspend(|| println!("{text}"));
+            self.multi.suspend(|| {
+                let _ = writeln!(std::io::stdout(), "{text}");
+            });
         }
     }
 
@@ -1366,10 +1385,6 @@ struct TerminalInteraction {
     renderer: Arc<Renderer>,
     /// Steps running at the same time must not prompt at the same time.
     prompt_lock: Arc<Mutex<()>>,
-    /// Set once a prompt was given up on because its step was stopped from
-    /// elsewhere: that prompt still reads the keyboard, so nothing more is
-    /// asked in this process (see [`TerminalInteraction::prompt`]).
-    abandoned: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl TerminalInteraction {
@@ -1377,14 +1392,14 @@ impl TerminalInteraction {
     /// step is stopped (`workflow cancel` in another terminal, or the step's
     /// timeout), as an unanswered question.
     fn prompt(&self, approval: &Approval, ask: Option<&Ask>) -> Decision {
+        if crate::utils::prompt::cancelled() {
+            return approval.unanswered();
+        }
         let approve_all = self.approvals.all;
         if !self.interactive || (approve_all && approval.given_by_approve_all()) {
             return NonInteractive { approve_all }.approve(approval);
         }
         let _guard = self.prompt_lock.lock().unwrap_or_else(|e| e.into_inner());
-        if self.abandoned.load(Ordering::SeqCst) {
-            return approval.unanswered();
-        }
         let question = approval.prompt();
         if matches!(approval, Approval::InterruptedStep { .. }) {
             let picked = self.until_stopped(ask, move || {
@@ -1421,34 +1436,21 @@ impl TerminalInteraction {
         }
     }
 
-    /// Run `prompt` on its own thread, and give up on it (`None`) once
-    /// `ask`'s step is stopped. A prompt cannot be taken back from the
-    /// keyboard: the terminal is put back to normal, and later questions
-    /// in this process are left unanswered.
+    /// Give up on the prompt once `ask`'s step is stopped.
     fn until_stopped<T: Send + 'static>(
         &self,
         ask: Option<&Ask>,
-        prompt: impl FnOnce() -> T + Send + 'static,
-    ) -> Option<T> {
+        prompt: impl FnOnce() -> inquire::error::InquireResult<T> + Send + 'static,
+    ) -> Option<inquire::error::InquireResult<T>> {
         self.renderer.suspend(|| {
-            let (sender, answer) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = sender.send(prompt());
-            });
-            loop {
-                match answer.recv_timeout(std::time::Duration::from_millis(200)) {
-                    Ok(answer) => return Some(answer),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-                        if !ask.is_some_and(Ask::stopped) => {}
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        self.abandoned.store(true, Ordering::SeqCst);
-                        let _ = crossterm::terminal::disable_raw_mode();
-                        eprintln!("\nThe step was stopped; the question is closed.");
-                        return None;
-                    }
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
-                }
+            let answer = crate::utils::prompt::ask_until(prompt, || ask.is_some_and(Ask::stopped));
+            if answer.is_none() {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "\nThe step was stopped; the question is closed."
+                );
             }
+            answer
         })
     }
 }
@@ -1459,6 +1461,9 @@ impl Interaction for TerminalInteraction {
     }
 
     fn ask(&self, ask: &Ask, approval: &Approval) -> Decision {
+        if crate::utils::prompt::cancelled() {
+            return approval.unanswered();
+        }
         if self.approvals.gives(&ask.id, approval) {
             return Decision::Approved;
         }
@@ -1473,14 +1478,17 @@ impl Interaction for TerminalInteraction {
         self.prompt(approval, None)
     }
 
-    fn choose(&self, _ask: &Ask, message: &str, options: &[String]) -> Option<String> {
+    fn choose(&self, ask: &Ask, message: &str, options: &[String]) -> Option<String> {
         if !self.interactive {
             return None;
         }
         let _guard = self.prompt_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.renderer
-            .suspend(|| inquire::Select::new(message, options.to_vec()).prompt())
-            .ok()
+        let message = message.to_owned();
+        let options = options.to_vec();
+        self.until_stopped(Some(ask), move || {
+            inquire::Select::new(&message, options).prompt()
+        })
+        .and_then(|answer| answer.ok())
     }
 
     fn choose_agent(&self, choices: &[AgentChoice]) -> Option<String> {
@@ -1495,11 +1503,11 @@ impl Interaction for TerminalInteraction {
         let built_in = "Built-in agent".to_string();
         let mut options: Vec<String> = available.iter().map(|c| c.label.clone()).collect();
         options.push(built_in.clone());
-        let picked = self.renderer.suspend(|| {
+        let picked = self.until_stopped(None, move || {
             inquire::Select::new("Which coding agent should run this step?", options).prompt()
         });
         match picked {
-            Ok(label) if label != built_in => available
+            Some(Ok(label)) if label != built_in => available
                 .iter()
                 .find(|c| c.label == label)
                 .map(|c| c.name.clone()),

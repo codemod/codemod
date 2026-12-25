@@ -5,6 +5,7 @@ pub(crate) mod interactive;
 pub(crate) mod manifest;
 pub(crate) mod package_validation;
 pub(crate) mod path_safety;
+pub(crate) mod prompt;
 pub(crate) mod registry_link;
 pub(crate) mod report_prompt;
 pub(crate) mod resolve_capabilities;

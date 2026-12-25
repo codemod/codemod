@@ -213,10 +213,12 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         outcome?
     };
     let dry_run = outcome.dry_run;
-
     let show_report =
         args.share
             .should_show_report(args.report, flags.no_interactive, outcome.files_modified());
+    if crate::utils::prompt::cancelled() {
+        return outcome.result();
+    }
     if show_report || args.share.share {
         let report = ExecutionReport::build(
             args.workflow.clone(),

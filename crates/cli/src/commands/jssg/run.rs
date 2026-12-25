@@ -738,6 +738,9 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         args.no_interactive,
         files_modified.max(usize::from(counted)),
     );
+    if crate::utils::prompt::cancelled() {
+        return Ok(());
+    }
     if show_report || args.share.share {
         let registry_client = create_registry_client(None)?;
         let mut report = ExecutionReport::build(
