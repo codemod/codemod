@@ -26,9 +26,9 @@ Full list: the 2.3.0 entry in the [CLI 2.0 changelog](https://docs.codemod.com/c
 - `codemod ai` setup: adds the hosted MCP server, merges configs and backs up what it replaces, and stops rewriting its files every session. `sdk-migration` is now opt-in.
 - The `codemod` skill and the MCP server's instructions tell agents when a codemod is the right tool, including for small changes.
 - No more crash when a filename with multibyte characters is cut short in progress output.
-- On Linux, closing the terminal at a prompt no longer leaves the CLI running at full CPU, and `SIGHUP`, `SIGTERM` and `SIGINT` end it there. A run stops with exit code `130`, approves nothing and records no answer, so `workflow resume` asks again. This is untested on macOS and Windows.
+- On Linux and macOS, closing the terminal at a prompt no longer leaves the CLI running at full CPU, and `SIGHUP`, `SIGTERM` and `SIGINT` end it there. A run stops with exit code `130`, approves nothing and records no answer, so `workflow resume` asks again. This is untested on Windows (see "Known issues").
 - A `choose()` prompt starts on the workflow's `default`, so Enter picks it. It started on the first option.
-- Ctrl-C, Ctrl-D or Esc at a `choose()` prompt pauses the run with exit code `130`, and `workflow resume` asks again. It used to take the default and go on. In the launcher, Ctrl-C still asks you to confirm.
+- Ctrl-C, Ctrl-D or Esc at a `choose()` prompt pauses the run with exit code `130`, and `workflow resume` asks again. It used to take the default and go on. In the launcher nothing changes: Ctrl-C still asks you to confirm, Esc still takes the default and goes on, and Ctrl-D is ignored.
 - As in 2.2.1, deleting a file in one `forEachFile` callback makes room for another callback to rename its file onto that path, at any `concurrency`. A rename cannot overwrite a file that stays.
 - The Node.js host (`runWorkflow`, `codemod/testing`) commits a step's file changes through the same checks as the CLI, so clashes fail there too.
 - A run that finishes with failed files is recorded as such: its record keeps exit code `2`, and `workflow status` and `workflow list` show it as `partial`. Before, the process exited `2` while the saved run said `succeeded`.
@@ -55,5 +55,5 @@ Full list: the 2.3.0 entry in the [CLI 2.0 changelog](https://docs.codemod.com/c
 - **Stale text in a dry run after a non-text move.** In a dry run, a file that is not text moved over a source file leaves the old text in semantic lookups.
 - **An open report page ignores stop signals.** A report page opened with `--report` in a terminal still ignores `SIGTERM`, `SIGHUP` and a closed terminal; stop it with Ctrl-C.
 - **The exit code can be wrong after the terminal closes.** In rare cases the CLI then exits with `101`, though the run is saved correctly.
-- **Stopping at prompts was tested only on Linux, with debug builds.** macOS, Windows and release builds are untested.
+- **Stopping at prompts was tested only with debug builds, on Linux and on macOS 26.5 (Apple silicon).** Still untested: release builds, real Terminal and iTerm windows, Intel Macs, older macOS versions and Windows.
 - **Step log write failures are not reported.** A workflow can exit successfully even when writing its step log failed. Check the log is there if you rely on it.
