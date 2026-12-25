@@ -121,6 +121,10 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
                 .ok_or_else(|| TaskError::Failed(format!("unknown coding agent '{choice}'")))?;
             return launch(task, agent, &request, autonomy);
         }
+        // Stopped while asking: that is not a choice of the built-in agent.
+        if task.canceled() {
+            return Err(TaskError::Canceled);
+        }
     }
 
     built_in(task, &request)

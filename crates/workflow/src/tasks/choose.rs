@@ -2,7 +2,8 @@
 //!
 //! Interactive runs ask; a run nobody can answer takes `default`, else the
 //! first option. The answer is the step's result (a string), recorded like
-//! any other, so a resume does not ask again.
+//! any other, so a resume does not ask again. A run stopped while it asks has
+//! no answer to record: a resume asks again.
 
 use std::sync::Arc;
 
@@ -48,6 +49,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
         .filter(|answer| request.options.contains(answer));
     let picked = match answer {
         Some(answer) => answer,
+        None if task.run.canceled() => return Err(TaskError::Canceled),
         None => {
             let picked = default.clone();
             task.log(format!(

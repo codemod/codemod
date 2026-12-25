@@ -904,3 +904,167 @@ fn questions_that_approve_something_still_need_a_yes() {
     }
     answer(SHELL, "ran-it", dirty, "y\r", 0);
 }
+
+/// Resume the fixture's only run in a terminal, with plain prompts.
+fn resume(fixture: &Fixture, args: &[&str]) -> Run {
+    let list = fixture
+        .command()
+        .args(["workflow", "list", "--format", "json"])
+        .output()
+        .unwrap();
+    let runs: serde_json::Value = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(runs.as_array().map(Vec::len), Some(1), "{runs}");
+    let mut command = fixture.command();
+    command
+        .args(["workflow", "resume", "--allow-dirty", "--id"])
+        .arg(runs[0]["id"].as_str().unwrap())
+        .args(args);
+    start(command, true)
+}
+
+/// Nobody answered, so nothing may be recorded as the answer: what follows
+/// the question doesn't run, and a resume asks it again before anything else.
+#[test]
+fn a_choice_cut_off_is_asked_again_on_resume() {
+    let source = workflow_of(&format!(
+        r#"{CHOOSE}
+  console.log("GOT " + picked);
+  await step("Use", shell(`echo ${{picked}} > used`));"#
+    ));
+    for launcher in [false, true] {
+        for loss in LOSSES {
+            let scenario = format!("launcher={launcher} {loss:?}");
+            let fixture = Fixture::new(&source);
+            let used = fixture.target.join("used");
+            let args = ["--allow-dirty", "--approve=shell"];
+            let mut command = run_of(&fixture, &args);
+            if launcher {
+                command.env("CODEMOD_LAUNCHER", "1");
+            }
+            let mut run = loss.start(command);
+            if launcher {
+                start_from_launcher(&mut run);
+            }
+            run.expect_prompt("zebra");
+            loss.happen(&mut run);
+            let mut output = run.expect_exit(130, &scenario);
+            if run.master.is_some() {
+                for _ in 0..3 {
+                    drain(run.master(), &mut output);
+                }
+            }
+            let output = String::from_utf8_lossy(&output);
+            assert!(!output.contains("nobody answered"), "{scenario}: {output}");
+            assert!(!output.contains("GOT"), "{scenario}: {output}");
+            assert!(!used.exists(), "{scenario}");
+
+            let mut run = resume(&fixture, &["--approve=shell"]);
+            run.expect_prompt("Which one?");
+            assert!(!used.exists(), "{scenario}: resumed past the question");
+            // Not the default: the answer given now is the one used.
+            run.master().write_all(UP_ENTER.as_bytes()).unwrap();
+            run.expect_exit(0, &format!("resumed after {scenario}"));
+            assert_eq!(fs::read_to_string(&used).unwrap(), "b\n", "{scenario}");
+        }
+    }
+}
+
+/// A function step can catch `ask()` being refused. When that is because the
+/// run was stopped, what it then returns is not the step's result.
+#[test]
+fn an_ai_question_cut_off_is_asked_again_on_resume() {
+    let source = workflow_of(
+        r#"const answer = await step("Ask", async () => {
+    try {
+      await ask("a.ts", { questions: { ok: yesNo("ok?") } });
+      return "asked";
+    } catch {
+      return "refused";
+    }
+  });
+  await step("Use", shell(`echo ${answer} > used`));"#,
+    );
+    for (question, ai) in [("Allow it?", None), ("API key:", Some("--allow-ai"))] {
+        for loss in LOSSES {
+            let scenario = format!("{question} {loss:?}");
+            let fixture = Fixture::new(&source);
+            let used = fixture.target.join("used");
+            let mut args = vec!["--allow-dirty", "--approve=shell"];
+            args.extend(ai);
+            let mut run = loss.start(run_of(&fixture, &args));
+            run.expect_prompt(question);
+            loss.happen(&mut run);
+            run.expect_exit(130, &scenario);
+
+            let mut args = vec!["--approve=shell"];
+            args.extend(ai);
+            let mut run = resume(&fixture, &args);
+            run.expect_prompt(question);
+            assert!(!used.exists(), "{scenario}: resumed past the question");
+            // A person's no is still the step's to catch.
+            run.master().write_all(ENTER.as_bytes()).unwrap();
+            run.expect_exit(0, &format!("resumed after {scenario}"));
+            assert_eq!(
+                fs::read_to_string(&used).unwrap(),
+                "refused\n",
+                "{scenario}"
+            );
+        }
+    }
+}
+
+/// Stopped while asking which coding agent to use, the step has not run.
+#[test]
+fn an_agent_choice_cut_off_is_asked_again_on_resume() {
+    use std::os::unix::fs::PermissionsExt;
+    const WHICH: &str = "Which coding agent should run this step?";
+    let source = r#"
+import { step, shell } from "codemod/workflow";
+import { agent } from "codemod/ai";
+export default async function main() {
+  await step("Agent", agent("Say hello"));
+  await step("Use", shell("touch used"));
+}
+"#;
+    for loss in LOSSES {
+        let fixture = Fixture::new(source);
+        let bin = fixture.root.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        fs::write(bin.join("claude"), "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+        // Only this agent, and no sign of one running these tests.
+        let alone = |mut command: Command| {
+            command
+                .env_clear()
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("HOME", fixture.root.path())
+                .env("XDG_CONFIG_HOME", fixture.root.path().join(".config"))
+                .env("CODEMOD_RUN_STORE_DIR", fixture.root.path().join("runs"))
+                .env("CODEMOD_NO_AUTO_UPDATE", "1")
+                .env("DISABLE_ANALYTICS", "true")
+                .env("TERM", "xterm-256color");
+            command
+        };
+        let args = ["--allow-dirty", "--approve=shell"];
+        let mut run = loss.start(alone(run_of(&fixture, &args)));
+        run.expect_prompt(WHICH);
+        loss.happen(&mut run);
+        run.expect_exit(130, &format!("{WHICH} {loss:?}"));
+        assert!(!fixture.target.join("used").exists(), "{loss:?}");
+
+        let list = fixture
+            .command()
+            .args(["workflow", "list", "--format", "json"])
+            .output()
+            .unwrap();
+        let runs: serde_json::Value = serde_json::from_slice(&list.stdout).unwrap();
+        let mut command = fixture.command();
+        command
+            .args(["workflow", "resume", "--allow-dirty", "--approve=shell"])
+            .arg("--id")
+            .arg(runs[0]["id"].as_str().unwrap());
+        let mut run = start(alone(command), true);
+        run.expect_prompt(WHICH);
+        assert!(!fixture.target.join("used").exists(), "{loss:?}");
+    }
+}
