@@ -640,7 +640,8 @@ pub async fn start(mut request: ExecRequest) -> Result<ExecOutcome> {
     let (engine, renderer, summary) =
         engine(&request.settings, (!dry_run).then(|| run_id.clone()))?;
     let started = Instant::now();
-    let report = run_off_thread(engine, move |engine| {
+    let no_interactive = request.settings.no_interactive;
+    let report = run_off_thread(engine, no_interactive, move |engine| {
         engine.start(StartRequest {
             run_id: Some(run_id),
             workflow,
@@ -737,7 +738,10 @@ pub async fn resume(run_id: &str, mut settings: ExecSettings) -> Result<ExecOutc
     let started = Instant::now();
     let run_id = run_id.to_string();
     let options = settings.resume_options();
-    let report = run_off_thread(engine, move |engine| engine.resume_with(&run_id, options)).await?;
+    let report = run_off_thread(engine, settings.no_interactive, move |engine| {
+        engine.resume_with(&run_id, options)
+    })
+    .await?;
     renderer.finish();
     let outcome = ExecOutcome {
         report,
@@ -825,7 +829,7 @@ pub(crate) fn engine_with(
 
 /// Run the engine on its own thread (its tasks start their own async
 /// runtimes), stopping its run when this process is asked to stop.
-async fn run_off_thread<F>(engine: Engine, run: F) -> Result<RunReport>
+async fn run_off_thread<F>(engine: Engine, no_interactive: bool, run: F) -> Result<RunReport>
 where
     F: FnOnce(&Engine) -> Result<RunReport, codemod_workflow::EngineError> + Send + 'static,
 {
@@ -835,9 +839,16 @@ where
     std::thread::spawn(move || {
         let _ = sender.send(run(&engine));
     });
+    // Not once it stops: a terminal that was closed no longer says it is one.
+    let interactive = crate::utils::interactive::is_interactive(no_interactive);
     let interrupt = tokio::spawn(async move {
-        stop_requested().await;
+        let by_ctrl_c = stop_requested().await;
         mark_interrupted();
+        // After Ctrl-C someone is there who can say whether to open the
+        // report. A supervisor or a closed terminal can't answer.
+        if !by_ctrl_c && interactive {
+            crate::utils::prompt::cancel_session(false);
+        }
         stop.stop();
         let terminal = std::io::stderr().is_terminal();
         if terminal {
@@ -914,18 +925,21 @@ async fn second_stop_request() {
 /// Resolves when the process is asked to stop: Ctrl-C, or being terminated
 /// or hung up on (a supervisor, a closed terminal). The run then ends as
 /// canceled and can be resumed, instead of being left marked as running.
-pub(crate) async fn stop_requested() {
+/// The result is as for [`stop_listener`].
+pub(crate) async fn stop_requested() -> bool {
     match stop_listener() {
         Ok(listener) => listener.await,
         Err(_) => {
             let _ = tokio::signal::ctrl_c().await;
+            true
         }
     }
 }
 
 /// Register synchronously, so a prompt can subscribe before changing
 /// terminal modes. All CLI stop listeners use the same Tokio handlers.
-pub(crate) fn stop_listener() -> std::io::Result<impl std::future::Future<Output = ()>> {
+/// Resolves to whether it was the signal of Ctrl-C, so perhaps a person.
+pub(crate) fn stop_listener() -> std::io::Result<impl std::future::Future<Output = bool>> {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
@@ -934,9 +948,9 @@ pub(crate) fn stop_listener() -> std::io::Result<impl std::future::Future<Output
         let mut hangup = signal(SignalKind::hangup())?;
         Ok(async move {
             tokio::select! {
-                _ = interrupt.recv() => {}
-                _ = terminate.recv() => {}
-                _ = hangup.recv() => {}
+                _ = interrupt.recv() => true,
+                _ = terminate.recv() => false,
+                _ = hangup.recv() => false,
             }
         })
     }
@@ -946,8 +960,8 @@ pub(crate) fn stop_listener() -> std::io::Result<impl std::future::Future<Output
         let mut ctrl_break = tokio::signal::windows::ctrl_break()?;
         Ok(async move {
             tokio::select! {
-                _ = interrupt.recv() => {}
-                _ = ctrl_break.recv() => {}
+                _ = interrupt.recv() => true,
+                _ = ctrl_break.recv() => true,
             }
         })
     }

@@ -66,7 +66,9 @@ pub(crate) async fn stop_requested_after_asking() {
     }
 }
 
-fn cancel_session(lost_terminal: bool) {
+/// Nobody is there any more: stop the run, if one goes on, and ask nothing
+/// from here on.
+pub(crate) fn cancel_session(lost_terminal: bool) {
     SESSION_STOPPED.store(true, Ordering::SeqCst);
     TERMINAL_LOST.fetch_or(lost_terminal, Ordering::SeqCst);
     if let Some(stop) = &*lock(&WORKFLOW_STOP) {

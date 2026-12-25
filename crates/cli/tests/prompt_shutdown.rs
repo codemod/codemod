@@ -610,6 +610,159 @@ fn losing_the_person_in_the_launcher_cancels_the_run() {
     }
 }
 
+/// A step that has changed a file, so that a run may offer its report.
+fn edits_then(body: &str) -> String {
+    workflow_of(&format!("{WRITE_STEP}\n  {body}"))
+}
+
+fn in_launcher(fixture: &Fixture) -> Command {
+    let mut command = run_of(fixture, &["--allow-dirty"]);
+    command.env("CODEMOD_LAUNCHER", "1");
+    command
+}
+
+/// The rest of what the CLI wrote before it exited with `status`.
+fn last_words(run: &mut Run, status: i32, scenario: &str) -> String {
+    let mut output = run.expect_exit(status, scenario);
+    if run.master.is_some() {
+        for _ in 0..3 {
+            drain(run.master(), &mut output);
+        }
+    }
+    String::from_utf8_lossy(&output).into_owned()
+}
+
+fn assert_ended_without_asking(output: &str, loss: Loss, scenario: &str) {
+    assert!(!output.contains(REPORT), "{scenario}: {output}");
+    if matches!(loss, Loss::Signal(_)) {
+        assert!(
+            output.contains("workflow resume --id"),
+            "{scenario}: {output}"
+        );
+    }
+}
+
+/// Files were changed, but whoever stopped the run this way is not there to
+/// say whether to open its report.
+#[test]
+fn a_run_stopped_in_the_launcher_does_not_offer_its_report() {
+    for loss in LOSSES {
+        let scenario = format!("launcher, {loss:?}");
+        let fixture = Fixture::new(&edits_then(CHOOSE));
+        let mut run = loss.start(in_launcher(&fixture));
+        start_from_launcher(&mut run);
+        run.expect_prompt("zebra");
+        assert!(fixture.text().ends_with("// edited\n"));
+        loss.happen(&mut run);
+        let output = last_words(&mut run, 130, &scenario);
+        assert_ended_without_asking(&output, loss, &scenario);
+    }
+}
+
+#[test]
+fn a_second_signal_in_the_launcher_changes_nothing() {
+    for signal in [libc::SIGTERM, libc::SIGHUP] {
+        let fixture = Fixture::new(&edits_then(CHOOSE));
+        let mut run = start(in_launcher(&fixture), true);
+        start_from_launcher(&mut run);
+        run.expect_prompt("zebra");
+        run.signal(signal);
+        std::thread::sleep(Duration::from_secs(1));
+        // Not reaped yet, so this can't reach another process.
+        run.signal(signal);
+        let scenario = format!("launcher, twice {signal}");
+        let output = last_words(&mut run, 130, &scenario);
+        assert_ended_without_asking(&output, Loss::Signal(signal), &scenario);
+    }
+}
+
+/// The same without the launcher, while a step runs. `--report` must not
+/// start its server either: that would wait for one more signal.
+#[test]
+fn a_run_stopped_during_a_step_does_not_offer_its_report() {
+    let source = edits_then(r#"await step(shell("echo $$ > busy.pid; exec sleep 20"));"#);
+    for report in [&[][..], &["--report"][..]] {
+        for loss in [
+            Loss::Close,
+            Loss::Signal(libc::SIGHUP),
+            Loss::Signal(libc::SIGTERM),
+        ] {
+            let scenario = format!("during a step, {report:?} {loss:?}");
+            let fixture = Fixture::new(&source);
+            let mut command = run_of(&fixture, &["--allow-dirty", "--approve=shell"]);
+            // Nothing may open a browser, should the server start.
+            command.args(report).env("PATH", "/usr/bin:/bin");
+            let mut run = loss.start(command);
+            let pid = fixture.pid("target/busy.pid");
+            loss.happen(&mut run);
+            let output = last_words(&mut run, 130, &scenario);
+            assert_ended_without_asking(&output, loss, &scenario);
+            assert_reaped(pid);
+        }
+    }
+}
+
+/// Once the run has finished there is nothing to stop but the launcher: it
+/// closes at the first signal, with the run's own status.
+#[test]
+fn losing_the_person_at_the_finished_launcher_closes_it() {
+    let ends = [
+        ("", " done ", 0),
+        (r#"throw new Error("no");"#, " failed ", 1),
+    ];
+    for (body, shown, status) in ends {
+        for loss in LOSSES {
+            let scenario = format!("finished launcher,{shown}{loss:?}");
+            let fixture = Fixture::new(&edits_then(body));
+            let mut run = loss.start(in_launcher(&fixture));
+            start_from_launcher(&mut run);
+            run.expect_prompt(shown);
+            loss.happen(&mut run);
+            let output = last_words(&mut run, status, &scenario);
+            assert!(!output.contains(REPORT), "{scenario}: {output}");
+        }
+    }
+}
+
+/// A person who is there is still asked: after a normal end, and after a
+/// stop they made themselves.
+#[test]
+fn a_person_is_still_offered_the_report() {
+    let fixture = Fixture::new(&edits_then(""));
+    let mut run = start(in_launcher(&fixture), true);
+    start_from_launcher(&mut run);
+    run.expect_prompt(" done ");
+    run.master().write_all(b"q").unwrap();
+    run.expect_prompt(REPORT);
+    run.master().write_all(b"n\r").unwrap();
+    run.expect_exit(0, "launcher, normal end");
+
+    let fixture = Fixture::new(&edits_then(CHOOSE));
+    let mut run = start(in_launcher(&fixture), true);
+    start_from_launcher(&mut run);
+    run.expect_prompt("zebra");
+    run.master().write_all(b"\x03").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    run.master().write_all(b"y").unwrap();
+    run.expect_prompt(REPORT);
+    run.master().write_all(b"n\r").unwrap();
+    run.expect_exit(130, "launcher, confirmed Ctrl-C");
+
+    // Ctrl-C during a step; a second one ends the question.
+    let fixture = Fixture::new(&edits_then(
+        r#"await step(shell("echo $$ > busy.pid; exec sleep 20"));"#,
+    ));
+    let mut run = start(
+        run_of(&fixture, &["--allow-dirty", "--approve=shell"]),
+        true,
+    );
+    fixture.pid("target/busy.pid");
+    run.master().write_all(b"\x03").unwrap();
+    run.expect_prompt(REPORT);
+    run.master().write_all(b"\x03").unwrap();
+    run.expect_exit(130, "Ctrl-C during a step, then at the question");
+}
+
 /// Outside a run there is nothing to stop: a signal ends the process as
 /// usual, and so must a terminal that closes without one.
 #[test]

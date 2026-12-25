@@ -557,6 +557,7 @@ async fn run_on_screen(
         if drawn.is_err() && !gone {
             // The terminal went away: stop, and wait for the end.
             gone = true;
+            crate::utils::prompt::cancel_session(true);
             if report.is_some() {
                 break Action::Exit;
             }
@@ -620,6 +621,7 @@ async fn run_on_screen(
                 None | Some(Err(_)) => {
                     // The terminal went away: stop, and wait for the end.
                     gone = true;
+                    crate::utils::prompt::cancel_session(true);
                     stop();
                     view.stopping = true;
                     view.abandon_questions();
@@ -631,6 +633,12 @@ async fn run_on_screen(
             },
             _ = &mut signal => {
                 signal = Box::pin(crate::workflow_exec::stop_requested());
+                // Not a key: Ctrl-C arrives as one while this screen is
+                // open. So nobody answers what comes after it either.
+                crate::utils::prompt::cancel_session(false);
+                if report.is_some() {
+                    break Action::Exit;
+                }
                 if signaled && escalates(interrupted_at) {
                     break Action::ForceQuit;
                 }
