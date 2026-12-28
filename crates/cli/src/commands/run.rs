@@ -304,7 +304,7 @@ pub async fn handler(
     };
     match v1_delegate::detect(&resolved_package.package_dir, &workflow_path, &asks) {
         Ok(v1_delegate::Engine::V1) => {
-            return run_on_v1(args, &resolved_package, disable_analytics).await;
+            return run_on_v1(args, &resolved_package, &workflow_path, disable_analytics).await;
         }
         Ok(v1_delegate::Engine::V2) => {}
         Err(error) => {
@@ -358,16 +358,16 @@ pub async fn handler(
         && !args.start.approve_all()
     {
         let given = args.start.approve_kinds()?;
-        let missing: Vec<&str> = codemod_workflow::approval_scopes(&workflow_path)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|scope| !given.iter().any(|kind| kind == scope))
-            .collect();
+        let missing = refused_before_start(
+            codemod_workflow::approval_scopes(&workflow_path).unwrap_or_default(),
+            &given,
+        );
         if !missing.is_empty() {
             let rerun = crate::approval_refusal::rerun_command(
                 &crate::approval_refusal::this_launcher(),
                 &std::env::args().skip(1).collect::<Vec<_>>(),
                 &missing,
+                &codemod_workflow::params::secret_params(&workflow_path),
             );
             report_unapproved_before_start(
                 &args.package,
@@ -561,6 +561,22 @@ pub async fn handler(
     outcome.result()
 }
 
+/// The kinds an unattended run of a registry package lacks to start: only
+/// what is asked whenever the run gets there (a step in a branch may not run,
+/// and is left to the runtime gate), and not a pull request, which is skipped
+/// without approval rather than refused.
+fn refused_before_start(
+    scopes: codemod_workflow::ApprovalScopes,
+    given: &[String],
+) -> Vec<&'static str> {
+    scopes
+        .always_asked
+        .into_iter()
+        .filter(|scope| *scope != "pull-request")
+        .filter(|scope| !given.iter().any(|kind| kind == scope))
+        .collect()
+}
+
 /// Says why an unattended run of a registry package did not start: on
 /// stderr for people and agents reading the output, or as one JSON line on
 /// stdout with `--format jsonl`.
@@ -602,6 +618,7 @@ fn report_unapproved_before_start(
 async fn run_on_v1(
     args: &Command,
     resolved: &butterflow_core::registry::ResolvedPackage,
+    workflow_path: &Path,
     disable_analytics: bool,
 ) -> Result<()> {
     let is_local = ["./", "../", "/"]
@@ -632,6 +649,7 @@ async fn run_on_v1(
                 next: crate::approval_refusal::approve_all_command(
                     &crate::approval_refusal::this_launcher(),
                     &std::env::args().skip(1).collect::<Vec<_>>(),
+                    &codemod_workflow::params::secret_params(workflow_path),
                 ),
             }
             .render()
@@ -1094,6 +1112,22 @@ mod tests {
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].kind, "updateFile");
         assert_eq!(changes[0].old_path, "/path/to/test.js");
+    }
+
+    #[test]
+    fn an_unattended_run_starts_without_approvals_it_may_not_need() {
+        let scopes = codemod_workflow::ApprovalScopes {
+            asked: vec!["shell", "http", "agent", "pull-request"],
+            always_asked: vec!["shell", "agent", "pull-request"],
+        };
+        assert_eq!(
+            [
+                refused_before_start(scopes.clone(), &[]),
+                refused_before_start(scopes.clone(), &["shell".to_string()]),
+                refused_before_start(scopes, &["shell".to_string(), "agent".to_string()]),
+            ],
+            [vec!["shell", "agent"], vec!["agent"], vec![]]
+        );
     }
 
     #[test]

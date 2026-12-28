@@ -941,6 +941,7 @@ pub(crate) fn print_ending(outcome: &ExecOutcome, format: OutputFormat, resumabl
                     &launcher,
                     &std::env::args().skip(1).collect::<Vec<_>>(),
                     &[scope],
+                    &codemod_workflow::params::secret_params(&run.workflow_path),
                 )
             };
             eprintln!(

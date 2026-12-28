@@ -50,9 +50,9 @@ pub use butterflow_state::run_store::{
 };
 pub use callback_file::{run_callback_file, CallbackFileRequest, CallbackFileRun};
 pub use engine::{
-    approval_scopes, cancel_run, is_typescript, load_workflow, send_event, Canceled, Engine,
-    EngineError, LoadedWorkflow, ResumeOptions, RunReport, StartRequest, StopHandle, StopMode,
-    CODEMOD_VERSION,
+    approval_scopes, cancel_run, is_typescript, load_workflow, send_event, ApprovalScopes,
+    Canceled, Engine, EngineError, LoadedWorkflow, ResumeOptions, RunReport, StartRequest,
+    StopHandle, StopMode, CODEMOD_VERSION,
 };
 pub use failure_telemetry::{failure_from_ending, sanitize_reason, FailureReport};
 pub use hosted::{HostedRun, OpenRequest, SelectedFiles};

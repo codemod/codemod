@@ -627,7 +627,8 @@ fn should_include_file(file_path: &Path, package_root: &Path) -> bool {
 fn package_approval_kinds(package_path: &Path, manifest: &CodemodManifest) -> Vec<&'static str> {
     let mut kinds: Vec<&'static str> = Vec::new();
     for workflow in expected_workflow_paths(package_path, manifest).unwrap_or_default() {
-        for kind in codemod_workflow::approval_scopes(&workflow.path).unwrap_or_default() {
+        let scopes = codemod_workflow::approval_scopes(&workflow.path).unwrap_or_default();
+        for kind in scopes.asked {
             if !kinds.contains(&kind) {
                 kinds.push(kind);
             }

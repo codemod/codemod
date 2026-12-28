@@ -100,7 +100,8 @@ export default async function main() { await step(approval("Ship it?")); }
 }
 
 /// The kinds a workflow asks approval for are read without running it, so
-/// an unattended run can refuse before its first step.
+/// an unattended run can refuse before its first step. A step in a branch
+/// may not run: it may ask, but is not always asked.
 #[test]
 fn the_approvals_a_workflow_needs_are_read_without_running_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -110,24 +111,38 @@ fn the_approvals_a_workflow_needs_are_read_without_running_it() {
         r#"
 import { step, shell, http } from "codemod/workflow";
 import { pullRequest } from "codemod/git";
-export default async function main() {
-  await step(shell("echo hi"));
-  await step(http("https://example.com"));
+export default async function main(params: { notify: boolean }) {
+  await step(shell`echo hi`);
+  if (params.notify) {
+    await step(http("https://example.com"));
+  }
   await step(pullRequest({ title: "x" }));
 }
 "#,
     )
     .unwrap();
-    assert_eq!(
-        codemod_workflow::approval_scopes(&typescript).unwrap(),
-        ["shell", "http", "pull-request"]
-    );
 
     let yaml = dir.path().join("workflow.yaml");
     std::fs::write(
         &yaml,
-        "version: \"1\"\nnodes:\n  - id: say\n    name: Say\n    steps:\n      - name: Say\n        run: echo hi\n",
+        "version: \"1\"\nnodes:\n  - id: say\n    name: Say\n    steps:\n      - name: Say\n        run: echo hi\n      - name: Maybe\n        if: params.install\n        ai:\n          prompt: hi\n",
     )
     .unwrap();
-    assert_eq!(codemod_workflow::approval_scopes(&yaml).unwrap(), ["shell"]);
+
+    assert_eq!(
+        [
+            codemod_workflow::approval_scopes(&typescript).unwrap(),
+            codemod_workflow::approval_scopes(&yaml).unwrap(),
+        ],
+        [
+            codemod_workflow::ApprovalScopes {
+                asked: vec!["shell", "http", "pull-request"],
+                always_asked: vec!["shell", "pull-request"],
+            },
+            codemod_workflow::ApprovalScopes {
+                asked: vec!["shell", "agent"],
+                always_asked: vec!["shell"],
+            },
+        ]
+    );
 }

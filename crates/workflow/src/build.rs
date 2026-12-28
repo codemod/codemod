@@ -2508,6 +2508,9 @@ pub struct Inspection {
     /// The `step(...)` calls in the source, in source order. A step in a
     /// loop is listed once; one built at run time may be missing.
     pub steps: Vec<StaticStep>,
+    /// The [`Self::calls`] not under a branch, loop or handler, which run
+    /// whenever the code around them does.
+    pub unconditional_calls: Vec<String>,
 }
 
 /// A `step(...)` call as written.
@@ -2594,21 +2597,53 @@ pub fn inspect(file: &str, source: &str) -> Result<Inspection, BuildError> {
         external_imports: found.externals,
         ..Inspection::default()
     };
-    for node in semantic.nodes().iter() {
-        let AstKind::CallExpression(call) = node.kind() else {
-            continue;
-        };
-        let Expression::Identifier(callee) = &call.callee else {
-            continue;
-        };
-        let Some(name) = scoping
+    let imported_name = |callee: &Expression| match callee {
+        Expression::Identifier(callee) => scoping
             .get_reference(callee.reference_id())
             .symbol_id()
-            .and_then(|symbol| imported.get(&symbol))
-        else {
+            .and_then(|symbol| imported.get(&symbol)),
+        _ => None,
+    };
+    // Under one of these, a call may not run: a branch, a loop that may not
+    // iterate, a handler.
+    let conditional = |node: &oxc::semantic::AstNode| {
+        semantic.nodes().ancestor_kinds(node.id()).any(|kind| {
+            matches!(
+                kind,
+                AstKind::IfStatement(_)
+                    | AstKind::ConditionalExpression(_)
+                    | AstKind::LogicalExpression(_)
+                    | AstKind::SwitchCase(_)
+                    | AstKind::CatchClause(_)
+                    | AstKind::ForStatement(_)
+                    | AstKind::ForInStatement(_)
+                    | AstKind::ForOfStatement(_)
+                    | AstKind::WhileStatement(_)
+            )
+        })
+    };
+    for node in semantic.nodes().iter() {
+        let call = match node.kind() {
+            AstKind::CallExpression(call) => call,
+            // shell`command`: a task without parentheses.
+            AstKind::TaggedTemplateExpression(tagged) => {
+                if let Some(name) = imported_name(&tagged.tag) {
+                    inspection.calls.push(name.clone());
+                    if !conditional(node) {
+                        inspection.unconditional_calls.push(name.clone());
+                    }
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        let Some(name) = imported_name(&call.callee) else {
             continue;
         };
         inspection.calls.push(name.clone());
+        if !conditional(node) {
+            inspection.unconditional_calls.push(name.clone());
+        }
         if name == "step" {
             let mut arguments = call.arguments.iter().filter_map(|a| a.as_expression());
             let first = arguments.next();

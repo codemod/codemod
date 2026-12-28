@@ -96,33 +96,71 @@ pub(crate) fn this_launcher() -> String {
 
 /// The command the person ran (`args`, without the program), with
 /// `--approve=<kinds>` giving `scopes` too: kinds they gave are kept, once.
-pub(crate) fn rerun_command(launcher: &str, args: &[String], scopes: &[&str]) -> String {
-    let mut kinds: Vec<String> = Vec::new();
-    let mut kept: Vec<String> = Vec::new();
-    for arg in args {
-        match arg.strip_prefix("--approve=") {
-            Some(given) => kinds.extend(given.split(',').map(str::to_string)),
-            None => kept.push(quote(arg)),
-        }
-    }
+/// The value of a `--param` in `secrets` is left out (see [`rebuild`]).
+pub(crate) fn rerun_command(
+    launcher: &str,
+    args: &[String],
+    scopes: &[&str],
+    secrets: &[String],
+) -> String {
+    let mut kinds: Vec<String> = args
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .filter_map(|arg| arg.strip_prefix("--approve="))
+        .flat_map(|given| given.split(',').map(str::to_string))
+        .collect();
     for scope in scopes {
         if !kinds.iter().any(|kind| kind == scope) {
             kinds.push(scope.to_string());
         }
     }
-    kept.push(format!("--approve={}", kinds.join(",")));
-    format!("{launcher} {}", kept.join(" "))
+    rebuild(
+        launcher,
+        args,
+        &format!("--approve={}", kinds.join(",")),
+        secrets,
+    )
 }
 
 /// The command the person ran, with `--approve` alone, for every kind.
-pub(crate) fn approve_all_command(launcher: &str, args: &[String]) -> String {
-    let mut kept: Vec<String> = args
-        .iter()
-        .filter(|arg| !arg.starts_with("--approve="))
-        .map(|arg| quote(arg))
-        .collect();
-    kept.push("--approve".to_string());
+pub(crate) fn approve_all_command(launcher: &str, args: &[String], secrets: &[String]) -> String {
+    rebuild(launcher, args, "--approve", secrets)
+}
+
+/// `args` as a command again, with their `--approve` options replaced by
+/// `approve`. It goes before a `--`, after which nothing is an option. The
+/// command is printed, so a secret parameter's value (`--param token=…`,
+/// declared secret by the workflow) becomes `<secret>`.
+fn rebuild(launcher: &str, args: &[String], approve: &str, secrets: &[String]) -> String {
+    let terminator = args.iter().position(|arg| arg == "--");
+    let (options, rest) = args.split_at(terminator.unwrap_or(args.len()));
+    let mut kept: Vec<String> = Vec::new();
+    let mut param_value_next = false;
+    for arg in options {
+        if arg.starts_with("--approve=") {
+            continue;
+        }
+        let shown = if param_value_next {
+            redact_param(arg, secrets)
+        } else if let Some(value) = arg.strip_prefix("--param=") {
+            format!("--param={}", redact_param(value, secrets))
+        } else {
+            arg.clone()
+        };
+        param_value_next = arg == "--param";
+        kept.push(quote(&shown));
+    }
+    kept.push(approve.to_string());
+    kept.extend(rest.iter().map(|arg| quote(arg)));
     format!("{launcher} {}", kept.join(" "))
+}
+
+/// `key=value`, with the value left out when `key` is secret.
+fn redact_param(param: &str, secrets: &[String]) -> String {
+    match param.split_once('=') {
+        Some((key, _)) if secrets.iter().any(|secret| secret == key) => format!("{key}=<secret>"),
+        _ => param.to_string(),
+    }
 }
 
 /// An argument as a POSIX shell reads it back.
@@ -152,7 +190,8 @@ mod tests {
             rerun_command(
                 "npx codemod",
                 &args(&["pnpm-v10-to-v11", "--allow-dirty"]),
-                &["shell", "http"]
+                &["shell", "http"],
+                &[]
             ),
             "npx codemod pnpm-v10-to-v11 --allow-dirty --approve=shell,http"
         );
@@ -164,7 +203,8 @@ mod tests {
             rerun_command(
                 "codemod",
                 &args(&["@org/pkg", "--approve=http,shell"]),
-                &["shell", "agent"]
+                &["shell", "agent"],
+                &[]
             ),
             "codemod @org/pkg --approve=http,shell,agent"
         );
@@ -176,9 +216,44 @@ mod tests {
             rerun_command(
                 "codemod",
                 &args(&["pkg", "--target", "my repo", "--param", "it's"]),
-                &["shell"]
+                &["shell"],
+                &[]
             ),
             r"codemod pkg --target 'my repo' --param 'it'\''s' --approve=shell"
+        );
+    }
+
+    #[test]
+    fn the_rerun_command_never_prints_a_secret_parameter() {
+        let secrets = ["token".to_string()];
+        assert_eq!(
+            [
+                rerun_command(
+                    "codemod",
+                    &args(&["pkg", "--param", "token=abc123", "--param", "dir=src"]),
+                    &["shell"],
+                    &secrets,
+                ),
+                approve_all_command("codemod", &args(&["pkg", "--param=token=abc123"]), &secrets),
+            ],
+            [
+                "codemod pkg --param 'token=<secret>' --param dir=src --approve=shell",
+                "codemod pkg '--param=token=<secret>' --approve",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_rerun_command_gives_approval_before_the_option_terminator() {
+        assert_eq!(
+            [
+                rerun_command("codemod", &args(&["run", "--", "pkg"]), &["shell"], &[]),
+                approve_all_command("codemod", &args(&["run", "--", "pkg"]), &[]),
+            ],
+            [
+                "codemod run --approve=shell -- pkg",
+                "codemod run --approve -- pkg"
+            ]
         );
     }
 

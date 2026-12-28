@@ -218,10 +218,19 @@ pub fn load_workflow(path: &Path) -> Result<LoadedWorkflow, EngineError> {
 }
 
 /// The `--approve=<scope>` kinds a workflow file's own steps ask for, read
-/// without running it, in a fixed order: `shell`, `http`, `agent`,
+/// without running it, each in a fixed order: `shell`, `http`, `agent`,
 /// `pull-request`. A codemod it nests, or a task it calls in a way that
 /// cannot be read statically, is not seen: the run still asks then.
-pub fn approval_scopes(path: &Path) -> Result<Vec<&'static str>, EngineError> {
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ApprovalScopes {
+    /// Every kind some step may ask for.
+    pub asked: Vec<&'static str>,
+    /// The kinds a step outside any branch, loop or handler asks for: they
+    /// are asked whenever the run gets that far.
+    pub always_asked: Vec<&'static str>,
+}
+
+pub fn approval_scopes(path: &Path) -> Result<ApprovalScopes, EngineError> {
     let source = std::fs::read_to_string(path).map_err(|source| EngineError::Read {
         path: path.to_path_buf(),
         source,
@@ -234,16 +243,22 @@ pub fn approval_scopes(path: &Path) -> Result<Vec<&'static str>, EngineError> {
             .source
     };
     let inspection = crate::build::inspect(&path.display().to_string(), &typescript)?;
-    Ok([
-        ("shell", "shell"),
-        ("http", "http"),
-        ("agent", "agent"),
-        ("pullRequest", "pull-request"),
-    ]
-    .into_iter()
-    .filter(|(call, _)| inspection.calls(call))
-    .map(|(_, scope)| scope)
-    .collect())
+    let scopes = |calls: &[String]| -> Vec<&'static str> {
+        [
+            ("shell", "shell"),
+            ("http", "http"),
+            ("agent", "agent"),
+            ("pullRequest", "pull-request"),
+        ]
+        .into_iter()
+        .filter(|(call, _)| calls.iter().any(|name| name == call))
+        .map(|(_, scope)| scope)
+        .collect()
+    };
+    Ok(ApprovalScopes {
+        asked: scopes(&inspection.calls),
+        always_asked: scopes(&inspection.unconditional_calls),
+    })
 }
 
 /// Whether a workflow file is code (TypeScript or JavaScript), not YAML.
