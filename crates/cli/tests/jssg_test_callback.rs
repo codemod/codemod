@@ -66,6 +66,48 @@ fn json(path: &Path) -> serde_json::Value {
 }
 
 #[test]
+fn a_transform_can_generate_workflow_source() {
+    let dir = package();
+    write(
+        dir.path(),
+        "transform.ts",
+        r#"export default function transform() {
+  return `import { step } from "codemod/workflow";
+`;
+}
+"#,
+    );
+    write(
+        dir.path(),
+        "tests/basic/expected.ts",
+        "import { step } from \"codemod/workflow\";\n",
+    );
+    let output = jssg_test(dir.path(), &["transform.ts"]);
+    assert!(output.status.success(), "{}", text(&output));
+}
+
+#[test]
+fn the_default_keeps_existing_direct_tests_when_tests_fixtures_also_exists() {
+    let dir = package();
+    write(
+        dir.path(),
+        "transform.ts",
+        "export default function transform() { return 'const newValue = 2;\\n'; }\n",
+    );
+    write(dir.path(), "tests/fixtures/pass/input.ts", "const x = 1;\n");
+    write(
+        dir.path(),
+        "tests/fixtures/pass/expected.ts",
+        "const newValue = 2;\n",
+    );
+    let output = jssg_test(dir.path(), &["transform.ts"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(text(&output).contains("basic"), "{}", text(&output));
+    let explicit = jssg_test(dir.path(), &["transform.ts", "tests/fixtures"]);
+    assert!(explicit.status.success(), "{}", text(&explicit));
+}
+
+#[test]
 fn a_callback_passes_its_fixtures_and_its_return_value_is_snapshotted() {
     let dir = package();
     write(dir.path(), "tests/untouched/input.ts", "const c = 3;\n");
@@ -210,6 +252,62 @@ fn params_are_refused_for_a_callback() {
     assert!(!output.status.success());
     assert!(
         text(&output).contains("params are not given to a forEachFile callback"),
+        "{}",
+        text(&output)
+    );
+}
+
+/// nodejs/userland-migrations recipes keep their 1.x transform in
+/// `src/workflow.ts` beside a 2.x `workflow.ts`, and test it with
+/// `jssg test -l typescript ./src/workflow.ts`. It runs as in 2.2.0; only
+/// the 2.x workflow is refused.
+#[test]
+fn a_transform_named_workflow_ts_is_tested_as_before() {
+    let dir = TempDir::new().unwrap();
+    write(
+        dir.path(),
+        "codemod.yaml",
+        "schema_version: \"1.0\"\nname: \"@nodejs/x\"\nversion: 1.0.0\nworkflow: workflow.yaml\n",
+    );
+    write(
+        dir.path(),
+        "src/workflow.ts",
+        r#"import type { SgRoot } from "@codemod.com/jssg-types/main";
+import type JS from "@codemod.com/jssg-types/langs/javascript";
+
+export default function transform(root: SgRoot<JS>): string | null {
+  const found = root.root().findAll({ rule: { pattern: "var $A = $B" } });
+  if (!found.length) return null;
+  return root.root().commitEdits(found.map((n) => n.replace(n.text().replace(/^var/, "let"))));
+}
+"#,
+    );
+    write(
+        dir.path(),
+        "workflow.ts",
+        "import { forEachFile, step } from \"codemod/workflow\";\nexport default async function main() {\n  await step(\"Run\", forEachFile(\"**/*.js\", (file) => file.text));\n}\n",
+    );
+    for case in ["one", "two"] {
+        write(
+            dir.path(),
+            &format!("tests/{case}/input.js"),
+            "var a = 1;\n",
+        );
+        write(
+            dir.path(),
+            &format!("tests/{case}/expected.js"),
+            "let a = 1;\n",
+        );
+    }
+
+    let output = jssg_test(dir.path(), &["./src/workflow.ts"]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("2 passed"), "{}", text(&output));
+
+    let output = jssg_test(dir.path(), &["./workflow.ts"]);
+    assert!(!output.status.success());
+    assert!(
+        text(&output).contains("is a workflow, not a transform"),
         "{}",
         text(&output)
     );

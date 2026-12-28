@@ -5,6 +5,15 @@ use inquire::{Select, Text};
 use std::fmt;
 use std::io::{self, IsTerminal, Write};
 use std::sync::Arc;
+
+/// `eprintln!` for what is written while a run ends: a terminal that has gone
+/// away must not turn stopping into a panic (see `utils::output`).
+macro_rules! tell {
+    ($($arg:tt)*) => {
+        $crate::utils::output::err(format_args!($($arg)*))
+    };
+}
+
 mod agent_log_renderer;
 mod ascii_art;
 mod assess_preflight;
@@ -23,6 +32,7 @@ mod person_telemetry;
 mod pro_dry_run;
 mod progress_bar;
 mod report_server;
+mod run_notices;
 mod self_update;
 mod suitability;
 mod user_settings;
@@ -44,10 +54,17 @@ pub(crate) fn experimental_notice(api: &str) -> String {
     format!("Experimental: {api} may change in a minor release.")
 }
 
-/// The notice for a package that runs in 2.1 compatibility mode.
-pub(crate) fn compat_notice(package: &str) -> String {
-    format!(
+/// The notice for a package that runs in 2.1 compatibility mode. `pinned`:
+/// it says `engine: "2.1"`, so later releases keep running it this way.
+pub(crate) fn compat_notice(package: &str, pinned: bool) -> String {
+    let notice = format!(
         "Running {package} in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API."
+    );
+    if pinned {
+        return notice;
+    }
+    format!(
+        "{notice}\nIn a later release, packages without an engine marker will run on the latest engine. Add engine: \"2.1\" to codemod.yaml to keep this behavior, or run codemod workflow upgrade."
     )
 }
 
@@ -175,7 +192,7 @@ enum WorkflowCommands {
     /// Describe a workflow without running it: params, imports, capabilities, steps (experimental)
     Inspect(commands::workflow::inspect::Command),
 
-    /// Convert workflow.yaml files to workflow.ts
+    /// Move a package to the 2.2 API: workflow.yaml to workflow.ts, 2.1 APIs to 2.2, and engine: "2.2"
     Upgrade(commands::workflow::upgrade::Command),
 
     /// Run one workflow test from a JSON spec on stdin (used by `codemod/testing`)
@@ -392,6 +409,7 @@ async fn handle_no_command(
         return Ok(NoCommandResult::ExitWithMessage(no_command_message()));
     }
 
+    let exit = utils::prompt::ExitWithTerminal::new();
     let selection = Select::new("What would you like to do?", no_command_prompt_options())
         .with_starting_cursor(0)
         .prompt();
@@ -400,15 +418,18 @@ async fn handle_no_command(
         Ok(selection) => selection.action,
         Err(_) => return Ok(NoCommandResult::ExitWithMessage(no_command_message())),
     };
+    drop(exit);
 
     let result = match action {
         NoCommandAction::Ai => dispatch_selected_ai_command(telemetry_sender).await,
         NoCommandAction::Init => dispatch_selected_init_command(),
         NoCommandAction::RunPackage => {
+            let exit = utils::prompt::ExitWithTerminal::new();
             let package = Text::new("Package name:")
                 .with_help_message("Example: react/19/migration-recipe or @your-org/package")
                 .with_validator(validate_no_command_package_input)
                 .prompt()?;
+            drop(exit);
             let package = normalize_no_command_package_input(package);
             dispatch_selected_run_command(&package, telemetry_sender, disable_analytics).await
         }
@@ -467,34 +488,69 @@ async fn handle_implicit_run_command(
     }
 }
 
+/// glibc gives threads up to eight arenas per CPU, and memory freed in one
+/// arena is only reused there. Semantic analysis runs on many threads at
+/// once (forEachFile workers and analysis pools), so a run's heap ended up
+/// spread over dozens of mostly empty arenas: pqc-audit on a Rust repository
+/// peaked at 3.1 GB with about 1 GB live. One arena per CPU kept the speed
+/// and cut that peak by an eighth. `MALLOC_ARENA_MAX` still decides when set.
+fn limit_malloc_arenas() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+        // SAFETY: mallopt only changes allocator settings.
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, cpus.min(i32::MAX as usize) as i32);
+        }
+    }
+}
+
+fn main() {
+    // Before any other thread starts (the async runtime's among them).
+    limit_malloc_arenas();
+    tokio_main();
+}
+
 #[tokio::main]
-async fn main() {
-    if let Err(error) = run_cli().await {
+async fn tokio_main() {
+    utils::output::init();
+    utils::prompt::init();
+    let result = run_cli().await;
+    utils::prompt::restore_abandoned();
+    if let Err(error) = result {
         if let Some(failed) = error.downcast_ref::<workflow_exec::FinishedWithFailedFiles>() {
             if !failed.quiet {
-                eprintln!("\n{}", console::style(failed).yellow().bold());
+                tell!("\n{}", console::style(failed).yellow().bold());
             }
             exit_with_code(workflow_exec::EXIT_FAILED_FILES);
         }
         if let Some(waiting) = error.downcast_ref::<workflow_exec::WaitingForInput>() {
             // The text output already showed the question and the command.
             if waiting.quiet {
-                eprintln!("{waiting}");
+                tell!("{waiting}");
             }
             exit_with_code(workflow_exec::EXIT_WAITING);
         }
         if let Some(step @ codemod_workflow::EngineError::InterruptedStep { .. }) =
             error.downcast_ref::<codemod_workflow::EngineError>()
         {
-            eprintln!("{step}");
+            tell!("{step}");
             exit_with_code(workflow_exec::EXIT_WAITING);
         }
         if let Some(failed) = error.downcast_ref::<workflow_exec::FailedByWorkflow>() {
             exit_with_code(failed.exit_code);
         }
-        if error
-            .downcast_ref::<workflow_exec::WorkflowFailureAlreadyReported>()
-            .is_none()
+        if workflow_exec::interrupted()
+            && error
+                .downcast_ref::<workflow_exec::WorkflowFailureAlreadyReported>()
+                .is_some()
+        {
+            exit_with_code(workflow_exec::EXIT_INTERRUPTED);
+        }
+        if !utils::prompt::lost()
+            && error
+                .downcast_ref::<workflow_exec::WorkflowFailureAlreadyReported>()
+                .is_none()
             && error.downcast_ref::<NoCommandAlreadyReported>().is_none()
         {
             diagnostics::render_anyhow_error(&error);
@@ -510,7 +566,22 @@ async fn run_cli() -> Result<()> {
     // Keep diagnostic logs quiet by default so workflow/TUI rendering owns the terminal.
     // Users can still opt into diagnostics with --verbose or RUST_LOG.
     let default_log_filter = if cli.verbose { "debug" } else { "error" };
-    env_logger::init_from_env(env_logger::Env::default().default_filter_or(default_log_filter));
+    // Every log line loses URL user info: a custom registry URL
+    // (`https://user:token@host`) may be quoted by any crate's logs.
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(default_log_filter))
+        .format(|buf, record| {
+            use std::io::Write;
+            let message = record.args().to_string();
+            writeln!(
+                buf,
+                "[{} {} {}] {}",
+                buf.timestamp(),
+                record.level(),
+                record.target(),
+                butterflow_core::registry::redact_urls_in_text(&message)
+            )
+        })
+        .init();
 
     let invocation_opt_out = effective_disable_analytics(&cli)
         || matches!(
@@ -543,7 +614,11 @@ async fn run_cli() -> Result<()> {
         commands::telemetry::maybe_print_notice(invocation_opt_out);
     }
 
-    let storage = (!invocation_opt_out).then(TokenStorage::new).transpose()?;
+    // Nowhere to keep settings (no config folder): no saved opt-out, no
+    // telemetry id, nobody logged in. Commands that need a login say so.
+    let storage = (!invocation_opt_out)
+        .then(TokenStorage::new)
+        .and_then(|storage| storage.inspect_err(|error| log::debug!("{error:#}")).ok());
     let saved_opt_out = storage
         .as_ref()
         .map(TokenStorage::telemetry_disabled)

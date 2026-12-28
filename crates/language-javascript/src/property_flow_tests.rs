@@ -616,3 +616,96 @@ fn uses_alone_still_stop_at_a_store() {
         .iter()
         .all(|(_, _, via)| *via != FlowEdgeKind::Property));
 }
+
+/// `opts.password = secret; log(opts)`: the object holds the secret, so
+/// `uses` goes on at `opts` and reaches the log (and the bracket form too).
+#[test]
+fn a_store_into_an_object_carries_on_at_the_object() {
+    let dir = TempDir::new().unwrap();
+    let source = r#"declare function log(x: unknown): void;
+export function dot(secret: string) {
+  const opts: any = {};
+  opts.password = secret;
+  log(opts);
+}
+export function bracket(secret: string) {
+  const bag: Record<string, string> = {};
+  bag["password"] = secret;
+  log(bag);
+}
+"#;
+    fs::write(dir.path().join("app.ts"), source).unwrap();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let uses = FlowOptions {
+        direction: FlowDirection::Forward,
+        one_hop: true,
+        across_calls: true,
+        ..Default::default()
+    };
+    for (store, object) in [
+        ("opts.password = secret", "opts"),
+        ("bag[\"password\"] = secret", "bag"),
+    ] {
+        let steps = ask(&analyzer, &dir, "app.ts", store, "secret", uses);
+        assert!(
+            steps
+                .iter()
+                .any(|(_, text, via)| text == object && *via == FlowEdgeKind::Store),
+            "{store}: {steps:?}"
+        );
+    }
+}
+
+/// Two mutually recursive converters that call methods on what they
+/// return (the shape of zod's `fromJSONSchema`, where one `sources` lookup
+/// took minutes): summarizing them must resolve each call once per query,
+/// not once for every edge and parameter that reaches it.
+#[test]
+fn summarizing_mutual_recursion_resolves_each_call_once() {
+    const SITES: usize = 8;
+    let mut source = String::from(
+        "class Schema { check(x: any) { return this; } rest(x: any) { return this; } and(x: any) { return this; } optional() { return this; } }\n\
+         const z = { tuple(items: any[]) { return new Schema(); }, any() { return new Schema(); } };\n\
+         function base(s: any, ctx: any): Schema {\n  let out = z.any();\n",
+    );
+    for i in 0..SITES {
+        source.push_str(&format!(
+            "  if (s.k{i}) {{ let r{i} = convert(s.k{i}, ctx); r{i} = r{i}.check(s.c{i}); out = r{i}.rest(convert(s.r{i}, ctx)); }}\n"
+        ));
+    }
+    source.push_str("  return out.optional();\n}\nfunction convert(s: any, ctx: any): Schema {\n");
+    for i in 0..SITES {
+        source.push_str(&format!(
+            "  if (s.u{i}) {{ const items = s.u{i}.map((item: any) => convert(item, ctx)); return z.tuple(items).and(base(s, ctx)); }}\n"
+        ));
+    }
+    source.push_str("  const b = base(s, ctx);\n  return b.check(ctx);\n}\n");
+    source.push_str("export function entry(s: any) { return convert(s, {}); }\n");
+    // Every call has an opening parenthesis (so do the declarations).
+    let calls = source.matches('(').count();
+
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("convert.ts"), &source).unwrap();
+    let analyzer = AccurateAnalyzer::new(dir.path().to_path_buf());
+    let sources = FlowOptions {
+        direction: FlowDirection::Backward,
+        one_hop: true,
+        across_calls: true,
+        ..Default::default()
+    };
+    let before = language_flow::summary::calls_resolved();
+    let steps = ask(
+        &analyzer,
+        &dir,
+        "convert.ts",
+        "s.u0.map((item: any) => convert(item, ctx))",
+        "convert(item, ctx)",
+        sources,
+    );
+    let resolved = language_flow::summary::calls_resolved() - before;
+    assert!(!steps.is_empty());
+    assert!(
+        resolved <= calls,
+        "{resolved} call resolutions for {calls} calls"
+    );
+}

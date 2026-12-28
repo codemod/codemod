@@ -43,48 +43,56 @@ impl ModuleDef for SemanticModule {
     }
 
     fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> Result<()> {
-        let default = Object::new(ctx.clone())?;
-        Class::<analysis::Lookup>::define(&default)?;
-        let functions: [(&str, Function); 12] = [
-            (
-                "callGraph",
-                Function::new(ctx.clone(), analysis::call_graph_rjs)?,
-            ),
-            (
-                "dataflow",
-                Function::new(ctx.clone(), analysis::dataflow_rjs)?,
-            ),
-            (
-                "symbols",
-                Function::new(ctx.clone(), analysis::symbols_rjs)?,
-            ),
-            ("types", Function::new(ctx.clone(), analysis::types_rjs)?),
-            (
-                "entryPoints",
-                Function::new(ctx.clone(), analysis::entry_points_rjs)?,
-            ),
-            ("lookup", Function::new(ctx.clone(), analysis::lookup_rjs)?),
-            ("join", Function::new(ctx.clone(), analysis::join_rjs)?),
-            ("crawl", Function::new(ctx.clone(), analysis::crawl_rjs)?),
-            ("mutations", Function::new(ctx.clone(), mutations)?),
-            ("resolveExport", Function::new(ctx.clone(), resolve_export)?),
-            (
-                "publicSpecifiers",
-                Function::new(ctx.clone(), public_specifiers)?,
-            ),
-            (
-                "hasTopLevelEffects",
-                Function::new(ctx.clone(), has_top_level_effects)?,
-            ),
-        ];
-        for (name, function) in functions {
-            let function = function.with_name(name)?;
-            default.set(name, function.clone())?;
-            exports.export(name, function)?;
+        let default = module_object(ctx)?;
+        for name in SEMANTIC_EXPORTS {
+            exports.export(*name, default.get::<_, Function>(*name)?)?;
         }
         exports.export("default", default)?;
         Ok(())
     }
+}
+
+/// The module's functions on one object, as its `default` export has them;
+/// also what the semantic bridge (`bridge.rs`) calls.
+pub(crate) fn module_object<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
+    let default = Object::new(ctx.clone())?;
+    Class::<analysis::Lookup>::define(&default)?;
+    let functions: [(&str, Function); 12] = [
+        (
+            "callGraph",
+            Function::new(ctx.clone(), analysis::call_graph_rjs)?,
+        ),
+        (
+            "dataflow",
+            Function::new(ctx.clone(), analysis::dataflow_rjs)?,
+        ),
+        (
+            "symbols",
+            Function::new(ctx.clone(), analysis::symbols_rjs)?,
+        ),
+        ("types", Function::new(ctx.clone(), analysis::types_rjs)?),
+        (
+            "entryPoints",
+            Function::new(ctx.clone(), analysis::entry_points_rjs)?,
+        ),
+        ("lookup", Function::new(ctx.clone(), analysis::lookup_rjs)?),
+        ("join", Function::new(ctx.clone(), analysis::join_rjs)?),
+        ("crawl", Function::new(ctx.clone(), analysis::crawl_rjs)?),
+        ("mutations", Function::new(ctx.clone(), mutations)?),
+        ("resolveExport", Function::new(ctx.clone(), resolve_export)?),
+        (
+            "publicSpecifiers",
+            Function::new(ctx.clone(), public_specifiers)?,
+        ),
+        (
+            "hasTopLevelEffects",
+            Function::new(ctx.clone(), has_top_level_effects)?,
+        ),
+    ];
+    for (name, function) in functions {
+        default.set(name, function.with_name(name)?)?;
+    }
+    Ok(default)
 }
 
 /// The node a node query was given, or a TypeError saying what it takes.

@@ -1,4 +1,5 @@
 use anyhow::{anyhow, Result};
+use butterflow_core::registry::{is_public_registry, package_selector, RegistryConfig};
 use butterflow_core::utils::get_cache_dir;
 use clap::{Args, Subcommand};
 use log::info;
@@ -109,7 +110,7 @@ async fn list_cached_packages(detailed: bool) -> Result<()> {
         packages
             .iter()
             .map(|p| CachedPackageRow {
-                name: format!("{}/{}", p.scope.clone().unwrap_or_default(), p.name),
+                name: cached_package_selector(p.scope.as_deref(), &p.name),
                 versions: p
                     .versions
                     .iter()
@@ -136,7 +137,7 @@ async fn list_cached_packages(detailed: bool) -> Result<()> {
         packages
             .iter()
             .map(|p| CachedPackageRow {
-                name: format!("{}/{}", p.scope.clone().unwrap_or_default(), p.name),
+                name: cached_package_selector(p.scope.as_deref(), &p.name),
                 versions: format!("{} versions", p.versions.len()),
                 total_size: format_size(p.total_size),
             })
@@ -167,18 +168,22 @@ async fn clear_cache(package: Option<&str>, all: bool) -> Result<()> {
         println!("✓ All cached packages cleared");
     } else if let Some(package_name) = package {
         let package_spec = parse_package_name(package_name)?;
-        let package_dir = get_package_dir(&cache_dir, &package_spec);
+        let registry = match crate::auth::TokenStorage::new() {
+            Ok(storage) => storage.load_config()?.default_registry,
+            Err(_) => RegistryConfig::default().default_registry,
+        };
+        let (package_dir, selector) = resolve_cached_package(&cache_dir, &package_spec, &registry);
 
         if package_dir.parent().is_some_and(Path::is_symlink) {
             return Err(anyhow!("Refusing to clear a linked cache scope"));
         }
 
         if package_dir.exists() {
-            info!("Clearing cache for package: {package_name}");
+            info!("Clearing cache for package: {selector}");
             fs::remove_dir_all(&package_dir)?;
-            println!("✓ Cache cleared for package: {package_name}");
+            println!("✓ Cache cleared for package: {selector}");
         } else {
-            println!("Package not found in cache: {package_name}");
+            println!("Package not found in cache: {selector}");
         }
     } else {
         return Err(anyhow!("Either specify a package name or use --all"));
@@ -278,6 +283,8 @@ struct CachedVersion {
 struct PackageSpec {
     scope: Option<String>,
     name: String,
+    /// Written `@/name`: the unscoped package, never the official one.
+    explicit_unscoped: bool,
 }
 
 fn calculate_cache_stats(cache_dir: &Path) -> Result<CacheStats> {
@@ -388,14 +395,47 @@ fn calculate_dir_size(dir: &Path) -> Result<u64> {
 }
 
 fn parse_package_name(package: &str) -> Result<PackageSpec> {
-    let spec = butterflow_core::registry::parse_package_spec(package)?;
+    let (spec, explicit_unscoped) = butterflow_core::registry::parse_requested_package(package)?;
     if spec.version.is_some() {
         return Err(anyhow!("Specify a package name without a version"));
     }
     Ok(PackageSpec {
         scope: spec.scope,
         name: spec.name.replace('/', "%2F"),
+        explicit_unscoped,
     })
+}
+
+/// Prefer the cached official package for a bare name only when using the
+/// public registry. Custom registries, scopes and `@/name` resolve as written.
+fn resolve_cached_package(
+    cache_dir: &Path,
+    spec: &PackageSpec,
+    registry: &str,
+) -> (PathBuf, String) {
+    if spec.scope.is_none() && !spec.explicit_unscoped && is_public_registry(registry) {
+        let official = PackageSpec {
+            scope: Some(butterflow_core::registry::OFFICIAL_SCOPE.to_string()),
+            name: spec.name.clone(),
+            explicit_unscoped: false,
+        };
+        let official_dir = get_package_dir(cache_dir, &official);
+        if official_dir.exists() {
+            return (
+                official_dir,
+                cached_package_selector(official.scope.as_deref(), &official.name),
+            );
+        }
+    }
+    (
+        get_package_dir(cache_dir, spec),
+        cached_package_selector(spec.scope.as_deref(), &spec.name),
+    )
+}
+
+fn cached_package_selector(scope: Option<&str>, name: &str) -> String {
+    // The cache encodes separators in directory names, not in selectors.
+    package_selector(None, scope, &name.replace("%2F", "/"), None)
 }
 
 fn get_package_dir(cache_dir: &Path, spec: &PackageSpec) -> PathBuf {
@@ -406,7 +446,7 @@ fn get_package_dir(cache_dir: &Path, spec: &PackageSpec) -> PathBuf {
     }
 }
 
-fn format_size(bytes: u64) -> String {
+pub(crate) fn format_size(bytes: u64) -> String {
     const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB"];
     let mut size = bytes as f64;
     let mut unit_index = 0;
@@ -420,5 +460,90 @@ fn format_size(bytes: u64) -> String {
         format!("{} {}", bytes, UNITS[unit_index])
     } else {
         format!("{:.1} {}", size, UNITS[unit_index])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cached(cache_dir: &Path, parts: &[&str]) -> PathBuf {
+        let dir = parts
+            .iter()
+            .fold(cache_dir.to_path_buf(), |dir, part| dir.join(part))
+            .join("1.0.0--abc");
+        fs::create_dir_all(&dir).unwrap();
+        dir.parent().unwrap().to_path_buf()
+    }
+
+    fn resolve(cache_dir: &Path, name: &str) -> PathBuf {
+        resolve_cached_package(
+            cache_dir,
+            &parse_package_name(name).unwrap(),
+            butterflow_core::registry::PUBLIC_REGISTRY_URL,
+        )
+        .0
+    }
+
+    #[test]
+    fn bare_name_clears_the_official_package_first() {
+        let cache = tempfile::tempdir().unwrap();
+        let official = cached(cache.path(), &["@codemod", "pqc-audit"]);
+        let unscoped = cached(cache.path(), &["global", "pqc-audit"]);
+
+        assert_eq!(resolve(cache.path(), "pqc-audit"), official);
+        assert_eq!(resolve(cache.path(), "@codemod/pqc-audit"), official);
+        assert_eq!(resolve(cache.path(), "@/pqc-audit"), unscoped);
+
+        fs::remove_dir_all(&official).unwrap();
+        assert_eq!(resolve(cache.path(), "pqc-audit"), unscoped);
+    }
+
+    #[test]
+    fn scoped_name_is_used_as_written() {
+        let cache = tempfile::tempdir().unwrap();
+        cached(cache.path(), &["@codemod", "example"]);
+        let other = cached(cache.path(), &["@other", "example"]);
+
+        assert_eq!(resolve(cache.path(), "@other/example"), other);
+    }
+
+    #[test]
+    fn a_custom_registry_clears_bare_names_as_unscoped() {
+        let cache = tempfile::tempdir().unwrap();
+        let official = cached(cache.path(), &["@codemod", "example"]);
+        let unscoped = cached(cache.path(), &["global", "example"]);
+        let lookup = |name| {
+            resolve_cached_package(
+                cache.path(),
+                &parse_package_name(name).unwrap(),
+                "http://127.0.0.1:9",
+            )
+            .0
+        };
+        assert_eq!(lookup("example"), unscoped);
+        assert_eq!(lookup("@/example"), unscoped);
+        assert_eq!(lookup("@codemod/example"), official);
+    }
+
+    #[test]
+    fn names_printed_by_cache_commands_target_the_same_cache_entry() {
+        let cache = tempfile::tempdir().unwrap();
+        for (scope, name) in [
+            (Some("@codemod"), "example"),
+            (Some("@other"), "example"),
+            (None, "example"),
+            (None, "foo%2Fbar"),
+        ] {
+            let dir = cached(cache.path(), &[scope.unwrap_or("global"), name]);
+            let selector = cached_package_selector(scope, name);
+            let (resolved, shown) = resolve_cached_package(
+                cache.path(),
+                &parse_package_name(&selector).unwrap(),
+                butterflow_core::registry::PUBLIC_REGISTRY_URL,
+            );
+            assert_eq!(shown, selector);
+            assert_eq!(resolved, dir);
+        }
     }
 }

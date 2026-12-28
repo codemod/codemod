@@ -94,8 +94,24 @@ pub fn rule_matcher(
     let serde_value: SerializableRuleCore =
         serde_json::from_value(rule).map_err(|e| e.to_string())?;
     let env = DeserializeEnv::new(lang);
-    let config = serde_value.get_matcher(env).map_err(|e| e.to_string())?;
+    let config = serde_value.get_matcher(env).map_err(|e| with_causes(&e))?;
     Ok(JsMatcherRjs::Config(config))
+}
+
+/// An error with the errors under it: ast-grep's own message is only
+/// "`rule` is not configured correctly.", the reason is in its source.
+fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut parts = vec![error.to_string()];
+    let mut source = error.source();
+    while let Some(cause) = source {
+        parts.push(cause.to_string());
+        source = cause.source();
+    }
+    parts
+        .iter()
+        .map(|part| part.trim_end_matches('.'))
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 /// A matcher from a JSON value: a pattern string, a kind id, or a rule object.
@@ -216,5 +232,26 @@ mod tests {
     #[test]
     fn rejects_unknown_extensions() {
         assert!(detect_language_from_extension("unknown").is_err());
+    }
+}
+
+#[cfg(test)]
+mod rule_error_tests {
+    use super::{rule_matcher, SupportLang};
+
+    /// A rule ast-grep refuses says why, not only that it is wrong.
+    #[test]
+    fn a_refused_rule_says_why() {
+        let rule = serde_json::json!({ "rule": { "kind": "variable_declarator", "has": { "field": "name" } } });
+        let Err(error) = rule_matcher(
+            rule,
+            "typescript"
+                .parse::<SupportLang>()
+                .unwrap_or_else(|_| panic!("typescript")),
+        ) else {
+            panic!("the rule was accepted");
+        };
+        let reason = error.strip_prefix("`rule` is not configured correctly: ");
+        assert!(reason.is_some_and(|reason| !reason.is_empty()), "{error}");
     }
 }

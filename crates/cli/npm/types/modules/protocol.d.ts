@@ -219,9 +219,10 @@ declare module "codemod/protocol" {
     | ({ event: "step_started"; label: string; kind: StepKind | null } & StepAt)
     | ({ event: "step_replayed"; label: string; kind: StepKind | null } & StepAt)
     | ({ event: "step_progress"; processed: number; total: number } & StepAt)
-    | ({ event: "step_log"; line: string } & StepAt)
+    /** `stdout: true`: the codemod's `console.log`, `info` or `debug`, not a warning or the engine's line. */
+    | ({ event: "step_log"; line: string; stdout?: true } & StepAt)
     /** A workflow body's `console` output: the run's own (`step: null`) or a nested codemod's. */
-    | { event: "run_log"; line: string; step: string | null }
+    | { event: "run_log"; line: string; step: string | null; stdout?: true }
     | ({ event: "step_agent"; agent: string; activity: AgentActivity } & StepAt)
     | ({
         event: "step_retrying";
@@ -287,6 +288,11 @@ declare module "codemod/protocol" {
         awaiting: string | null;
         /** Its question id: `workflow resume --approve <id>`. */
         question: string | null;
+        /**
+         * How many files failed in the run's steps. Above 0 with status
+         * `"succeeded"`, the run finished with failed files: the CLI exits
+         * with code 2, and `workflow status` shows the run as `partial`.
+         */
         failed_files: number;
         partial_steps: PartialStep[];
         output: JsonValue;

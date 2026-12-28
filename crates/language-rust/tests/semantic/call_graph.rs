@@ -5,6 +5,25 @@
 use crate::support::{has, Project};
 
 #[test]
+fn dynamic_dispatch_includes_an_impl_declared_in_another_function() {
+    let shop = Project::new(&[(
+        "src/lib.rs",
+        "pub trait Render { fn render(&self); }\n\
+         pub fn execute(renderer: &dyn Render) { renderer.render(); }\n\
+         pub fn build() {\n\
+             struct Custom;\n\
+             impl Render for Custom { fn render(&self) {} }\n\
+             execute(&Custom);\n\
+         }\n",
+    )]);
+    let callees = shop.callees("src/lib.rs", "execute");
+    assert!(
+        has(&callees, "src/lib.rs:fn render(&self) (type)"),
+        "{callees:?}"
+    );
+}
+
+#[test]
 fn explicit_rustc_supplies_sysroot_without_cargo_or_proxies() {
     const CHILD: &str = "CODEMOD_TEST_RUSTC_WITHOUT_PROXIES";
     if std::env::var_os(CHILD).is_none() {
@@ -597,6 +616,91 @@ fn a_call_through_use_lands_in_the_other_file() {
 }
 
 #[test]
+fn calls_inside_macro_arguments_are_calls() {
+    let shop = Project::new(&[(
+        "src/lib.rs",
+        r#"pub struct Cart;
+impl Cart {
+    pub fn sum(&self) -> u32 { 1 }
+}
+macro_rules! twice { ($e:expr) => { $e + $e }; }
+pub fn foo() -> u32 { 1 }
+pub fn bar() -> u32 { 2 }
+pub fn baz() -> u32 { 3 }
+pub fn qux() -> u32 { 4 }
+pub fn report(cart: &Cart) {
+    println!("{} {}", foo(), cart.sum());
+    let v = vec![bar()];
+    assert_eq!(crate::baz(), 3);
+    let _ = (v, twice!(qux()));
+}
+"#,
+    )]);
+    assert_eq!(
+        shop.callees("src/lib.rs", "report"),
+        [
+            "src/lib.rs:pub fn bar() -> u32 (direct)",
+            "src/lib.rs:pub fn baz() -> u32 (direct)",
+            "src/lib.rs:pub fn foo() -> u32 (direct)",
+            "src/lib.rs:pub fn qux() -> u32 (direct)",
+            "src/lib.rs:pub fn sum(&self) -> u32 (method)",
+        ]
+    );
+    assert_eq!(
+        shop.callers("src/lib.rs", "foo"),
+        ["src/lib.rs:pub fn report(cart: &Cart) (direct)"]
+    );
+}
+
+#[test]
+fn calls_in_macro_bodies_are_attributed_to_the_invocation() {
+    let source = "src/lib.rs";
+    let shop = Project::new(&[(
+        source,
+        r#"fn helper() {}
+struct Cart;
+impl Cart { fn run(&self) {} }
+macro_rules! inner { ($cart:expr) => {{ helper(); $cart.run(); }}; }
+macro_rules! outer { ($cart:expr) => { inner!($cart) }; }
+fn via_macro(cart: Cart) { outer!(cart); }
+fn direct() { helper(); }
+"#,
+    )]);
+    assert_eq!(
+        shop.callers(source, "helper"),
+        [
+            "src/lib.rs:fn direct() (direct)",
+            "src/lib.rs:fn via_macro(cart: Cart) (direct)",
+        ]
+    );
+    assert_eq!(
+        shop.callees(source, "via_macro"),
+        [
+            "src/lib.rs:fn helper() (direct)",
+            "src/lib.rs:fn run(&self) (method)",
+        ]
+    );
+
+    use language_core::{CallGraphDirection, CallGraphOptions, SemanticProvider};
+    let compat =
+        language_rust::RaSemanticProvider::workspace_scope(shop.path("")).with_2_1_resolution(true);
+    let callers = compat
+        .get_call_graph(
+            &shop.path(source),
+            shop.range(source, "helper"),
+            CallGraphOptions {
+                direction: CallGraphDirection::Callers,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        callers.files.iter().map(|f| f.entries.len()).sum::<usize>(),
+        1
+    );
+}
+
+#[test]
 fn a_method_call_lands_on_the_impl_method() {
     let shop = Project::new(&[(
         "src/lib.rs",
@@ -713,6 +817,51 @@ fn a_generic_trait_call_reaches_the_impl_and_the_impl_lists_the_call() {
     assert_eq!(
         shop.definition("src/lib.rs", "sign(msg)").as_deref(),
         Some("src/lib.rs:sign")
+    );
+}
+
+#[test]
+fn a_required_trait_method_lists_callers_of_its_implementations() {
+    let shop = Project::new(&[
+        (
+            "src/lib.rs",
+            "pub trait Signer { fn sign(&self); }\nmod callers;",
+        ),
+        (
+            "src/callers.rs",
+            r#"
+use crate::Signer;
+struct First;
+struct Second;
+struct Decoy;
+impl Signer for First { fn sign(&self) {} }
+impl Signer for Second { fn sign(&self) {} }
+impl Decoy { fn sign(&self) {} }
+fn first(key: &First) { key.sign(); }
+fn second(key: &Second) { <Second as Signer>::sign(key); }
+fn generic<T: Signer>(key: &T) { key.sign(); }
+fn unrelated(key: &Decoy) { key.sign(); }
+"#,
+        ),
+    ]);
+    assert_eq!(
+        shop.callers("src/lib.rs", "fn sign(&self);"),
+        [
+            "src/callers.rs:fn first(key: &First) (type)",
+            "src/callers.rs:fn generic<T: Signer>(key: &T) (type)",
+            "src/callers.rs:fn second(key: &Second) (type)",
+        ],
+    );
+    assert_eq!(
+        shop.callees("src/callers.rs", "second"),
+        ["src/callers.rs:fn sign(&self) (method)"],
+    );
+    assert_eq!(
+        shop.callers("src/callers.rs", "fn sign(&self)#2"),
+        [
+            "src/callers.rs:fn generic<T: Signer>(key: &T) (type)",
+            "src/callers.rs:fn second(key: &Second) (method)",
+        ],
     );
 }
 

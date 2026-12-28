@@ -52,6 +52,31 @@ pub struct SemanticConfig {
     pub walker: WorkspaceWalker,
     /// Where types come from. Off by default.
     pub types: SemanticTypes,
+    /// Resolve JavaScript and TypeScript modules as codemod 2.1 did, for a
+    /// package in 2.1 compatibility mode: `./a.js` does not name `a.ts`.
+    pub resolution_2_1: bool,
+    /// The files a lookup that needs the whole workspace (references of an
+    /// export, callers, importers) reads, when not every file of it: a
+    /// `forEachFile` step's selection (`SemanticWalk::Selection`).
+    /// Workspace scope only.
+    pub selection: Option<std::sync::Arc<Vec<PathBuf>>>,
+}
+
+/// Which files a workspace-scope provider reads for a lookup that needs
+/// every file (references of an exported symbol, callers, importers): the
+/// `semanticScope` option of `forEachFile`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SemanticWalk {
+    /// Every file of the workspace (the default): the provider walks the
+    /// target for them.
+    #[default]
+    Workspace,
+    /// Only a `forEachFile` step's final selection (`include`, `exclude`
+    /// and `containing` applied), with its current text. A file outside it
+    /// is read only to resolve to it (an import's target), never searched:
+    /// a use in it is not seen. No effect on Rust: rust-analyzer loads
+    /// crates whole.
+    Selection,
 }
 
 /// Where a provider gets types from (`typeInfo()`, method calls resolved
@@ -75,6 +100,11 @@ impl std::fmt::Debug for SemanticConfig {
             .field("fs_root", &self.fs_root.as_ref().map(|_| "<VfsPath>"))
             .field("walker", &self.walker)
             .field("types", &self.types)
+            .field("resolution_2_1", &self.resolution_2_1)
+            .field(
+                "selection",
+                &self.selection.as_ref().map(|files| files.len()),
+            )
             .finish()
     }
 }
@@ -87,6 +117,8 @@ impl SemanticConfig {
             fs_root: None,
             walker: WorkspaceWalker::Ignore,
             types: SemanticTypes::Off,
+            resolution_2_1: false,
+            selection: None,
         }
     }
 
@@ -97,6 +129,8 @@ impl SemanticConfig {
             fs_root: Some(fs_root),
             walker: WorkspaceWalker::Ignore,
             types: SemanticTypes::Off,
+            resolution_2_1: false,
+            selection: None,
         }
     }
 
@@ -107,6 +141,8 @@ impl SemanticConfig {
             fs_root: None,
             walker: WorkspaceWalker::Ignore,
             types: SemanticTypes::Off,
+            resolution_2_1: false,
+            selection: None,
         }
     }
 
@@ -117,12 +153,26 @@ impl SemanticConfig {
             fs_root: Some(fs_root),
             walker: WorkspaceWalker::Ignore,
             types: SemanticTypes::Off,
+            resolution_2_1: false,
+            selection: None,
         }
     }
 
     /// Where types come from (`SemanticTypes::Ts7` turns the checker on).
     pub fn with_types(mut self, types: SemanticTypes) -> Self {
         self.types = types;
+        self
+    }
+
+    /// Resolve modules as codemod 2.1 did (2.1 compatibility mode).
+    pub fn with_2_1_resolution(mut self, enabled: bool) -> Self {
+        self.resolution_2_1 = enabled;
+        self
+    }
+
+    /// Keep whole-workspace lookups to `files` (`None`: every file).
+    pub fn with_selection(mut self, files: Option<std::sync::Arc<Vec<PathBuf>>>) -> Self {
+        self.selection = files;
         self
     }
 

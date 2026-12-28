@@ -5,7 +5,7 @@
 //! history. The engine only talks to the [`RunStore`] trait, so storage
 //! backends are interchangeable.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -125,7 +125,10 @@ pub struct RunRecord {
     /// workflow gave `fail()`.
     #[serde(default)]
     pub output: Option<Value>,
-    /// The exit code a workflow gave `fail()`; `None` for every other ending.
+    /// The exit code the run's process ends with when it is not 0 or 1:
+    /// the one a workflow gave `fail()`, or [`EXIT_FAILED_FILES`] for a run
+    /// that finished with files failed in its steps ([`Self::is_partial`]).
+    /// `None` for every other ending.
     #[serde(default)]
     pub exit_code: Option<i32>,
     /// What the run was started with, so resuming it continues the same way.
@@ -142,6 +145,10 @@ pub struct RunRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redactions: Option<Redactions>,
 }
+
+/// The exit code of a run that finished with some of its files failed: its
+/// steps were partial. The CLI exits with it, and the run's record keeps it.
+pub const EXIT_FAILED_FILES: i32 = 2;
 
 /// A run in the store this version cannot read: a newer (or much older)
 /// codemod wrote it. Listed so it does not silently disappear.
@@ -173,11 +180,14 @@ pub struct RunSettings {
     /// way, so a run is resumed where it started.
     #[serde(default)]
     pub host: Option<String>,
-    /// The run still has to check for uncommitted changes before it first
-    /// changes its target: it was started with the check, and has not passed
-    /// it yet. A resume checks then.
+    /// Check for uncommitted changes on resume: the run started with the
+    /// check and the person has not approved dirty writes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub check_uncommitted: bool,
+    /// Paths that were dirty before the first write. `None` means no
+    /// snapshot was taken; an empty set is a saved, clean snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dirty_paths: Option<BTreeSet<String>>,
     /// The workflow is the person's own (a local file or directory they
     /// named), not a package from a registry: an unattended run does what
     /// its steps run and send without `--approve`. Recorded, so a resumed
@@ -230,6 +240,26 @@ impl RunRecord {
         self.question = None;
         self.error = None;
         Ok(())
+    }
+
+    /// After [`Self::conclude`]: `failed` files failed in the run's steps.
+    /// A run that succeeded with failed files keeps [`EXIT_FAILED_FILES`],
+    /// as its process exits. Its status stays `succeeded`, which every
+    /// version reads: a status of its own would make the run unreadable to
+    /// the versions before it.
+    pub fn note_failed_files(&mut self, failed: usize) {
+        if self.status == RunStatus::Succeeded && failed > 0 {
+            self.exit_code = Some(EXIT_FAILED_FILES);
+        }
+    }
+
+    /// Whether the run finished with some of its files failed, as its
+    /// partial steps did: shown as `partial`, not `succeeded`. `failed` is
+    /// how many files failed in its steps, for a record from before the
+    /// exit code was kept.
+    pub fn is_partial(&self, failed: usize) -> bool {
+        self.status == RunStatus::Succeeded
+            && (self.exit_code == Some(EXIT_FAILED_FILES) || failed > 0)
     }
 
     /// Record how this execution ended.
@@ -1767,6 +1797,79 @@ mod tests {
         run.reopen(false).unwrap();
         run.conclude(Outcome::Succeeded(Value::from(1)));
         assert_eq!(run.reopen(true), Err(NotResumable::AlreadySucceeded));
+    }
+
+    /// A run's record as 2.2.1 and 2.3.0's release candidate wrote it after
+    /// a run that exited 2 (two files failed in a step): succeeded, with no
+    /// exit code.
+    const PARTIAL_RUN_BEFORE: &str = r#"{
+  "id": "57faa7a3-6e28-471a-8468-8a9367c70121",
+  "name": "workflow.ts",
+  "workflowPath": "/work/pkg/workflow.ts",
+  "target": "/work/app",
+  "params": { "concurrency": 1 },
+  "status": "succeeded",
+  "startedAt": "2026-12-21T06:15:45.835576792Z",
+  "endedAt": "2026-12-21T06:15:45.865224747Z",
+  "awaiting": null,
+  "error": null,
+  "output": { "failures": [{ "path": "a.js", "error": "no" }] },
+  "exitCode": null,
+  "settings": { "capabilities": [], "managedGit": false, "agent": null, "host": "quickjs", "trusted": true },
+  "codemodVersion": "2.3.0"
+}"#;
+
+    #[test]
+    fn a_run_that_finished_with_failed_files_keeps_its_exit_code_and_stays_readable() {
+        // Written before: it still loads, and is partial by its steps' count.
+        let before: RunRecord = serde_json::from_str(PARTIAL_RUN_BEFORE).unwrap();
+        assert_eq!(before.status, RunStatus::Succeeded);
+        assert_eq!(before.exit_code, None);
+        assert!(before.is_partial(2));
+        assert!(!before.is_partial(0));
+
+        // Written now: the same record with the exit code, and nothing an
+        // earlier version doesn't know (a status of its own would be).
+        let mut run = before.clone();
+        run.conclude(Outcome::Succeeded(Value::from(1)));
+        run.note_failed_files(2);
+        assert_eq!(run.exit_code, Some(EXIT_FAILED_FILES));
+        assert!(run.is_partial(0));
+        let stored = serde_json::to_value(&run).unwrap();
+        assert_eq!(stored["status"], "succeeded");
+        assert_eq!(stored["exitCode"], 2);
+        let was: Value = serde_json::from_str(PARTIAL_RUN_BEFORE).unwrap();
+        let keys =
+            |value: &Value| -> Vec<String> { value.as_object().unwrap().keys().cloned().collect() };
+        assert_eq!(keys(&stored), keys(&was));
+        let again: RunRecord = serde_json::from_value(stored).unwrap();
+        assert_eq!(again, run);
+        // Through the local store too.
+        let dir = tempfile::tempdir().unwrap();
+        let store = LocalStore::new(dir.path().to_path_buf());
+        store.put_run(&run).unwrap();
+        assert_eq!(store.get_run(&run.id).unwrap(), Some(run.clone()));
+
+        // It is finished: nothing resumes it, with or without force.
+        assert_eq!(run.reopen(true), Err(NotResumable::AlreadySucceeded));
+
+        // Only a run that succeeded: no files failed, or it ended otherwise.
+        let mut clean = before.clone();
+        clean.conclude(Outcome::Succeeded(Value::Null));
+        clean.note_failed_files(0);
+        assert_eq!(clean.exit_code, None);
+        assert!(!clean.is_partial(0));
+        let mut failed = before.clone();
+        failed.conclude(Outcome::Failed("boom".into()));
+        failed.note_failed_files(2);
+        assert_eq!(failed.exit_code, None);
+        assert!(!failed.is_partial(2));
+        // A later ending forgets it.
+        let mut run = before;
+        run.conclude(Outcome::Succeeded(Value::Null));
+        run.note_failed_files(1);
+        run.conclude(Outcome::Succeeded(Value::Null));
+        assert_eq!(run.exit_code, None);
     }
 
     #[test]

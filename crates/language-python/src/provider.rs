@@ -1,11 +1,11 @@
 //! Main Ruff semantic provider implementation for Python.
 
 use crate::analyzer::{FileScopeAnalyzer, WorkspaceScopeAnalyzer};
-use crate::flow_host::PyFlow;
+use crate::flow_host::{MethodOrMember, PyFlow};
 use language_core::{
     filesystem, ByteRange, CallGraphOptions, CallGraphResult, DefinitionOptions, DefinitionResult,
-    FileSnapshot, FlowOptions, FlowResult, MutationOptions, MutationsResult, ProviderMode,
-    ReferencesResult, SemanticProvider, SemanticResult,
+    FileReferences, FileSnapshot, FlowOptions, FlowResult, MutationOptions, MutationsResult,
+    ProviderMode, ReferencesResult, SemanticProvider, SemanticResult, SymbolKind, SymbolLocation,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -128,6 +128,42 @@ impl RuffSemanticProvider {
             snapshot: Arc::default(),
             flow: PyFlow::new(Some(workspace_root)),
         }
+    }
+
+    /// Keep the Python resolution behavior of Codemod 2.1.
+    #[doc(hidden)]
+    pub fn with_2_1_resolution(mut self, enabled: bool) -> Self {
+        if let AnalyzerKind::WorkspaceScope(analyzer) = &mut self.analyzer {
+            analyzer.set_2_1_resolution(enabled);
+        }
+        if self.flow.resolution_2_1 != enabled {
+            self.flow.resolution_2_1 = enabled;
+            self.flow.clear();
+        }
+        self
+    }
+
+    /// Keep the flow host's whole-workspace lookups (callers, importers,
+    /// entry points) to the `.py` files of `files` (a step's selection)
+    /// instead of every `.py` under the root; `None` keeps the walk. A
+    /// file outside the set is read only to resolve to it. `references()`
+    /// goes through ty, which still searches the whole root.
+    pub fn with_selection(mut self, files: Option<&[PathBuf]>) -> Self {
+        let selection = files.map(|files| {
+            let mut files: Vec<PathBuf> = files
+                .iter()
+                .filter(|file| file.extension().is_some_and(|ext| ext == "py"))
+                .map(|file| file.canonicalize().unwrap_or_else(|_| file.clone()))
+                .collect();
+            files.sort();
+            files.dedup();
+            files
+        });
+        if self.flow.selection != selection {
+            self.flow.selection = selection;
+            self.flow.clear();
+        }
+        self
     }
 
     /// Turn on types from ty, Ruff's type checker (workspace scope on the
@@ -281,15 +317,7 @@ impl SemanticProvider for RuffSemanticProvider {
         // We need the file content for analysis
         let content = self.read_file(file_path)?;
 
-        match &self.analyzer {
-            AnalyzerKind::FileScope(analyzer) => analyzer
-                .get_definition(file_path, &content, range, options)
-                .map_err(Into::into),
-            AnalyzerKind::WorkspaceScope(analyzer) => {
-                let found = analyzer.get_definition(file_path, &content, range, options)?;
-                Ok(self.past_import(found, options))
-            }
-        }
+        self.get_definition_with_content(file_path, &content, range, options)
     }
 
     fn find_references(
@@ -299,14 +327,7 @@ impl SemanticProvider for RuffSemanticProvider {
     ) -> SemanticResult<ReferencesResult> {
         let content = self.read_file(file_path)?;
 
-        match &self.analyzer {
-            AnalyzerKind::FileScope(analyzer) => analyzer
-                .find_references(file_path, &content, range)
-                .map_err(Into::into),
-            AnalyzerKind::WorkspaceScope(analyzer) => analyzer
-                .find_references(file_path, &content, range)
-                .map_err(Into::into),
-        }
+        self.find_references_with_content(file_path, &content, range)
     }
 
     /// The type ty infers (with types on), else the declared one, from
@@ -450,6 +471,11 @@ impl RuffSemanticProvider {
                 .map_err(Into::into),
             AnalyzerKind::WorkspaceScope(analyzer) => {
                 let found = analyzer.get_definition(file_path, content, range, options)?;
+                if found.is_none() && !self.flow.resolution_2_1 && !crate::factory::symbols_2_1() {
+                    return Ok(self
+                        .flow
+                        .member_definition(file_path, content, range, options));
+                }
                 Ok(self.past_import(found, options))
             }
         }
@@ -466,11 +492,93 @@ impl RuffSemanticProvider {
             AnalyzerKind::FileScope(analyzer) => analyzer
                 .find_references(file_path, content, range)
                 .map_err(Into::into),
-            AnalyzerKind::WorkspaceScope(analyzer) => analyzer
-                .find_references(file_path, content, range)
-                .map_err(Into::into),
+            AnalyzerKind::WorkspaceScope(analyzer) => {
+                let mut found = analyzer.find_references(file_path, content, range)?;
+                if !self.flow.resolution_2_1 && !crate::factory::symbols_2_1() {
+                    self.add_member_uses(file_path, content, range, &mut found);
+                }
+                Ok(found)
+            }
         }
     }
+
+    /// Add the uses of a method that `definition` resolves but ty's
+    /// references leave out (`self.m()`, `cls.m()`, `super().m()`), so
+    /// every use whose definition is the method is one of its references.
+    /// The query is the method's name or one of its uses; a use counts when
+    /// [`Self::get_definition_with_content`] lands on that name.
+    fn add_member_uses(
+        &self,
+        file_path: &Path,
+        content: &str,
+        range: ByteRange,
+        found: &mut ReferencesResult,
+    ) {
+        let options = DefinitionOptions::default();
+        let lands = |path: &Path, content: &str, range: ByteRange| {
+            self.get_definition_with_content(path, content, range, options)
+                .ok()
+                .flatten()
+                .map(|found| (canonical(&found.location.file_path), found.location.range))
+        };
+        let (target, name_range) = match self.flow.method_or_member_at(file_path, content, range) {
+            Some(MethodOrMember::Method(path, range)) => (path, range),
+            Some(MethodOrMember::Member) => match lands(file_path, content, range) {
+                Some(found) => found,
+                None => return,
+            },
+            None => return,
+        };
+        let uses = self.flow.member_uses(&target, name_range);
+        if uses.is_empty() {
+            return;
+        }
+        let mut known: std::collections::HashSet<(PathBuf, u32)> = found
+            .files
+            .iter()
+            .flat_map(|file| {
+                file.locations
+                    .iter()
+                    .map(|at| (canonical(&file.file_path), at.range.start))
+            })
+            .collect();
+        for (path, at) in std::iter::once((target.clone(), name_range)).chain(uses) {
+            if known.contains(&(path.clone(), at.start)) {
+                continue;
+            }
+            let Ok(text) = self.read_file(&path) else {
+                continue;
+            };
+            // The declaration itself, and each use whose definition is it.
+            if (path != target || at != name_range)
+                && lands(&path, &text, at) != Some((target.clone(), name_range))
+            {
+                continue;
+            }
+            known.insert((path.clone(), at.start));
+            let name = text
+                .get(at.start as usize..at.end as usize)
+                .unwrap_or("")
+                .to_string();
+            let location = SymbolLocation::new(path.clone(), at, SymbolKind::Unknown, name);
+            match found
+                .files
+                .iter_mut()
+                .find(|file| canonical(&file.file_path) == path)
+            {
+                Some(file) => file.locations.push(location),
+                None => {
+                    found
+                        .files
+                        .push(FileReferences::new(path, Arc::clone(&text), vec![location]))
+                }
+            }
+        }
+    }
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
 #[cfg(test)]
@@ -527,6 +635,57 @@ mod tests {
         let _ = provider.notify_file_processed(&file_path, content);
         provider.clear_cache();
         assert_eq!(provider.cached_file_count(), 0);
+    }
+
+    /// Following a definition past its import parses each file once per
+    /// step, not once per lookup: on a 700 KB module that parse was most of
+    /// every lookup's time.
+    #[test]
+    fn definitions_parse_each_file_once() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("pkg")).unwrap();
+        fs::write(root.join("pkg/__init__.py"), "").unwrap();
+        fs::write(
+            root.join("pkg/models.py"),
+            "from pkg.base import Base\n\nclass User(Base):\n    pass\n",
+        )
+        .unwrap();
+        fs::write(root.join("pkg/base.py"), "class Base:\n    pass\n").unwrap();
+        let uses = 20;
+        let mut app = String::from("from pkg.models import User\nfrom pkg import models\n");
+        for _ in 0..uses {
+            app.push_str("User()\nmodels.Base\n");
+        }
+        let app_path = root.join("app.py");
+        fs::write(&app_path, &app).unwrap();
+        let provider = RuffSemanticProvider::workspace_scope(root.clone());
+
+        let options = DefinitionOptions::default();
+        let mut answers = Vec::new();
+        for (at, _) in app.match_indices("User").chain(app.match_indices("Base")) {
+            let range = ByteRange::new(at as u32, at as u32 + 4);
+            let found = provider
+                .get_definition(&app_path, range, options)
+                .unwrap()
+                .map(|found| (found.location.file_path, found.location.range));
+            answers.push(found);
+        }
+        assert_eq!(answers.len(), 2 * uses + 1);
+        let user = answers[1].clone().expect("User resolves");
+        assert!(user.0.ends_with("pkg/models.py"), "{user:?}");
+        assert!(answers[1..=uses]
+            .iter()
+            .all(|found| found.as_ref() == Some(&user)));
+        let base = answers[uses + 1].clone().expect("models.Base resolves");
+        assert!(base.0.ends_with("pkg/base.py"), "{base:?}");
+        assert!(answers[uses + 1..]
+            .iter()
+            .all(|found| found.as_ref() == Some(&base)));
+
+        let parses = provider.flow.modules.binding_parses();
+        assert!(parses > 0, "lookups follow imports");
+        assert!(parses <= 4, "{parses} parses for 4 files");
     }
 
     // VFS (Virtual FileSystem) tests

@@ -31,6 +31,11 @@ use crate::build::{error_at, is_ast_grep_handler, is_ast_grep_module, is_flow_mo
 /// `codemod/workflow`.
 pub(crate) const IMPORTED_REFERENCE: &str = "__flowImported";
 
+/// Local name the Node.js host's rewrite gives `__typedCallback` from
+/// `codemod:workflow`: it marks an inline callback whose module imports
+/// `types`, and gives the function back.
+pub(crate) const TYPED_REFERENCE: &str = "__flowTyped";
+
 /// Extensions of files callbacks are imported from.
 const SCRIPT_EXTENSIONS: &[&str] = &["ts", "mts", "cts", "tsx", "js", "mjs", "cjs", "jsx"];
 
@@ -963,6 +968,64 @@ export default async function main(): Promise<void> {
             error.starts_with("cannot read \"./scripts/migrate.ts\""),
             "{error}"
         );
+    }
+
+    #[test]
+    fn the_node_rewrite_marks_an_inline_callback_that_reaches_types_and_keeps_its_text() {
+        let source = r#"import { step, forEachFile } from "codemod/workflow";
+import { symbols } from "codemod/semantic";
+import { typeOf } from "./helper.ts";
+import { name } from "./plain.ts";
+
+export default async function main(): Promise<void> {
+  await step("Typed", forEachFile("src/**", (file: any) => [symbols("typescript"), typeOf(file)]));
+  await step("Fn", async () => typeOf(null));
+  await step("Plain", forEachFile("src/**", (file) => [symbols("typescript"), name(file)]));
+}
+"#;
+        let (_dir, workflow) = package(&[
+            (
+                "helper.ts",
+                "import { types as checked } from \"codemod/semantic\";\nexport const typeOf = (node: any) => checked(\"typescript\").typeOf.get(node);\n",
+            ),
+            ("plain.ts", "export const name = (file: any) => file.path;\n"),
+        ]);
+        let rewritten = rewrite_for_node(&file(&workflow), source).unwrap().unwrap();
+        // Marked around the functions, which read as they were written: a
+        // Node.js host identifies a step by its function's text.
+        assert!(
+            rewritten.contains(
+                "forEachFile(\"src/**\", __flowTyped((file: any) => [symbols(\"typescript\"), typeOf(file)])));"
+            ),
+            "{rewritten}"
+        );
+        assert!(
+            rewritten.contains("step(\"Fn\", __flowTyped(async () => typeOf(null)));"),
+            "{rewritten}"
+        );
+        // A callback whose module does not import `types` is left alone.
+        assert!(
+            rewritten.contains(
+                "forEachFile(\"src/**\", (file) => [symbols(\"typescript\"), name(file)]));"
+            ),
+            "{rewritten}"
+        );
+        assert_eq!(
+            rewritten.lines().count(),
+            source.lines().count() + 2,
+            "{rewritten}"
+        );
+        assert!(
+            rewritten.ends_with(
+                "import { __callback as __flowCallback, __typedCallback as __flowTyped } from \"codemod:workflow\";\n"
+            ),
+            "{rewritten}"
+        );
+        // Nothing to mark: the workflow loads as written.
+        let untyped = source
+            .replace("typeOf(file)", "name(file)")
+            .replace("typeOf(null)", "name(null)");
+        assert_eq!(rewrite_for_node(&file(&workflow), &untyped).unwrap(), None);
     }
 
     #[test]

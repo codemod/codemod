@@ -20,10 +20,19 @@ pub fn create_registry_client_with_env(
     registry: Option<String>,
     env: Option<&HashMap<String, String>>,
 ) -> Result<RegistryClient> {
-    let storage = crate::auth::TokenStorage::new()?;
-    let auth_provider = CliAuthProvider::from_storage(storage);
-
-    let config = auth_provider.storage.load_config_with_env(env)?;
+    // Running a local workflow needs no login: with nowhere to keep one,
+    // the registry is used as by someone not logged in.
+    let (config, auth_provider) = match crate::auth::TokenStorage::new() {
+        Ok(storage) => {
+            let auth_provider = CliAuthProvider::from_storage(storage);
+            let config = auth_provider.storage.load_config_with_env(env)?;
+            (config, Some(auth_provider))
+        }
+        Err(error) => {
+            log::debug!("{error:#}; not logged in");
+            (crate::auth::storage::Config::without_storage(env), None)
+        }
+    };
     let registry_url = registry.unwrap_or(config.default_registry);
     let cache_dir = get_cache_dir_with_env(env)?;
 
@@ -34,7 +43,7 @@ pub fn create_registry_client_with_env(
 
     Ok(RegistryClient::new(
         registry_config,
-        Some(Arc::new(auth_provider)),
+        auth_provider.map(|provider| Arc::new(provider) as _),
     ))
 }
 

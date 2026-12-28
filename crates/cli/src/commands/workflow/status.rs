@@ -38,13 +38,14 @@ pub(crate) fn run_json(
 ) -> Value {
     let run = &shown_run(run);
     let steps: &[StepRecord] = &steps.iter().map(shown_step).collect::<Vec<_>>();
+    let failed_files: usize = steps.iter().map(StepRecord::failed_files).sum();
     let mut value = json!({
         "id": run.id,
         "name": run.name,
         "workflow": run.workflow_path,
         "target": run.target,
         "params": run.params,
-        "status": status_label(store, run),
+        "status": status_label(store, run, failed_files),
         "startedAt": run.started_at.to_rfc3339(),
         "endedAt": run.ended_at.map(|ended| ended.to_rfc3339()),
         "durationMs": run.ended_at.map(|ended| (ended - run.started_at).num_milliseconds().max(0)),
@@ -52,14 +53,10 @@ pub(crate) fn run_json(
         "question": run.question,
         "error": run.error,
         "output": run.output,
-        "exitCode": run.exit_code,
+        "exitCode": exit_code(run, failed_files),
         "codemodVersion": run.codemod_version,
     });
-    value["failedFiles"] = steps
-        .iter()
-        .map(StepRecord::failed_files)
-        .sum::<usize>()
-        .into();
+    value["failedFiles"] = failed_files.into();
     if with_steps {
         value["steps"] = steps
             .iter()
@@ -83,6 +80,15 @@ pub(crate) fn run_json(
             .collect();
     }
     value
+}
+
+/// The exit code the run's process ended with, when not 0 or 1: the one
+/// the record keeps, or for a partial run from before records kept it, the
+/// one its process exited with.
+fn exit_code(run: &RunRecord, failed_files: usize) -> Option<i32> {
+    run.exit_code.or(run
+        .is_partial(failed_files)
+        .then_some(crate::workflow_exec::EXIT_FAILED_FILES))
 }
 
 #[derive(Tabled)]
@@ -115,7 +121,14 @@ pub async fn handler(args: &Command) -> Result<()> {
     }
     println!("Workflow:  {}", run.workflow_path.display());
     println!("Target:    {}", run.target.display());
-    println!("Status:    {}", status_label(store.as_ref(), &run));
+    let failed_files: usize = steps.iter().map(StepRecord::failed_files).sum();
+    let status = status_label(store.as_ref(), &run, failed_files);
+    if run.is_partial(failed_files) {
+        let files = if failed_files == 1 { "file" } else { "files" };
+        println!("Status:    {status} ({failed_files} {files} failed)");
+    } else {
+        println!("Status:    {status}");
+    }
     println!("Started:   {}", run.started_at.format("%Y-%m-%d %H:%M:%S"));
     if let Some(ended) = run.ended_at {
         println!(
@@ -136,7 +149,7 @@ pub async fn handler(args: &Command) -> Result<()> {
     if let Some(error) = &run.error {
         println!("Error:     {error}");
     }
-    if let Some(code) = run.exit_code {
+    if let Some(code) = exit_code(&run, failed_files) {
         println!("Exit code: {code}");
     }
     if let Some(output) = run.output.as_ref().filter(|output| !output.is_null()) {
@@ -250,6 +263,37 @@ mod tests {
         let listed = run_json(&store, &run, &steps, false);
         assert_eq!(listed["failedFiles"], 0);
         assert!(listed.get("steps").is_none());
+        assert_eq!(listed["status"], "succeeded");
+        assert_eq!(listed["exitCode"], Value::Null);
+
+        // Finished with files failed: partial, with the exit code its
+        // process ended with. A record from before the code was kept shows
+        // the same, from its steps.
+        let mut partial = step(2, None, None);
+        partial.status = StepStatus::Partial;
+        partial.files = Some(FileCount {
+            failed: 2,
+            total: 3,
+        });
+        let steps = [partial];
+        for exit_code in [None, Some(2)] {
+            let run = RunRecord {
+                exit_code,
+                ..run.clone()
+            };
+            let listed = run_json(&store, &run, &steps, false);
+            assert_eq!(listed["status"], "partial", "{exit_code:?}");
+            assert_eq!(listed["exitCode"], 2, "{exit_code:?}");
+            assert_eq!(listed["failedFiles"], 2, "{exit_code:?}");
+        }
+        // Not for a run that ended another way with files failed.
+        let failed = RunRecord {
+            status: RunStatus::Failed,
+            ..run.clone()
+        };
+        let listed = run_json(&store, &failed, &steps, false);
+        assert_eq!(listed["status"], "failed");
+        assert_eq!(listed["exitCode"], Value::Null);
     }
 
     /// Text that looks like a marker is stored escaped (`[redacted!`), and

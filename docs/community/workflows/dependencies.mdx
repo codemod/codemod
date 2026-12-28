@@ -97,4 +97,4 @@ A step that edits and then asks the lockfile sees the lockfile as it was: the ed
 
 A `package.json` that can't be read (it isn't JSON) isn't one of `deps.packages()`; `deps.unreadable` lists each with why. A byte order mark at the start of a file is fine, and edits keep it.
 
-`dependencies()` runs with the codemod CLI. The Node.js host that `codemod/testing` uses by default doesn't have it yet: test a workflow that uses it with `{ host: "quickjs" }`.
+`dependencies()` runs with the codemod CLI. The Node.js host doesn't have it yet, so `codemod/testing` runs a workflow that imports `codemod/deps` with the CLI.

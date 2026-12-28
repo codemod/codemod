@@ -227,3 +227,52 @@ fn an_unknown_receiver_and_a_method_get_no_property_hop() {
     );
     assert_eq!(texts(&other), ["store.py:24 self.label"], "{other:?}");
 }
+
+/// `opts["password"] = secret; send(smtp=opts)` (fastapi's template): the
+/// dict holds the secret, so `uses` goes on at `opts`.
+#[test]
+fn a_store_into_a_dict_or_object_carries_on_at_it() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let source = "import os\n\n\ndef subscript():\n    opts = {}\n    opts[\"password\"] = os.environ[\"S\"]\n    print(opts)\n\n\ndef attribute(o):\n    o.password = os.environ[\"S\"]\n    print(o)\n";
+    fs::write(root.join("app.py"), source).unwrap();
+    let flow = PyFlow::new(Some(root.clone()));
+    let path = root.join("app.py");
+    for (context, object) in [
+        ("opts[\"password\"] = os.environ[\"S\"]", "opts"),
+        ("o.password = os.environ[\"S\"]", "o"),
+    ] {
+        let options = FlowOptions {
+            direction: FlowDirection::Forward,
+            one_hop: true,
+            across_calls: true,
+            ..Default::default()
+        };
+        let result = flow
+            .data_flow(
+                &path,
+                source,
+                range_in(source, context, "os.environ[\"S\"]"),
+                options,
+            )
+            .unwrap();
+        let steps: Vec<(String, FlowEdgeKind)> = result
+            .files
+            .iter()
+            .flat_map(|f| {
+                f.steps.iter().map(move |s| {
+                    (
+                        f.content[s.range.start as usize..s.range.end as usize].to_string(),
+                        s.via,
+                    )
+                })
+            })
+            .collect();
+        assert!(
+            steps
+                .iter()
+                .any(|(text, via)| text == object && *via == FlowEdgeKind::Store),
+            "{context}: {steps:?}"
+        );
+    }
+}

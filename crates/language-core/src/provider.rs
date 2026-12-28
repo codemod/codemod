@@ -102,6 +102,13 @@ pub trait SemanticProvider: Send + Sync {
     /// * `Err(e)` - An error occurred during lookup
     fn get_type(&self, file_path: &Path, range: ByteRange) -> SemanticResult<Option<String>>;
 
+    /// Why types were asked for (the code imports `types`) but no checker
+    /// answers, so call edges found through types are left out; `None` when
+    /// types are off or a checker answers. For `file_path`'s language.
+    fn types_unavailable(&self, _file_path: &Path) -> Option<String> {
+        None
+    }
+
     /// Follow the value at the given byte range through the value-flow graph:
     /// backward to what it depends on, or forward to where it goes.
     ///

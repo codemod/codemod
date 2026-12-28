@@ -25,7 +25,7 @@ pub struct Command {
     #[arg(long)]
     git_repository_url: Option<String>,
 
-    /// Project type (required with --no-interactive unless --skill is set)
+    /// Project type (defaults to ast-grep-js in non-interactive mode unless --skill is set)
     #[arg(long)]
     project_type: Option<ProjectType>,
 
@@ -33,23 +33,23 @@ pub struct Command {
     #[arg(long)]
     skill: bool,
 
-    /// Package manager (required with --no-interactive for workflow packages, i.e. any --project-type, or with --workspace)
+    /// Package manager (defaults to npm in non-interactive mode)
     #[arg(long)]
     package_manager: Option<String>,
 
-    /// Target language (required with --no-interactive)
+    /// Target language (defaults to typescript in non-interactive mode)
     #[arg(long)]
     language: Option<String>,
 
-    /// Project description (required with --no-interactive)
+    /// Project description (defaults to "Transform legacy code patterns" in non-interactive mode)
     #[arg(long)]
     description: Option<String>,
 
-    /// Author name and email (required with --no-interactive)
+    /// Author name and email (defaults to "Author <author@example.com>" in non-interactive mode)
     #[arg(long)]
     author: Option<String>,
 
-    /// License (required with --no-interactive)
+    /// License (defaults to MIT in non-interactive mode)
     #[arg(long)]
     license: Option<String>,
 
@@ -61,9 +61,13 @@ pub struct Command {
     #[arg(long)]
     force: bool,
 
-    /// Skip prompts; required values must then be passed as flags (see below)
+    /// Skip prompts and use defaults for omitted options
     #[arg(long)]
     no_interactive: bool,
+
+    /// Scaffold without running the package manager
+    #[arg(long)]
+    skip_install: bool,
 
     /// Create GitHub Actions workflow for publishing
     #[arg(long)]
@@ -75,16 +79,15 @@ pub struct Command {
 }
 
 const INIT_AFTER_HELP: &str = "\
-Non-interactive mode (--no-interactive, no terminal to ask on, or CI) requires:
-  PATH, --language, --description, --author, --license
-  --project-type                  for workflow packages (omit with --skill)
-  --package-manager               for workflow packages (any --project-type, including legacy
-                                  shell/ast-grep-yaml), or with --workspace
+Non-interactive mode (--no-interactive, no terminal to ask on, or CI) requires PATH.
+Use --name if PATH has no final directory component, and omit --project-type with --skill.
 
 Example:
-  codemod init my-codemod --no-interactive --project-type ast-grep-js \\
-    --package-manager npm --language typescript \\
-    --description \"Migrate X to Y\" --author \"Jane Doe <jane@example.com>\" --license MIT";
+  codemod init my-codemod --no-interactive --skip-install";
+
+const DEFAULT_DESCRIPTION: &str = "Transform legacy code patterns";
+const DEFAULT_AUTHOR: &str = "Author <author@example.com>";
+const DEFAULT_LICENSE: &str = "MIT";
 
 #[derive(clap::ValueEnum, Clone, Debug, PartialEq)]
 enum ProjectType {
@@ -131,6 +134,7 @@ struct ProjectConfig {
     language: String,
     private: bool,
     package_manager: Option<String>,
+    skip_install: bool,
     git_repository_url: Option<String>,
     github_action: bool,
     workspace: bool,
@@ -282,6 +286,7 @@ pub fn handler(args: &Command) -> Result<()> {
     let git_repository_url = args.git_repository_url.clone();
     // No terminal to ask on (or CI): behave as --no-interactive.
     let no_interactive = !crate::utils::interactive::is_interactive(args.no_interactive);
+    let exit = (!no_interactive).then(crate::utils::prompt::ExitWithTerminal::new);
 
     let (project_path, project_name, git_repository_url) = if no_interactive {
         let project_path = match args.path.clone() {
@@ -342,61 +347,38 @@ pub fn handler(args: &Command) -> Result<()> {
     let config = if no_interactive {
         let package_behavior = package_behavior_from_flags(args)?;
 
-        let project_type = if package_behavior.includes_workflow() {
-            let selected_project_type = args
-                .project_type
-                .clone()
-                .ok_or_else(|| anyhow!("Project type is required --project-type"))?;
-            normalize_project_type(selected_project_type)
-        } else {
-            // Skill-only packages do not scaffold workflow project assets.
-            ProjectType::AstGrepJs
-        };
-
-        let package_manager = match (
-            package_behavior,
-            &project_type,
-            args.package_manager.clone(),
-            args.workspace,
-        ) {
-            (PackageBehavior::WorkflowOnly, ProjectType::AstGrepJs, Some(pm), _)
-            | (PackageBehavior::WorkflowOnly, ProjectType::Hybrid, Some(pm), _)
-            | (_, _, Some(pm), true) => Some(pm),
-            (PackageBehavior::WorkflowOnly, ProjectType::AstGrepJs, None, _)
-            | (PackageBehavior::WorkflowOnly, ProjectType::Hybrid, None, _) => {
-                return Err(anyhow!(
-                    "--package-manager is required for workflow packages (any --project-type, including legacy shell/ast-grep-yaml)"
-                ));
+        let project_type = match args.project_type.clone() {
+            Some(project_type) => normalize_project_type(project_type),
+            None => {
+                if package_behavior.includes_workflow() {
+                    println!("Using default project type: ast-grep-js (JSSG)");
+                }
+                ProjectType::AstGrepJs
             }
-            (_, _, None, true) => {
-                return Err(anyhow!(
-                    "--package-manager is required when --workspace is enabled"
-                ));
-            }
-            _ => None,
         };
         ProjectConfig {
             name: project_name,
             description: args
                 .description
                 .clone()
-                .ok_or_else(|| anyhow!("Description is required --description"))?,
+                .unwrap_or_else(|| DEFAULT_DESCRIPTION.to_string()),
             author: args
                 .author
                 .clone()
-                .ok_or_else(|| anyhow!("Author is required --author"))?,
+                .unwrap_or_else(|| DEFAULT_AUTHOR.to_string()),
             license: args
                 .license
                 .clone()
-                .ok_or_else(|| anyhow!("License is required --license"))?,
+                .unwrap_or_else(|| DEFAULT_LICENSE.to_string()),
             project_type,
             package_behavior,
             language: args
                 .language
                 .clone()
-                .ok_or_else(|| anyhow!("Language is required --language"))?,
+                .unwrap_or_else(|| "typescript".to_string()),
             private: args.private,
-            package_manager,
+            package_manager: args.package_manager.clone(),
+            skip_install: args.skip_install,
             git_repository_url,
             github_action: args.github_action,
             workspace: args.workspace,
@@ -404,6 +386,8 @@ pub fn handler(args: &Command) -> Result<()> {
     } else {
         interactive_setup(&project_name, args)?
     };
+    // Nothing is asked from here on: let the files be written.
+    drop(exit);
 
     if config.package_behavior != PackageBehavior::WorkflowOnly {
         eprintln!("{}", crate::experimental_notice("package skills"));
@@ -422,7 +406,9 @@ pub fn handler(args: &Command) -> Result<()> {
     } else {
         project_path.clone()
     };
-    run_post_init_commands(&codemod_path, &config)?;
+    if !config.skip_install {
+        run_post_init_commands(&codemod_path, &config)?;
+    }
 
     let project_absolute_path = project_path.canonicalize()?;
 
@@ -566,22 +552,22 @@ fn interactive_setup(project_name: &str, args: &Command) -> Result<ProjectConfig
         desc.clone()
     } else {
         Text::new("Description:")
-            .with_default("Transform legacy code patterns")
+            .with_default(DEFAULT_DESCRIPTION)
             .prompt()?
     };
 
     let author = if let Some(auth) = &args.author {
         auth.clone()
     } else {
-        Text::new("Author:")
-            .with_default("Author <author@example.com>")
-            .prompt()?
+        Text::new("Author:").with_default(DEFAULT_AUTHOR).prompt()?
     };
 
     let license = if let Some(lic) = &args.license {
         lic.clone()
     } else {
-        Text::new("License:").with_default("MIT").prompt()?
+        Text::new("License:")
+            .with_default(DEFAULT_LICENSE)
+            .prompt()?
     };
 
     let private = if args.private {
@@ -645,6 +631,7 @@ fn interactive_setup(project_name: &str, args: &Command) -> Result<ProjectConfig
         language,
         private,
         package_manager,
+        skip_install: args.skip_install,
         git_repository_url: if git_repository_url.is_empty() {
             None
         } else {
@@ -992,7 +979,12 @@ fn create_shell_project(project_path: &Path, _config: &ProjectConfig) -> Result<
 /// workflow.ts and JSSG scripts). The package depends on `codemod`: the CLI
 /// its scripts run, which also ships the types.
 fn create_typescript_package_files(project_path: &Path, config: &ProjectConfig) -> Result<()> {
-    let version = installed_package_manager_version(selected_package_manager(config));
+    // Even a version probe can download a package manager via a shim.
+    let version = if config.skip_install {
+        None
+    } else {
+        installed_package_manager_version(selected_package_manager(config))
+    };
     let package_json = typescript_package_json(config, version.as_deref());
     fs::write(project_path.join("package.json"), package_json)?;
     fs::write(project_path.join("tsconfig.json"), JS_TSCONFIG_TEMPLATE)?;
@@ -1310,9 +1302,9 @@ fn create_codemod_in_workspace(codemod_path: &Path, config: &ProjectConfig) -> R
 }
 
 fn create_workspace_root_package_json(project_path: &Path, config: &ProjectConfig) -> Result<()> {
-    let package_manager = config.package_manager.clone().unwrap_or("npm".to_string());
+    let package_manager = selected_package_manager(config);
 
-    let workspaces_config = match package_manager.as_str() {
+    let workspaces_config = match package_manager {
         "pnpm" => {
             // pnpm uses pnpm-workspace.yaml
             let pnpm_workspace = "packages:\n  - \"codemods/*\"\n";
@@ -1351,12 +1343,11 @@ fn run_post_init_commands(project_path: &Path, config: &ProjectConfig) -> Result
             let package_manager = selected_package_manager(config);
             let install_command = package_manager_install_command(package_manager);
 
+            println!("{} Installing dependencies...", style("⏳").yellow());
             let output = ProcessCommand::new(package_manager)
                 .arg("install")
                 .current_dir(project_path)
                 .output();
-
-            println!("{} Installing dependencies...", style("⏳").yellow());
 
             match output {
                 Ok(result) => {
@@ -1475,6 +1466,22 @@ fn next_steps_workflow_path(project_path: &Path, config: &ProjectConfig) -> Path
     package_path.join(workflow_file(config))
 }
 
+/// `path` from the current directory when it is under it
+/// (`my-codemod/src/workflow.ts`), else as given.
+fn shown_path(path: &Path) -> String {
+    std::env::current_dir()
+        .ok()
+        .and_then(|cwd| {
+            let cwd = cwd.canonicalize().unwrap_or(cwd);
+            let full = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+            full.strip_prefix(&cwd).ok().map(Path::to_path_buf)
+        })
+        .filter(|relative| !relative.as_os_str().is_empty())
+        .unwrap_or_else(|| path.to_path_buf())
+        .display()
+        .to_string()
+}
+
 fn print_next_steps(project_path: &Path, config: &ProjectConfig) -> Result<()> {
     let codemod_dir_name = get_codemod_dir_name(&config.name);
     let package_manager = selected_package_manager(config);
@@ -1549,9 +1556,17 @@ fn print_next_steps(project_path: &Path, config: &ProjectConfig) -> Result<()> {
             style("Use your harness to execute the installed skill instructions.").dim()
         );
     } else {
-        let workflow_path = next_steps_workflow_path(project_path, config)
-            .display()
-            .to_string();
+        let workflow_path = shown_path(&next_steps_workflow_path(project_path, config));
+
+        if config.skip_install && installs_codemod(config) {
+            println!();
+            println!("  {}", style("Install dependencies").bold().cyan());
+            println!(
+                "  Run {} in {}",
+                style(package_manager_install_command(package_manager)).dim(),
+                shown_path(project_path)
+            );
+        }
 
         println!();
         println!("  {}", style("Validate your workflow").bold().cyan());
@@ -1564,17 +1579,16 @@ fn print_next_steps(project_path: &Path, config: &ProjectConfig) -> Result<()> {
             .dim()
         );
         println!();
-        println!("  {}", style("Run your codemod locally").bold().cyan());
         println!(
             "  {}",
-            style("Warning: Target path is where you are and please run it on git tracked path")
-                .yellow()
+            style("Run it on a Git repository (--dry-run shows the diff first)")
                 .bold()
+                .cyan()
         );
         println!(
             "  {}",
             style(format!(
-                "{} workflow run -w {} --target ./some/target/path",
+                "{} workflow run -w {} --target path/to/repo --dry-run",
                 codemod_command, workflow_path
             ))
             .dim()
@@ -1765,6 +1779,7 @@ mod tests {
             git_repository_url: Some("https://github.com/codemod/sample-skill".to_string()),
             github_action: false,
             workspace,
+            skip_install: true,
         }
     }
 
@@ -1916,6 +1931,7 @@ mod tests {
             git_repository_url: None,
             github_action: false,
             workspace: false,
+            skip_install: true,
         };
 
         create_manifest(&project_path, &config).unwrap();
@@ -1949,6 +1965,7 @@ mod tests {
             git_repository_url: None,
             github_action: false,
             workspace: false,
+            skip_install: true,
         };
 
         create_project(&project_path, &config).unwrap();
@@ -1995,6 +2012,7 @@ mod tests {
             git_repository_url: None,
             github_action: false,
             workspace: false,
+            skip_install: true,
         };
 
         create_project(&project_path, &config).unwrap();
@@ -2012,6 +2030,15 @@ mod tests {
         assert!(package_json["devDependencies"].get("codemod").is_none());
         assert!(readme.contains("yarn test"));
         assert!(!readme.contains("npm test"));
+    }
+
+    #[test]
+    fn next_steps_name_the_workflow_from_the_current_directory() {
+        let cwd = std::env::current_dir().unwrap();
+        let inside = cwd.join("Cargo.toml");
+        assert_eq!(shown_path(&inside), "Cargo.toml");
+        let outside = Path::new("/definitely/not/here/workflow.ts");
+        assert_eq!(shown_path(outside), outside.display().to_string());
     }
 
     #[test]
@@ -2050,6 +2077,7 @@ mod tests {
             git_repository_url: None,
             github_action: false,
             workspace: true,
+            skip_install: true,
         };
 
         create_workspace_project(&workspace_path, &config).unwrap();
@@ -2079,6 +2107,7 @@ mod tests {
             git_repository_url: None,
             github_action: false,
             workspace: true,
+            skip_install: true,
         };
 
         create_workspace_project(&workspace_path, &config).unwrap();
@@ -2104,6 +2133,7 @@ mod tests {
                 git_repository_url: None,
                 github_action: false,
                 workspace,
+                skip_install: true,
             };
 
             if workspace {
@@ -2139,6 +2169,7 @@ mod tests {
             git_repository_url: None,
             github_action: false,
             workspace: false,
+            skip_install: true,
         };
 
         create_project(&project_path, &config).unwrap();
@@ -2206,6 +2237,7 @@ mod tests {
                     git_repository_url: None,
                     github_action: false,
                     workspace: false,
+                    skip_install: true,
                 };
                 create_project(&project_path, &config).unwrap();
 
@@ -2308,6 +2340,7 @@ mod tests {
             git_repository_url: None,
             github_action: false,
             workspace: false,
+            skip_install: true,
         };
 
         create_project(&project_path, &config).unwrap();
@@ -2341,6 +2374,7 @@ mod tests {
                 git_repository_url: None,
                 github_action: false,
                 workspace: false,
+                skip_install: true,
             };
 
             create_project(&project_path, &config).unwrap();
@@ -2386,6 +2420,7 @@ mod tests {
                 git_repository_url: None,
                 github_action: false,
                 workspace: false,
+                skip_install: true,
             };
 
             create_project(&project_path, &config).unwrap();
@@ -2411,30 +2446,5 @@ mod tests {
         assert_eq!(package_manager_test_command("bun"), "bun run test");
         assert_eq!(package_manager_test_command("npm"), "npm test");
         assert_eq!(package_manager_test_command("unknown"), "npm test");
-    }
-
-    #[test]
-    fn init_help_requires_package_manager_for_all_workflow_project_types() {
-        use clap::Args as _;
-
-        // Legacy shell/ast-grep-yaml are normalized to hybrid, which needs a
-        // package manager, so the help must not limit the requirement to
-        // ast-grep-js/hybrid.
-        assert!(
-            INIT_AFTER_HELP.contains("for workflow packages (any --project-type, including legacy")
-        );
-        assert!(INIT_AFTER_HELP.contains("shell/ast-grep-yaml), or with --workspace"));
-
-        let command = Command::augment_args(clap::Command::new("init"));
-        let package_manager_help = command
-            .get_arguments()
-            .find(|arg| arg.get_id() == "package_manager")
-            .and_then(|arg| arg.get_help())
-            .map(ToString::to_string)
-            .unwrap();
-        assert!(
-            package_manager_help.contains("for workflow packages, i.e. any --project-type"),
-            "{package_manager_help}"
-        );
     }
 }

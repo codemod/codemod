@@ -1,18 +1,17 @@
 use super::reconcile::update_policy_behavior;
 use super::types::{
-    AutoSafeApplyResult, ComponentReconcileDecision, UpdatePolicyContext,
+    AutoSafeApplyResult, ComponentReconcileDecision, IncompleteRollback, UpdatePolicyContext,
     MANAGED_UPDATE_POLICY_TRIGGER,
 };
 use crate::commands::ai::PreviousFiles;
 use crate::commands::harness_adapter::{
     Harness, InstallScope, InstalledSkill, ManagedStateWriteResult, OutputFormat,
+    UPDATE_CHECK_NOTE_PREFIX,
 };
 use crate::commands::output::format_output_path;
 use anyhow::Result;
 use console::style;
 use serde::Serialize;
-use std::fs;
-use std::path::Path;
 use tabled::settings::{object::Columns, Alignment, Modify, Style};
 use tabled::{Table, Tabled};
 
@@ -75,6 +74,8 @@ pub(in crate::commands::ai) struct AutoSafeApplyOutput {
     pub(in crate::commands::ai) failed: usize,
     pub(in crate::commands::ai) rolled_back: bool,
     pub(in crate::commands::ai) rollback_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::commands::ai) incomplete_rollback: Option<IncompleteRollback>,
     pub(in crate::commands::ai) components: Vec<AutoSafeComponentOutput>,
 }
 
@@ -166,7 +167,9 @@ pub(in crate::commands::ai) fn build_install_output(
     } = input;
 
     InstallSkillsOutput {
-        ok: true,
+        ok: !auto_safe_apply
+            .as_ref()
+            .is_some_and(|result| result.incomplete_rollback.is_some()),
         harness: harness.as_str().to_string(),
         scope: scope.as_str().to_string(),
         installed: installed
@@ -199,31 +202,7 @@ fn installed_component_version_for_output(skill: &InstalledSkill) -> Option<Stri
     if skill.version.is_some() {
         return skill.version.clone();
     }
-    if skill.name == "codemod-mcp" {
-        return codemod_mcp_configured_package_version(&skill.path)
-            .or_else(|| Some("latest".to_string()));
-    }
     None
-}
-
-fn codemod_mcp_configured_package_version(config_path: &Path) -> Option<String> {
-    let content = fs::read_to_string(config_path).ok()?;
-    let root: serde_json::Value = serde_json::from_str(&content).ok()?;
-    let version = root
-        .get("mcpServers")
-        .and_then(|servers| servers.get("codemod"))
-        .and_then(|entry| entry.get("args"))
-        .and_then(|args| args.as_array())
-        .and_then(|args| {
-            args.iter()
-                .filter_map(|value| value.as_str())
-                .find_map(|arg| arg.strip_prefix("codemod@"))
-        })?
-        .trim();
-    if version.is_empty() {
-        return None;
-    }
-    Some(version.to_string())
 }
 
 pub(in crate::commands::ai) fn print_install_output(
@@ -262,16 +241,17 @@ pub(in crate::commands::ai) fn render_install_output_logs(output: &InstallSkills
         ));
     }
     for skill in &output.installed {
+        // "v1.2.8", not "codemod@1.2.8": the skill's version reads like an
+        // old CLI version when written as a package spec.
         let version_suffix = skill
             .version
             .as_deref()
-            .map(|v| format!("@{v}"))
+            .map(|v| format!(" v{v}"))
             .unwrap_or_default();
         lines.push(format!(
-            "  {} {} ({}{} → {})",
+            "  {} {}{} ({})",
             style("✓").green().bold(),
             component_status_label(&skill.name, skill.status),
-            skill.name,
             version_suffix,
             style(&skill.path).dim(),
         ));
@@ -304,6 +284,9 @@ pub(in crate::commands::ai) fn render_install_output_logs(output: &InstallSkills
 }
 
 fn install_summary_line(output: &InstallSkillsOutput) -> String {
+    if !output.ok {
+        return "Skill update failed; some changes could not be rolled back.".to_string();
+    }
     let agent = <Harness as clap::ValueEnum>::from_str(&output.harness, true)
         .map_or("your coding agent", |harness| harness.display_name());
     let place = if output.scope == "user" {
@@ -336,6 +319,7 @@ fn component_status_label(name: &str, status: &str) -> String {
     let component = match name {
         "codemod" => "Codemod skill".to_string(),
         "codemod-mcp" => "Codemod MCP".to_string(),
+        "sdk-migration" => "sdk-migration skill".to_string(),
         other => other.to_string(),
     };
     match status {
@@ -358,12 +342,14 @@ fn humanize_note(note: &str) -> Option<String> {
             return Some(format!("{verb} /codemod command ({})", style(paths).dim()));
         }
     }
-    if note.starts_with("Updated discovery hints in: ") {
-        let paths = note.trim_start_matches("Updated discovery hints in: ");
+    if let Some(paths) = note.strip_prefix("Updated discovery hints in: ") {
         return Some(format!(
-            "Updated discovery hints in: {}",
+            "Added the Codemod section to {}",
             style(paths).dim()
         ));
+    }
+    if note.starts_with(UPDATE_CHECK_NOTE_PREFIX) {
+        return Some(note.to_string());
     }
     // Suppress internal/noisy messages
     None
@@ -515,6 +501,20 @@ pub(in crate::commands::ai) fn print_list_output_table(output: &ListSkillsOutput
     println!("{table}");
 }
 
+/// An update source as shown in the output: a `registry:` or `url:`
+/// source loses the user info and query of its URL, so credentials in a
+/// custom registry or manifest URL never show.
+fn displayed_source(source: &str) -> String {
+    ["registry:", "url:"]
+        .iter()
+        .find_map(|prefix| {
+            source
+                .strip_prefix(prefix)
+                .map(|url| format!("{prefix}{}", butterflow_core::registry::redact_url(url)))
+        })
+        .unwrap_or_else(|| butterflow_core::registry::redact_url(source))
+}
+
 pub(in crate::commands::ai) fn build_update_policy_output(
     context: &UpdatePolicyContext,
     component_decisions: Vec<ComponentReconcileDecision>,
@@ -524,13 +524,13 @@ pub(in crate::commands::ai) fn build_update_policy_output(
         mode: context.mode.as_str().to_string(),
         trigger: MANAGED_UPDATE_POLICY_TRIGGER.to_string(),
         behavior: update_policy_behavior(context).to_string(),
-        remote_source: context.remote_source.clone(),
+        remote_source: displayed_source(&context.remote_source),
         fallback_applied: context.fallback_applied,
         remote_manifest: context
             .remote_manifest
             .as_ref()
             .map(|snapshot| RemoteManifestOutput {
-                source: snapshot.source.clone(),
+                source: displayed_source(&snapshot.source),
                 schema_version: snapshot.manifest.schema_version.clone(),
                 component_count: snapshot.manifest.components.len(),
                 authenticity_verified: snapshot.authenticity_verified,
@@ -560,6 +560,7 @@ pub(in crate::commands::ai) fn auto_safe_apply_output_from_result(
         failed: result.failed,
         rolled_back: result.rolled_back,
         rollback_reason: result.rollback_reason,
+        incomplete_rollback: result.incomplete_rollback,
         components: result
             .components
             .into_iter()

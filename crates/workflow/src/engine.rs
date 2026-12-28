@@ -238,7 +238,7 @@ pub struct StartRequest {
     /// Run as a test: steps may be stopped at or stubbed, and nothing is
     /// persisted (changes on disk are made, in the target the test set up).
     pub test: Option<TestPlan>,
-    /// Before the run first changes the target, check it has no uncommitted
+    /// Before a step changes the target, check it has no uncommitted
     /// changes (and is in a git repository), and ask the [`Interaction`]
     /// (`Approval::UncommittedChanges`) when it does. A run that never
     /// changes anything is never checked. Ignored for dry runs and tests.
@@ -248,8 +248,7 @@ pub struct StartRequest {
 /// How to resume a run.
 #[derive(Debug, Clone, Default)]
 pub struct ResumeOptions {
-    /// Skip the check for uncommitted changes that a run which has not
-    /// written yet makes before its first write (`--allow-dirty`).
+    /// Skip the check for uncommitted changes (`--allow-dirty`).
     pub allow_dirty: bool,
     /// Continue a run that was canceled or rejected, or one another codemod
     /// version made whose finished function steps would run again (`--force`).
@@ -269,6 +268,9 @@ pub struct RunReport {
     pub ending: Ending,
     /// Every recorded step, ordered by position.
     pub steps: Vec<StepRecord>,
+    /// The live run's redactor, including secrets first learned during
+    /// execution. It is never part of a serialized report or run record.
+    pub redactor: Arc<crate::redact::Redactor>,
 }
 
 impl RunReport {
@@ -316,6 +318,8 @@ impl RunReport {
             "stoppedAt": stopped_at,
             "exitCode": match &self.ending {
                 Ending::FailedWithOutput { exit_code, .. } => Some(*exit_code),
+                // Finished with files failed: as the CLI exits.
+                Ending::Succeeded(_) => self.run.exit_code,
                 _ => None,
             },
             "steps": steps,
@@ -420,6 +424,7 @@ impl Execution {
             // What the CLI prints of it is output too.
             ending: self.context.redactor.ending(&ending),
             steps,
+            redactor: Arc::clone(&self.context.redactor),
         })
     }
 
@@ -429,6 +434,17 @@ impl Execution {
         let context = &self.context;
         let mut record = self.record.clone();
         record.conclude(ending.outcome());
+        // A run that finished with files failed says so, as its process
+        // does with its exit code: `workflow status` and `list` read it here.
+        if matches!(ending, Ending::Succeeded(_)) {
+            let failed = context
+                .store
+                .load_steps(&record.id)?
+                .iter()
+                .map(StepRecord::failed_files)
+                .sum();
+            record.note_failed_files(failed);
+        }
         match ending {
             Ending::AwaitingApproval(_) => record.question = context.halt.question(),
             // Paused while a question was open: the run still waits for it,
@@ -449,13 +465,14 @@ impl Execution {
             }
             _ => {}
         }
-        // Still to check when the run never got past the check.
-        record.settings.check_uncommitted = context
-            .write_gate
-            .as_ref()
-            .is_some_and(|gate| !gate.passed());
         {
             let _state = context.store.lock_run_state(&record.id)?;
+            // The write gate saved the snapshot or approval before writing.
+            // Do not replace it with the record from before the run started.
+            if let Some(stored) = context.store.get_run(&record.id)? {
+                record.settings.check_uncommitted = stored.settings.check_uncommitted;
+                record.settings.dirty_paths = stored.settings.dirty_paths;
+            }
             context.store.put_run(&record)?;
         }
         // The report carries the record as stored.
@@ -544,8 +561,8 @@ impl Engine {
     }
 
     /// [`Self::resume`], with options. A run that was started with the
-    /// check for uncommitted changes and never passed it (it wrote nothing)
-    /// checks before its first write, unless `options.allow_dirty`. A run
+    /// check for uncommitted changes checks again unless the person
+    /// approved dirty writes or set `options.allow_dirty`. A run
     /// that was canceled or rejected is continued only with `options.force`.
     pub fn resume_with(
         &self,
@@ -650,7 +667,8 @@ impl Engine {
             Arc::new(crate::write_gate::WriteGate::new(
                 &record.target,
                 &record.id,
-                Arc::clone(&store),
+                Arc::clone(&self.store),
+                None,
             ))
         });
         let mut execution = self.begin(
@@ -769,10 +787,9 @@ impl Engine {
         }
         // Steps recorded from here on are this version's.
         record.codemod_version = Some(CODEMOD_VERSION.to_string());
-        // A run that already wrote is not checked again: it made the changes
-        // there may be. One that never got past the check checks again.
         if options.allow_dirty {
             record.settings.check_uncommitted = false;
+            record.settings.dirty_paths = None;
         }
         let store: Arc<dyn RunStore> = Arc::new(crate::redact::RedactingStore {
             inner: Arc::clone(&self.store),
@@ -786,7 +803,8 @@ impl Engine {
             Arc::new(crate::write_gate::WriteGate::new(
                 &record.target,
                 &record.id,
-                Arc::clone(&store),
+                Arc::clone(&self.store),
+                record.settings.dirty_paths.clone(),
             ))
         });
         let mut execution = self.begin(
@@ -1014,6 +1032,10 @@ impl Engine {
             self.services.compat,
             &record.workflow_path,
             &package_dir,
+            self.services
+                .registry
+                .as_ref()
+                .map(|registry| registry.config.cache_dir.as_path()),
             &events,
             &experimental,
         );
@@ -1082,6 +1104,7 @@ impl Engine {
             agent: self.services.agent.clone(),
             host: Some(host.to_string()),
             check_uncommitted: false,
+            dirty_paths: None,
             trusted: self.services.trusted,
         }
     }

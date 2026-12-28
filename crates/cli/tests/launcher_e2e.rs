@@ -531,3 +531,93 @@ fn quitting_the_setup_runs_nothing() {
         "var a = 1;\n"
     );
 }
+
+/// A step that takes a while.
+const SLOW_WORKFLOW: &str = r#"
+import { step, shell } from "codemod/workflow";
+export default async function main() {
+  await step("Wait", shell("i=0; while [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done"));
+}
+"#;
+
+fn workflow_list(home: &Path, store: &Path) -> String {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_codemod"))
+        .args(["workflow", "list"])
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("CODEMOD_RUN_STORE_DIR", store)
+        .env("DISABLE_ANALYTICS", "true")
+        .output()
+        .unwrap();
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+/// Ctrl-C in the launcher stops the run as in a text run: it exits 130 and
+/// can be resumed. While it is still stopping, Ctrl-C again (a moment
+/// later) quits at once, with the terminal given back.
+#[test]
+fn ctrl_c_in_the_launcher_stops_with_130_and_again_quits_now() {
+    for stuck in [false, true] {
+        let package = TempDir::new().unwrap();
+        let target = TempDir::new().unwrap();
+        let home = TempDir::new().unwrap();
+        let store = TempDir::new().unwrap();
+        write(package.path(), "workflow.ts", SLOW_WORKFLOW);
+        // A stuck run: the debug build's hook keeps the stop from reaching it.
+        let env: &[(&str, &str)] = if stuck {
+            &[("CODEMOD_TEST_IGNORE_STOP", "1")]
+        } else {
+            &[]
+        };
+        let mut session = Session::start_env(
+            home.path(),
+            store.path(),
+            target.path(),
+            &[
+                "workflow",
+                "run",
+                "-w",
+                package.path().to_str().unwrap(),
+                "--target",
+                target.path().to_str().unwrap(),
+                "--allow-dirty",
+                "--approve=shell",
+            ],
+            Some("1"),
+            env,
+        );
+        session.wait_for("Start run");
+        session.keys("s");
+        session.wait_for("Wait");
+        std::thread::sleep(Duration::from_millis(800));
+        // Ctrl-C asks; Ctrl-C again stops.
+        session.keys("\x03");
+        session.keys("\x03");
+        if stuck {
+            std::thread::sleep(Duration::from_millis(1000));
+            assert!(
+                session.child.try_wait().unwrap().is_none(),
+                "a stuck run already ended: {}",
+                session.text()
+            );
+            session.keys("\x03");
+        }
+        let (code, output) = session.finish();
+        assert_eq!(code, 130, "stuck: {stuck}: {output}");
+        if stuck {
+            assert!(output.contains("Quit without waiting"), "{output}");
+            // The screen was closed first: the main screen is back.
+            assert!(
+                output.contains("\x1b[?1049l") || output.contains("Quit"),
+                "{output}"
+            );
+        }
+        let list = workflow_list(home.path(), store.path());
+        let expected = if stuck { "interrupted" } else { "paused" };
+        assert!(list.contains(expected), "stuck: {stuck}: {list}");
+    }
+}

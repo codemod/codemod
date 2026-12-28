@@ -1,4 +1,5 @@
 use anyhow::Result;
+use butterflow_core::registry::{package_selector, PUBLIC_REGISTRY_URL};
 use clap::Args;
 use serde::Serialize;
 use tabled::{Table, Tabled};
@@ -11,9 +12,10 @@ use crate::suitability::{
 
 #[derive(Args, Debug)]
 pub struct Command {
-    /// Search query
-    #[arg(value_name = "QUERY")]
-    query: Option<String>,
+    /// Search query. Several words are joined into one query:
+    /// `codemod search legacy logger` searches for "legacy logger".
+    #[arg(value_name = "QUERY", num_args = 0..)]
+    query: Vec<String>,
 
     /// Filter by programming language
     #[arg(long)]
@@ -67,12 +69,13 @@ struct SearchResponseOutput<'a> {
 struct PackageOutput<'a> {
     #[serde(flatten)]
     package: &'a RegistrySearchPackage,
+    package_spec: String,
     metadata_coverage: MetadataCoverage,
 }
 
 pub async fn handler(args: &Command) -> Result<()> {
     let request = RegistrySearchRequest {
-        query: args.query.clone(),
+        query: joined_query(&args.query),
         language: args.language.clone(),
         framework: args.framework.clone(),
         category: args.category.clone(),
@@ -94,11 +97,34 @@ pub async fn handler(args: &Command) -> Result<()> {
             println!("{}", serde_yaml::to_string(&output)?);
         }
         OutputFormat::Table => {
-            print_table(&search_result.response, args)?;
+            print_table(
+                &search_result.response,
+                args,
+                search_result.public_registry.then_some(PUBLIC_REGISTRY_URL),
+            )?;
         }
     }
 
     Ok(())
+}
+
+/// The words of the query as one string, or none when no words were given.
+/// One argument (a quoted query) is sent exactly as given; several are
+/// joined with single spaces.
+fn joined_query(words: &[String]) -> Option<String> {
+    match words {
+        [] => None,
+        [query] => (!query.is_empty()).then(|| query.clone()),
+        words => {
+            let query = words
+                .iter()
+                .filter(|word| !word.is_empty())
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(" ");
+            (!query.is_empty()).then_some(query)
+        }
+    }
 }
 
 #[derive(Tabled)]
@@ -116,7 +142,11 @@ struct PackageRow {
     author: String,
 }
 
-fn print_table(result: &RegistrySearchResponse, args: &Command) -> Result<()> {
+fn print_table(
+    result: &RegistrySearchResponse,
+    args: &Command,
+    registry_url: Option<&str>,
+) -> Result<()> {
     use tabled::settings::{object::Columns, Alignment, Modify, Style};
 
     if result.packages.is_empty() {
@@ -130,10 +160,7 @@ fn print_table(result: &RegistrySearchResponse, args: &Command) -> Result<()> {
         .packages
         .iter()
         .map(|package| {
-            let name = match &package.scope {
-                Some(scope) => format!("@{}/{}", scope, package.name),
-                None => package.name.clone(),
-            };
+            let name = table_package_name(package, registry_url);
 
             let downloads = format_number(package.download_count);
             let stars = format_number(package.star_count);
@@ -167,6 +194,18 @@ fn print_table(result: &RegistrySearchResponse, args: &Command) -> Result<()> {
     Ok(())
 }
 
+/// Only use a public short name for a listed official package that isn't
+/// marked as restricted. A restricted package may be hidden during lookup.
+fn table_package_name(package: &RegistrySearchPackage, registry_url: Option<&str>) -> String {
+    let allow_short = package.login_required != Some(true) && package.pro_required != Some(true);
+    package_selector(
+        registry_url.filter(|_| allow_short),
+        package.scope.as_deref(),
+        &package.name,
+        None,
+    )
+}
+
 fn build_search_output(result: &RegistrySearchResponse) -> SearchResponseOutput<'_> {
     SearchResponseOutput {
         total: result.total,
@@ -175,6 +214,7 @@ fn build_search_output(result: &RegistrySearchResponse) -> SearchResponseOutput<
             .iter()
             .map(|package| PackageOutput {
                 package,
+                package_spec: package_selector(None, package.scope.as_deref(), &package.name, None),
                 metadata_coverage: package.metadata_coverage(),
             })
             .collect(),
@@ -204,12 +244,107 @@ fn format_suffix(num: u32, divisor: f64, suffix: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        search: super::Command,
+    }
+
+    fn parse(args: &[&str]) -> super::Command {
+        Cli::try_parse_from(std::iter::once("search").chain(args.iter().copied()))
+            .expect("parses")
+            .search
+    }
+
+    #[test]
+    fn query_joins_every_word() {
+        let command = parse(&["legacy", "python", "logger"]);
+        assert_eq!(
+            super::joined_query(&command.query).as_deref(),
+            Some("legacy python logger")
+        );
+        let quoted = parse(&["django n+1"]);
+        assert_eq!(
+            super::joined_query(&quoted.query).as_deref(),
+            Some("django n+1")
+        );
+    }
+
+    #[test]
+    fn query_words_mix_with_options() {
+        let command = parse(&["--language", "python", "sql", "injection"]);
+        assert_eq!(command.language.as_deref(), Some("python"));
+        assert_eq!(
+            super::joined_query(&command.query).as_deref(),
+            Some("sql injection")
+        );
+        let after = parse(&["pydantic", "v2", "--format", "json"]);
+        assert_eq!(
+            super::joined_query(&after.query).as_deref(),
+            Some("pydantic v2")
+        );
+        assert!(matches!(after.format, super::OutputFormat::Json));
+    }
+
+    #[test]
+    fn options_between_query_words() {
+        let command = parse(&["sql", "--language", "python", "injection"]);
+        assert_eq!(command.language.as_deref(), Some("python"));
+        assert_eq!(
+            super::joined_query(&command.query).as_deref(),
+            Some("sql injection")
+        );
+    }
+
+    #[test]
+    fn a_quoted_query_is_sent_as_given() {
+        let command = parse(&["  react  18 "]);
+        assert_eq!(
+            super::joined_query(&command.query).as_deref(),
+            Some("  react  18 ")
+        );
+    }
+
+    #[test]
+    fn no_query_words_is_no_query() {
+        assert_eq!(super::joined_query(&parse(&[]).query), None);
+    }
+
+    #[test]
+    fn table_names_run_the_package_of_their_row() {
+        let mut package = search_fixture();
+        package.name = "x".into();
+        for (scope, public, custom) in [
+            (Some("codemod"), "x", "@codemod/x"),
+            (Some("@codemod"), "x", "@codemod/x"),
+            (Some("other"), "@other/x", "@other/x"),
+            (None, "@/x", "@/x"),
+        ] {
+            package.scope = scope.map(str::to_string);
+            assert_eq!(
+                table_package_name(&package, Some(PUBLIC_REGISTRY_URL)),
+                public
+            );
+            assert_eq!(
+                table_package_name(&package, Some("http://127.0.0.1:9")),
+                custom
+            );
+        }
+        package.scope = Some("codemod".into());
+        package.login_required = Some(true);
+        assert_eq!(
+            table_package_name(&package, Some(PUBLIC_REGISTRY_URL)),
+            "@codemod/x"
+        );
+    }
+
     use super::*;
     use crate::suitability::{RegistryPackageOrganization, RegistryPackageOwner};
 
-    #[test]
-    fn build_search_output_embeds_metadata_coverage_summary() {
-        let package = RegistrySearchPackage {
+    fn search_fixture() -> RegistrySearchPackage {
+        RegistrySearchPackage {
             id: "pkg-1".to_string(),
             name: "jest-to-vitest".to_string(),
             scope: Some("codemod".to_string()),
@@ -246,11 +381,14 @@ mod tests {
             adoption_score: None,
             pro_required: None,
             login_required: None,
-        };
+        }
+    }
 
+    #[test]
+    fn build_search_output_embeds_metadata_coverage_summary() {
         let response = RegistrySearchResponse {
             total: 1,
-            packages: vec![package],
+            packages: vec![search_fixture()],
         };
         let output = build_search_output(&response);
 
@@ -260,5 +398,9 @@ mod tests {
             output.threshold_route_preview.reason,
             "insufficient_metadata"
         );
+        let row = &serde_json::to_value(output).unwrap()["packages"][0];
+        assert_eq!(row["name"], "jest-to-vitest");
+        assert_eq!(row["scope"], "codemod");
+        assert_eq!(row["package_spec"], "@codemod/jest-to-vitest");
     }
 }

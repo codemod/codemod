@@ -46,7 +46,7 @@ impl LightweightAnalyzer {
         let with_flow = !self
             .flows
             .has(file_path, crate::cache::hash_content(content));
-        let (file_symbols, flow) = analyze(file_path, content, with_flow)?;
+        let (file_symbols, flow) = analyze(file_path, content, with_flow, false)?;
         if let Some(flow) = flow {
             self.flows
                 .insert(file_path.to_path_buf(), file_symbols.content_hash, flow);

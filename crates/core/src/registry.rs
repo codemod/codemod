@@ -1,7 +1,6 @@
 use bytes::BytesMut;
 use log::{debug, info};
 use reqwest;
-use reqwest::header::CONTENT_LENGTH;
 use serde::Deserialize;
 use serde_json;
 use sha2::{Digest, Sha256};
@@ -9,10 +8,14 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 use tempfile::TempDir;
 use thiserror::Error;
 
 use crate::utils::get_cache_dir;
+
+mod legacy;
+pub use legacy::LegacyPackage;
 
 pub type ProgressBarCallback = Arc<Box<dyn Fn(u64, u64) + Send + Sync>>;
 
@@ -20,6 +23,18 @@ pub type ProgressBarCallback = Arc<Box<dyn Fn(u64, u64) + Send + Sync>>;
 pub enum RegistryError {
     #[error("Package is legacy: {package}")]
     LegacyPackage { package: String },
+
+    #[error("Failed to {operation} legacy package from {url} (HTTP {status}, {}): {message}", attempts_word(*.attempts))]
+    LegacyResponse {
+        operation: &'static str,
+        url: String,
+        status: u16,
+        attempts: u32,
+        message: String,
+    },
+
+    #[error("Invalid legacy package source: {0}")]
+    InvalidLegacySource(String),
 
     #[error("Local package path does not exist: {path}")]
     LocalPackageNotFound { path: String },
@@ -33,8 +48,22 @@ pub enum RegistryError {
     #[error("Access denied to package: {package}. You may need to login.")]
     AccessDenied { package: String },
 
-    #[error("Failed to fetch package info ({status}): {message}")]
-    FetchPackageInfoFailed { status: u16, message: String },
+    #[error("Failed to fetch package info from {url} (HTTP {status}, {}): {message}", attempts_word(*.attempts))]
+    FetchPackageInfoFailed {
+        url: String,
+        status: u16,
+        attempts: u32,
+        message: String,
+    },
+
+    /// A registry request that got no answer (connection error, timeout),
+    /// after every retry.
+    #[error("Registry request GET {url} failed ({}): {cause}", attempts_word(*.attempts))]
+    RequestFailed {
+        url: String,
+        attempts: u32,
+        cause: String,
+    },
 
     #[error("Invalid package cache component")]
     InvalidComponent,
@@ -54,8 +83,13 @@ pub enum RegistryError {
     #[error("No version specified and no latest version available for package {package}")]
     NoVersionAvailable { package: String },
 
-    #[error("Failed to download package ({status}): {message}")]
-    DownloadFailed { status: u16, message: String },
+    #[error("Failed to download package from {url} (HTTP {status}, {}): {message}", attempts_word(*.attempts))]
+    DownloadFailed {
+        url: String,
+        status: u16,
+        attempts: u32,
+        message: String,
+    },
 
     #[error("Could not download package: {message}. If you are behind a proxy or firewall, see https://docs.codemod.com/community/troubleshooting#corporate-proxy-or-firewall-blocks-the-download")]
     DownloadRequestFailed { message: String },
@@ -79,7 +113,7 @@ pub enum RegistryError {
     InvalidPackageWorkflow(String),
 
     #[error("HTTP request failed")]
-    HttpError(#[from] reqwest::Error),
+    HttpError(#[source] reqwest::Error),
 
     #[error("JSON parsing failed")]
     JsonError(#[from] serde_json::Error),
@@ -94,12 +128,43 @@ pub enum RegistryError {
     AuthProviderError(#[from] Box<dyn std::error::Error + Send + Sync>),
 }
 
+impl From<reqwest::Error> for RegistryError {
+    /// The error's URL loses its user info and query, so the cause chain an
+    /// error report prints never shows a registry's credentials.
+    fn from(error: reqwest::Error) -> Self {
+        Self::HttpError(sanitize_reqwest_error(error))
+    }
+}
+
+/// `error` with the user info, query and fragment of its URL removed.
+pub fn sanitize_reqwest_error(mut error: reqwest::Error) -> reqwest::Error {
+    if let Some(url) = error.url_mut() {
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
+        url.set_query(None);
+        url.set_fragment(None);
+    }
+    error
+}
+
 pub type Result<T> = std::result::Result<T, RegistryError>;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AuthTokens {
     pub access_token: String,
     pub refresh_token: Option<String>,
+}
+
+impl std::fmt::Debug for AuthTokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthTokens")
+            .field("access_token", &"<redacted>")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -107,20 +172,32 @@ pub struct RegistryAuth {
     pub tokens: AuthTokens,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RegistryConfig {
     pub default_registry: String,
     pub cache_dir: PathBuf,
 }
 
+impl std::fmt::Debug for RegistryConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RegistryConfig")
+            .field("default_registry", &redact_url(&self.default_registry))
+            .field("cache_dir", &self.cache_dir)
+            .finish()
+    }
+}
+
 impl Default for RegistryConfig {
     fn default() -> Self {
-        let registry_url =
-            std::env::var("CODEMOD_REGISTRY_URL").unwrap_or("https://app.codemod.com".to_string());
+        let registry_url = std::env::var("CODEMOD_REGISTRY_URL")
+            .unwrap_or_else(|_| PUBLIC_REGISTRY_URL.to_string());
 
         Self {
             default_registry: registry_url,
-            cache_dir: get_cache_dir().unwrap(),
+            // Never fails: without a data folder it falls back to the temp
+            // folder.
+            cache_dir: get_cache_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("codemod-packages")),
         }
     }
 }
@@ -185,6 +262,9 @@ pub struct ResolvedPackage {
     pub package_dir: PathBuf,
     pub dry_run_only: bool,
     pub registry_metadata: Option<RegistryPackageMetadata>,
+    /// A bare name resolved to the official scope while an unscoped package
+    /// of that name exists too: say which one ran (see [`shadow_notice`]).
+    pub shadows_unscoped: bool,
 }
 
 /// Sent on every registry request. The registry routes clients by it: a
@@ -196,20 +276,318 @@ pub const REGISTRY_USER_AGENT: &str = concat!("codemod-cli/", env!("CARGO_PKG_VE
 /// login, OIDC, reports, ...): it sends [`REGISTRY_USER_AGENT`], so the
 /// registry knows which CLI is asking. Use it for every such request.
 pub fn registry_http_client() -> reqwest::ClientBuilder {
-    reqwest::Client::builder().user_agent(REGISTRY_USER_AGENT)
+    registry_http_client_with(REGISTRY_TIMEOUTS)
 }
 
-/// reqwest's own message is only `error sending request for url (…)`; the
-/// cause (refused, DNS, TLS, reset by a proxy) is in its source chain.
-fn download_request_failed(error: reqwest::Error) -> RegistryError {
-    let mut message = error.to_string();
+/// How long a registry request waits: to connect, and for each read. The
+/// read timeout resets on every chunk, so a large download on a slow line
+/// still works, while a connection that stalls (a proxy that accepts and
+/// never answers, a half-open TCP connection) fails and is retried.
+#[derive(Debug, Clone, Copy)]
+struct Timeouts {
+    connect: Duration,
+    read: Duration,
+}
+
+const REGISTRY_TIMEOUTS: Timeouts = Timeouts {
+    connect: Duration::from_secs(10),
+    read: Duration::from_secs(30),
+};
+
+fn registry_http_client_with(timeouts: Timeouts) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .user_agent(REGISTRY_USER_AGENT)
+        .connect_timeout(timeouts.connect)
+        .read_timeout(timeouts.read)
+}
+
+/// Waits before each retry of a registry request: connection errors,
+/// timeouts, 429 and 5xx answers are retried three times, so a request is
+/// tried four times in all. Other 4xx answers are never retried. Each wait
+/// gets up to a quarter more at random, so clients don't all retry at once
+/// after a registry blip, and a 429's `Retry-After` (up to
+/// [`MAX_RETRY_AFTER`]) is waited out in full.
+const RETRY_DELAYS: [Duration; 3] = if cfg!(test) {
+    [
+        Duration::from_millis(5),
+        Duration::from_millis(10),
+        Duration::from_millis(20),
+    ]
+} else {
+    [
+        Duration::from_millis(500),
+        Duration::from_millis(1000),
+        Duration::from_millis(2000),
+    ]
+};
+
+/// The most the optional check for an unscoped package that a bare name's
+/// official package shadows may take.
+const SHADOW_CHECK_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(3)
+};
+
+/// The longest `Retry-After` honored; a longer one waits this long.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
+
+/// How long to wait before retry number `retry` (0-based): the base delay
+/// with up to 25% jitter, and at least `retry_after`.
+fn retry_delay(retry: usize, retry_after: Option<Duration>) -> Duration {
+    let base = RETRY_DELAYS[retry];
+    let jitter_ms = rand::random_range(0..=base.as_millis() as u64 / 4);
+    let delay = base + Duration::from_millis(jitter_ms);
+    retry_after.map_or(delay, |after| delay.max(after.min(MAX_RETRY_AFTER)))
+}
+
+/// A `Retry-After`: delay seconds, or an HTTP date (a date already past is
+/// no wait). [`retry_delay`] caps it at [`MAX_RETRY_AFTER`].
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let value = headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim();
+    retry_after_value(value, chrono::Utc::now())
+}
+
+fn retry_after_value(value: &str, now: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let date = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+    Some(
+        (date.with_timezone(&chrono::Utc) - now)
+            .to_std()
+            .unwrap_or(Duration::ZERO),
+    )
+}
+
+/// Whether an answer is worth another try: rate limited, or a server error.
+fn retryable_status(status: reqwest::StatusCode) -> bool {
+    status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
+}
+
+fn attempts_word(attempts: u32) -> String {
+    match attempts {
+        1 => "1 attempt".to_string(),
+        n => format!("{n} attempts"),
+    }
+}
+
+/// A URL safe to log or show: without its query and fragment (a CDN
+/// download URL is signed there; a custom registry may carry a token) and
+/// without user info (`https://user:secret@host/`).
+/// `text` with the user info of every URL in it removed
+/// (`https://user:secret@host/` becomes `https://host/`): a catch-all for
+/// log lines and error reports that may quote a registry URL. Queries are
+/// left alone; use [`redact_url`] where the text is one URL.
+pub fn redact_urls_in_text(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("://") || !text.contains('@') {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(index) = rest.find("://") {
+        let (before, after) = rest.split_at(index + 3);
+        out.push_str(before);
+        // The authority ends at the path, query, fragment, or anything that
+        // can't be in it (whitespace, quotes, brackets around the URL).
+        let end = after
+            .find(|c: char| {
+                matches!(
+                    c,
+                    // Not `,` `(` `)` `'`: they are legal in user info
+                    // (`https://u:pa,ss@host`), and stopping at them
+                    // would leave the password in place.
+                    '/' | '?' | '#' | '"' | '<' | '>' | '[' | ']' | '{' | '}' | '`'
+                ) || c.is_whitespace()
+            })
+            .unwrap_or(after.len());
+        let authority = &after[..end];
+        match authority.rfind('@') {
+            Some(at) => out.push_str(&authority[at + 1..]),
+            None => out.push_str(authority),
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
+}
+
+pub fn redact_url(url: &str) -> String {
+    let without_query = url.split(['?', '#']).next().unwrap_or(url);
+    let (scheme, rest) = match without_query.find("://") {
+        Some(index) => without_query.split_at(index + 3),
+        None => ("", without_query),
+    };
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(authority_end);
+    // The last `@` ends the user info: a password may itself contain `@`.
+    let host = authority
+        .rfind('@')
+        .map_or(authority, |at| &authority[at + 1..]);
+    format!("{scheme}{host}{path}")
+}
+
+/// Whether a request error is worth another try: no connection, a
+/// timeout, or the connection dropped while sending or reading.
+fn retryable(error: &reqwest::Error) -> bool {
+    error.is_connect()
+        || error.is_timeout()
+        || error.is_request()
+        || error.is_body()
+        || error.is_decode()
+}
+
+fn body_error_inside(error: &reqwest::Error) -> bool {
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if cause
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(reqwest::Error::is_body)
+        {
+            return true;
+        }
+        source = cause.source();
+    }
+    false
+}
+
+/// What went wrong, without the URL (the caller names it, redacted).
+/// reqwest's own message is only `error sending request`; the cause
+/// (refused, DNS, TLS, reset by a proxy) is in its source chain.
+fn describe(error: reqwest::Error) -> String {
+    let kind = if error.is_timeout() {
+        "timed out"
+    } else if error.is_connect() {
+        "connection failed"
+    } else if error.is_body() || body_error_inside(&error) {
+        // `Response::bytes()` labels a body cut short a decode error, with
+        // the body error inside.
+        "reading the answer failed"
+    } else if error.is_decode() {
+        "could not decode the answer"
+    } else if error.is_request() {
+        "connection error"
+    } else {
+        "request failed"
+    };
+    let error = error.without_url();
+    let mut message = format!("{kind}: {error}");
     let mut source = std::error::Error::source(&error);
     while let Some(cause) = source {
         message.push_str(": ");
         message.push_str(&cause.to_string());
         source = cause.source();
     }
-    RegistryError::DownloadRequestFailed { message }
+    message
+}
+
+/// A registry answer, read in full, and how many tries it took.
+struct Fetched {
+    status: reqwest::StatusCode,
+    content_length: Option<u64>,
+    body: bytes::Bytes,
+    attempts: u32,
+}
+
+const ERROR_BODY_LIMIT: usize = 512;
+
+/// GET `url` with `client`, retrying connection errors, timeouts, 429 and
+/// 5xx answers after each of [`RETRY_DELAYS`] (see [`retry_delay`]). Gives
+/// the last answer (which may still be a 429 or 5xx), or the last error and
+/// the number of attempts.
+async fn get_with_retry(
+    client: &reqwest::Client,
+    url: &str,
+    prepare: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> std::result::Result<Fetched, (reqwest::Error, u32)> {
+    get_with_retries(client, url, RETRY_DELAYS.len(), prepare).await
+}
+
+/// [`get_with_retry`] with at most `retries` retries (0: one attempt).
+async fn get_with_retries(
+    client: &reqwest::Client,
+    url: &str,
+    retries: usize,
+    prepare: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> std::result::Result<Fetched, (reqwest::Error, u32)> {
+    let retries = retries.min(RETRY_DELAYS.len());
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        let last = attempts as usize > retries;
+        let outcome = async {
+            let mut response = prepare(client.get(url)).send().await?;
+            let status = response.status();
+            let content_length = response.content_length();
+            let wait = retry_after(response.headers());
+            let body = if status.is_success() {
+                response.bytes().await?
+            } else {
+                // A failed body read doesn't change the HTTP status or make
+                // a 4xx retryable. Keep only enough body for the diagnostic.
+                let mut body = BytesMut::new();
+                while body.len() < ERROR_BODY_LIMIT {
+                    let Ok(Some(chunk)) = response.chunk().await else {
+                        break;
+                    };
+                    body.extend_from_slice(
+                        &chunk[..chunk.len().min(ERROR_BODY_LIMIT - body.len())],
+                    );
+                }
+                body.freeze()
+            };
+            Ok::<_, reqwest::Error>((status, content_length, wait, body))
+        }
+        .await;
+        let wait = match outcome {
+            Ok((status, content_length, _, body)) if !retryable_status(status) || last => {
+                return Ok(Fetched {
+                    status,
+                    content_length,
+                    body,
+                    attempts,
+                })
+            }
+            Err(error) if !retryable(&error) || last => return Err((error, attempts)),
+            Ok((status, _, wait, _)) => {
+                debug!("GET {} answered {status}; retrying", redact_url(url));
+                wait
+            }
+            Err(error) => {
+                debug!(
+                    "GET {} failed ({}); retrying",
+                    redact_url(url),
+                    describe(error)
+                );
+                None
+            }
+        };
+        tokio::time::sleep(retry_delay(attempts as usize - 1, wait)).await;
+    }
+}
+
+/// A registry GET outside [`RegistryClient`] (search, ...) with the same
+/// retry policy as package info and downloads: connection errors, timeouts
+/// and 5xx answers are retried after each of [`RETRY_DELAYS`]. Gives the
+/// final status and body; a request that never got an answer is
+/// [`RegistryError::RequestFailed`], naming the URL without its query.
+pub async fn get_registry_with_retry(
+    client: &reqwest::Client,
+    url: &str,
+    prepare: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> Result<(reqwest::StatusCode, bytes::Bytes)> {
+    get_with_retry(client, url, prepare)
+        .await
+        .map(|fetched| (fetched.status, fetched.body))
+        .map_err(|(error, attempts)| RegistryError::RequestFailed {
+            url: redact_url(url),
+            attempts,
+            cause: describe(error),
+        })
 }
 
 #[derive(Clone)]
@@ -232,11 +610,21 @@ pub trait AuthProvider: Send + Sync {
 
 impl RegistryClient {
     pub fn new(config: RegistryConfig, auth_provider: Option<Arc<dyn AuthProvider>>) -> Self {
+        Self::with_timeouts(config, auth_provider, REGISTRY_TIMEOUTS)
+    }
+
+    fn with_timeouts(
+        config: RegistryConfig,
+        auth_provider: Option<Arc<dyn AuthProvider>>,
+        timeouts: Timeouts,
+    ) -> Self {
         Self {
             config,
             auth_provider,
-            client: registry_http_client().build().expect("registry client"),
-            download_client: registry_http_client()
+            client: registry_http_client_with(timeouts)
+                .build()
+                .expect("registry client"),
+            download_client: registry_http_client_with(timeouts)
                 .no_gzip()
                 .no_brotli()
                 .no_deflate()
@@ -271,23 +659,53 @@ impl RegistryClient {
         force_download: bool,
         progress_bar: Option<ProgressBarCallback>,
     ) -> Result<ResolvedPackage> {
+        let registry = registry_url.unwrap_or(&self.config.default_registry);
+        self.resolve_package_with_official_probe(
+            source,
+            Some(registry),
+            force_download,
+            progress_bar,
+            is_public_registry(registry),
+        )
+        .await
+    }
+
+    /// [`resolve_package`] with the official-scope probe decision explicit.
+    /// Production derives it from [`is_public_registry`]; tests set it to
+    /// exercise public-registry behavior against a loopback registry without
+    /// ever contacting the real registry.
+    async fn resolve_package_with_official_probe(
+        &self,
+        source: &str,
+        registry_url: Option<&str>,
+        force_download: bool,
+        progress_bar: Option<ProgressBarCallback>,
+        probe_official_scope: bool,
+    ) -> Result<ResolvedPackage> {
         if is_local_source(source) {
             return self.resolve_local_package(source);
         }
 
         // It's a registry package
         let registry = registry_url.unwrap_or(&self.config.default_registry);
-        let package_spec = parse_package_spec(source)?;
+        let (requested_spec, explicit_unscoped) = parse_requested_package(source)?;
 
         info!(
             "Resolving package: {} from registry: {}",
-            format_package_spec(&package_spec),
-            registry
+            source,
+            redact_url(registry)
         );
 
-        // Get package information
-        let package_info = self
-            .get_package_info(registry, &package_spec, !force_download)
+        // Get package information. A bare name may resolve to the official
+        // scope, so the spec used from here on is the one that was found.
+        let (package_spec, package_info, shadows_unscoped) = self
+            .lookup_package_info(
+                registry,
+                requested_spec,
+                explicit_unscoped,
+                !force_download,
+                probe_official_scope,
+            )
             .await?;
 
         if package_info.is_legacy {
@@ -302,8 +720,21 @@ impl RegistryClient {
             version: None,
         };
 
-        // Determine version to use
-        let version = determine_version(&package_spec, &package_info)?;
+        // Determine version to use. When the official package shadows an
+        // unscoped one, the error names how to ask for the unscoped one.
+        let version =
+            determine_version(&package_spec, &package_info).map_err(|error| match error {
+                RegistryError::VersionNotFound { version, package } if shadows_unscoped => {
+                    RegistryError::VersionNotFound {
+                        version: version.clone(),
+                        package: format!(
+                            "{package} (for the unscoped package, use {})",
+                            package_selector(None, None, &package_spec.name, Some(&version))
+                        ),
+                    }
+                }
+                error => error,
+            })?;
 
         // Get or create cache directory
         let artifact = &package_info.versions[&version];
@@ -326,7 +757,15 @@ impl RegistryClient {
             || package_cache_dir.join(".dry_run_only").exists();
 
         let (package_dir, dry_run_only) = if should_download {
-            info!("Downloading package: {source}@{version}");
+            info!(
+                "Downloading package: {}",
+                package_selector(
+                    None,
+                    package_spec.scope.as_deref(),
+                    &package_spec.name,
+                    Some(&version)
+                )
+            );
             let (dir, dry_run_only) = self
                 .download_and_extract_package(
                     registry,
@@ -359,10 +798,12 @@ impl RegistryClient {
             package_dir,
             dry_run_only,
             registry_metadata: Some(RegistryPackageMetadata {
-                registry_base_url: registry.to_string(),
+                // Shown to users as a link: never with credentials.
+                registry_base_url: redact_url(registry),
                 package_web_path,
                 access: package_info.access.clone(),
             }),
+            shadows_unscoped,
         })
     }
 
@@ -406,7 +847,76 @@ impl RegistryClient {
             package_dir: path,
             dry_run_only: false,
             registry_metadata: None,
+            shadows_unscoped: false,
         })
+    }
+
+    /// Looks `spec` up in the registry. On the public registry
+    /// (`probe_official_scope`) a bare name (`pqc-audit`) is tried in the
+    /// official scope first (`@codemod/pqc-audit`), so nobody else can take
+    /// an official short name; only a definite 404 there allows the unscoped
+    /// lookup. Every other failure from that probe is returned as-is: a
+    /// restricted, throttled or unreachable public registry must never make
+    /// a bare name silently run a different package. A custom registry has
+    /// its own scopes and no official one: `probe_official_scope` is false,
+    /// and bare names are looked up as written. A scoped name, or one written
+    /// `@/name` (`explicit_unscoped`), is looked up as written on either
+    /// registry. The flag returned is whether the official package was
+    /// chosen over an existing unscoped one.
+    async fn lookup_package_info(
+        &self,
+        registry_url: &str,
+        spec: PackageSpec,
+        explicit_unscoped: bool,
+        use_cache: bool,
+        probe_official_scope: bool,
+    ) -> Result<(PackageSpec, Arc<PackageInfo>, bool)> {
+        if probe_official_scope && spec.scope.is_none() && !explicit_unscoped {
+            let official = PackageSpec {
+                scope: Some(OFFICIAL_SCOPE.to_string()),
+                ..spec.clone()
+            };
+            match self
+                .get_package_info(registry_url, &official, use_cache)
+                .await
+            {
+                Ok(info) => {
+                    debug!(
+                        "Bare name {} resolved to {}",
+                        spec.name,
+                        format_package_spec(&official)
+                    );
+                    // Only "it exists" counts: any error means we can't
+                    // tell, and the run goes on with the official package.
+                    // The check only adds a note, so it is one short try:
+                    // a throttled or slow registry doesn't hold the run.
+                    let shadows_unscoped = tokio::time::timeout(
+                        SHADOW_CHECK_TIMEOUT,
+                        self.fetch_package_info_with_retries(registry_url, &spec, 0),
+                    )
+                    .await
+                    .is_ok_and(|info| info.is_ok());
+                    if shadows_unscoped {
+                        info!(
+                            "{} also exists; {UNSCOPED_PREFIX}{} runs it",
+                            spec.name, spec.name
+                        );
+                    }
+                    return Ok((official, info, shadows_unscoped));
+                }
+                Err(RegistryError::PackageNotFound { .. }) => {
+                    debug!(
+                        "No {}/{}; looking up the unscoped package",
+                        OFFICIAL_SCOPE, spec.name
+                    );
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let info = self
+            .get_package_info(registry_url, &spec, use_cache)
+            .await?;
+        Ok((spec, info, false))
     }
 
     async fn get_package_info(
@@ -477,6 +987,16 @@ impl RegistryClient {
         registry_url: &str,
         spec: &PackageSpec,
     ) -> Result<PackageInfo> {
+        self.fetch_package_info_with_retries(registry_url, spec, RETRY_DELAYS.len())
+            .await
+    }
+
+    async fn fetch_package_info_with_retries(
+        &self,
+        registry_url: &str,
+        spec: &PackageSpec,
+        retries: usize,
+    ) -> Result<PackageInfo> {
         let package_path = if let Some(scope) = &spec.scope {
             format!("{}/{}", scope, spec.name)
         } else {
@@ -484,45 +1004,51 @@ impl RegistryClient {
         };
 
         let url = format!("{registry_url}/api/v1/registry/packages/{package_path}");
-        debug!("Fetching package info from: {url}");
-
-        let mut request = self
-            .client
-            .get(&url)
-            .header("x-supports-dry-run-only", "true");
+        debug!("Fetching package info from: {}", redact_url(&url));
 
         // Add authentication header if available
-        if let Some(auth_provider) = &self.auth_provider {
-            if let Ok(Some(auth)) = auth_provider.get_auth_for_registry(registry_url) {
-                request = request.header(
-                    "Authorization",
-                    format!("Bearer {}", auth.tokens.access_token),
-                );
+        let token = self.auth_provider.as_ref().and_then(|auth_provider| {
+            auth_provider
+                .get_auth_for_registry(registry_url)
+                .ok()
+                .flatten()
+                .map(|auth| auth.tokens.access_token)
+        });
+        let response = get_with_retries(&self.client, &url, retries, |request| {
+            let request = request.header("x-supports-dry-run-only", "true");
+            match &token {
+                Some(token) => request.header("Authorization", format!("Bearer {token}")),
+                None => request,
             }
-        }
+        })
+        .await
+        .map_err(|(error, attempts)| RegistryError::RequestFailed {
+            url: redact_url(&url),
+            attempts,
+            cause: describe(error),
+        })?;
 
-        let response = request.send().await?;
-
-        if !response.status().is_success() {
-            let status = response.status();
+        if !response.status.is_success() {
+            let status = response.status;
             if status == reqwest::StatusCode::NOT_FOUND {
                 return Err(RegistryError::PackageNotFound {
-                    package: format_package_spec(spec),
+                    package: display_package_spec(spec, None),
                 });
             } else if status == reqwest::StatusCode::FORBIDDEN {
                 return Err(RegistryError::AccessDenied {
-                    package: format_package_spec(spec),
+                    package: display_package_spec(spec, None),
                 });
             }
 
-            let error_text = response.text().await.unwrap_or_default();
             return Err(RegistryError::FetchPackageInfoFailed {
+                url: redact_url(&url),
                 status: status.into(),
-                message: error_text,
+                attempts: response.attempts,
+                message: String::from_utf8_lossy(&response.body).into_owned(),
             });
         }
 
-        let package_info: PackageInfo = response.json().await?;
+        let package_info: PackageInfo = serde_json::from_slice(&response.body)?;
         Ok(package_info)
     }
 
@@ -583,7 +1109,7 @@ impl RegistryClient {
         let download_url =
             format!("{registry_url}/api/v1/registry/packages/{package_path}/download/{version}");
 
-        debug!("Downloading package from: {download_url}");
+        debug!("Downloading package from: {}", redact_url(&download_url));
 
         // Get auth token if available
         let auth_token = if let Some(auth_provider) = &self.auth_provider {
@@ -689,51 +1215,63 @@ impl RegistryClient {
         extra_headers: Option<&[(&str, &str)]>,
         progress_bar: Option<ProgressBarCallback>,
     ) -> Result<BytesMut> {
-        // Get content length for progress tracking
+        // The size, for progress. Best effort: the GET below says why a
+        // download fails, after its retries.
         let mut head_request = self.download_client.head(url);
         if let Some(token) = auth_token {
             head_request = head_request.header("Authorization", format!("Bearer {token}"));
         }
-        if let Some(headers) = extra_headers {
-            for (key, value) in headers {
-                head_request = head_request.header(*key, *value);
+        for (key, value) in extra_headers.unwrap_or_default() {
+            head_request = head_request.header(*key, *value);
+        }
+        let head_size = match head_request.send().await {
+            // `content_length()` is the length of the body reqwest reads,
+            // and a HEAD answer has none: read the header.
+            Ok(head) if head.status().is_success() => head
+                .headers()
+                .get(reqwest::header::CONTENT_LENGTH)
+                .and_then(|value| value.to_str().ok()?.parse().ok())
+                .filter(|size: &u64| *size > 0),
+            Ok(_) => None,
+            Err(error) => {
+                debug!("HEAD {} failed: {}", redact_url(url), describe(error));
+                None
             }
-        }
+        };
 
-        let head_response = head_request.send().await.map_err(download_request_failed)?;
-
-        let total_size = head_response
-            .headers()
-            .get(CONTENT_LENGTH)
-            .and_then(|val| val.to_str().ok()?.parse().ok())
-            .unwrap_or(0);
-
-        // Download the actual data
-        let mut get_request = self.download_client.get(url);
-        if let Some(token) = auth_token {
-            get_request = get_request.header("Authorization", format!("Bearer {token}"));
-        }
-        if let Some(headers) = extra_headers {
-            for (key, value) in headers {
-                get_request = get_request.header(*key, *value);
+        let response = get_with_retry(&self.download_client, url, |mut request| {
+            if let Some(token) = auth_token {
+                request = request.header("Authorization", format!("Bearer {token}"));
             }
-        }
+            for (key, value) in extra_headers.unwrap_or_default() {
+                request = request.header(*key, *value);
+            }
+            request
+        })
+        .await
+        .map_err(|(error, attempts)| RegistryError::DownloadRequestFailed {
+            message: format!(
+                "GET {} failed ({}): {}",
+                redact_url(url),
+                attempts_word(attempts),
+                describe(error)
+            ),
+        })?;
 
-        let response = get_request.send().await.map_err(download_request_failed)?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let error_text = response.text().await.unwrap_or_default();
+        if !response.status.is_success() {
             return Err(RegistryError::DownloadFailed {
-                status: status.into(),
-                message: error_text,
+                url: redact_url(url),
+                status: response.status.into(),
+                attempts: response.attempts,
+                message: String::from_utf8_lossy(&response.body).into_owned(),
             });
         }
 
+        // The download client never decodes, so the length is the body's.
+        let total_size = head_size.or(response.content_length).unwrap_or(0);
         let mut package_data = BytesMut::new();
-        let bytes = response.bytes().await.map_err(download_request_failed)?;
-        package_data.extend_from_slice(&bytes);
-        let downloaded = bytes.len() as u64;
+        package_data.extend_from_slice(&response.body);
+        let downloaded = response.body.len() as u64;
 
         if let Some(callback) = &progress_bar {
             callback(downloaded, total_size);
@@ -755,6 +1293,109 @@ impl Default for RegistryClient {
     fn default() -> Self {
         Self::new(RegistryConfig::default(), None)
     }
+}
+
+/// The public registry, the only one that owns [`OFFICIAL_SCOPE`].
+pub const PUBLIC_REGISTRY_URL: &str = "https://app.codemod.com";
+
+/// The scope of Codemod's official packages. On the public registry a bare
+/// package name (`pqc-audit`) resolves here first: see
+/// [`RegistryClient::resolve_package`].
+pub const OFFICIAL_SCOPE: &str = "@codemod";
+
+/// Whether `registry_url` is the public registry, whose official scope owns
+/// short names. Only there is a bare name probed in `@codemod` first; a
+/// custom (for example enterprise) registry has its own scopes, so its bare
+/// names are looked up as written. Compare the parsed URL so a trailing
+/// slash, a different case or an explicit default port still counts as
+/// public, while a lookalike host or a URL with a path/query never does.
+pub fn is_public_registry(registry_url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(registry_url) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && url.host_str() == Some("app.codemod.com")
+        && url.port_or_known_default() == Some(443)
+        && matches!(url.path(), "" | "/")
+        && url.query().is_none()
+        && url.fragment().is_none()
+}
+
+/// A command argument for a known registry package, not a web path or a
+/// raw metadata field. Unscoped packages use `@/` so an official package
+/// can never shadow them. With a public registry URL, an official package
+/// may use its short name; pass `None` when only the exact scope will do.
+pub fn package_selector(
+    registry_url: Option<&str>,
+    scope: Option<&str>,
+    name: &str,
+    version: Option<&str>,
+) -> String {
+    let name = match scope {
+        Some(scope)
+            if scope.trim_start_matches('@') == OFFICIAL_SCOPE.trim_start_matches('@')
+                && registry_url.is_some_and(is_public_registry) =>
+        {
+            name.to_string()
+        }
+        Some(scope) => format!("{}/{name}", normalize_scope(scope)),
+        None => format!("{UNSCOPED_PREFIX}{name}"),
+    };
+    match version {
+        Some(version) => format!("{name}@{version}"),
+        None => name,
+    }
+}
+
+pub fn display_package_spec(spec: &PackageSpec, registry_url: Option<&str>) -> String {
+    package_selector(
+        registry_url,
+        spec.scope.as_deref(),
+        &spec.name,
+        spec.version.as_deref(),
+    )
+}
+
+/// Written before a name, `@/` asks for the unscoped package: `@/pqc-audit`
+/// is the unscoped `pqc-audit`, never `@codemod/pqc-audit`.
+pub const UNSCOPED_PREFIX: &str = "@/";
+
+/// A registry name as typed, and whether it was written `@/name` (the
+/// unscoped package, with no lookup in the official scope).
+pub fn parse_requested_package(source: &str) -> Result<(PackageSpec, bool)> {
+    match source.strip_prefix(UNSCOPED_PREFIX) {
+        Some(rest) => {
+            let spec = parse_package_spec(rest)?;
+            if spec.scope.is_some() {
+                return Err(RegistryError::InvalidScopedPackageName {
+                    name: source.to_string(),
+                });
+            }
+            Ok((spec, true))
+        }
+        None => Ok((parse_package_spec(source)?, false)),
+    }
+}
+
+/// The one line to show when a bare name ran the official package though an
+/// unscoped package of that name exists too.
+pub fn shadow_notice(spec: &PackageSpec) -> String {
+    format!(
+        "{name} is {OFFICIAL_SCOPE}/{name}; an unscoped {name} exists too, run it as {unscoped}",
+        name = spec.name,
+        unscoped = package_selector(None, None, &spec.name, None)
+    )
+}
+
+/// [`display_package_spec`] for a resolved package ID. Local paths and
+/// invalid names are returned as is.
+pub fn display_package_name(source: &str, registry_url: Option<&str>) -> String {
+    if is_local_source(source) {
+        return source.to_string();
+    }
+    parse_requested_package(source)
+        .map(|(spec, _)| display_package_spec(&spec, registry_url))
+        .unwrap_or_else(|_| source.to_string())
 }
 
 /// Whether `source` names a package directory on this machine (`./x`,
@@ -902,7 +1543,7 @@ fn determine_version(spec: &PackageSpec, package_info: &PackageInfo) -> Result<S
 
         return Err(RegistryError::VersionNotFound {
             version: selector.clone(),
-            package: format_package_spec(spec),
+            package: package_selector(None, spec.scope.as_deref(), &spec.name, None),
         });
     }
 
@@ -928,7 +1569,7 @@ fn determine_version(spec: &PackageSpec, package_info: &PackageInfo) -> Result<S
         .filter(|version| package_info.versions.contains_key(*version))
         .cloned()
         .ok_or_else(|| RegistryError::NoVersionAvailable {
-            package: format_package_spec(spec),
+            package: display_package_spec(spec, None),
         })
 }
 
@@ -955,18 +1596,23 @@ fn validate_package_structure(package_dir: &Path) -> Result<()> {
 
 fn install_archive(reader: impl std::io::Read, dst: &Path) -> Result<()> {
     let staging = TempDir::new_in(dst.parent().expect("cache entry has a parent"))?;
-    for entry in tar::Archive::new(reader).entries()? {
-        let mut entry = entry?;
-        let kind = entry.header().entry_type();
-        if !(kind.is_dir() || kind.is_file()) || !entry.unpack_in(staging.path())? {
-            return Err(RegistryError::InvalidArchiveEntry);
-        }
-    }
+    unpack_archive(reader, staging.path())?;
     validate_package_structure(staging.path())?;
     if dst.exists() {
         fs::remove_dir_all(dst)?;
     }
     fs::rename(staging.path(), dst)?;
+    Ok(())
+}
+
+fn unpack_archive(reader: impl std::io::Read, dst: &Path) -> Result<()> {
+    for entry in tar::Archive::new(reader).entries()? {
+        let mut entry = entry?;
+        let kind = entry.header().entry_type();
+        if !(kind.is_dir() || kind.is_file()) || !entry.unpack_in(dst)? {
+            return Err(RegistryError::InvalidArchiveEntry);
+        }
+    }
     Ok(())
 }
 
@@ -980,6 +1626,136 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+
+    #[test]
+    fn redact_url_drops_user_info_query_and_fragment() {
+        assert_eq!(
+            redact_url("https://bob:s3cr@t@registry.example.com:8443/api/v1/x?token=abc#frag"),
+            "https://registry.example.com:8443/api/v1/x"
+        );
+        assert_eq!(
+            redact_url("https://tok@registry.example.com"),
+            "https://registry.example.com"
+        );
+        // An `@` in the path is not user info.
+        assert_eq!(
+            redact_url("https://cdn.example.com/pkg/@scope/name.tgz?X-Amz-Signature=1"),
+            "https://cdn.example.com/pkg/@scope/name.tgz"
+        );
+        assert_eq!(redact_url("http://127.0.0.1:9/a"), "http://127.0.0.1:9/a");
+    }
+
+    #[test]
+    fn retry_after_takes_seconds_or_an_http_date() {
+        let now = chrono::DateTime::parse_from_rfc2822("Wed, 21 Oct 2015 07:28:00 GMT")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        assert_eq!(retry_after_value("7", now), Some(Duration::from_secs(7)));
+        assert_eq!(
+            retry_after_value("Wed, 21 Oct 2015 07:28:20 GMT", now),
+            Some(Duration::from_secs(20))
+        );
+        // A date already past: no wait.
+        assert_eq!(
+            retry_after_value("Wed, 21 Oct 2015 07:00:00 GMT", now),
+            Some(Duration::ZERO)
+        );
+        // Far ahead: the retry caps it.
+        let far = retry_after_value("Thu, 22 Oct 2015 07:28:00 GMT", now);
+        assert_eq!(far, Some(Duration::from_secs(86_400)));
+        assert!(retry_delay(0, far) <= MAX_RETRY_AFTER);
+        assert_eq!(retry_after_value("soon", now), None);
+    }
+
+    #[test]
+    fn redact_urls_in_text_handles_user_info_punctuation() {
+        for secret in ["pa,ss", "pa(ss)", "pa'ss", "a,b(c)'d"] {
+            let text =
+                format!("error sending request for url (https://bob:{secret}@reg.example/api)");
+            let redacted = redact_urls_in_text(&text);
+            assert!(!redacted.contains(secret), "{redacted}");
+            assert_eq!(
+                redacted,
+                "error sending request for url (https://reg.example/api)"
+            );
+        }
+        // A URL ending at `,` or `)` keeps the text after it.
+        assert_eq!(
+            redact_urls_in_text("see (https://h.example), then bob@x.example"),
+            "see (https://h.example), then bob@x.example"
+        );
+    }
+
+    #[test]
+    fn redact_urls_in_text_drops_user_info_everywhere() {
+        let text = "GET http://bob:hunter2@127.0.0.1:9/api?q=1 failed (\"https://tok@h.example/x\"), see https://docs.example/a@b";
+        assert_eq!(
+            redact_urls_in_text(text),
+            "GET http://127.0.0.1:9/api?q=1 failed (\"https://h.example/x\"), see https://docs.example/a@b"
+        );
+        assert!(matches!(
+            redact_urls_in_text("nothing to see: user@example.com"),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn registry_config_and_tokens_debug_hide_credentials() {
+        let config = RegistryConfig {
+            default_registry: "https://alice:hunter2@registry.example".to_string(),
+            cache_dir: PathBuf::from("/cache"),
+        };
+        let debug = format!("{config:?}");
+        assert!(debug.contains("https://registry.example"), "{debug}");
+        assert!(
+            !debug.contains("hunter2") && !debug.contains("alice"),
+            "{debug}"
+        );
+        let tokens = AuthTokens {
+            access_token: "acc-secret".to_string(),
+            refresh_token: Some("ref-secret".to_string()),
+        };
+        let debug = format!("{tokens:?}");
+        assert!(!debug.contains("secret"), "{debug}");
+    }
+
+    #[tokio::test]
+    async fn reqwest_errors_lose_url_credentials() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = closed.local_addr().unwrap();
+        drop(closed);
+        let error = reqwest::get(format!("http://bob:hunter2@{address}/x?token=letmein"))
+            .await
+            .expect_err("nothing listens");
+        let error: RegistryError = error.into();
+        let mut chain = format!("{error}");
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            chain.push_str(&format!(" | {cause} | {cause:?}"));
+            source = cause.source();
+        }
+        assert!(chain.contains(&address.to_string()), "{chain}");
+        for secret in ["bob", "hunter2", "letmein"] {
+            assert!(!chain.contains(secret), "{secret} leaked: {chain}");
+        }
+    }
+
+    #[tokio::test]
+    async fn retry_error_never_shows_url_credentials() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = closed.local_addr().unwrap();
+        drop(closed);
+        let url = format!("http://bob:hunter2@{address}/api/v1/registry/search?token=letmein");
+        let client = registry_http_client().build().unwrap();
+        let error = get_registry_with_retry(&client, &url, |request| request)
+            .await
+            .expect_err("nothing listens");
+        let message = error.to_string();
+        assert!(message.contains(&format!("http://{address}/api/v1/registry/search")));
+        for secret in ["bob", "hunter2", "letmein", "token"] {
+            assert!(!message.contains(secret), "{secret} leaked: {message}");
+        }
+    }
 
     #[test]
     fn registry_validation_and_cache_recognize_typescript_workflows() {
@@ -1437,14 +2213,43 @@ mod tests {
     async fn spawn_routes(
         routes: impl FnOnce(&str) -> Vec<Route>,
     ) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+        spawn_flaky(routes, Vec::new()).await
+    }
+
+    /// How a request goes wrong before the route answers.
+    #[derive(Clone, Copy)]
+    enum Fault {
+        /// Answer with this status.
+        Status(u16),
+        /// Close the connection without answering.
+        Drop,
+        /// Answer 429 with `Retry-After: <seconds>`.
+        RateLimited(u64),
+        /// Promise a longer body than is sent, then close.
+        ShortBody,
+    }
+
+    /// [`spawn_routes`], where the first GETs of a path meet its faults,
+    /// one per request, in order.
+    async fn spawn_flaky(
+        routes: impl FnOnce(&str) -> Vec<Route>,
+        faults: Vec<(&'static str, Vec<Fault>)>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let url = format!("http://{}", listener.local_addr().expect("address"));
         let routes = Arc::new(routes(&url));
+        let faults = Arc::new(Mutex::new(
+            faults
+                .into_iter()
+                .map(|(path, faults)| (path, std::collections::VecDeque::from(faults)))
+                .collect::<HashMap<_, _>>(),
+        ));
         let heads = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&heads);
         let handle = tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let routes = Arc::clone(&routes);
+                let faults = Arc::clone(&faults);
                 let heads = Arc::clone(&recorded);
                 tokio::spawn(async move {
                     let Some(head) = read_request_head(&mut stream).await else {
@@ -1454,6 +2259,45 @@ mod tests {
                     let mut line = head.lines().next().unwrap_or_default().split_whitespace();
                     let method = line.next().unwrap_or_default();
                     let path = line.next().unwrap_or_default();
+                    // GETs only: a download's HEAD is best effort.
+                    let fault = (method == "GET")
+                        .then(|| {
+                            faults
+                                .lock()
+                                .expect("faults")
+                                .get_mut(path)
+                                .and_then(|faults| faults.pop_front())
+                        })
+                        .flatten();
+                    match fault {
+                        Some(Fault::Drop) => return,
+                        Some(Fault::RateLimited(seconds)) => {
+                            let response = format!(
+                                "HTTP/1.1 429 Too Many Requests\r\nRetry-After: {seconds}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            );
+                            let _ = stream.write_all(response.as_bytes()).await;
+                            let _ = stream.shutdown().await;
+                            return;
+                        }
+                        Some(Fault::ShortBody) => {
+                            let _ = stream
+                                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nabc")
+                                .await;
+                            let _ = stream.shutdown().await;
+                            return;
+                        }
+                        Some(Fault::Status(status)) => {
+                            let body = format!("fault {status}");
+                            let response = format!(
+                                "HTTP/1.1 {status} Fault\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = stream.write_all(response.as_bytes()).await;
+                            let _ = stream.shutdown().await;
+                            return;
+                        }
+                        None => {}
+                    }
                     let response = match routes.iter().find(|route| route.path == path) {
                         Some(route) => {
                             let mut head = format!(
@@ -1627,6 +2471,339 @@ mod tests {
         server.abort();
     }
 
+    fn requests_to(heads: &Mutex<Vec<String>>, path: &str) -> usize {
+        let line = format!("GET {path} ");
+        heads
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|head| head.starts_with(&line))
+            .count()
+    }
+
+    #[tokio::test]
+    async fn package_info_is_fetched_again_after_a_5xx_or_a_dropped_connection() {
+        for fault in [Fault::Status(503), Fault::Drop] {
+            let archive = package_archive();
+            let (url, heads, server) = spawn_flaky(
+                |url| {
+                    let mut routes = vec![info_route(&archive, archive.len())];
+                    routes.extend(package_routes(url, false, archive.clone()));
+                    routes
+                },
+                vec![(INFO_PATH, vec![fault])],
+            )
+            .await;
+            let cache = tempfile::tempdir().unwrap();
+
+            resolve_from(&url, cache.path()).await.expect("resolution");
+
+            assert_eq!(requests_to(&heads, INFO_PATH), 2);
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_package_download_is_tried_again_after_a_5xx_or_a_dropped_connection() {
+        for fault in [Fault::Status(502), Fault::Drop] {
+            let archive = package_archive();
+            let (url, heads, server) = spawn_flaky(
+                |url| {
+                    let mut routes = vec![info_route(&archive, archive.len())];
+                    routes.extend(package_routes(url, true, archive.clone()));
+                    routes
+                },
+                vec![(DOWNLOAD_PATH, vec![fault]), (CDN_PATH, vec![fault])],
+            )
+            .await;
+            let cache = tempfile::tempdir().unwrap();
+
+            resolve_from(&url, cache.path()).await.expect("resolution");
+
+            assert_eq!(requests_to(&heads, DOWNLOAD_PATH), 2);
+            assert_eq!(requests_to(&heads, CDN_PATH), 2);
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_4xx_is_never_retried() {
+        let archive = package_archive();
+        let (url, heads, server) = spawn_flaky(
+            |url| {
+                let mut routes = vec![info_route(&archive, archive.len())];
+                routes.extend(package_routes(url, false, archive.clone()));
+                routes
+            },
+            vec![
+                (INFO_PATH, vec![Fault::Status(401)]),
+                (DOWNLOAD_PATH, vec![Fault::Status(400)]),
+            ],
+        )
+        .await;
+        let cache = tempfile::tempdir().unwrap();
+
+        let error = resolve_from(&url, cache.path()).await.unwrap_err();
+        let message = error.to_string();
+        assert!(
+            matches!(
+                error,
+                RegistryError::FetchPackageInfoFailed {
+                    status: 401,
+                    attempts: 1,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        assert!(
+            message.contains(&format!("{url}{INFO_PATH}"))
+                && message.contains("HTTP 401, 1 attempt)"),
+            "{message}"
+        );
+        assert_eq!(requests_to(&heads, INFO_PATH), 1);
+
+        let error = resolve_from(&url, cache.path()).await.unwrap_err();
+        assert!(
+            matches!(
+                error,
+                RegistryError::DownloadFailed {
+                    status: 400,
+                    attempts: 1,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        assert_eq!(requests_to(&heads, DOWNLOAD_PATH), 1);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_429_is_retried_after_its_retry_after() {
+        let archive = package_archive();
+        let (url, heads, server) = spawn_flaky(
+            |url| {
+                let mut routes = vec![info_route(&archive, archive.len())];
+                routes.extend(package_routes(url, false, archive.clone()));
+                routes
+            },
+            vec![(INFO_PATH, vec![Fault::RateLimited(1)])],
+        )
+        .await;
+        let cache = tempfile::tempdir().unwrap();
+
+        let started = std::time::Instant::now();
+        resolve_from(&url, cache.path()).await.expect("resolution");
+
+        assert_eq!(requests_to(&heads, INFO_PATH), 2);
+        assert!(
+            started.elapsed() >= Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+        server.abort();
+    }
+
+    #[test]
+    fn retry_delays_have_jitter_and_honor_a_capped_retry_after() {
+        for (retry, &base) in RETRY_DELAYS.iter().enumerate() {
+            let delay = retry_delay(retry, None);
+            assert!(delay >= base && delay <= base + base / 4, "{delay:?}");
+            assert_eq!(
+                retry_delay(retry, Some(Duration::from_secs(5))),
+                Duration::from_secs(5)
+            );
+            assert_eq!(
+                retry_delay(retry, Some(Duration::from_secs(3600))),
+                MAX_RETRY_AFTER
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_body_cut_short_is_not_called_a_connection_error() {
+        let archive = package_archive();
+        let (url, heads, server) = spawn_flaky(
+            |_| vec![info_route(&archive, archive.len())],
+            vec![(INFO_PATH, vec![Fault::ShortBody; 4])],
+        )
+        .await;
+        let cache = tempfile::tempdir().unwrap();
+
+        let message = resolve_from(&url, cache.path())
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            message.contains("(4 attempts): reading the answer failed"),
+            "{message}"
+        );
+        assert!(!message.contains("connection error"), "{message}");
+        assert_eq!(requests_to(&heads, INFO_PATH), 4);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_server_that_never_answers_times_out_and_is_retried() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        let accepted = Arc::new(Mutex::new(0usize));
+        let count = Arc::clone(&accepted);
+        let server = tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                *count.lock().unwrap() += 1;
+                // Hold the connection open and never answer.
+                open.push(stream);
+            }
+        });
+        let cache = tempfile::tempdir().unwrap();
+        let client = RegistryClient::with_timeouts(
+            RegistryConfig {
+                default_registry: url.clone(),
+                cache_dir: cache.path().to_path_buf(),
+            },
+            None,
+            Timeouts {
+                connect: Duration::from_millis(200),
+                read: Duration::from_millis(200),
+            },
+        );
+
+        let error = tokio::time::timeout(
+            Duration::from_secs(20),
+            client.download_from_url(&url, None, None, None),
+        )
+        .await
+        .expect("the request gives up instead of hanging")
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("(4 attempts): timed out"), "{error}");
+        // The HEAD, then four GETs.
+        assert_eq!(*accepted.lock().unwrap(), 5);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn the_size_from_the_head_request_is_used_for_progress() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let Some(head) = read_request_head(&mut stream).await else {
+                        return;
+                    };
+                    // A chunked GET has no Content-Length, as CDNs and
+                    // proxies often answer; only the HEAD knows the size.
+                    let response: &[u8] = if head.starts_with("HEAD ") {
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n"
+                    } else {
+                        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+                    };
+                    let _ = stream.write_all(response).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        let cache = tempfile::tempdir().unwrap();
+        let client = RegistryClient::new(
+            RegistryConfig {
+                default_registry: url.clone(),
+                cache_dir: cache.path().to_path_buf(),
+            },
+            None,
+        );
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&seen);
+        let progress: ProgressBarCallback = Arc::new(Box::new(move |done, total| {
+            record.lock().unwrap().push((done, total));
+        }));
+        let body = client
+            .download_from_url(&url, None, None, Some(progress))
+            .await
+            .expect("download");
+        assert_eq!(&body[..], b"hello");
+        assert_eq!(*seen.lock().unwrap(), vec![(5, 5)]);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn the_last_error_names_the_url_the_status_and_the_attempts() {
+        let archive = package_archive();
+        let (url, heads, server) = spawn_flaky(
+            |_| vec![info_route(&archive, archive.len())],
+            vec![(INFO_PATH, vec![Fault::Status(500); 4])],
+        )
+        .await;
+        let cache = tempfile::tempdir().unwrap();
+
+        let message = resolve_from(&url, cache.path())
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            message.contains(&format!("{url}{INFO_PATH}"))
+                && message.contains("HTTP 500, 4 attempts)"),
+            "{message}"
+        );
+        assert_eq!(requests_to(&heads, INFO_PATH), 4);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_registry_is_named_with_the_error_kind_and_attempts() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let unreachable = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        let cache = tempfile::tempdir().unwrap();
+
+        let error = resolve_from(&unreachable, cache.path()).await.unwrap_err();
+
+        let message = error.to_string();
+        assert!(
+            matches!(error, RegistryError::RequestFailed { attempts: 4, .. }),
+            "{error:?}"
+        );
+        assert!(
+            message.contains(&format!(
+                "GET {unreachable}{INFO_PATH} failed (4 attempts): connection failed"
+            )),
+            "{message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_cdn_download_does_not_show_the_signed_query() {
+        let archive = package_archive();
+        let (url, _, server) = spawn_flaky(
+            |url| {
+                let mut routes = vec![info_route(&archive, archive.len())];
+                routes.extend(package_routes(url, true, archive.clone()));
+                routes
+            },
+            vec![(CDN_PATH, vec![Fault::Status(503); 4])],
+        )
+        .await;
+        let cache = tempfile::tempdir().unwrap();
+
+        let message = resolve_from(&url, cache.path())
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            message.contains("/cdn/example/1.0.0/public.tar.gz (HTTP 503, 4 attempts)"),
+            "{message}"
+        );
+        assert!(!message.contains("X-Signature"), "{message}");
+        server.abort();
+    }
+
     #[tokio::test]
     async fn every_registry_request_names_the_cli_version() {
         let archive = package_archive();
@@ -1692,6 +2869,722 @@ mod tests {
                 server.abort();
             }
         }
+    }
+
+    const UNSCOPED_INFO_PATH: &str = "/api/v1/registry/packages/example";
+    const UNSCOPED_DOWNLOAD_PATH: &str = "/api/v1/registry/packages/example/download/1.0.0";
+    const OTHER_INFO_PATH: &str = "/api/v1/registry/packages/@other/example";
+    const OTHER_DOWNLOAD_PATH: &str = "/api/v1/registry/packages/@other/example/download/1.0.0";
+
+    /// A registry holding `example` under each of `scopes` (`None` for the
+    /// unscoped package).
+    async fn registry_with(
+        scopes: &[Option<&'static str>],
+    ) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+        let scopes = scopes.to_vec();
+        spawn_routes(move |_| {
+            let mut routes = Vec::new();
+            for scope in scopes {
+                let (info, download) = match scope {
+                    Some("@codemod") => (INFO_PATH, DOWNLOAD_PATH),
+                    Some("@other") => (OTHER_INFO_PATH, OTHER_DOWNLOAD_PATH),
+                    None => (UNSCOPED_INFO_PATH, UNSCOPED_DOWNLOAD_PATH),
+                    Some(other) => panic!("no fixture for {other}"),
+                };
+                routes.push(Route {
+                    path: info,
+                    headers: vec![("Content-Type", "application/json")],
+                    body: package_info_response("example", scope).into_bytes(),
+                });
+                routes.push(archive_route(download, package_archive()));
+            }
+            routes
+        })
+        .await
+    }
+
+    /// The URL of a loopback registry makes it a custom registry: no
+    /// official-scope probe, as in normal use.
+    async fn resolve_source(registry_url: &str, source: &str) -> Result<ResolvedPackage> {
+        resolve_source_with_official_probe(registry_url, source, false).await
+    }
+
+    /// A loopback registry standing in for the public registry: the official
+    /// scope probe is forced, so these tests never contact app.codemod.com.
+    /// URL classification itself is covered by
+    /// `only_the_public_registry_url_owns_the_official_scope`.
+    async fn resolve_public_source(registry_url: &str, source: &str) -> Result<ResolvedPackage> {
+        resolve_source_with_official_probe(registry_url, source, true).await
+    }
+
+    async fn resolve_source_with_official_probe(
+        registry_url: &str,
+        source: &str,
+        probe_official_scope: bool,
+    ) -> Result<ResolvedPackage> {
+        let cache = tempfile::tempdir().unwrap();
+        RegistryClient::new(
+            RegistryConfig {
+                default_registry: registry_url.to_string(),
+                cache_dir: cache.path().to_path_buf(),
+            },
+            None,
+        )
+        .resolve_package_with_official_probe(
+            source,
+            Some(registry_url),
+            false,
+            None,
+            probe_official_scope,
+        )
+        .await
+    }
+
+    fn info_requests(heads: &Mutex<Vec<String>>) -> Vec<String> {
+        heads
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|head| {
+                let path = head.strip_prefix("GET ")?.split_whitespace().next()?;
+                (!path.contains("/download/")).then(|| path.to_string())
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn custom_registry_bare_name_does_not_probe_the_official_scope() {
+        // A loopback URL is a custom registry: its scopes are its own, so a
+        // bare name is looked up as written even if an @codemod package of
+        // that name exists there.
+        let (url, heads, server) = registry_with(&[Some("@codemod"), None]).await;
+
+        let resolved = resolve_source(&url, "example").await.unwrap();
+
+        assert_eq!(format_package_spec(&resolved.spec), "example");
+        assert_eq!(info_requests(&heads), vec![UNSCOPED_INFO_PATH.to_string()]);
+        server.abort();
+    }
+
+    /// Routes for `example` under every scope the matrix uses, so a test can
+    /// see exactly which paths a resolution asked for.
+    fn all_scopes_routes(_: &str) -> Vec<Route> {
+        [
+            (Some("@codemod"), INFO_PATH, DOWNLOAD_PATH),
+            (None, UNSCOPED_INFO_PATH, UNSCOPED_DOWNLOAD_PATH),
+            (Some("@other"), OTHER_INFO_PATH, OTHER_DOWNLOAD_PATH),
+        ]
+        .into_iter()
+        .flat_map(|(scope, info, download)| {
+            [
+                Route {
+                    path: info,
+                    headers: vec![("Content-Type", "application/json")],
+                    body: package_info_response("example", scope).into_bytes(),
+                },
+                archive_route(download, package_archive()),
+            ]
+        })
+        .collect()
+    }
+
+    // Registry lookup matrix, public vs custom. Both are exercised on
+    // loopback servers; the public rows force the official-scope probe, since
+    // a loopback URL alone classifies as a custom registry.
+    //
+    // | official @codemod probe answer | public result | unscoped tried? |
+    // | --- | --- | --- |
+    // | 200 | official package (+ one short shadow check) | note only |
+    // | 404 | unscoped package | yes (the only allowed fallback) |
+    // | 401 | FetchPackageInfoFailed, 1 attempt | no |
+    // | 403 | AccessDenied | no |
+    // | 429 | FetchPackageInfoFailed, 4 attempts | no |
+    // | 5xx | FetchPackageInfoFailed, 4 attempts | no |
+    // | timeout | RequestFailed, 4 attempts | no |
+    // | offline / dropped connection | RequestFailed, 4 attempts | no |
+    //
+    // Scoped (@codemod/x, @other/x) and @/x forms are looked up as written on
+    // both registries: no probe decision, and a failure on their own path is
+    // final. On a custom registry none of the rows above reach the official
+    // path at all; a stalled unscoped path also never falls back to it.
+
+    #[test]
+    fn only_the_public_registry_url_owns_the_official_scope() {
+        for public in [
+            "https://app.codemod.com",
+            "https://app.codemod.com/",
+            "https://APP.CODEMOD.COM",
+            "https://app.codemod.com:443",
+            "https://token@app.codemod.com",
+        ] {
+            assert!(is_public_registry(public), "{public}");
+        }
+        for custom in [
+            "http://app.codemod.com",
+            "https://app.codemod.com:8443",
+            "https://app.codemod.com/enterprise",
+            "https://app.codemod.com?tenant=acme",
+            "https://app.codemod.com.evil.com",
+            "https://registry.example.com",
+            "http://127.0.0.1:1234",
+            "",
+            "not a url",
+        ] {
+            assert!(!is_public_registry(custom), "{custom}");
+        }
+    }
+
+    #[tokio::test]
+    async fn public_registry_official_probe_is_fail_closed() {
+        #[derive(Clone, Copy)]
+        enum Expected {
+            Unscoped,
+            Status(u16, u32),
+            AccessDenied,
+            RequestFailed(u32),
+        }
+        let cases: Vec<(&str, Vec<Fault>, Expected)> = vec![
+            ("401", vec![Fault::Status(401)], Expected::Status(401, 1)),
+            ("403", vec![Fault::Status(403)], Expected::AccessDenied),
+            ("404", vec![Fault::Status(404)], Expected::Unscoped),
+            (
+                "429",
+                vec![Fault::RateLimited(0); 4],
+                Expected::Status(429, 4),
+            ),
+            ("5xx", vec![Fault::Status(503); 4], Expected::Status(503, 4)),
+            ("offline", vec![Fault::Drop; 4], Expected::RequestFailed(4)),
+        ];
+
+        for (case, faults, expected) in cases {
+            let attempts = faults.len() as u32;
+            let (url, heads, server) =
+                spawn_flaky(all_scopes_routes, vec![(INFO_PATH, faults)]).await;
+
+            let result = resolve_public_source(&url, "example").await;
+            match expected {
+                Expected::Unscoped => {
+                    let resolved = result.unwrap_or_else(|error| panic!("{case}: {error:?}"));
+                    assert_eq!(format_package_spec(&resolved.spec), "example", "{case}");
+                }
+                expected => {
+                    let error = result.unwrap_err();
+                    match expected {
+                        Expected::Status(status, attempts) => assert!(
+                            matches!(
+                                &error,
+                                RegistryError::FetchPackageInfoFailed {
+                                    status: seen,
+                                    attempts: count,
+                                    ..
+                                } if *seen == status && *count == attempts
+                            ),
+                            "{case}: {error:?}"
+                        ),
+                        Expected::AccessDenied => assert!(
+                            matches!(&error, RegistryError::AccessDenied { .. }),
+                            "{case}: {error:?}"
+                        ),
+                        Expected::RequestFailed(attempts) => assert!(
+                            matches!(
+                                &error,
+                                RegistryError::RequestFailed {
+                                    attempts: count,
+                                    ..
+                                } if *count == attempts
+                            ),
+                            "{case}: {error:?}"
+                        ),
+                        Expected::Unscoped => unreachable!(),
+                    }
+                    assert!(
+                        !info_requests(&heads).contains(&UNSCOPED_INFO_PATH.to_string()),
+                        "{case}: a failed official probe fell through to the unscoped package"
+                    );
+                }
+            }
+            assert_eq!(
+                info_requests(&heads)
+                    .iter()
+                    .filter(|path| *path == INFO_PATH)
+                    .count() as u32,
+                attempts,
+                "{case}: official probe attempts"
+            );
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn public_registry_official_probe_timeout_never_falls_back() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let accepted = Arc::new(Mutex::new(0usize));
+        let count = Arc::clone(&accepted);
+        let server = tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                *count.lock().unwrap() += 1;
+                // Hold the connection open and never answer.
+                open.push(stream);
+            }
+        });
+        let cache = tempfile::tempdir().unwrap();
+        let client = RegistryClient::with_timeouts(
+            RegistryConfig {
+                default_registry: url.clone(),
+                cache_dir: cache.path().to_path_buf(),
+            },
+            None,
+            Timeouts {
+                connect: Duration::from_millis(200),
+                read: Duration::from_millis(200),
+            },
+        );
+
+        let error = tokio::time::timeout(
+            Duration::from_secs(20),
+            client.resolve_package_with_official_probe("example", Some(&url), false, None, true),
+        )
+        .await
+        .expect("the request gives up instead of hanging")
+        .unwrap_err();
+
+        assert!(
+            matches!(&error, RegistryError::RequestFailed { attempts: 4, .. }),
+            "{error:?}"
+        );
+        // Four official attempts, and no fifth connection for an unscoped
+        // lookup: the timeout stays fail-closed.
+        assert_eq!(*accepted.lock().unwrap(), 4);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn custom_registry_bare_name_ignores_every_official_probe_failure() {
+        for (case, fault) in [
+            ("401", Fault::Status(401)),
+            ("403", Fault::Status(403)),
+            ("404", Fault::Status(404)),
+            ("429", Fault::RateLimited(0)),
+            ("5xx", Fault::Status(503)),
+            ("offline", Fault::Drop),
+        ] {
+            let (url, heads, server) =
+                spawn_flaky(all_scopes_routes, vec![(INFO_PATH, vec![fault; 4])]).await;
+
+            let resolved = resolve_source(&url, "example")
+                .await
+                .unwrap_or_else(|error| panic!("{case}: {error:?}"));
+
+            assert_eq!(format_package_spec(&resolved.spec), "example", "{case}");
+            assert_eq!(
+                info_requests(&heads),
+                vec![UNSCOPED_INFO_PATH.to_string()],
+                "{case}"
+            );
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn custom_registry_unscoped_timeout_never_falls_back_to_the_official_scope() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let accepted = Arc::new(Mutex::new(0usize));
+        let count = Arc::clone(&accepted);
+        let server = tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                *count.lock().unwrap() += 1;
+                open.push(stream);
+            }
+        });
+        let cache = tempfile::tempdir().unwrap();
+        let client = RegistryClient::with_timeouts(
+            RegistryConfig {
+                default_registry: url.clone(),
+                cache_dir: cache.path().to_path_buf(),
+            },
+            None,
+            Timeouts {
+                connect: Duration::from_millis(200),
+                read: Duration::from_millis(200),
+            },
+        );
+
+        let error = tokio::time::timeout(
+            Duration::from_secs(20),
+            client.resolve_package_with_official_probe("example", Some(&url), false, None, false),
+        )
+        .await
+        .expect("the request gives up instead of hanging")
+        .unwrap_err();
+
+        assert!(
+            matches!(&error, RegistryError::RequestFailed { attempts: 4, .. }),
+            "{error:?}"
+        );
+        // Only the unscoped path was retried: no official probe as a fallback.
+        assert_eq!(*accepted.lock().unwrap(), 4);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn scoped_and_at_slash_forms_resolve_as_written_on_both_registries() {
+        for public in [false, true] {
+            let (url, heads, server) = spawn_routes(all_scopes_routes).await;
+            for (source, path, spec) in [
+                ("@codemod/example", INFO_PATH, "@codemod/example"),
+                ("@other/example", OTHER_INFO_PATH, "@other/example"),
+                ("@/example", UNSCOPED_INFO_PATH, "example"),
+            ] {
+                let before = info_requests(&heads).len();
+                let resolved = resolve_source_with_official_probe(&url, source, public)
+                    .await
+                    .unwrap();
+
+                assert_eq!(
+                    format_package_spec(&resolved.spec),
+                    spec,
+                    "{public} {source}"
+                );
+                assert!(!resolved.shadows_unscoped, "{public} {source}");
+                assert_eq!(
+                    &info_requests(&heads)[before..],
+                    &[path.to_string()],
+                    "{public} {source}"
+                );
+            }
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn scoped_and_at_slash_errors_never_fall_through_on_either_registry() {
+        for public in [false, true] {
+            for (source, path) in [
+                ("@codemod/example", INFO_PATH),
+                ("@other/example", OTHER_INFO_PATH),
+                ("@/example", UNSCOPED_INFO_PATH),
+            ] {
+                let (url, heads, server) =
+                    spawn_flaky(all_scopes_routes, vec![(path, vec![Fault::Status(401)])]).await;
+
+                let error = resolve_source_with_official_probe(&url, source, public)
+                    .await
+                    .unwrap_err();
+
+                assert!(
+                    matches!(
+                        &error,
+                        RegistryError::FetchPackageInfoFailed {
+                            status: 401,
+                            attempts: 1,
+                            ..
+                        }
+                    ),
+                    "{public} {source}: {error:?}"
+                );
+                assert_eq!(
+                    info_requests(&heads),
+                    vec![path.to_string()],
+                    "{public} {source}"
+                );
+                server.abort();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn bare_name_resolves_to_the_official_scope_first() {
+        // An unscoped `example` exists too: the official one still wins.
+        let (url, heads, server) = registry_with(&[Some("@codemod"), None]).await;
+
+        let resolved = resolve_public_source(&url, "example@1.0.0").await.unwrap();
+
+        assert_eq!(resolved.spec.scope.as_deref(), Some("@codemod"));
+        assert_eq!(
+            format_package_spec(&resolved.spec),
+            "@codemod/example@1.0.0"
+        );
+        assert_eq!(
+            display_package_spec(&resolved.spec, Some(PUBLIC_REGISTRY_URL)),
+            "example@1.0.0"
+        );
+        assert_eq!(
+            resolved.registry_metadata.unwrap().package_web_path,
+            "@codemod/example"
+        );
+        // The unscoped one is looked up too, so the run can say which ran.
+        assert!(resolved.shadows_unscoped);
+        assert_eq!(
+            shadow_notice(&resolved.spec),
+            "example is @codemod/example; an unscoped example exists too, run it as @/example"
+        );
+        assert_eq!(
+            info_requests(&heads),
+            vec![INFO_PATH.to_string(), UNSCOPED_INFO_PATH.to_string()]
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_throttled_shadow_check_does_not_hold_the_official_package() {
+        // The unscoped lookup only adds a note: a 429 with a long
+        // Retry-After is one try, not four waits.
+        let (url, heads, server) = spawn_flaky(
+            |_| {
+                [(Some("@codemod"), INFO_PATH, DOWNLOAD_PATH)]
+                    .into_iter()
+                    .flat_map(|(scope, info, download)| {
+                        [
+                            Route {
+                                path: info,
+                                headers: vec![("Content-Type", "application/json")],
+                                body: package_info_response("example", scope).into_bytes(),
+                            },
+                            archive_route(download, package_archive()),
+                        ]
+                    })
+                    .collect()
+            },
+            vec![(UNSCOPED_INFO_PATH, vec![Fault::RateLimited(30); 4])],
+        )
+        .await;
+
+        let started = std::time::Instant::now();
+        let resolved = resolve_public_source(&url, "example").await.unwrap();
+
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(format_package_spec(&resolved.spec), "@codemod/example");
+        assert!(!resolved.shadows_unscoped);
+        assert_eq!(
+            info_requests(&heads)
+                .iter()
+                .filter(|path| *path == UNSCOPED_INFO_PATH)
+                .count(),
+            1
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn bare_name_with_only_the_official_package_shadows_nothing() {
+        let (url, heads, server) = registry_with(&[Some("@codemod")]).await;
+
+        let resolved = resolve_public_source(&url, "example").await.unwrap();
+
+        assert_eq!(format_package_spec(&resolved.spec), "@codemod/example");
+        assert!(!resolved.shadows_unscoped);
+        assert_eq!(
+            info_requests(&heads),
+            vec![INFO_PATH.to_string(), UNSCOPED_INFO_PATH.to_string()]
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn at_slash_names_the_unscoped_package_without_the_official_lookup() {
+        let (url, heads, server) = registry_with(&[Some("@codemod"), None]).await;
+
+        let resolved = resolve_source(&url, "@/example@1.0.0").await.unwrap();
+
+        assert_eq!(resolved.spec.scope, None);
+        assert_eq!(format_package_spec(&resolved.spec), "example@1.0.0");
+        assert!(!resolved.shadows_unscoped);
+        assert_eq!(
+            resolved.registry_metadata.unwrap().package_web_path,
+            "example"
+        );
+        assert_eq!(info_requests(&heads), vec![UNSCOPED_INFO_PATH.to_string()]);
+
+        // Only the unscoped package: still found, never the official one.
+        let missing = resolve_source(&url, "@/nothing").await.unwrap_err();
+        assert!(
+            matches!(&missing, RegistryError::PackageNotFound { package } if package == "@/nothing"),
+            "{missing:?}"
+        );
+        server.abort();
+    }
+
+    #[test]
+    fn at_slash_takes_no_scope() {
+        assert!(matches!(
+            parse_requested_package("@/@acme/example"),
+            Err(RegistryError::InvalidScopedPackageName { .. })
+        ));
+        let (spec, explicit) = parse_requested_package("@/example@2.0.0").unwrap();
+        assert!(explicit);
+        assert_eq!(format_package_spec(&spec), "example@2.0.0");
+        let (spec, explicit) = parse_requested_package("example").unwrap();
+        assert!(!explicit);
+        assert_eq!(spec.scope, None);
+    }
+
+    #[tokio::test]
+    async fn a_version_missing_from_a_shadowing_official_package_names_the_unscoped_spelling() {
+        let (url, _, server) = registry_with(&[Some("@codemod"), None]).await;
+
+        let error = resolve_public_source(&url, "example@9.9.9")
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, RegistryError::VersionNotFound { package, .. }
+                if package.contains("@codemod/example") && package.contains("@/example@9.9.9")),
+            "{error:?}"
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn bare_name_falls_back_to_the_unscoped_package() {
+        let (url, heads, server) = registry_with(&[None]).await;
+
+        let resolved = resolve_public_source(&url, "example").await.unwrap();
+
+        assert_eq!(resolved.spec.scope, None);
+        assert!(!resolved.shadows_unscoped);
+        assert_eq!(resolved.version, "1.0.0");
+        assert_eq!(
+            resolved.registry_metadata.unwrap().package_web_path,
+            "example"
+        );
+        assert_eq!(
+            info_requests(&heads),
+            vec![INFO_PATH.to_string(), UNSCOPED_INFO_PATH.to_string()]
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn bare_name_found_nowhere_is_not_found() {
+        let (url, _, server) = registry_with(&[]).await;
+
+        let error = resolve_public_source(&url, "example").await.unwrap_err();
+
+        assert!(
+            matches!(&error, RegistryError::PackageNotFound { package } if package == "@/example"),
+            "{error:?}"
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn scoped_names_are_looked_up_as_written() {
+        let (url, heads, server) = registry_with(&[Some("@codemod"), Some("@other"), None]).await;
+
+        let official = resolve_source(&url, "@codemod/example").await.unwrap();
+        assert_eq!(format_package_spec(&official.spec), "@codemod/example");
+        let other = resolve_source(&url, "@other/example").await.unwrap();
+        assert_eq!(format_package_spec(&other.spec), "@other/example");
+        assert_eq!(
+            display_package_spec(&other.spec, Some(&url)),
+            "@other/example"
+        );
+
+        assert_eq!(
+            info_requests(&heads),
+            vec![INFO_PATH.to_string(), OTHER_INFO_PATH.to_string()]
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn local_paths_never_reach_the_registry() {
+        let (url, heads, server) = registry_with(&[Some("@codemod"), None]).await;
+        let package = write_package(&[
+            ("codemod.yaml", "name: example\n"),
+            ("workflow.yaml", "version: '1'\n"),
+        ]);
+
+        let absolute = package.path().to_str().unwrap();
+        let resolved = resolve_source(&url, absolute).await.unwrap();
+        assert!(resolved.registry_metadata.is_none());
+        assert_eq!(resolved.package_dir, package.path());
+        for missing in ["./example", "../example", "/example-does-not-exist"] {
+            let error = resolve_source(&url, missing).await.unwrap_err();
+            assert!(
+                matches!(error, RegistryError::LocalPackageNotFound { .. }),
+                "{missing}: {error:?}"
+            );
+        }
+
+        assert!(heads.lock().unwrap().is_empty(), "{:?}", heads.lock());
+        server.abort();
+    }
+
+    #[test]
+    fn display_names_drop_only_the_official_scope() {
+        for (typed, shown) in [
+            ("@codemod/pqc-audit", "pqc-audit"),
+            ("@codemod/pqc-audit@2.0.1", "pqc-audit@2.0.1"),
+            ("pqc-audit", "@/pqc-audit"),
+            ("@/pqc-audit", "@/pqc-audit"),
+            ("@acme/pqc-audit", "@acme/pqc-audit"),
+            ("./pqc-audit", "./pqc-audit"),
+        ] {
+            assert_eq!(
+                display_package_name(typed, Some(PUBLIC_REGISTRY_URL)),
+                shown,
+                "{typed}"
+            );
+        }
+        let without_at = PackageSpec {
+            scope: Some("codemod".into()),
+            name: "pqc-audit".into(),
+            version: None,
+        };
+        assert_eq!(
+            display_package_spec(&without_at, Some(PUBLIC_REGISTRY_URL)),
+            "pqc-audit"
+        );
+        assert_eq!(
+            display_package_spec(&without_at, None),
+            "@codemod/pqc-audit"
+        );
+    }
+
+    #[tokio::test]
+    async fn registry_package_selectors_round_trip_even_when_names_overlap() {
+        let (url, _, server) = registry_with(&[Some("@codemod"), Some("@other"), None]).await;
+        for public in [true, false] {
+            let registry = if public { PUBLIC_REGISTRY_URL } else { &url };
+            for (typed, expected_scope) in [
+                ("example", public.then_some("@codemod")),
+                ("@codemod/example", Some("@codemod")),
+                ("@other/example", Some("@other")),
+                ("@/example", None),
+            ] {
+                let resolved = resolve_source_with_official_probe(&url, typed, public)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    resolved.spec.scope.as_deref(),
+                    expected_scope,
+                    "{registry} {typed}"
+                );
+                // Check both the text display and the exact machine selector.
+                for registry in [Some(registry), None] {
+                    let shown = display_package_spec(&resolved.spec, registry);
+                    let pasted = resolve_source_with_official_probe(&url, &shown, public)
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        pasted.spec.scope.as_deref(),
+                        expected_scope,
+                        "{registry:?} {typed} -> {shown}"
+                    );
+                    assert_eq!(pasted.spec.name, resolved.spec.name);
+                }
+            }
+        }
+        server.abort();
     }
 
     async fn assert_resolve_package_downloads_from_resolved_path(

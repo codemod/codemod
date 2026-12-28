@@ -726,7 +726,11 @@ nodes:
 "#,
     );
     assert!(
-        result.source.contains("semanticAnalysis: \"workspace\""),
+        // `as const`: a selector shared through a `const` still
+        // typechecks as a FileSelector (reg-mswjs_v3).
+        result
+            .source
+            .contains("semanticAnalysis: \"workspace\" as const"),
         "{}",
         result.source
     );

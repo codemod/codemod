@@ -17,10 +17,11 @@ pub(crate) enum Change {
     /// The file stays where it is, with this text.
     Edit(String),
     Create(String),
-    /// The file moves to `to` (relative to the target), with this text.
+    /// The file moves to `to` (relative to the target), with these bytes:
+    /// its new text, or a file that is not text as it was.
     Move {
         to: String,
-        text: String,
+        bytes: Vec<u8>,
     },
     Delete,
 }
@@ -51,8 +52,9 @@ impl Staged {
 pub(crate) struct PlannedChange {
     /// Relative to the target, with `/` separators.
     pub path: String,
-    /// The file's text when the task read it.
-    pub original: String,
+    /// The file's bytes when the task read it: text, except for a file
+    /// that is deleted, moved as it is, or replaced, which may be any bytes.
+    pub original: Vec<u8>,
     pub change: Change,
 }
 
@@ -60,7 +62,7 @@ impl PlannedChange {
     pub fn create(path: String, text: String) -> Self {
         Self {
             path,
-            original: String::new(),
+            original: Vec::new(),
             change: Change::Create(text),
         }
     }
@@ -68,7 +70,7 @@ impl PlannedChange {
     pub fn edit(path: String, original: String, text: String) -> Self {
         Self {
             path,
-            original,
+            original: original.into_bytes(),
             change: Change::Edit(text),
         }
     }
@@ -76,12 +78,15 @@ impl PlannedChange {
     /// The file with `text`, at `to` when that is another path.
     pub fn moved(path: String, original: String, text: String, to: Option<String>) -> Self {
         let change = match to.filter(|to| *to != path) {
-            Some(to) => Change::Move { to, text },
+            Some(to) => Change::Move {
+                to,
+                bytes: text.into_bytes(),
+            },
             None => Change::Edit(text),
         };
         Self {
             path,
-            original,
+            original: original.into_bytes(),
             change,
         }
     }
@@ -141,14 +146,29 @@ fn check_containment(target: &Path, path: &str) -> Result<(), String> {
     let mut prefix = target.to_path_buf();
     for component in Path::new(path).components() {
         prefix.push(component);
+        if !prefix.starts_with(target) {
+            return Err(format!(
+                "refusing to change '{path}': the path must stay inside the target"
+            ));
+        }
         match fs::symlink_metadata(&prefix) {
-            Ok(_) => {
-                let resolved = fs::canonicalize(&prefix)
-                    .map_err(|e| format!("cannot resolve '{}': {e}", prefix.display()))?;
-                if !resolved.starts_with(target) {
+            Ok(metadata) => {
+                // A link inside the target can alias a different dirty file
+                // just as easily as a link pointing outside it can.
+                let linked = metadata.is_symlink();
+                #[cfg(windows)]
+                let linked = linked || {
+                    use std::os::windows::fs::MetadataExt;
+                    metadata.file_attributes() & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT
+                };
+                if linked {
                     return Err(format!(
-                        "refusing to change '{path}': the path must stay inside the target"
+                        "refusing to change '{path}': the path must stay inside the target and not traverse symbolic links"
                     ));
+                }
+                #[cfg(unix)]
+                if metadata.is_file() && std::os::unix::fs::MetadataExt::nlink(&metadata) > 1 {
+                    return Err(format!("refusing to change hard-linked file '{path}'"));
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
@@ -181,7 +201,7 @@ pub(crate) fn commit(
     if task.canceled() {
         return Err("canceled".to_string());
     }
-    if !planned.is_empty() {
+    let root = if !planned.is_empty() {
         let root = fs::canonicalize(target)
             .map_err(|e| format!("cannot resolve target '{}': {e}", target.display()))?;
         for plan in &planned {
@@ -190,7 +210,10 @@ pub(crate) fn commit(
                 check_containment(&root, to)?;
             }
         }
-    }
+        root
+    } else {
+        target.to_path_buf()
+    };
     let overlay = run.overlay.as_deref();
     let exists = |path: &str| match overlay {
         Some(overlay) => overlay.exists(path),
@@ -213,16 +236,25 @@ pub(crate) fn commit(
     // exist yet: unchanged too.
     let unchanged = parallel_map(&planned, |plan| match overlay {
         _ if matches!(plan.change, Change::Create(_)) => !exists(&plan.path),
-        Some(overlay) => match overlay.read(&plan.path, &target.join(&plan.path)) {
+        Some(overlay) => match overlay.read_bytes(&plan.path, &target.join(&plan.path)) {
             Ok(now) => now == plan.original,
             Err(_) => plan.original.is_empty() && !overlay.exists(&plan.path),
         },
         None => match fs::read(target.join(&plan.path)) {
-            Ok(on_disk) => on_disk == plan.original.as_bytes(),
+            Ok(on_disk) => on_disk == plan.original,
             Err(e) => e.kind() == std::io::ErrorKind::NotFound && plan.original.is_empty(),
         },
     });
     if let Some((plan, _)) = planned.iter().zip(unchanged).find(|(_, same)| !same) {
+        // In a dry run the disk is never written: what changed is the
+        // overlay, by another step (or another callback of this one).
+        if let Some(other) = overlay.and_then(|overlay| overlay.writer(&plan.path)) {
+            return Err(overlay_conflict(
+                &plan.path,
+                (task.position, &task.label),
+                (other.0, &other.1),
+            ));
+        }
         return Err(format!(
             "'{}' changed on disk while this step ran (another step or command edited it); nothing was written",
             plan.path
@@ -230,12 +262,25 @@ pub(crate) fn commit(
     }
 
     match overlay {
-        Some(overlay) => overlay.apply(&planned),
+        Some(overlay) => overlay.apply(&planned, task.position, &task.label),
         None if !dry_run => {
-            if !planned.is_empty() {
-                run.before_write()?;
+            let files: Vec<&str> = planned
+                .iter()
+                .filter(|plan| !matches!(&plan.change, Change::Edit(text) if text.as_bytes() == plan.original))
+                .flat_map(|plan| match &plan.change {
+                    Change::Move { to, .. } => vec![plan.path.as_str(), to.as_str()],
+                    _ => vec![plan.path.as_str()],
+                })
+                .collect();
+            if !files.is_empty() {
+                run.before_write(Some(&files))?;
+                if fs::canonicalize(target).as_ref().ok() != Some(&root) {
+                    return Err(
+                        "the target changed while this step ran; nothing was written".into(),
+                    );
+                }
             }
-            apply(target, &planned)?
+            apply(&root, &planned)?;
         }
         None => {}
     }
@@ -243,28 +288,39 @@ pub(crate) fn commit(
     let mut written = Vec::new();
     let mut renamed = Vec::new();
     let mut deleted = Vec::new();
-    // (path, before, after) of each file whose text changed, for the diffs.
-    let mut diffs: Vec<(&str, &str, &str)> = Vec::new();
+    // (path, before, after, the path it was moved from) of each file whose
+    // text changed, for the diffs.
+    let mut diffs: Vec<(&str, &str, &str, Option<&str>)> = Vec::new();
     for plan in &planned {
+        // Only a deleted file may be other than text; it has no diff.
+        let original = std::str::from_utf8(&plan.original).ok();
         match &plan.change {
             Change::Delete => {
                 deleted.push(plan.path.clone());
-                diffs.push((&plan.path, &plan.original, ""));
-            }
-            Change::Move { to, text } => {
-                renamed.push(json!({ "from": plan.path, "to": to }));
-                if *text != plan.original {
-                    written.push(to.clone());
-                    diffs.push((to, &plan.original, text));
+                if let Some(original) = original {
+                    diffs.push((&plan.path, original, "", None));
                 }
             }
-            Change::Edit(text) if *text != plan.original => {
+            Change::Move { to, bytes } => {
+                renamed.push(json!({ "from": plan.path, "to": to }));
+                // Even a move without an edit: a later step's diff of `to`
+                // shows what `plan.path` held.
+                run.services.summary.note_move(&plan.path, to);
+                // A file that is not text only moves as it is: no diff.
+                if *bytes != plan.original {
+                    written.push(to.clone());
+                    if let Ok(text) = std::str::from_utf8(bytes) {
+                        diffs.push((to, original.unwrap_or_default(), text, Some(&plan.path)));
+                    }
+                }
+            }
+            Change::Edit(text) if text.as_bytes() != plan.original => {
                 written.push(plan.path.clone());
-                diffs.push((&plan.path, &plan.original, text));
+                diffs.push((&plan.path, original.unwrap_or_default(), text, None));
             }
             Change::Create(text) => {
                 written.push(plan.path.clone());
-                diffs.push((&plan.path, "", text));
+                diffs.push((&plan.path, "", text, None));
             }
             Change::Edit(_) => {}
         }
@@ -273,8 +329,14 @@ pub(crate) fn commit(
     // A real run reports each file as it changes; a dry run reports what it
     // would have changed when it ends.
     let report = overlay.is_none() && !dry_run;
-    for diff in parallel_map(&diffs, |(path, before, after)| {
-        task.diff(path, before, after)
+    for diff in parallel_map(&diffs, |(path, before, after, moved_from)| {
+        let mut diff = task.diff(path, before, after);
+        // Moving `.env` to `config.txt` shows `.env`'s lines too: the
+        // shared report withholds the diff if either path may hold secrets,
+        // here or in any later step.
+        diff.sensitive |= moved_from.is_some_and(butterflow_core::report::is_sensitive_share_path)
+            || run.services.summary.holds_moved_secrets(path);
+        diff
     }) {
         if report {
             let (text, diff_omitted) = if diff.diff_text.len() <= crate::events::STEP_DIFF_LIMIT {
@@ -297,10 +359,43 @@ pub(crate) fn commit(
                 diff_omitted,
             });
         }
-        summary.add_diff(diff);
+        // Sensitivity is decided on the actual path. Report redaction
+        // happens once the report can use secrets learned in any step.
+        let mut diff = diff;
+        diff.sensitive |= butterflow_core::report::is_sensitive_share_path(&diff.path);
+        summary.add_diff(diff, std::sync::Arc::clone(&run.redactor));
     }
     summary.add_modified(written.len() + renamed.len() + deleted.len());
     Ok(json!({ "written": written, "renamed": renamed, "deleted": deleted }))
+}
+
+/// A dry-run commit whose file another step changed in the run's overlay
+/// after this step read it. The disk was not touched. Steps are told apart
+/// by position (labels repeat: one `step("Format", ...)` per package), and
+/// named by label, with the position when the two labels are the same.
+fn overlay_conflict(path: &str, step: (u64, &str), other: (u64, &str)) -> String {
+    let (position, label) = step;
+    let (other_position, other_label) = other;
+    if other_position == position {
+        return format!(
+            "conflicting edits to '{path}' in the dry-run overlay: a callback of step '{label}' \
+             read it, then another callback of that step changed it before the first committed \
+             (the files on disk were not touched); nothing was written"
+        );
+    }
+    let (this, that) = if other_label == label {
+        (
+            format!("step '{label}' (step {position})"),
+            format!("step '{other_label}' (step {other_position})"),
+        )
+    } else {
+        (format!("step '{label}'"), format!("step '{other_label}'"))
+    };
+    format!(
+        "conflicting edits to '{path}' in the dry-run overlay: {this} read it, then {that} \
+         changed it before {this} committed (the files on disk were not touched; the two steps \
+         ran at the same time: make one depend on the other); nothing was written"
+    )
 }
 
 /// The plan with every path in one spelling, refusing paths outside the
@@ -318,15 +413,19 @@ fn normalized(planned: &[PlannedChange]) -> Result<Vec<PlannedChange>, String> {
             ));
         }
         let change = match &plan.change {
-            Change::Move { to, text } => {
+            Change::Move { to, bytes } => {
                 let to = normalize(to).ok_or_else(|| outside(to))?;
-                if to == path {
-                    Change::Edit(text.clone())
-                } else {
+                if to != path {
                     Change::Move {
                         to,
-                        text: text.clone(),
+                        bytes: bytes.clone(),
                     }
+                } else if let Ok(text) = String::from_utf8(bytes.clone()) {
+                    Change::Edit(text)
+                } else {
+                    // A file that is not text, moved onto itself: nothing
+                    // changes.
+                    continue;
                 }
             }
             other => other.clone(),
@@ -490,9 +589,96 @@ mod containment_tests {
     }
 }
 
+/// Taking back changes to files that are not text.
+#[cfg(test)]
+mod not_text_tests {
+    use super::*;
+
+    /// Bytes that are not UTF-8 text, as in an image.
+    const BINARY: &[u8] = &[0x89, b'P', b'N', b'G', 0xff, 0xfe, 0x00, 0x01, b'\n', 0x80];
+
+    /// A plan that fails at its last step: removing a file that is not
+    /// there. Everything before it is taken back.
+    fn failing_after(target: &Path, plan: PlannedChange) -> Result<(), String> {
+        let gone = PlannedChange {
+            path: "gone.txt".into(),
+            original: b"x".to_vec(),
+            change: Change::Delete,
+        };
+        assert!(!target.join("gone.txt").exists());
+        apply(target, &[plan, gone])
+    }
+
+    #[test]
+    fn undoing_a_delete_of_a_file_that_is_not_text_restores_its_bytes() {
+        let target = tempfile::tempdir().unwrap();
+        fs::write(target.path().join("a.bin"), BINARY).unwrap();
+        let delete = PlannedChange {
+            path: "a.bin".into(),
+            original: BINARY.to_vec(),
+            change: Change::Delete,
+        };
+        assert!(failing_after(target.path(), delete).is_err());
+        assert_eq!(fs::read(target.path().join("a.bin")).unwrap(), BINARY);
+    }
+
+    #[test]
+    fn undoing_a_move_of_a_file_that_is_not_text_puts_it_back() {
+        let target = tempfile::tempdir().unwrap();
+        fs::write(target.path().join("a.bin"), BINARY).unwrap();
+        let moved = PlannedChange {
+            path: "a.bin".into(),
+            original: BINARY.to_vec(),
+            change: Change::Move {
+                to: "img/b.bin".into(),
+                bytes: BINARY.to_vec(),
+            },
+        };
+        assert!(failing_after(target.path(), moved.clone()).is_err());
+        assert_eq!(fs::read(target.path().join("a.bin")).unwrap(), BINARY);
+        assert!(!target.path().join("img/b.bin").exists());
+
+        // And without the failure, it moves with its bytes.
+        apply(target.path(), &[moved]).unwrap();
+        assert!(!target.path().join("a.bin").exists());
+        assert_eq!(fs::read(target.path().join("img/b.bin")).unwrap(), BINARY);
+    }
+
+    #[test]
+    fn undoing_a_replacement_restores_the_old_bytes() {
+        let target = tempfile::tempdir().unwrap();
+        fs::write(target.path().join("a.bin"), BINARY).unwrap();
+        let replaced = PlannedChange {
+            path: "a.bin".into(),
+            original: BINARY.to_vec(),
+            change: Change::Edit("now text\n".into()),
+        };
+        assert!(failing_after(target.path(), replaced).is_err());
+        assert_eq!(fs::read(target.path().join("a.bin")).unwrap(), BINARY);
+    }
+}
+
 #[cfg(all(test, unix))]
 mod partial_write_tests {
     use super::*;
+
+    #[test]
+    fn an_edit_keeps_the_inode_and_respects_write_permissions() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("file");
+        fs::write(&path, "before").unwrap();
+        let original = path.metadata().unwrap();
+        let edit = PlannedChange::edit("file".into(), "before".into(), "after".into());
+        apply(dir.path(), &[edit]).unwrap();
+        assert_eq!(path.metadata().unwrap().ino(), original.ino());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+        if fs::OpenOptions::new().write(true).open(&path).is_err() {
+            let edit = PlannedChange::edit("file".into(), "after".into(), "changed".into());
+            assert!(apply(dir.path(), &[edit]).is_err());
+            assert_eq!(fs::read(&path).unwrap(), b"after");
+        }
+    }
 
     #[test]
     fn a_write_that_fails_partway_is_rolled_back() {
@@ -537,13 +723,131 @@ mod partial_write_tests {
 }
 
 /// How to take one applied operation back.
-enum Undo {
-    /// Put this text back (the file was overwritten or removed).
-    Restore(PathBuf, String),
-    /// Remove a file the commit created.
-    Remove(PathBuf),
+enum Undo<'a> {
+    /// Revert an entry only if it still contains what we installed.
+    Entry {
+        path: &'a str,
+        before: Option<&'a [u8]>,
+        after: Option<&'a [u8]>,
+        permissions: Option<fs::Permissions>,
+    },
     /// Rename back (a rename that only changed letter case).
     Rename { from: PathBuf, to: PathBuf },
+}
+
+/// Keep the inode (including ownership, ACLs, xattrs and open handles) on
+/// Unix. Open without truncating and verify the *open file* is the single
+/// regular entry we checked. Never reopen the path to write or roll back.
+#[cfg(unix)]
+fn change_existing(
+    target: &Path,
+    path: &str,
+    before: &[u8],
+    after: Option<&[u8]>,
+    mode: Option<fs::Permissions>,
+) -> Result<(), String> {
+    use std::io::{Read, Seek, Write};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let full = target.join(path);
+    let io = |e: std::io::Error| format!("{}: {e}", full.display());
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(after.is_some())
+        .open(&full)
+        .map_err(io)?;
+    let original = file.metadata().map_err(io)?;
+    let changed = || format!("'{path}' changed on disk while this step ran");
+    if !original.is_file() || original.len() != before.len() as u64 {
+        return Err(changed());
+    }
+    let mut buffer = [0; 16384];
+    for chunk in before.chunks(buffer.len()) {
+        file.read_exact(&mut buffer[..chunk.len()]).map_err(io)?;
+        if &buffer[..chunk.len()] != chunk {
+            return Err(changed());
+        }
+    }
+    check_containment(target, path)?;
+    let entry = fs::symlink_metadata(&full).map_err(io)?;
+    let opened = file.metadata().map_err(io)?;
+    if opened.len() != original.len()
+        || (opened.ctime(), opened.ctime_nsec()) != (original.ctime(), original.ctime_nsec())
+        || opened.nlink() != 1
+        || (entry.dev(), entry.ino()) != (opened.dev(), opened.ino())
+    {
+        return Err(changed());
+    }
+    let Some(after) = after else {
+        return fs::remove_file(&full).map_err(io);
+    };
+    let write = |file: &mut fs::File, bytes: &[u8]| -> std::io::Result<()> {
+        file.rewind()?;
+        file.write_all(bytes)?;
+        file.set_len(bytes.len() as u64)
+    };
+    if let Err(e) = write(&mut file, after).and_then(|_| {
+        if let Some(mode) = mode.filter(|mode| opened.mode() & 0o777 != mode.mode() & 0o777) {
+            file.set_permissions(mode)?;
+        }
+        Ok(())
+    }) {
+        let _ = write(&mut file, before);
+        return Err(io(e));
+    }
+    Ok(())
+}
+
+/// Never truncate a path. A new destination must still be absent at
+/// installation. On platforms without a stable link-count check, replace
+/// the directory entry itself instead of following a possible hard link.
+fn replace_entry(
+    target: &Path,
+    path: &str,
+    before: Option<&[u8]>,
+    after: Option<&[u8]>,
+    permissions: Option<fs::Permissions>,
+) -> Result<(), String> {
+    use std::io::Write;
+    let full = target.join(path);
+    let io = |e: std::io::Error| format!("{}: {e}", full.display());
+    check_containment(target, path)?;
+    #[cfg(unix)]
+    if let Some(before) = before {
+        return change_existing(target, path, before, after, permissions);
+    }
+    let staged = if let Some(bytes) = after {
+        let parent = full
+            .parent()
+            .ok_or_else(|| format!("invalid path '{path}'"))?;
+        fs::create_dir_all(parent).map_err(io)?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".codemod-");
+        #[cfg(unix)]
+        if permissions.is_none() {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o666));
+        }
+        let mut file = builder.tempfile_in(parent).map_err(io)?;
+        file.write_all(bytes).map_err(io)?;
+        if let Some(permissions) = permissions {
+            file.as_file().set_permissions(permissions).map_err(io)?;
+        }
+        Some(file)
+    } else {
+        None
+    };
+    check_containment(target, path)?;
+    if let Some(expected) = before {
+        if fs::read(&full).map_err(io)? != expected {
+            return Err(format!("'{path}' changed on disk while this step ran"));
+        }
+    }
+    match staged {
+        Some(file) if before.is_none() => file.persist_noclobber(&full).map_err(|e| io(e.error))?,
+        Some(file) => file.persist(&full).map_err(|e| io(e.error))?,
+        None => return fs::remove_file(&full).map_err(io),
+    };
+    Ok(())
 }
 
 /// Write the plan to disk: new contents first, then the files that moved
@@ -554,37 +858,55 @@ fn apply(target: &Path, planned: &[PlannedChange]) -> Result<(), String> {
     if result.is_err() {
         for step in undo.into_iter().rev() {
             // Best effort: the original error is the one to report.
-            let _ = match step {
-                Undo::Restore(path, text) => fs::write(path, text),
-                Undo::Remove(path) => fs::remove_file(path),
-                Undo::Rename { from, to } => fs::rename(from, to),
+            match step {
+                Undo::Entry {
+                    path,
+                    before,
+                    after,
+                    permissions,
+                } => {
+                    let _ = replace_entry(target, path, after, before, permissions);
+                }
+                Undo::Rename { from, to } => {
+                    let _ = fs::rename(from, to);
+                }
             };
         }
     }
     result
 }
 
-fn apply_steps(
+fn apply_steps<'a>(
     target: &Path,
-    planned: &[PlannedChange],
-    undo: &mut Vec<Undo>,
+    planned: &'a [PlannedChange],
+    undo: &mut Vec<Undo<'a>>,
 ) -> Result<(), String> {
-    let originals: HashMap<&str, &str> = planned
+    let originals: HashMap<&str, &[u8]> = planned
         .iter()
-        .map(|p| (p.path.as_str(), p.original.as_str()))
+        .map(|p| (p.path.as_str(), p.original.as_slice()))
         .collect();
+    // Read every source mode before replacing any entry: the source of
+    // one move may also be the destination of an earlier one.
+    let mut moved_modes = HashMap::new();
+    for plan in planned {
+        if let Change::Move { to, .. } = &plan.change {
+            moved_modes.insert(to.as_str(), permissions(&target.join(&plan.path))?);
+        }
+    }
     let mut rewritten: HashSet<&str> = HashSet::new();
     for plan in planned {
-        let (to, text) = match &plan.change {
-            Change::Edit(text) if *text == plan.original => continue,
-            Change::Edit(text) | Change::Create(text) => (plan.path.as_str(), text),
-            Change::Move { to, text } => (to.as_str(), text),
+        let (to, bytes): (&str, &[u8]) = match &plan.change {
+            Change::Edit(text) if text.as_bytes() == plan.original => continue,
+            Change::Edit(text) | Change::Create(text) => (plan.path.as_str(), text.as_bytes()),
+            Change::Move { to, bytes } => (to.as_str(), bytes),
             Change::Delete => continue,
         };
         let from = target.join(&plan.path);
         let full = target.join(to);
         let case_only = to != plan.path && same_file(&from, &full);
         if case_only {
+            check_containment(target, &plan.path)?;
+            check_containment(target, to)?;
             fs::rename(&from, &full).map_err(|e| format!("{}: {e}", from.display()))?;
             undo.push(Undo::Rename {
                 from: full.clone(),
@@ -593,36 +915,24 @@ fn apply_steps(
             // The old spelling is gone with the rename; nothing to remove.
             rewritten.insert(plan.path.as_str());
         }
-        if let Some(parent) = full.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        }
         // What the path held before: this file's own text after a case-only
         // rename, else the text of the planned file that is moving away.
         let before = if case_only {
-            Some(plan.original.as_str())
+            Some(plan.original.as_slice())
+        } else if matches!(plan.change, Change::Create(_)) {
+            None
         } else {
-            originals.get(to).copied().filter(|_| full.exists())
+            originals.get(to).copied()
         };
-        if matches!(plan.change, Change::Create(_)) {
-            use std::io::Write;
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&full)
-                .map_err(|e| format!("{}: {e}", full.display()))?;
-            undo.push(Undo::Remove(full.clone()));
-            file.write_all(text.as_bytes())
-                .map_err(|e| format!("{}: {e}", full.display()))?;
-            rewritten.insert(to);
-            continue;
-        }
-        // Recorded before writing: `fs::write` empties the file first, so a
-        // write that fails part-way still has to be taken back.
-        undo.push(match before {
-            Some(original) => Undo::Restore(full.clone(), original.to_string()),
-            None => Undo::Remove(full.clone()),
+        let permissions = before.map(|_| permissions(&full)).transpose()?;
+        let mode = moved_modes.remove(to).or_else(|| permissions.clone());
+        replace_entry(target, to, before, Some(bytes), mode)?;
+        undo.push(Undo::Entry {
+            path: to,
+            before,
+            after: Some(bytes),
+            permissions,
         });
-        fs::write(&full, text).map_err(|e| format!("{}: {e}", full.display()))?;
         rewritten.insert(to);
     }
     for plan in planned {
@@ -632,10 +942,29 @@ fn apply_steps(
             continue;
         }
         let full = target.join(&plan.path);
-        fs::remove_file(&full).map_err(|e| format!("{}: {e}", full.display()))?;
-        undo.push(Undo::Restore(full, plan.original.clone()));
+        let permissions = permissions(&full)?;
+        replace_entry(target, &plan.path, Some(&plan.original), None, None)?;
+        undo.push(Undo::Entry {
+            path: &plan.path,
+            before: Some(&plan.original),
+            after: None,
+            permissions: Some(permissions),
+        });
     }
     Ok(())
+}
+
+fn permissions(path: &Path) -> Result<fs::Permissions, String> {
+    let permissions = fs::symlink_metadata(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .permissions();
+    // Never transfer setuid/setgid to a newly created file.
+    #[cfg(unix)]
+    let permissions = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::Permissions::from_mode(permissions.mode() & 0o777)
+    };
+    Ok(permissions)
 }
 
 impl TaskContext<'_> {
@@ -702,7 +1031,7 @@ pub(crate) fn plan(
         planned.push(match &change.original {
             Some(original) if change.deleted => PlannedChange {
                 path,
-                original: original.clone(),
+                original: original.clone().into_bytes(),
                 change: Change::Delete,
             },
             Some(original) => {

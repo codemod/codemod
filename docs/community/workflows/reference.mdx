@@ -43,7 +43,7 @@ export default async function main({ params }: { params: { replacement: string }
 Run it with:
 
 ```bash
-npx codemod@next workflow run -w . --param replacement=dayjs
+npx codemod workflow run -w . --param replacement=dayjs
 ```
 
 ## How a workflow runs
@@ -136,10 +136,42 @@ Object fields:
 | `language` | Selects the language's file extensions when `include` is not set, and is the default language for `parse(file)` and `parse(text)` |
 | `containing` | Only files whose text contains this string |
 | `concurrency` | Files each worker keeps in flight (default `1`). Raise it for async callbacks that wait on the network or on `generate()` from `codemod/ai` |
-| `semanticAnalysis` | **Deprecated, ignored** (with a warning in the step's log). The [analyses](/community/jssg/semantic/overview) from `codemod/semantic` always see the whole target, and run only when called. `root` is now `symbols(lang, { root })`, `entryPoints` is `entryPoints(lang, { rules })`, and importing `types` turns the TypeScript 7 checker on. They read only files inside the target: a file reached through a link that points out of it is not read or returned |
+| `semanticScope` | Experimental. `"workspace"` (default) or `"selection"`. See [Limit semantic lookups to selected files](#limit-semantic-lookups-to-selected-files) |
+| `semanticAnalysis` | **Deprecated, ignored** (with a warning in the step's log). Use `symbols(lang, { root })` for `root`, `entryPoints(lang, { rules })` for `entryPoints`, and import `types` to turn on the TypeScript 7 checker |
 | `capabilities` | Deprecated: callbacks no longer get capabilities (see [Callbacks are pure](#callbacks-are-pure)). Still accepted; the step's log says it is ignored |
 
-Files are selected as `astGrep` selects them: `.gitignore` is respected, hidden files and directories (`.github/`) are included, and a `language` means the same extensions for both (`"typescript"` also takes `.js` files, which that parser reads, and `"tsx"` takes `.ts` and `.js` files as well as `.tsx` and `.jsx`). A selector is plain data, so you can reuse and refine it: `{ ...sources, containing: "moment" }`.
+Files are selected as `astGrep` selects them: `.gitignore` is respected, hidden files and directories (`.github/`) are included, and a `language` means the same extensions for both (`"typescript"` also takes `.js` files, which that parser reads, and `"tsx"` takes `.ts` and `.js` files as well as `.tsx` and `.jsx`). A selector is plain data, so you can reuse and refine it: `{ ...sources, containing: "moment" }`. Declare a reused one `as const` (`const sources = { language: "typescript", include: "src/**" } as const`), so TypeScript keeps `language` as `"typescript"` rather than `string`.
+
+### Limit semantic lookups to selected files
+
+<Experimental />
+
+By default, `semanticScope: "workspace"` lets [semantic lookups](/community/jssg/semantic/overview) search the whole target. On a large repository, opt into `"selection"` when you already know which files to search, such as when an earlier step found the relevant files or your selector filters by path or text. The step searches only the files left after applying its selector, including `include`, `exclude`, and `containing`.
+
+For JavaScript, TypeScript, and Python, callers, importers, and entry points are limited to the selection. So are JavaScript and TypeScript references to exports. Python `references()` still searches the whole target, and Rust still loads whole crates. Lookups can still follow an import to another file in the target without adding that file to the search. The TypeScript 7 checker can still read files it needs for type analysis. Use `"workspace"` when you need to find callers or uses outside the selected files.
+
+This workflow counts call sites within `src/billing/` for functions named `calculateTotal` declared there. Calls from elsewhere in the repository don't count.
+
+```ts workflow.ts
+import { parse } from "codemod/ast-grep";
+import { callGraph } from "codemod/semantic";
+import { forEachFile, step } from "codemod/workflow";
+
+export default async function main() {
+  const result = await step(
+    "Count billing callers",
+    forEachFile(
+      { include: "src/billing/**/*.ts", language: "typescript", semanticScope: "selection" },
+      (file) => {
+        const { callers } = callGraph("typescript");
+        const functions = parse(file).root().findAll("function calculateTotal($$$) { $$$ }");
+        return functions.reduce((count, fn) => count + (callers.get(fn)?.length ?? 0), 0);
+      },
+    ),
+  );
+  return result.outputs.reduce((total, count) => total + count, 0);
+}
+```
 
 ### The file object
 
@@ -152,9 +184,9 @@ Files are selected as `astGrep` selects them: `.gitignore` is respected, hidden 
 | `file.rename(path)` | Move the file |
 | `file.delete()` | Remove the file |
 
-Changes are recorded, not written immediately. When every file is done, the step checks for conflicts and applies all changes together. Nothing is written when two files are renamed to the same path, when a file changed on disk since the step read it (another step or command edited it meanwhile), or when the run was canceled. If writing fails part-way, what was written is put back. A file the callback leaves as it was (it changes nothing, or only writes back the same text, without renaming or deleting it) is not part of this: other steps may change it meanwhile.
+Changes are recorded, not written immediately. When every file is done, the step checks for conflicts and applies the changes together. One callback can delete its file to make room for another callback's `file.rename()` onto that path. This works in either file order and at any `concurrency`. If the delete does not succeed, a rename cannot overwrite the file that stays. Nothing is written when two files are renamed to the same path, when a file changed on disk since the step read it (in a dry run, another step changed it in the run's in-memory view, and the error names that step), or when the run was canceled. If writing fails part-way, what was written is put back. The CLI and Node.js host apply the same checks. A file the callback leaves as it was (it changes nothing, or only writes back the same text, without renaming or deleting it) is not part of this: other steps may change it meanwhile.
 
-File changes, including rename destinations, must stay inside the target after resolving symlinks.
+File changes, including rename destinations, must stay inside the target. File steps refuse paths that traverse symbolic links and, on Unix, files with multiple hard links. `--allow-dirty` does not bypass these checks.
 An `astGrep` step also rejects a `basePath` that resolves outside the target.
 
 ### The callback
@@ -162,7 +194,7 @@ An `astGrep` step also rejects a `basePath` that resolves outside the target.
 - The callback may be async: `async (file) => { ... }`.
 - Return a value to collect it; returned values become `result.outputs`, in path order. Return nothing to collect nothing.
 - A callback that throws fails only that file; the error appears in `result.failures`, and the file and its error are logged under the step.
-- When some files fail, the step finishes as **partial**: the other files' changes are applied, the run goes on, and the step's status says how many failed (`1 of 12 files failed`). A resume keeps its result instead of running it again. A run with a partial step exits with code 2 when it finishes (see [exit codes](/community/cli/reference#exit-codes)); a `codemod(...)` step is partial when files failed in the codemod it ran.
+- When some files fail, the step finishes as **partial**: the other files' changes are applied, the run goes on, and the step's status says how many failed (`1 of 12 files failed`). A resume keeps its result instead of running it again. A run with a partial step exits with code 2 when it finishes, and `workflow status` and `workflow list` show it as `partial` with that exit code (see [exit codes](/community/cli/reference#exit-codes)); a `codemod(...)` step is partial when files failed in the codemod it ran.
 - When the callback fails on every file it ran on, the step fails, with the first file's error.
 - To count what a callback found, return it: outputs are values, so add them up after the step, or give a [reducer](#reducing-outputs) that adds them up as files finish.
 
@@ -261,7 +293,7 @@ Import `files` from `codemod/files` to read the target. To create, move or delet
 |---|---|
 | `files.read(path)` | The file's UTF-8 text. Throws if the file is missing or isn't a UTF-8 file. |
 | `files.exists(path)` | `true` if the path exists, otherwise `false`. |
-| `files.list(glob)` | A sorted array of target-relative file paths matching the glob, for example `src/**/*.ts`. |
+| `files.list(glob, options?)` | A sorted array of target-relative file paths matching the glob, for example `src/**/*.ts`. It respects `.gitignore` by default, but still lists tracked files inside ignored folders (such as a committed `.vscode/settings.json` in an ignored `.vscode/` folder). Pass `{ includeIgnored: true }` to list ignored files too, such as a gitignored `.env`. This still skips **untracked** files in common dependency and build output folders (`node_modules`, `dist`, `build`, `out`, `target`, `.next`, `.turbo`, `coverage`, `.venv`, ...) unless the glob names one, as in `node_modules/pkg/**`. `.git` is always skipped. The same rules apply to pending file creations. |
 | `files.create(path, text)` | Deprecated: use `commitChanges([createFile(path, text)])`. Nothing. Stages a new UTF-8 file and creates its parent directories if needed. Throws if the path already exists. |
 
 Paths are relative to the target, or absolute inside it. Paths that leave the target or traverse symlinks throw. Reads see pending changes, including edits and creations from earlier steps in a dry run. New files commit with the step's other edits, appear in the diff, and survive resume without rerunning a finished step.
@@ -291,9 +323,9 @@ Standalone `jssg run` and `jssg test` also support `codemod/files` without `--al
 `commitChanges(changes, options?)` from `codemod/workflow` keeps edits in any file of the target, and whole-file changes, for the end of the step. Use it in a function step, a `forEachFile` callback or its reducer. It takes:
 
 - edits from `node.replace()` and `codemod/ast-edit`, on `parse(file)`, on another file parsed with its path (`parse({ path, text: files.read(path) })`), or on the nodes a lookup such as `symbols(lang).references` gives from other files. Each edit knows its file.
-- `createFile(path, text)`, `moveFile(from, to)` and `deleteFile(path)` from `codemod/files`.
+- `createFile(path, text)`, `moveFile(from, to)` and `deleteFile(path)` from `codemod/files`. `deleteFile` and `moveFile` take any file, text or not, such as an image or a binary snapshot; edits take only UTF-8 text files. On Unix, moves preserve the source file's read, write and execute permissions. To replace a file, delete it and create it (or move another file onto its path) in the same commit.
 
-A commit is all or nothing. It throws, and keeps none of its changes, when two of its edits overlap (the same edit twice is fine), when an edited file gets a new syntax error, when it edits a file it deletes, when a file it moves or deletes is missing or a file it creates exists, or when a path is outside the target. Edits are on the files as the step started: an edit made from a `root.edited()` tree, or from text parsed without a path, throws. Edits to a file the commit moves land at its new path. `{ overlaps: "first-wins" }` and `{ check: false }` work as they do for `commitEdits`.
+A commit is all or nothing. It throws, and keeps none of its changes, when two of its edits overlap (the same edit twice is fine), when an edited file gets a new syntax error, when it edits a file it deletes, when a file it moves or deletes is missing or a file it creates exists (and it doesn't delete it), or when a path is outside the target. A step fails, naming the file, when a file it changes can't be read (no permission, say). Edits are on the files as the step started: an edit made from a `root.edited()` tree, or from text parsed without a path, throws. If a source file changes or disappears after `commitChanges()` queues an edit, move or deletion, the callback fails instead of applying stale changes. Edits to a file the commit moves land at its new path. `{ overlaps: "first-wins" }` and `{ check: false }` work as they do for `commitEdits`.
 
 ```ts workflow.ts
 import { commitChanges, forEachFile, step } from "codemod/workflow";
@@ -322,9 +354,12 @@ At the end of the step, every callback's commits are merged with what the callba
 
 - The same edit from two callbacks counts once, and so does the same new file with the same text.
 - Insertions at one point from several callbacks are all kept, in file order.
-- When two callbacks' changes clash (edits that overlap, a file one writes with `file.write()` while another edits it, a file deleted by one and edited by another, different text for one new file, or edits that parse alone but not together), both callbacks fail, naming the file and the other callback. Everything else is written.
+- You can insert at the start or end of an AST replacement, including one that replaces the root. An insertion at a file boundary can still clash with `file.write()`, which writes the whole file.
+- When callbacks clash, every callback involved fails. The error names the file, the byte range and line for overlapping edits, and the other callbacks involved. A clash can also happen when one callback writes or deletes a file that another edits, or when one callback only deletes a file and another explicitly replaces it, by deleting and recreating it (or moving another file onto it) in one `commitChanges()` call. Codemod checks every pair of callbacks rather than picking a winning edit. Changes that don't clash can still be written.
 
-With `concurrency`, callbacks of a batch run together and share their commits: when one of them fails, the others fail too and none of the batch's commits are kept. A clash in the reducer's commits fails the step. Shard functions and `dependencyGraph` callbacks can't commit.
+To fix a clash, use the file and range in the error to find the competing edits. Have only one callback change that range. For example, if several callbacks update the same import list, move that update into a separate step and make one edit to the list there. If the edits must happen in sequence, use separate steps and parse the updated file in the later step. Setting `concurrency` to one doesn't fix an overlap between callbacks in the same step. The merge rules do not change 2.1 compatibility mode.
+
+With `concurrency`, callbacks of a batch run together. The commits a callback makes before its first `await` are its own: they merge, clash and fail as without `concurrency`, and another callback of the batch failing doesn't drop them. A commit made after an `await`, while the batch's other callbacks may be running, can't be told apart from theirs. Then the batch's callbacks share their commits: when one of them fails, the others fail too and none of the batch's commits are kept, and a clash names the batch. What is written doesn't depend on the order they finish in: when two of those shared commits edit one place in a file, or the shared commits delete a file and put another at its path, the batch runs again one callback at a time. Each callback's commits then merge in file order, as without `concurrency`. A standalone delete with an incoming `file.rename()` does not need this retry. A batch that runs again calls each of its callbacks a second time: what a callback does besides changing files happens twice, and an `ask()` call is sent, and billed, again. A clash in the reducer's commits fails the step. Shard functions and `dependencyGraph` callbacks can't commit.
 
 `codemod jssg test --callback` keeps a callback's commits to the file under test, and fails on commits to other files. Git's commit is `commit` from `codemod/git`; called with `{ message }` in the workflow body, `commit` from `codemod/workflow` says so.
 
@@ -691,7 +726,7 @@ Python packages have the ecosystem `pypi`, and their names are normalized as PyP
 
 Without `lockfiles`, only the lockfiles at the target's root are read, since nested ones are usually fixtures or examples, and one that cannot be read is left out and listed in `g.skipped` as `{ lockfile, error }`. A target with no lockfile at its root, or none that can be read, gets an empty graph: `g.lockfiles` is empty, and the callback still runs. `lockfiles` picks which lockfiles are read instead, as a glob or a list of globs relative to the target: `**/yarn.lock` reads every `yarn.lock`, the root's included. When you name lockfiles you expect them, so globs that match no lockfile fail the step, and so does a lockfile they match that cannot be read.
 
-`dependencies`, `dependencyGraph`, `registry` and `semver` run with the codemod CLI. The Node.js host that `codemod/testing` uses by default doesn't have them yet: test a workflow that uses them with `{ host: "quickjs" }`.
+`dependencies`, `dependencyGraph`, `registry` and `semver` run with the codemod CLI. The Node.js host doesn't have them yet, so `codemod/testing` runs a workflow that imports `codemod/deps` with the CLI.
 
 The callback gets the graph itself, not a copy. It runs in its own isolate, like a `forEachFile` callback, may be `async`, and only what it returns is recorded:
 
@@ -964,7 +999,7 @@ export default async function main() {
 Run it with `--allow-ai` (or say yes when asked) and a key in the environment:
 
 ```bash
-TYPESAFE_API_KEY=... npx codemod@next workflow run -w . --allow-ai
+TYPESAFE_API_KEY=... npx codemod workflow run -w . --allow-ai
 ```
 
 ### Questions
@@ -1104,7 +1139,7 @@ export default async function main({ params }: { params: { team?: string } }) {
 
 ### Secret parameters
 
-Mark a parameter that holds a credential with `@secret` in its doc comment (in workflow.yaml, `secret: true` on a string parameter). The workflow gets the value as usual, but the run doesn't store it: the run's record, step records, events (`--format jsonl`, the journal `workflow attach` reads) and the questions it asks show `[redacted:param.token]` in its place.
+Mark a parameter that holds a credential with `@secret` in its doc comment (in workflow.yaml, `secret: true` on a string parameter). The workflow gets the real value, but the saved parameter is `[redacted:param.token]`. When that value appears in other text, such as a step name, the run searches for it only if it is at least 4 bytes long. The minimum is 8 bytes for credentials recognized from environment variable names, literal HTTP credential headers, response cookies, and agent API keys. Encoded forms aren't searched for in ordinary output or stored text; [report redaction](/community/cli/reference#share-a-run-report) has different limits.
 
 ```ts
 interface Params {
@@ -1125,6 +1160,8 @@ The run also leaves out other credentials it knows of: the values of environment
 A resume fills in only the values the run recorded replacing. Text your workflow produced that merely looks like a marker is replayed as that text. A resume refuses, changing nothing, when it can't be sure what a record holds: a run recorded by an earlier version whose records contain `[redacted:...]` text, or a finished step that was recorded with a value that isn't kept (such as an `apiKey` reused in a later command) and so can't be matched without running it again. Start a new run in those cases.
 
 Only those values are left out. A credential in a parameter that isn't marked secret, read from a file, or printed in another form (encoded, split up) is stored like any other output. Values shorter than 4 characters aren't searched for in output, nor shorter than 8 for environment variables known by their names and for values that aren't kept (`http()` header text, `set-cookie`, `apiKey`): a short one such as `test` would match ordinary text like `npm test` and keep that step from resuming. A value on several lines, such as a private key, is also searched for a line at a time, since output is reported line by line: each line of 8 characters or more is replaced by a marker for that part of it (`[redacted:param.key#2]`), and shorter lines aren't searched for. Runs recorded before this release keep what they stored, and nothing cleans them up: delete those you no longer need from the run store (`codemod/runs/<run-id>` in your data directory, such as `~/.local/share` on Linux or `~/Library/Application Support` on macOS), and rotate any credential you passed to them.
+
+The report's redaction is separate from stored run records. See [Share a run report](/community/cli/reference#share-a-run-report) for which encoded values the report checks.
 
 ## Approvals
 
@@ -1174,7 +1211,7 @@ Waits for that long. The wait counts from when it began: if the run is interrupt
 Waits until the run is sent an event of that name, and resolves to the event's data (`null` when it has none). Send one from any terminal:
 
 ```bash
-npx codemod@next workflow send ci-finished --id <run-id> --data '{"passed": true}'
+npx codemod workflow send ci-finished --id <run-id> --data '{"passed": true}'
 ```
 
 - **The run keeps running while it waits.** If its process stops, `codemod workflow resume` goes on waiting.
@@ -1196,14 +1233,14 @@ When a run ends early, the steps still running finish first and are recorded, so
 
 - **A step fails:** the run ends as failed once the steps started alongside it are done.
 - **A step waits for an approval** nobody can give: the run pauses there, also when the workflow catches the error. No step starts after it; resume with `--approve`.
-- **The run is canceled** (Ctrl-C, `workflow cancel`, or the process being terminated): steps stop where they can (running shell commands and agents are terminated, file changes not yet written are dropped), and the run can be resumed.
+- **You stop the run:** Ctrl-C pauses it for resume; `workflow cancel` ends it. Steps stop where they can (running shell commands and agents are terminated, file changes not yet written are dropped). See [Exit codes](/community/workflows/exit-codes) for signal handling and forced exits.
 
 ## Installing codemod in a package
 
-A codemod package can depend on `codemod` like any other tool it runs: package scripts and `npx codemod@next` then use that CLI, pinned to the version in `package.json`, and editors get its types for `codemod/workflow`, `codemod/ast-grep` and the other `codemod:*` modules, which always match that CLI. Packages created with `codemod init` are already set up. For an existing package:
+A codemod package can depend on `codemod` like any other tool it runs: package scripts and `npx codemod` then use that CLI, pinned to the version in `package.json`, and editors get its types for `codemod/workflow`, `codemod/ast-grep` and the other `codemod:*` modules, which always match that CLI. Packages created with `codemod init` are already set up. For an existing package:
 
 ```bash
-npm install codemod@next
+npm install codemod
 npm install --save-dev typescript @types/node
 ```
 
@@ -1217,7 +1254,7 @@ npm install --save-dev typescript @types/node
 }
 ```
 
-`npm install codemod@next` adds it under `dependencies`.
+`npm install codemod` adds it under `dependencies`.
 
 ```json tsconfig.json
 {
@@ -1246,7 +1283,7 @@ The callback rules that depend on scope, such as assigning to an outside variabl
 ## Validation
 
 ```bash
-npx codemod@next workflow validate -w src/workflow.ts
+npx codemod workflow validate -w src/workflow.ts
 ```
 
 Validation builds the workflow, which reports the callback rules above with their source positions.

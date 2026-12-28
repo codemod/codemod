@@ -1,3 +1,4 @@
+use crate::commands::harness_adapter::ManagedFileWrite;
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -113,7 +114,24 @@ pub(in crate::commands::ai) struct AutoSafeApplyResult {
     pub(in crate::commands::ai) failed: usize,
     pub(in crate::commands::ai) rolled_back: bool,
     pub(in crate::commands::ai) rollback_reason: Option<String>,
+    pub(in crate::commands::ai) incomplete_rollback: Option<IncompleteRollback>,
     pub(in crate::commands::ai) components: Vec<AutoSafeComponentResult>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(in crate::commands::ai) struct IncompleteRollback {
+    pub(in crate::commands::ai) backup_dir: PathBuf,
+    pub(in crate::commands::ai) files: Vec<UnrestoredFile>,
+    pub(in crate::commands::ai) recovery: &'static str,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(in crate::commands::ai) struct UnrestoredFile {
+    pub(in crate::commands::ai) path: PathBuf,
+    pub(in crate::commands::ai) change: &'static str,
+    pub(in crate::commands::ai) backup_file: Option<PathBuf>,
+    pub(in crate::commands::ai) original_mode: Option<String>,
+    pub(in crate::commands::ai) reason: String,
 }
 
 #[derive(Clone, Debug)]
@@ -129,16 +147,11 @@ pub(in crate::commands::ai) struct StagedFileWrite {
     pub(in crate::commands::ai) bytes: Vec<u8>,
 }
 
-#[derive(Clone, Debug)]
-pub(in crate::commands::ai) struct ComponentBackup {
-    pub(in crate::commands::ai) id: String,
-    pub(in crate::commands::ai) path: PathBuf,
-    pub(in crate::commands::ai) original_bytes: Option<Vec<u8>>,
-}
-
 #[derive(Clone, Debug, Default)]
 pub(in crate::commands::ai) struct AutoSafeApplyExecution {
     pub(in crate::commands::ai) result: Option<AutoSafeApplyResult>,
+    /// The files the applied updates wrote (none of a failed or rolled back one).
+    pub(in crate::commands::ai) written_files: Vec<ManagedFileWrite>,
     pub(in crate::commands::ai) warnings: Vec<String>,
 }
 

@@ -139,3 +139,15 @@ export const fromFile: string | null = resolveModule({ path: "src/app.ts" }, "./
 export const specifier: string | null = specifierFor(node, root, { like: "@/ui", prefer: "alias" });
 // @ts-expect-error prefer is "relative" or "alias"
 specifierFor(root, root, { prefer: "short" });
+
+// A node from parse<TS>(file), as codemod init scaffolds, is a lookup key
+// like any other node.
+import type TS from "codemod/ast-grep/langs/typescript";
+declare const typed: SgNode<TS>;
+declare const typedRoot: SgRoot<TS>;
+export const typedDefinition = symbols("typescript").definition.get(typed)?.[0]?.nameNode;
+export const typedReferences = symbols("typescript").references.get(typed)?.length;
+export const typedCallers = callGraph("typescript").callers.has(typed);
+export const typedReached = crawl(dataflow("typescript").uses, typed);
+export const typedModule = symbols("typescript").resolveModule(typedRoot, "./a");
+export const typedEffects = hasTopLevelEffects(typedRoot) || publicSpecifiers(typed).length > 0;

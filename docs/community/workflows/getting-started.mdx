@@ -61,19 +61,27 @@ export default async function main() {
 
 You can also write rules inline: `astGrep({ id, language, rule, fix })`, or an array of them.
 
+Next to it, create `codemod.yaml` with one line, which says the workflow is written for the 2.2 API:
+
+```yaml codemod.yaml
+engine: "2.2"
+```
+
+Without it, a `workflow.ts` runs in [2.1 compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode), as workflows written before 2.2 do. A package from `codemod init` already has it.
+
 Commit the starting files so the target is clean, then try a dry run. It runs every step but writes nothing:
 
 ```bash
 git init
 git add .
 git commit -m "Before the migration"
-npx codemod@next workflow run -w ./workflow.ts --dry-run
+npx codemod workflow run -w ./workflow.ts --dry-run
 ```
 
 It prints `Replaced 3 calls in 2 files` and the diff it would apply, and `git status` shows no changes. Now run it for real:
 
 ```bash
-npx codemod@next workflow run -w ./workflow.ts
+npx codemod workflow run -w ./workflow.ts
 git diff -- src
 ```
 
@@ -126,7 +134,7 @@ To try it, restore the original files with `git restore src`. The CLI refuses to
 git restore src
 git add workflow.ts
 git commit -m "Remove unused imports"
-npx codemod@next workflow run -w ./workflow.ts
+npx codemod workflow run -w ./workflow.ts
 ```
 
 It prints `Replaced 3 calls in 2 files` and `Removed the util import from 2 files`. `git diff -- src` shows both imports gone, with blank lines left where they were. The next step cleans those up.
@@ -223,13 +231,13 @@ Restore the files, commit, then run without prompts:
 git restore src
 git add workflow.ts scripts
 git commit -m "Finish the migration workflow"
-npx codemod@next workflow run -w ./workflow.ts --no-interactive
+npx codemod workflow run -w ./workflow.ts --no-interactive
 ```
 
 The run prints `Replaced 3 calls in 2 files` and `Removed the util import from 2 files`, then pauses at `Format 2 changed files with Prettier?` and prints the command to continue. Approve with the run ID from the output:
 
 ```bash
-npx codemod@next workflow resume --id <run-id> --approve
+npx codemod workflow resume --id <run-id> --approve
 ```
 
 The workflow runs again from the top, but finished steps reuse their saved results (`↺ ... (done earlier)`). Prettier lists both files and the run prints `Prettier reformatted 2 files`. `git diff -- src` now shows clean files with no imports.
@@ -251,7 +259,7 @@ Commit the changes and run the workflow again. It stops early with `No util.isAr
 ```
 
 ```bash
-npm install --save-dev codemod@next
+npm install --save-dev codemod
 echo node_modules > .gitignore
 ```
 

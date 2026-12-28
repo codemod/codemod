@@ -36,6 +36,7 @@ pub fn capabilities_security_callback(
         if need_to_check.is_empty() {
             return Ok(());
         }
+        let _exit = crate::utils::prompt::ExitWithTerminal::new();
         let answer = Confirm::new(&format!(
             "🛡️  \x1b[31mSecurity Notice\x1b[0m: This action will grant access to `{}`, which may perform sensitive operations. Are you sure you want to continue?", 
             need_to_check.iter().map(|c| format!("{c:?}")).collect::<Vec<_>>().join(", ")

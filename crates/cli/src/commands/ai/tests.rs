@@ -1,5 +1,8 @@
 use super::update::auto_safe::extract_skill_archive_writes;
-use super::update::auto_safe::{apply_staged_component_updates, maybe_apply_auto_safe_updates};
+use super::update::auto_safe::{
+    apply_staged_component_updates, apply_staged_component_updates_with,
+    maybe_apply_auto_safe_updates, write_component_bytes,
+};
 use super::update::output::{
     build_install_output, build_update_policy_output, render_install_output_logs,
     BuildInstallOutputInput,
@@ -24,8 +27,8 @@ use super::{
     PreviousFiles,
 };
 use crate::commands::harness_adapter::{
-    Harness, InstallScope, InstalledSkill, ManagedComponentKind, ManagedComponentSnapshot,
-    ManagedStateWriteResult, PeriodicUpdateTriggerUpsertResult,
+    current_file_fingerprints, Harness, InstallScope, InstalledSkill, ManagedComponentKind,
+    ManagedComponentSnapshot, ManagedStateWriteResult, PeriodicUpdateTriggerUpsertResult,
 };
 use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
@@ -216,7 +219,8 @@ fn goose_project_scope_warning_is_explicit() {
     let warning = goose_project_scope_command_warning(Harness::Goose, InstallScope::Project)
         .expect("expected goose project warning");
     assert!(warning.contains("/codemod"));
-    assert!(warning.contains("project scope installed skills only"));
+    assert!(warning.contains("installed the skill only"));
+    assert!(warning.contains("MCP"));
     assert!(warning.contains("--user"));
     assert!(goose_project_scope_command_warning(Harness::Goose, InstallScope::User).is_none());
 }
@@ -332,10 +336,8 @@ fn install_output_json_includes_codemod_mcp_entry() {
         Some("Restart now")
     );
     assert!(codemod_mcp.get("path").and_then(Value::as_str).is_some());
-    assert_eq!(
-        codemod_mcp.get("version").and_then(Value::as_str),
-        Some("latest")
-    );
+    // The hosted MCP server has no CLI version to report.
+    assert_eq!(codemod_mcp.get("version"), Some(&Value::Null));
 }
 
 #[test]
@@ -502,6 +504,7 @@ fn update_policy_runtime_message_notify_reflects_state_status() {
             failed: 0,
             rolled_back: false,
             rollback_reason: None,
+            incomplete_rollback: None,
             components: Vec::new(),
         }),
     )
@@ -517,6 +520,7 @@ fn update_policy_runtime_message_notify_reflects_state_status() {
             failed: 0,
             rolled_back: false,
             rollback_reason: Some("remote_manifest_unavailable".to_string()),
+            incomplete_rollback: None,
             components: Vec::new(),
         }),
     )
@@ -827,6 +831,25 @@ fn build_component_reconcile_decisions_without_remote_manifest_are_unverifiable(
 }
 
 #[test]
+fn a_failure_before_any_file_changes_is_not_a_rollback() {
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("not-a-file");
+    fs::create_dir(&directory).unwrap();
+    let result = apply_staged_component_updates(vec![StagedComponentUpdate {
+        id: "skill".into(),
+        display_path: temp.path().into(),
+        writes: vec![StagedFileWrite {
+            path: directory.clone(),
+            bytes: b"replacement".to_vec(),
+        }],
+    }]);
+
+    assert_eq!(result.failed, 1);
+    assert!(!result.rolled_back, "nothing was written: {result:?}");
+    assert!(directory.is_dir());
+}
+
+#[test]
 fn apply_staged_component_updates_rolls_back_on_write_failure() {
     let temp_dir = tempfile::tempdir().expect("expected temp dir");
     let target_file = temp_dir.path().join("component.txt");
@@ -864,6 +887,161 @@ fn apply_staged_component_updates_rolls_back_on_write_failure() {
         fs::read_to_string(&target_file).expect("expected restored component file"),
         "before"
     );
+}
+
+#[test]
+fn full_disk_before_first_rename_does_not_report_a_rollback() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("SKILL.md");
+    fs::write(&path, "original").unwrap();
+    let result = apply_staged_component_updates_with(
+        vec![StagedComponentUpdate {
+            id: "skill".into(),
+            display_path: temp.path().into(),
+            writes: vec![StagedFileWrite {
+                path: path.clone(),
+                bytes: b"replacement".to_vec(),
+            }],
+        }],
+        |_, _| Err(std::io::Error::other("injected ENOSPC before rename")),
+    );
+
+    assert_eq!(result.failed, 1);
+    assert!(!result.rolled_back);
+    assert!(result.incomplete_rollback.is_none());
+    assert!(result.components[0].reason.contains("ENOSPC"));
+    assert_eq!(fs::read_to_string(path).unwrap(), "original");
+}
+
+#[test]
+fn a_rename_failure_does_not_delete_a_new_conflicting_target() {
+    let temp = tempfile::tempdir().unwrap();
+    let existing = temp.path().join("SKILL.md");
+    let conflict = temp.path().join("new.md");
+    fs::write(&existing, "original").unwrap();
+    let result = apply_staged_component_updates_with(
+        vec![StagedComponentUpdate {
+            id: "skill".into(),
+            display_path: temp.path().into(),
+            writes: vec![
+                StagedFileWrite {
+                    path: existing.clone(),
+                    bytes: b"replacement".to_vec(),
+                },
+                StagedFileWrite {
+                    path: conflict.clone(),
+                    bytes: b"new file".to_vec(),
+                },
+            ],
+        }],
+        |path, bytes| {
+            if path == conflict {
+                fs::create_dir(path)?;
+            }
+            write_component_bytes(path, bytes)
+        },
+    );
+
+    assert!(!result.rolled_back);
+    assert!(result.components[0]
+        .reason
+        .contains("failed_to_write_component"));
+    let incomplete = result.incomplete_rollback.unwrap();
+    assert_eq!(incomplete.files.len(), 1);
+    assert_eq!(incomplete.files[0].path, conflict);
+    assert!(conflict.is_dir());
+    assert_eq!(fs::read_to_string(existing).unwrap(), "original");
+    fs::remove_dir_all(incomplete.backup_dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn incomplete_rollback_keeps_backups_and_restores_other_skills_and_deletes_new_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let writable = temp.path().join("writable");
+    let locked = temp.path().join("locked");
+    fs::create_dir_all(&writable).unwrap();
+    fs::create_dir_all(&locked).unwrap();
+    let a_skill = writable.join("SKILL.md");
+    let a_created = writable.join("new.md");
+    let b_skill = locked.join("SKILL.md");
+    let b_created = locked.join("new.md");
+    let failure = locked.join("another.md");
+    for file in [&a_skill, &b_skill] {
+        fs::write(file, "original").unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o640)).unwrap();
+    }
+    let writes = |paths: &[&PathBuf]| {
+        paths
+            .iter()
+            .map(|path| StagedFileWrite {
+                path: (*path).clone(),
+                bytes: b"new bytes".to_vec(),
+            })
+            .collect()
+    };
+    let result = apply_staged_component_updates_with(
+        vec![
+            StagedComponentUpdate {
+                id: "writable".into(),
+                display_path: writable.clone(),
+                writes: writes(&[&a_skill, &a_created]),
+            },
+            StagedComponentUpdate {
+                id: "locked".into(),
+                display_path: locked.clone(),
+                writes: writes(&[&b_skill, &b_created, &failure]),
+            },
+        ],
+        |path, bytes| {
+            if path == failure {
+                fs::set_permissions(&locked, fs::Permissions::from_mode(0o555))?;
+            }
+            write_component_bytes(path, bytes)?;
+            if path == a_skill {
+                // Check mode restoration as well as bytes.
+                fs::set_permissions(path, fs::Permissions::from_mode(0o660))?;
+            }
+            Ok(())
+        },
+    );
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(!result.rolled_back);
+    assert_eq!(result.applied, 0);
+    assert_eq!(result.failed, 2);
+    assert_eq!(
+        result.components[0].status,
+        AutoSafeComponentStatus::RolledBack
+    );
+    assert_eq!(result.components[1].status, AutoSafeComponentStatus::Failed);
+    assert!(result.components[1].reason.contains("rollback_incomplete"));
+    assert_eq!(fs::read_to_string(&a_skill).unwrap(), "original");
+    assert_eq!(
+        fs::metadata(&a_skill).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    assert!(!a_created.exists(), "a newly created file was not removed");
+    assert!(!failure.exists());
+    assert_eq!(fs::read_to_string(&b_skill).unwrap(), "new bytes");
+    assert_eq!(fs::read_to_string(&b_created).unwrap(), "new bytes");
+
+    let incomplete = result.incomplete_rollback.unwrap();
+    assert_eq!(incomplete.files.len(), 2);
+    let changed = &incomplete.files[0];
+    assert_eq!((&changed.path, changed.change), (&b_skill, "changed"));
+    assert_eq!(changed.original_mode.as_deref(), Some("0640"));
+    assert_eq!(
+        fs::read_to_string(changed.backup_file.as_ref().unwrap()).unwrap(),
+        "original"
+    );
+    let created = &incomplete.files[1];
+    assert_eq!((&created.path, created.change), (&b_created, "created"));
+    assert!(created.backup_file.is_none());
+    assert!(incomplete.backup_dir.join("2.json").is_file());
+    fs::remove_dir_all(&incomplete.backup_dir).unwrap();
 }
 
 #[test]
@@ -1031,8 +1209,13 @@ fn remote_auto_safe_update_end_to_end_across_supported_harnesses() {
                 ReconcileDecisionStatus::UpdateAvailable
             );
 
-            let apply =
-                maybe_apply_auto_safe_updates(&context, &decisions, &local_components).await;
+            let apply = maybe_apply_auto_safe_updates(
+                &context,
+                &decisions,
+                &local_components,
+                &current_file_fingerprints(&local_components),
+            )
+            .await;
             let result = apply.result.expect("expected auto-safe result");
             assert_eq!(result.applied, 1);
             assert_eq!(result.failed, 0);
@@ -1145,7 +1328,13 @@ fn remote_auto_safe_update_checksum_mismatch_fails_without_writing_partial_conte
             ReconcileDecisionStatus::UpdateAvailable
         );
 
-        let apply = maybe_apply_auto_safe_updates(&context, &decisions, &local_components).await;
+        let apply = maybe_apply_auto_safe_updates(
+            &context,
+            &decisions,
+            &local_components,
+            &current_file_fingerprints(&local_components),
+        )
+        .await;
         let result = apply.result.expect("expected result");
         assert_eq!(result.applied, 0);
         assert!(result.failed >= 1);
@@ -1251,7 +1440,13 @@ fn remote_auto_safe_update_skips_incompatible_components() {
             build_component_reconcile_decisions(&context, Harness::Claude, &local_components);
         assert_eq!(decisions[0].status, ReconcileDecisionStatus::Incompatible);
 
-        let apply = maybe_apply_auto_safe_updates(&context, &decisions, &local_components).await;
+        let apply = maybe_apply_auto_safe_updates(
+            &context,
+            &decisions,
+            &local_components,
+            &current_file_fingerprints(&local_components),
+        )
+        .await;
         let result = apply.result.expect("expected result");
         assert_eq!(result.attempted, 0);
         assert_eq!(result.applied, 0);
@@ -1377,7 +1572,13 @@ fn remote_auto_safe_update_lock_contention_is_reported_deterministically() {
             ReconcileDecisionStatus::UpdateAvailable
         );
 
-        let apply = maybe_apply_auto_safe_updates(&context, &decisions, &local_components).await;
+        let apply = maybe_apply_auto_safe_updates(
+            &context,
+            &decisions,
+            &local_components,
+            &current_file_fingerprints(&local_components),
+        )
+        .await;
         let result = apply.result.expect("expected result");
         assert_eq!(result.applied, 0);
         assert_eq!(result.skipped, 1);
@@ -1573,7 +1774,7 @@ fn maybe_apply_auto_safe_updates_silently_skips_when_remote_manifest_is_unavaila
             warnings: Vec::new(),
         };
 
-        let apply = maybe_apply_auto_safe_updates(&context, &[], &[]).await;
+        let apply = maybe_apply_auto_safe_updates(&context, &[], &[], &HashMap::new()).await;
         assert!(apply.warnings.is_empty());
         assert!(apply.result.is_none());
     });
@@ -1686,4 +1887,48 @@ fn install_logs_end_with_numbered_next_steps() {
     );
 
     assert!(logs.trim_end().ends_with("1. Reload Cursor"), "{logs}");
+}
+
+use super::{is_unattended, Command, RemovableSkill};
+
+#[derive(clap::Parser, Debug)]
+struct AiCli {
+    #[command(flatten)]
+    ai: Command,
+}
+
+fn parse_ai(args: &[&str]) -> Result<Command, clap::Error> {
+    use clap::Parser;
+    AiCli::try_parse_from(std::iter::once("codemod-ai").chain(args.iter().copied()))
+        .map(|cli| cli.ai)
+}
+
+#[test]
+fn remove_sdk_migration_parses_and_conflicts_with_adding_it() {
+    let command = parse_ai(&["--remove", "sdk-migration"]).unwrap();
+    assert_eq!(command.install.remove, Some(RemovableSkill::SdkMigration));
+    assert!(parse_ai(&["--remove", "sdk-migration", "--sdk-migration"]).is_err());
+    assert!(parse_ai(&["--remove", "codemod"]).is_err());
+}
+
+#[test]
+fn only_the_update_check_counts_as_unattended() {
+    let by_hand = parse_ai(&["--harness", "claude", "--project"]).unwrap();
+    assert!(!is_unattended(&by_hand.install, false));
+    let runner = parse_ai(&["--harness", "claude", "--project", "--update-check"]).unwrap();
+    assert!(is_unattended(&runner.install, false));
+    // What runners written before --update-check pass.
+    let legacy_runner = parse_ai(&[
+        "--harness",
+        "claude",
+        "--project",
+        "--update-policy",
+        "auto-safe",
+        "--require-signed-manifest",
+        "--format",
+        "json",
+    ])
+    .unwrap();
+    assert!(is_unattended(&legacy_runner.install, false));
+    assert!(!is_unattended(&legacy_runner.install, true));
 }

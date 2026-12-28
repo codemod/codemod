@@ -121,6 +121,10 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
                 .ok_or_else(|| TaskError::Failed(format!("unknown coding agent '{choice}'")))?;
             return launch(task, agent, &request, autonomy);
         }
+        // Stopped while asking: that is not a choice of the built-in agent.
+        if task.canceled() {
+            return Err(TaskError::Canceled);
+        }
     }
 
     built_in(task, &request)
@@ -184,6 +188,7 @@ fn launch(
         ))
     })?;
     approve(task, agent.label(), request, autonomy, None)?;
+    run.before_write(None)?;
     let cwd = working_dir(&run.target);
     task.log(format!("running {}", agent.label()));
     let outcome = Run {
@@ -279,6 +284,7 @@ fn built_in(task: &TaskContext<'_>, request: &Request) -> TaskResult {
         Autonomy::Full,
         Some(&endpoint),
     )?;
+    task.run.before_write(None)?;
     let timeout = request.timeout_seconds.map(Duration::from_secs);
     let result = until_stopped(
         execute_ai_step(ExecuteAiStepConfig {

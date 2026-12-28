@@ -34,3 +34,18 @@ pub use types::{
     ByteRange, DefinitionKind, DefinitionOptions, DefinitionResult, FileReferences, Position,
     ReferencesResult, SymbolKind, SymbolLocation,
 };
+
+static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The process is stopping (Ctrl-C) and its run with it: providers stop
+/// asking slow backends (a type checker) and answer with what they have,
+/// so a step blocked in an analysis reaches its interrupt check. The
+/// stopped run does not keep those answers.
+pub fn stop_analyses() {
+    STOPPING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether [`stop_analyses`] was called.
+pub fn analyses_stopping() -> bool {
+    STOPPING.load(std::sync::atomic::Ordering::Relaxed)
+}

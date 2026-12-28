@@ -15,11 +15,11 @@ Convert a codemod to `workflow.ts` when you want what TypeScript workflows add: 
 In the package directory, preview the result, then convert:
 
 ```bash
-npx codemod@next workflow upgrade --dry-run
-npx codemod@next workflow upgrade
+npx codemod workflow upgrade --dry-run
+npx codemod workflow upgrade
 ```
 
-You can also pass a single workflow file, for example `npx codemod@next workflow upgrade workflows/main.yaml`. If the package manifest points to that file, upgrade updates the entry to the new TypeScript file.
+You can also pass a single workflow file, for example `npx codemod workflow upgrade workflows/main.yaml`. If the package manifest points to that file, upgrade updates the entry to the new TypeScript file.
 
 `upgrade` writes `workflow.ts` next to `workflow.yaml`, points `codemod.yaml` at it, and removes the YAML file. Keep the YAML file with `--keep-yaml`. In a repository with many packages, run it once at the root to convert them all.
 
@@ -123,7 +123,7 @@ The workflow then imports it (`import migrate from "./scripts/codemod.ts"`) and 
 If `upgrade` suggests it, add the `codemod` package as a dev dependency, so your editor type-checks `workflow.ts`:
 
 ```bash
-npm install --save-dev codemod@next
+npm install --save-dev codemod
 ```
 
 ## How YAML maps to TypeScript
@@ -241,7 +241,7 @@ Most codemods run exactly as before. These are the differences, for both `workfl
 
 ## Publishing workflow.ts codemods
 
-Older CLI versions run `workflow.yaml` only. People who run a `workflow.ts` codemod need a CLI version that runs TypeScript workflows, which `npx codemod@next` always fetches.
+Older CLI versions run `workflow.yaml` only. People who run a `workflow.ts` codemod need a CLI version that runs TypeScript workflows, which `npx codemod` always fetches.
 
 Publishing includes every callback and shard function the workflow imports, and every YAML rule file it imports. That is why file paths are build errors: a path, especially one computed at run time, could be missing from the published package.
 

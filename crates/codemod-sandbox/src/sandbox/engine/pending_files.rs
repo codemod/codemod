@@ -70,6 +70,53 @@ pub struct PendingFiles {
     /// from disk: see [`PendingFiles::with_base`].
     base: Option<Base>,
     base_paths: Option<BasePaths>,
+    /// Told of writes that bypass these files: 2.1's `root.write()`.
+    direct_writes: DirectWrites,
+}
+
+/// Told of a write that bypasses [`PendingFiles`]: the path, its text
+/// before (None for a new file) and after, and whether it was only a dry
+/// run's (nothing written).
+pub type DirectWriteFn = dyn Fn(&Path, Option<String>, &str, bool) + Send + Sync;
+
+#[derive(Clone, Default)]
+struct DirectWrites(Arc<Mutex<Option<Arc<DirectWriteFn>>>>);
+
+impl std::fmt::Debug for DirectWrites {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DirectWrites")
+    }
+}
+
+impl PendingFiles {
+    /// Tell `observer` of every write that bypasses these files (2.1's
+    /// `root.write()`), so a run reports it with its other changes.
+    pub fn observe_direct_writes(&self, observer: Arc<DirectWriteFn>) {
+        *self
+            .direct_writes
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(observer);
+    }
+
+    /// A write that bypassed these files: see [`Self::observe_direct_writes`].
+    pub fn note_direct_write(
+        &self,
+        path: &Path,
+        before: Option<String>,
+        after: &str,
+        dry_run: bool,
+    ) {
+        let observer = self
+            .direct_writes
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(observer) = observer {
+            observer(path, before, after, dry_run);
+        }
+    }
 }
 
 /// A file's text before the step changed it, for the files the caller has
@@ -198,6 +245,7 @@ impl PendingFiles {
             inner: Arc::default(),
             base: Some(Base(Arc::new(base))),
             base_paths: None,
+            direct_writes: DirectWrites::default(),
         }
     }
 
@@ -205,6 +253,36 @@ impl PendingFiles {
     /// after the step changed it.
     pub fn text_at_step_start(&self, path: &Path) -> std::io::Result<String> {
         self.read_base(&key(path))
+    }
+
+    /// Fingerprint a move/delete source, including non-text files, at the
+    /// time it is queued. Only an in-memory binary in a dry run has no bytes
+    /// available through the text overlay.
+    #[cfg(feature = "native")]
+    pub(crate) fn source_hash(&self, path: &Path) -> std::io::Result<Option<[u8; 32]>> {
+        use sha2::{Digest, Sha256};
+        let key = key(path);
+        match self.base.as_ref().and_then(|base| (base.0)(&key)) {
+            Some(Ok(text)) => Ok(Some(Sha256::digest(text.as_bytes()).into())),
+            Some(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => Ok(None),
+            Some(Err(e)) => Err(e),
+            None => {
+                let mut hash = Sha256::new();
+                std::io::copy(&mut std::fs::File::open(key)?, &mut hash)?;
+                Ok(Some(hash.finalize().into()))
+            }
+        }
+    }
+
+    /// Whether a file was at `path` as the step started, text or not. The
+    /// base view answers a file that is not text with `InvalidData`.
+    pub fn exists_at_step_start(&self, path: &Path) -> bool {
+        let key = key(path);
+        match self.base.as_ref().and_then(|base| (base.0)(&key)) {
+            Some(Ok(_)) => true,
+            Some(Err(e)) => e.kind() == std::io::ErrorKind::InvalidData,
+            None => key.is_file(),
+        }
     }
 
     /// Paths not already on disk that the base view contains.
@@ -233,7 +311,9 @@ impl PendingFiles {
         self.read_base(path)
     }
 
-    /// Whether the run has a pending file at this path, overriding disk metadata.
+    /// Whether the run has a pending file at this path, overriding disk
+    /// metadata. A file that is not text is there: the base view answers it
+    /// with `InvalidData`, as in [`Self::exists_at_step_start`].
     pub fn presence(&self, path: &Path) -> Option<bool> {
         if let Some(file) = self.lock().files.get(&*key(path)) {
             let visible = file.holder.is_none() || file.holder == Some(std::thread::current().id());
@@ -243,7 +323,10 @@ impl PendingFiles {
                 file.before.is_some() && !file.before_deleted
             });
         }
-        self.base.as_ref()?.0(path).map(|text| text.is_ok())
+        self.base.as_ref()?.0(path).map(|text| match text {
+            Ok(_) => true,
+            Err(e) => e.kind() == std::io::ErrorKind::InvalidData,
+        })
     }
 
     /// New files visible to this thread, including earlier dry-run steps.
@@ -612,15 +695,25 @@ impl Drop for TakenFile {
 impl Transaction {
     /// Whether this transaction staged a new file.
     pub fn created_files(&self) -> bool {
+        !self.created().is_empty()
+    }
+
+    /// The new files this transaction staged so far, in the order it did.
+    pub fn created(&self) -> Vec<PathBuf> {
         let state = self.files.lock();
-        state.held.get(&self.thread).is_some_and(|paths| {
-            paths.iter().any(|path| {
+        state
+            .held
+            .get(&self.thread)
+            .into_iter()
+            .flatten()
+            .filter(|path| {
                 state
                     .files
-                    .get(path)
+                    .get(*path)
                     .is_some_and(|file| file.before.is_none())
             })
-        })
+            .cloned()
+            .collect()
     }
 
     /// Whether another transaction was given a file instead of this one, to
@@ -724,6 +817,26 @@ mod tests {
         let (_, _taken) = files.take(&path).unwrap();
         let error = files.take(&path).unwrap_err().to_string();
         assert!(error.contains("being transformed already"), "{error}");
+    }
+
+    /// A dry run's earlier steps left a file that is not text at a path:
+    /// the base view can't give its text, but the file is there.
+    #[test]
+    fn a_base_file_that_is_not_text_is_present() {
+        let files = PendingFiles::with_base(|path| {
+            let kind = match path.file_name()?.to_str()? {
+                "moved.bin" => std::io::ErrorKind::InvalidData,
+                "gone.bin" => std::io::ErrorKind::NotFound,
+                "text.ts" => return Some(Ok("x".to_string())),
+                _ => return None,
+            };
+            Some(Err(kind.into()))
+        });
+        assert_eq!(files.presence(Path::new("/t/moved.bin")), Some(true));
+        assert!(files.exists_at_step_start(Path::new("/t/moved.bin")));
+        assert_eq!(files.presence(Path::new("/t/gone.bin")), Some(false));
+        assert_eq!(files.presence(Path::new("/t/text.ts")), Some(true));
+        assert_eq!(files.presence(Path::new("/t/on-disk.ts")), None);
     }
 
     /// A deleted file is gone for the step (and only listed as deleted), can

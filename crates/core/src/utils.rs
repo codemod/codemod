@@ -484,11 +484,38 @@ pub fn format_duration(seconds: u64) -> String {
     format!("{hours:02}:{minutes:02}:{seconds:02}")
 }
 
+/// Where downloaded packages are kept: `<data folder>/codemod/cache/packages`.
+/// Without a platform data folder (a Windows runner or service account,
+/// where the config folder is missing too) it falls back as the config
+/// folder does, then to the temp folder, so a run never fails for want of
+/// one.
 pub fn get_cache_dir() -> Result<PathBuf> {
-    let home_dir = dirs::data_dir()
-        .ok_or_else(|| Error::Other("Could not find home directory".to_string()))?;
-    let cache_dir = home_dir.join("codemod").join("cache").join("packages");
-    Ok(cache_dir)
+    let base = data_base(
+        dirs::data_dir(),
+        |name| std::env::var_os(name),
+        dirs::home_dir(),
+    )
+    .unwrap_or_else(std::env::temp_dir);
+    Ok(base.join("codemod").join("cache").join("packages"))
+}
+
+/// The data folder: the platform's, else `%APPDATA%`, `%LOCALAPPDATA%`,
+/// `%USERPROFILE%\\AppData\\Roaming`, then `~/.local/share`.
+fn data_base(
+    platform: Option<PathBuf>,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    let set = |name: &str| {
+        env(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    platform
+        .or_else(|| set("APPDATA"))
+        .or_else(|| set("LOCALAPPDATA"))
+        .or_else(|| set("USERPROFILE").map(|profile| profile.join("AppData").join("Roaming")))
+        .or_else(|| home.map(|home| home.join(".local").join("share")))
 }
 
 pub fn generate_execution_id() -> String {
@@ -497,4 +524,44 @@ pub fn generate_execution_id() -> String {
         &base64::engine::general_purpose::URL_SAFE_NO_PAD,
         execution_id,
     )
+}
+
+#[cfg(test)]
+mod data_base_tests {
+    use super::data_base;
+    use std::path::PathBuf;
+
+    fn base(platform: Option<&str>, vars: &[(&str, &str)], home: Option<&str>) -> Option<PathBuf> {
+        let vars: Vec<(String, String)> = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        data_base(
+            platform.map(PathBuf::from),
+            |name| vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.into()),
+            home.map(PathBuf::from),
+        )
+    }
+
+    #[test]
+    fn no_data_folder_falls_back_as_the_config_folder_does() {
+        assert_eq!(
+            base(Some("/data"), &[("APPDATA", "/a")], None),
+            Some("/data".into())
+        );
+        assert_eq!(base(None, &[("APPDATA", "/a")], None), Some("/a".into()));
+        assert_eq!(
+            base(None, &[("APPDATA", ""), ("LOCALAPPDATA", "/l")], None),
+            Some("/l".into())
+        );
+        assert_eq!(
+            base(None, &[("USERPROFILE", "/u")], None),
+            Some(PathBuf::from("/u").join("AppData").join("Roaming"))
+        );
+        assert_eq!(
+            base(None, &[], Some("/h")),
+            Some(PathBuf::from("/h").join(".local").join("share"))
+        );
+        assert_eq!(base(None, &[], None), None);
+    }
 }

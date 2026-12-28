@@ -122,6 +122,7 @@ impl TaskContext<'_> {
         self.run.events.emit(Event::StepLog {
             at: self.at(),
             line: line.into(),
+            stdout: false,
         });
     }
 
@@ -241,14 +242,6 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
     if let Some(api) = experimental {
         task.run.experimental(api);
     }
-    // Steps that change the target outside the file commits `before_write`
-    // already guards. Git steps only touch git with `--managed-git`.
-    let git_step = matches!(kind.as_str(), "branch" | "commit" | "pullRequest");
-    if matches!(kind.as_str(), "shell" | "agent" | "installSkill")
-        || (git_step && task.run.services.managed_git)
-    {
-        task.run.before_write().map_err(TaskError::Failed)?;
-    }
     let result = match kind.as_str() {
         "forEachFile" => for_each_file::run(task, content),
         "function" => function::run(task, content).map_err(TaskError::from),
@@ -269,6 +262,7 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
         "pullRequest" => git::pull_request(task, parse(content)?),
         other => Err(TaskError::Failed(format!("unknown task kind '{other}'"))),
     };
+    release_freed_memory();
     // A step stopped mid-way was canceled. An approval left unanswered
     // because the run was paused still waits: the paused run keeps its
     // question, and resuming it asks again (or `--approve` gives it).
@@ -282,6 +276,19 @@ pub(crate) fn dispatch(task: &TaskContext<'_>, content: Value) -> TaskResult {
         return Err(TaskError::Canceled);
     }
     result
+}
+
+/// Give the memory a finished step freed back to the system. glibc keeps
+/// freed memory in per-thread arenas: a step's semantic analysis runs on
+/// many threads, and the next step's, on others, could not reuse it, so a
+/// run's peak grew with each step that analyzed the workspace.
+fn release_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim only releases free memory; it has no
+    // preconditions.
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }
 
 fn parse<T: DeserializeOwned>(content: Value) -> Result<T, TaskError> {

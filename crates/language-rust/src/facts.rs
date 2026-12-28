@@ -3,7 +3,7 @@
 //! parameter, or pattern) that binds that `x`, and every call is resolved to
 //! the function it calls, so [`language_flow`]'s queries can walk them.
 
-use crate::{projections, workspace::RaWorkspace};
+use crate::{macro_expansions, projections, workspace::RaWorkspace};
 use language_core::{
     ByteRange, CallEdgeKind, FlowEdgeKind, FlowNodeKind, FunctionRef, MutationConfidence,
     MutationKind,
@@ -13,9 +13,10 @@ use language_flow::{
     ImportFact, MutationFact, Name,
 };
 use ra_ap_hir::{
-    Access, AsAssocItem, AssocItem, AssocItemContainer, CallableKind, HasSource, ModuleDef,
-    PathResolution, Semantics,
+    Access, AsAssocItem, AssocItem, AssocItemContainer, CallableKind, HasSource, Impl, ModuleDef,
+    PathResolution, Semantics, Trait,
 };
+use ra_ap_ide::FileId;
 use ra_ap_ide_db::RootDatabase;
 use ra_ap_syntax::{
     ast::{self, HasArgList, HasAttrs, HasLoopBody, HasName},
@@ -28,6 +29,33 @@ use std::sync::Arc;
 /// A function a call resolves to: its file and range.
 pub(crate) type Target = (PathBuf, ByteRange, CallEdgeKind);
 
+pub(crate) type BlockImpls = FxHashMap<Trait, Vec<Impl>>;
+
+/// RA's trait-wide impl lookup indexes crate scopes, but can omit impls
+/// declared in another block. These are still globally applicable in Rust.
+pub(crate) fn block_impls(db: &RootDatabase, files: &[FileId]) -> BlockImpls {
+    let sema = Semantics::new(db);
+    let mut out = BlockImpls::default();
+    for &file in files {
+        let source = sema.parse_guess_edition(file);
+        for implementation in source.syntax().descendants().filter_map(ast::Impl::cast) {
+            if !implementation
+                .syntax()
+                .ancestors()
+                .any(|node| ast::BlockExpr::can_cast(node.kind()))
+            {
+                continue;
+            }
+            if let Some(imp) = sema.to_def(&implementation) {
+                if let Some(tr) = imp.trait_(db) {
+                    out.entry(tr).or_default().push(imp);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// What the facts need besides [`FileFlow`]: what rust-analyzer resolved.
 #[derive(Debug, Default)]
 pub(crate) struct Resolved {
@@ -37,6 +65,8 @@ pub(crate) struct Resolved {
     pub calls: Vec<Option<Vec<Target>>>,
     /// Trait call sites without a local body to walk, by call index.
     pub declarations: FxHashMap<usize, FunctionRef>,
+    /// Required trait signatures reached through dispatch, by call index.
+    pub trait_signatures: FxHashMap<usize, Vec<(PathBuf, ByteRange)>>,
     /// By function index: why something outside the workspace calls it.
     pub entry_points: FxHashMap<u32, Vec<language_core::EntryPoint>>,
 }
@@ -111,10 +141,32 @@ pub(crate) struct Built {
 }
 
 /// Facts for `path` (a file rust-analyzer knows).
-pub(crate) fn build(workspace: &RaWorkspace, path: &Path, root: &Path) -> Option<Built> {
-    let mut built = build_view(workspace, path)?;
-    let views = workspace.conditional_views(root);
-    if !views.is_empty() && !built.flow.calls.is_empty() {
+pub(crate) fn build(
+    workspace: &RaWorkspace,
+    path: &Path,
+    root: &Path,
+    resolution_2_1: bool,
+    callers_start: Option<ByteRange>,
+) -> Option<Built> {
+    let mut built = build_view(workspace, path, resolution_2_1)?;
+    if built.flow.calls.is_empty() {
+        return Some(built);
+    }
+    // A declaration (or its name) is already a valid starting point for a
+    // callers walk. Go straight to the batch rather than querying each view
+    // for this file and immediately rebuilding them for the callers table.
+    if callers_start.is_some_and(|range| {
+        workspace.is_local(path)
+            && built
+                .flow
+                .functions
+                .iter()
+                .any(|f| f.range == range || f.name_range == Some(range))
+    }) {
+        workspace.prepare_views(root, resolution_2_1);
+    }
+    let views = workspace.view_calls(path, root, resolution_2_1);
+    if !views.is_empty() {
         let indices: FxHashMap<_, _> = built
             .flow
             .calls
@@ -123,41 +175,95 @@ pub(crate) fn build(workspace: &RaWorkspace, path: &Path, root: &Path) -> Option
             .map(|(index, call)| (call.range, index))
             .collect();
         for view in views.iter() {
-            if let Some(other) = build_view(view, path) {
-                built.merge_calls(&indices, other);
-            }
+            built.merge_calls(&indices, view);
         }
     }
     Some(built)
 }
 
+/// What one conditional view resolved for the calls of one file, in the
+/// view's call order: each call's range, its targets and, for a trait call
+/// without a local body, its declaration. All `build` takes from a view, so
+/// a view's database can be dropped once every file has its part.
+pub(crate) type ViewCalls = Vec<ViewCall>;
+
+/// One call as a conditional view resolves it: its range, its targets, its
+/// declaration (a trait call without a local body) and the required trait
+/// signatures it reaches through dispatch.
+pub(crate) type ViewCall = (
+    ByteRange,
+    Option<Vec<Target>>,
+    Option<FunctionRef>,
+    Option<Vec<(PathBuf, ByteRange)>>,
+);
+
+/// The calls of `path` as the conditional view `view` resolves them.
+pub(crate) fn view_calls(
+    view: &RaWorkspace,
+    path: &Path,
+    resolution_2_1: bool,
+) -> Option<ViewCalls> {
+    let Built { flow, resolved } = build_view(view, path, resolution_2_1)?;
+    let Resolved {
+        calls,
+        mut declarations,
+        mut trait_signatures,
+        ..
+    } = resolved;
+    Some(
+        calls
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, targets)| {
+                let range = flow.calls.get(index)?.range;
+                Some((
+                    range,
+                    targets,
+                    declarations.remove(&index),
+                    trait_signatures.remove(&index),
+                ))
+            })
+            .collect(),
+    )
+}
+
 impl Built {
-    fn merge_calls(&mut self, indices: &FxHashMap<ByteRange, usize>, other: Self) {
-        for (index, targets) in other.resolved.calls.into_iter().enumerate() {
-            let Some(&original) = indices.get(&other.flow.calls[index].range) else {
+    fn merge_calls(&mut self, indices: &FxHashMap<ByteRange, usize>, view: &ViewCalls) {
+        for (range, targets, declaration, signatures) in view {
+            let Some(&original) = indices.get(range) else {
                 continue;
             };
-            if let Some(targets) = targets.filter(|targets| !targets.is_empty()) {
+            if let Some(targets) = targets.as_ref().filter(|targets| !targets.is_empty()) {
                 let all = self.resolved.calls[original].get_or_insert_with(Vec::new);
                 for target in targets {
                     if !all.iter().any(|old| old.0 == target.0 && old.1 == target.1) {
-                        all.push(target);
+                        all.push(target.clone());
                     }
                 }
             }
-            if let Some(declaration) = other.resolved.declarations.get(&index) {
+            if let Some(declaration) = declaration {
                 self.resolved
                     .declarations
                     .entry(original)
                     .or_insert_with(|| declaration.clone());
             }
+            if let Some(signatures) = signatures {
+                let all = self.resolved.trait_signatures.entry(original).or_default();
+                for signature in signatures {
+                    if !all.contains(signature) {
+                        all.push(signature.clone());
+                    }
+                }
+            }
         }
     }
 }
 
-fn build_view(workspace: &RaWorkspace, path: &Path) -> Option<Built> {
+fn build_view(workspace: &RaWorkspace, path: &Path, resolution_2_1: bool) -> Option<Built> {
     let file_id = workspace.file_id(path)?;
-    workspace.with_db(|db| build_in(db, workspace, file_id, path))
+    workspace.with_facts_db(!resolution_2_1, |db, block_impls| {
+        build_in(db, workspace, file_id, path, resolution_2_1, block_impls)
+    })
 }
 
 fn build_in(
@@ -165,6 +271,8 @@ fn build_in(
     workspace: &RaWorkspace,
     file_id: ra_ap_ide::FileId,
     path: &Path,
+    resolution_2_1: bool,
+    block_impls: Option<&BlockImpls>,
 ) -> Option<Built> {
     let sema = Semantics::new(db);
     let source = sema.parse_guess_edition(file_id);
@@ -172,6 +280,9 @@ fn build_in(
     let mut builder = Builder {
         sema: &sema,
         db,
+        file_id,
+        resolution_2_1,
+        block_impls,
         workspace,
         path,
         source: &text,
@@ -185,6 +296,7 @@ fn build_in(
         fn_nodes: FxHashMap::default(),
         resolved: Resolved::default(),
         pending_fn_reads: Vec::new(),
+        exports: crate::entry::Exports::default(),
     };
     builder.items(source.syntax());
     Some(builder.finish())
@@ -193,6 +305,9 @@ fn build_in(
 struct Builder<'a> {
     sema: &'a Semantics<'a, RootDatabase>,
     db: &'a RootDatabase,
+    file_id: ra_ap_ide::FileId,
+    resolution_2_1: bool,
+    block_impls: Option<&'a BlockImpls>,
     workspace: &'a RaWorkspace,
     path: &'a Path,
     source: &'a str,
@@ -211,6 +326,8 @@ struct Builder<'a> {
     /// Reads of a function of this file by name (`helper` passed as a
     /// value), joined once every function has its node.
     pending_fn_reads: Vec<(u32, (u32, u32))>,
+    /// What each crate exports, for entry points re-exported with `pub use`.
+    exports: crate::entry::Exports,
 }
 
 impl<'a> Builder<'a> {
@@ -358,6 +475,9 @@ impl<'a> Builder<'a> {
             ast::Item::Static(stat) => {
                 self.global(stat.name(), stat.body(), stat.ty());
             }
+            ast::Item::MacroCall(call) if !self.resolution_2_1 => {
+                self.macro_body_calls(call);
+            }
             _ => {}
         }
     }
@@ -419,7 +539,7 @@ impl<'a> Builder<'a> {
             .insert((range.start().into(), range.end().into()), node);
         let attrs = attributes(function);
         if let Some(def) = self.sema.to_def(function) {
-            let found = crate::entry::entry_points(self.db, def, &attrs);
+            let found = crate::entry::entry_points(self.db, def, &attrs, &mut self.exports);
             if !found.is_empty() {
                 self.resolved.entry_points.insert(index, found);
             }
@@ -1305,11 +1425,34 @@ impl<'a> Builder<'a> {
         }
     }
 
+    fn required_trait_signature(
+        &self,
+        function: ra_ap_hir::Function,
+    ) -> Option<(PathBuf, ByteRange)> {
+        let assoc = function.as_assoc_item(self.db)?;
+        let declaration = match assoc.container(self.db) {
+            AssocItemContainer::Trait(_) => function,
+            AssocItemContainer::Impl(implementation) => {
+                let tr = implementation.trait_(self.db)?;
+                let name = function.name(self.db);
+                tr.items(self.db)
+                    .into_iter()
+                    .filter_map(AssocItem::as_function)
+                    .find(|item| item.name(self.db) == name)?
+            }
+        };
+        if declaration.has_body(self.db) {
+            return None;
+        }
+        self.function_location(declaration)
+    }
+
     /// The workspace functions `function` stands for when called: itself,
     /// and for an unresolved dispatch to a trait item, the corresponding
-    /// methods in the workspace's impls of that trait.
-    fn targets_of(
-        &self,
+    /// methods in the workspace's impls of that trait. A required signature
+    /// is recorded separately: it has callers but no body to walk.
+    fn resolve_call_targets(
+        &mut self,
         function: ra_ap_hir::Function,
         via: CallEdgeKind,
         projection: Option<ra_ap_hir::TypeAlias>,
@@ -1326,7 +1469,15 @@ impl<'a> Builder<'a> {
         if let Some(AssocItemContainer::Trait(tr)) = container {
             let name = function.name(self.db);
             let bindings = projection.map(|alias| projections::bindings(self.db, alias));
-            for implementation in ra_ap_hir::Impl::all_for_trait(self.db, tr) {
+            let mut impls = Impl::all_for_trait(self.db, tr);
+            if let Some(extra) = self.block_impls.and_then(|index| index.get(&tr)) {
+                for &implementation in extra {
+                    if !impls.contains(&implementation) {
+                        impls.push(implementation);
+                    }
+                }
+            }
+            for implementation in impls {
                 if implementation.is_negative(self.db) {
                     continue;
                 }
@@ -1349,6 +1500,14 @@ impl<'a> Builder<'a> {
                     }
                 }
             }
+        }
+        if let Some(signature) = self.required_trait_signature(function) {
+            self.resolved
+                .trait_signatures
+                .insert(self.resolved.calls.len(), vec![signature]);
+        }
+        if targets.is_empty() {
+            self.record_trait_declaration(function);
         }
         targets
     }
@@ -1462,11 +1621,10 @@ impl<'a> Builder<'a> {
                 } else {
                     None
                 };
-                let targets = self.targets_of(function, via, projection);
-                if targets.is_empty() {
-                    self.record_trait_declaration(function);
-                }
-                (Some(targets), via)
+                (
+                    Some(self.resolve_call_targets(function, via, projection)),
+                    via,
+                )
             }
             Some(CallableKind::TupleStruct(_) | CallableKind::TupleEnumVariant(_)) => {
                 (Some(Vec::new()), CallEdgeKind::Constructor)
@@ -1563,11 +1721,7 @@ impl<'a> Builder<'a> {
                 .and_then(|item| item.container_trait(self.db))
                 .and_then(|_| self.sema.type_of_expr(&receiver))
                 .and_then(|info| projections::associated_type(self.db, &info.original));
-            let targets = self.targets_of(function, CallEdgeKind::Method, projection);
-            if targets.is_empty() {
-                self.record_trait_declaration(function);
-            }
-            targets
+            self.resolve_call_targets(function, CallEdgeKind::Method, projection)
         });
         let callee_text = self.text(member_range).to_string();
         self.describe(range, FlowNodeKind::Call, Some(&callee_text));
@@ -1659,6 +1813,13 @@ impl<'a> Builder<'a> {
             .filter_map(|t| t.into_token())
             .filter(|t| t.kind() == SyntaxKind::IDENT)
         {
+            let descended = self.sema.descend_into_macros(token.clone());
+            // `foo()` and `x.bar()` inside the macro: calls of their own,
+            // at the callee's name (the macro's arguments are tokens to
+            // ast-grep, so the name is the node a codemod finds there).
+            if self.macro_inner_call(&token, &descended) {
+                seen_any = true;
+            }
             // Skip `x` in `a.x` (a field name, not a variable).
             if token
                 .prev_token()
@@ -1666,17 +1827,13 @@ impl<'a> Builder<'a> {
             {
                 continue;
             }
-            let found = self
-                .sema
-                .descend_into_macros(token.clone())
-                .into_iter()
-                .find_map(|t| {
-                    let path = t.parent_ancestors().find_map(ast::Path::cast)?;
-                    match self.sema.resolve_path(&path)? {
-                        PathResolution::Local(local) => Some(local),
-                        _ => None,
-                    }
-                });
+            let found = descended.into_iter().find_map(|t| {
+                let path = t.parent_ancestors().find_map(ast::Path::cast)?;
+                match self.sema.resolve_path(&path)? {
+                    PathResolution::Local(local) => Some(local),
+                    _ => None,
+                }
+            });
             let Some(local) = found else {
                 continue;
             };
@@ -1698,6 +1855,81 @@ impl<'a> Builder<'a> {
         if !seen_any && !tokens.syntax().text().is_empty() {
             self.skip("macro without locals");
         }
+        if !self.resolution_2_1 {
+            self.macro_body_calls(call);
+        }
         node
+    }
+
+    /// A hygienic macro-body call runs in the function invoking the macro.
+    /// That invocation is the only editable call site in this file.
+    fn macro_body_calls(&mut self, call: &ast::MacroCall) {
+        let Some(name) = call.path().and_then(|p| p.segment()?.name_ref()) else {
+            return;
+        };
+        let range = name.syntax().text_range();
+        let mut seen = FxHashSet::default();
+        let mut targets = Vec::new();
+        let index = self.resolved.calls.len();
+        let mut signatures = Vec::new();
+        for (_, function, via) in macro_expansions::body_calls(self.sema, self.file_id, call) {
+            if !seen.insert(function) {
+                continue;
+            }
+            targets.extend(self.resolve_call_targets(function, via, None));
+            // We put multiple expanded calls at one source range.
+            if let Some(found) = self.resolved.trait_signatures.remove(&index) {
+                signatures.extend(found);
+            }
+        }
+        if targets.is_empty() && signatures.is_empty() {
+            self.resolved.declarations.remove(&index);
+            return;
+        }
+        if !signatures.is_empty() {
+            self.resolved.trait_signatures.insert(index, signatures);
+        }
+        let text = name.text().to_string();
+        let node = self.describe(range, FlowNodeKind::Call, Some(&text));
+        self.record_call(
+            range,
+            node,
+            CalleeFact::Node(node),
+            &text,
+            Vec::new(),
+            Some(targets),
+        );
+    }
+
+    /// A call whose callee is `token` in the macro's expansion
+    /// (`descended`): recorded at `token`, resolved as the expansion
+    /// resolves it. Whether there was one.
+    fn macro_inner_call(
+        &mut self,
+        token: &ra_ap_syntax::SyntaxToken,
+        descended: &[ra_ap_syntax::SyntaxToken],
+    ) -> bool {
+        let resolved = descended.iter().find_map(|t| {
+            macro_expansions::callee(self.sema, &t.parent().and_then(ast::NameRef::cast)?)
+        });
+        let Some((function, via)) = resolved else {
+            return false;
+        };
+        let range = token.text_range();
+        let text = token.text().to_string();
+        let node = self.describe(range, FlowNodeKind::Call, Some(&text));
+        if self.flow.call_by_node.contains_key(&node) {
+            return true;
+        }
+        let targets = self.resolve_call_targets(function, via, None);
+        self.record_call(
+            range,
+            node,
+            CalleeFact::Node(node),
+            &text,
+            Vec::new(),
+            Some(targets),
+        );
+        true
     }
 }

@@ -37,6 +37,7 @@ pub(crate) fn run(task: &TaskContext<'_>, content: Value) -> TaskResult {
             "installing skills is not available in this environment".into(),
         ));
     };
+    run.before_write(None)?;
     let output = block_on(executor.execute(InstallSkillExecutionRequest {
         install_skill,
         no_interactive: !run.interaction.is_interactive(),

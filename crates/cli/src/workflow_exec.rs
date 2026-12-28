@@ -3,7 +3,7 @@
 //! here.
 
 use std::collections::{HashMap, HashSet};
-use std::io::Write as _;
+use std::io::{IsTerminal as _, Write as _};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -25,7 +25,7 @@ use codemod_workflow::{
     Summary,
 };
 use console::style;
-use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
+use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle, TermLike};
 use serde_json::Value;
 
 /// The flags every command that runs or resumes a workflow takes.
@@ -241,6 +241,7 @@ impl RunFlags {
             rerun_steps: Vec::new(),
             skip_steps: Vec::new(),
             secret_params: serde_json::Map::new(),
+            show_output: true,
         }
     }
 }
@@ -293,6 +294,9 @@ pub struct ExecSettings {
     pub skip_steps: Vec<u64>,
     /// `workflow resume --param`: the secret parameters a run does not store.
     pub secret_params: serde_json::Map<String, Value>,
+    /// Print the run's `Output:` after it ends (text format). A command
+    /// that reports the output its own way (`workflow upgrade`) turns it off.
+    pub show_output: bool,
 }
 
 impl ExecSettings {
@@ -450,7 +454,7 @@ impl ExecOutcome {
 
 /// The exit code of a run that finished, but with some files failed. A run
 /// that failed outright exits with 1.
-pub const EXIT_FAILED_FILES: i32 = 2;
+pub const EXIT_FAILED_FILES: i32 = butterflow_state::run_store::EXIT_FAILED_FILES;
 
 /// The exit code of a run that stopped to wait for input (an approval):
 /// it is saved, and `workflow resume` continues it. Not 0, so a CI job does
@@ -579,10 +583,16 @@ pub fn unreadable_label(run: &codemod_workflow::UnreadableRun) -> String {
 
 /// A run's status for display. A run whose record says running while
 /// nothing executes it was interrupted: its process was killed.
-pub fn status_label(store: &dyn RunStore, run: &RunRecord) -> String {
+///
+/// A run that finished with files failed (`failed_files` of them, in its
+/// steps) is `partial`, as its steps are, not `succeeded`: its process
+/// exited with [`EXIT_FAILED_FILES`].
+pub fn status_label(store: &dyn RunStore, run: &RunRecord, failed_files: usize) -> String {
     let interrupted = run.status == RunStatus::Running && !store.is_held(&run.id).unwrap_or(true);
     if interrupted {
         "interrupted".to_string()
+    } else if run.is_partial(failed_files) {
+        "partial".to_string()
     } else {
         run.status.as_str().to_string()
     }
@@ -608,6 +618,7 @@ pub async fn start(mut request: ExecRequest) -> Result<ExecOutcome> {
     let format = request.settings.format;
     let dry_run = request.dry_run;
     let allow_dirty = request.settings.allow_dirty;
+    let show_output = request.settings.show_output;
     // Picked here, so `hello` can name the run before it starts.
     let run_id = uuid::Uuid::new_v4().to_string();
     if request.settings.control.is_some() {
@@ -629,7 +640,8 @@ pub async fn start(mut request: ExecRequest) -> Result<ExecOutcome> {
     let (engine, renderer, summary) =
         engine(&request.settings, (!dry_run).then(|| run_id.clone()))?;
     let started = Instant::now();
-    let report = run_off_thread(engine, move |engine| {
+    let no_interactive = request.settings.no_interactive;
+    let report = run_off_thread(engine, no_interactive, move |engine| {
         engine.start(StartRequest {
             run_id: Some(run_id),
             workflow,
@@ -653,7 +665,7 @@ pub async fn start(mut request: ExecRequest) -> Result<ExecOutcome> {
         format,
     };
     // A dry run is not saved, so there is nothing to resume.
-    print_ending(&outcome, format, !dry_run);
+    print_ending(&outcome, format, !dry_run, show_output);
     Ok(outcome)
 }
 
@@ -726,7 +738,10 @@ pub async fn resume(run_id: &str, mut settings: ExecSettings) -> Result<ExecOutc
     let started = Instant::now();
     let run_id = run_id.to_string();
     let options = settings.resume_options();
-    let report = run_off_thread(engine, move |engine| engine.resume_with(&run_id, options)).await?;
+    let report = run_off_thread(engine, settings.no_interactive, move |engine| {
+        engine.resume_with(&run_id, options)
+    })
+    .await?;
     renderer.finish();
     let outcome = ExecOutcome {
         report,
@@ -736,7 +751,7 @@ pub async fn resume(run_id: &str, mut settings: ExecSettings) -> Result<ExecOutc
         dry_run: false,
         format,
     };
-    print_ending(&outcome, format, true);
+    print_ending(&outcome, format, true, true);
     Ok(outcome)
 }
 
@@ -769,7 +784,6 @@ fn engine(
             approvals: settings.approvals(),
             renderer: Arc::clone(&renderer),
             prompt_lock: Arc::clone(&prompt_lock),
-            abandoned: Arc::default(),
         }),
     };
     // Whether an ask() call may send files where it would is asked in the
@@ -815,18 +829,47 @@ pub(crate) fn engine_with(
 
 /// Run the engine on its own thread (its tasks start their own async
 /// runtimes), stopping its run when this process is asked to stop.
-async fn run_off_thread<F>(engine: Engine, run: F) -> Result<RunReport>
+async fn run_off_thread<F>(engine: Engine, no_interactive: bool, run: F) -> Result<RunReport>
 where
     F: FnOnce(&Engine) -> Result<RunReport, codemod_workflow::EngineError> + Send + 'static,
 {
     let stop = engine.stop_handle();
+    let _prompt_scope = crate::utils::prompt::WorkflowPromptScope::new(stop.clone());
     let (sender, receiver) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
         let _ = sender.send(run(&engine));
     });
+    // Not once it stops: a terminal that was closed no longer says it is one.
+    let interactive = crate::utils::interactive::is_interactive(no_interactive);
     let interrupt = tokio::spawn(async move {
-        stop_requested().await;
+        let by_ctrl_c = stop_requested().await;
+        mark_interrupted();
+        // After Ctrl-C someone is there who can say whether to open the
+        // report. A supervisor or a closed terminal can't answer.
+        if !by_ctrl_c && interactive {
+            crate::utils::prompt::cancel_session(false);
+        }
         stop.stop();
+        let terminal = std::io::stderr().is_terminal();
+        if terminal {
+            tell!(
+                "\n{}",
+                style("Stopping the run... press Ctrl-C again to quit now.").yellow()
+            );
+        }
+        // Code in a long native call (a file walk, semantic indexing) sees
+        // the stop only when it returns. A second Ctrl-C quits at once:
+        // with a signal handler installed, nothing else would.
+        second_stop_request().await;
+        if terminal {
+            tell!(
+                "{}",
+                style("Quit without waiting for the run to stop.")
+                    .yellow()
+                    .bold()
+            );
+        }
+        quit_now();
     });
     let result = receiver
         .await
@@ -835,34 +878,102 @@ where
     result?.map_err(Into::into)
 }
 
-/// Resolves when the process is asked to stop: Ctrl-C, or being terminated
-/// or hung up on (a supervisor, a closed terminal). The run then ends as
-/// canceled and can be resumed, instead of being left marked as running.
-pub(crate) async fn stop_requested() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        let (Ok(mut terminate), Ok(mut hangup)) = (
-            signal(SignalKind::terminate()),
-            signal(SignalKind::hangup()),
-        ) else {
-            let _ = tokio::signal::ctrl_c().await;
+/// The exit code of a run a signal stopped (128 + SIGINT, as shells report).
+pub(crate) const EXIT_INTERRUPTED: i32 = 130;
+
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether a signal (or, in the launcher, the user) stopped this
+/// process's run.
+pub(crate) fn interrupted() -> bool {
+    INTERRUPTED.load(Ordering::SeqCst)
+}
+
+/// The run is being stopped by Ctrl-C (or a signal): it exits with
+/// [`EXIT_INTERRUPTED`] once stopped, and analyses in progress stop too.
+pub(crate) fn mark_interrupted() {
+    INTERRUPTED.store(true, Ordering::SeqCst);
+    language_core::stop_analyses();
+}
+
+/// Quit without waiting for the run to stop: its child processes are
+/// killed, and it shows as interrupted, to resume. The caller restored the
+/// terminal.
+pub(crate) fn quit_now() -> ! {
+    butterflow_runners::direct_runner::kill_descendants();
+    let _ = std::io::stderr().flush();
+    std::process::exit(EXIT_INTERRUPTED);
+}
+
+/// How long after the first stop request further ones are taken as the
+/// same: one Ctrl-C under `npx` arrives from the terminal and again from
+/// each wrapper that forwards it.
+pub(crate) const SAME_STOP_REQUEST: std::time::Duration = std::time::Duration::from_millis(750);
+
+/// Resolves on a stop request after the first: one that comes at least
+/// [`SAME_STOP_REQUEST`] after it.
+async fn second_stop_request() {
+    let quiet_until = tokio::time::Instant::now() + SAME_STOP_REQUEST;
+    loop {
+        stop_requested().await;
+        if tokio::time::Instant::now() >= quiet_until {
             return;
-        };
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = terminate.recv() => {}
-            _ = hangup.recv() => {}
         }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
     }
 }
 
-pub(crate) fn print_ending(outcome: &ExecOutcome, format: OutputFormat, resumable: bool) {
-    if format == OutputFormat::Jsonl {
+/// Resolves when the process is asked to stop: Ctrl-C, or being terminated
+/// or hung up on (a supervisor, a closed terminal). The run then ends as
+/// canceled and can be resumed, instead of being left marked as running.
+/// The result is as for [`stop_listener`].
+pub(crate) async fn stop_requested() -> bool {
+    match stop_listener() {
+        Ok(listener) => listener.await,
+        Err(_) => {
+            let _ = tokio::signal::ctrl_c().await;
+            true
+        }
+    }
+}
+
+/// Register synchronously, so a prompt can subscribe before changing
+/// terminal modes. All CLI stop listeners use the same Tokio handlers.
+/// Resolves to whether it was the signal of Ctrl-C, so perhaps a person.
+pub(crate) fn stop_listener() -> std::io::Result<impl std::future::Future<Output = bool>> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        let mut terminate = signal(SignalKind::terminate())?;
+        let mut hangup = signal(SignalKind::hangup())?;
+        Ok(async move {
+            tokio::select! {
+                _ = interrupt.recv() => true,
+                _ = terminate.recv() => false,
+                _ = hangup.recv() => false,
+            }
+        })
+    }
+    #[cfg(windows)]
+    {
+        let mut interrupt = tokio::signal::windows::ctrl_c()?;
+        let mut ctrl_break = tokio::signal::windows::ctrl_break()?;
+        Ok(async move {
+            tokio::select! {
+                _ = interrupt.recv() => true,
+                _ = ctrl_break.recv() => true,
+            }
+        })
+    }
+}
+
+pub(crate) fn print_ending(
+    outcome: &ExecOutcome,
+    format: OutputFormat,
+    resumable: bool,
+    show_output: bool,
+) {
+    if format == OutputFormat::Jsonl || crate::utils::prompt::lost() {
         return;
     }
     let run = &outcome.report.run;
@@ -876,10 +987,10 @@ pub(crate) fn print_ending(outcome: &ExecOutcome, format: OutputFormat, resumabl
     match &outcome.report.ending {
         Ending::Succeeded(_) | Ending::Stopped(_) => {}
         Ending::FailedWithOutput { error, .. } => {
-            eprintln!("\n{} {error}", style("The run failed:").red().bold());
+            tell!("\n{} {error}", style("The run failed:").red().bold());
         }
         Ending::AwaitingApproval(message) if outcome.dry_run => {
-            eprintln!(
+            tell!(
                 "\n{} {message}\n  A dry run is not saved, so it cannot wait to be resumed. Run it again with --approve to go past approvals.",
                 style("The dry run stopped at an approval:").yellow().bold(),
             );
@@ -889,7 +1000,7 @@ pub(crate) fn print_ending(outcome: &ExecOutcome, format: OutputFormat, resumabl
                 Some(question) => format!("--approve {question}"),
                 None => "--approve".to_string(),
             };
-            eprintln!(
+            tell!(
                 "\n{} {message}{}",
                 style("Waiting for approval:").yellow().bold(),
                 hint(format!(
@@ -899,14 +1010,14 @@ pub(crate) fn print_ending(outcome: &ExecOutcome, format: OutputFormat, resumabl
             );
         }
         Ending::Rejected(message) => {
-            eprintln!(
+            tell!(
                 "\n{} {message}\n  The run ended; what earlier steps changed was kept.",
                 style("Rejected:").red().bold(),
             );
         }
         Ending::Paused if run.question.is_some() => {
             let question = run.question.as_deref().unwrap_or_default();
-            eprintln!(
+            tell!(
                 "\n{} {}{}",
                 style("The run was paused at an approval:").yellow().bold(),
                 run.awaiting.as_deref().unwrap_or(question),
@@ -917,7 +1028,7 @@ pub(crate) fn print_ending(outcome: &ExecOutcome, format: OutputFormat, resumabl
             );
         }
         Ending::Paused => {
-            eprintln!(
+            tell!(
                 "\n{}{}",
                 style("The run was paused.").yellow().bold(),
                 hint(format!(
@@ -932,7 +1043,7 @@ pub(crate) fn print_ending(outcome: &ExecOutcome, format: OutputFormat, resumabl
                 Some(label) => format!("step '{label}' failed (see above)"),
                 None => error.clone(),
             };
-            eprintln!(
+            tell!(
                 "\n{} {error}{}",
                 style("The run failed:").red().bold(),
                 hint(format!(
@@ -942,11 +1053,14 @@ pub(crate) fn print_ending(outcome: &ExecOutcome, format: OutputFormat, resumabl
             );
         }
         Ending::Canceled => {
-            eprintln!("\n{}", style("The run was canceled.").yellow().bold());
+            tell!("\n{}", style("The run was canceled.").yellow().bold());
         }
     }
+    if !show_output {
+        return;
+    }
     if let Some(line) = output_summary(outcome.report.ending.output(), &run.id, resumable) {
-        eprintln!("{line}");
+        tell!("{line}");
     }
 }
 
@@ -989,6 +1103,45 @@ fn output_summary(output: &Value, run_id: &str, saved: bool) -> Option<String> {
 
 // ----------------------------------------------------------- rendering ---
 
+/// The terminal the progress bars are drawn on, ignoring failed writes:
+/// `MultiProgress::suspend` panics on them, and then again while unwinding,
+/// which aborts the process instead of stopping the run.
+#[derive(Debug)]
+struct BestEffortTerm(console::Term);
+
+impl TermLike for BestEffortTerm {
+    fn width(&self) -> u16 {
+        self.0.size().1
+    }
+    fn height(&self) -> u16 {
+        self.0.size().0
+    }
+    fn move_cursor_up(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_up(n).or(Ok(()))
+    }
+    fn move_cursor_down(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_down(n).or(Ok(()))
+    }
+    fn move_cursor_right(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_right(n).or(Ok(()))
+    }
+    fn move_cursor_left(&self, n: usize) -> std::io::Result<()> {
+        self.0.move_cursor_left(n).or(Ok(()))
+    }
+    fn write_line(&self, s: &str) -> std::io::Result<()> {
+        self.0.write_line(s).or(Ok(()))
+    }
+    fn write_str(&self, s: &str) -> std::io::Result<()> {
+        self.0.write_str(s).or(Ok(()))
+    }
+    fn clear_line(&self) -> std::io::Result<()> {
+        self.0.clear_line().or(Ok(()))
+    }
+    fn flush(&self) -> std::io::Result<()> {
+        self.0.flush().or(Ok(()))
+    }
+}
+
 /// Renders engine events: step lines and progress bars for text, one JSON
 /// object per line for JSONL.
 pub struct Renderer {
@@ -1009,6 +1162,11 @@ impl Renderer {
         let multi = MultiProgress::new();
         if format == OutputFormat::Jsonl {
             multi.set_draw_target(ProgressDrawTarget::hidden());
+        } else if std::io::stderr().is_terminal() {
+            multi.set_draw_target(ProgressDrawTarget::term_like_with_hz(
+                Box::new(BestEffortTerm(console::Term::buffered_stderr())),
+                20,
+            ));
         }
         Self {
             format,
@@ -1023,9 +1181,20 @@ impl Renderer {
     fn line(&self, text: String) {
         if self.multi.is_hidden() {
             // No terminal to draw on (piped or redirected): plain lines.
-            eprintln!("{text}");
+            tell!("{text}");
         } else {
             let _ = self.multi.println(text);
+        }
+    }
+
+    /// The run's output, not its progress: the codemod's `console.log` and
+    /// a dry run's diff go to stdout, so they can be piped or redirected.
+    fn out(&self, text: String) {
+        if self.multi.is_hidden() {
+            crate::utils::output::out(format_args!("{text}"));
+        } else {
+            self.multi
+                .suspend(|| crate::utils::output::out(format_args!("{text}")));
         }
     }
 
@@ -1081,9 +1250,9 @@ impl crate::journal::Stamped for Renderer {
             }
             // Someone else's package (from a registry): they can't upgrade
             // it, so the hint is left out; `--format jsonl` still has the event.
-            Event::Compat { package } if self.own_workflow => {
-                self.line(crate::compat_notice(&package))
-            }
+            Event::Compat {
+                package, pinned, ..
+            } if self.own_workflow => self.line(crate::compat_notice(&package, pinned)),
             Event::Compat { .. } => {}
             // A dry run is not saved, so its id names nothing to look up.
             Event::RunStarted { dry_run: true, .. } => self.line(format!(
@@ -1123,6 +1292,12 @@ impl crate::journal::Stamped for Renderer {
                 bar.set_length(total as u64);
                 bar.set_position(processed as u64);
             }
+            Event::StepLog {
+                line, stdout: true, ..
+            }
+            | Event::RunLog {
+                line, stdout: true, ..
+            } => self.out(line),
             Event::StepLog { line, .. } => self.line(format!("  {}", style(line).dim())),
             Event::RunLog { line, .. } => self.line(style(line).dim().to_string()),
             Event::StepAgent { at, activity, .. } => {
@@ -1208,7 +1383,7 @@ impl crate::journal::Stamped for Renderer {
                         style("Dry run: these changes were not written").bold()
                     ));
                 }
-                self.line(color_diff(&diff));
+                self.out(color_diff(&diff));
             }
             Event::RunFinished {
                 status,
@@ -1266,10 +1441,6 @@ struct TerminalInteraction {
     renderer: Arc<Renderer>,
     /// Steps running at the same time must not prompt at the same time.
     prompt_lock: Arc<Mutex<()>>,
-    /// Set once a prompt was given up on because its step was stopped from
-    /// elsewhere: that prompt still reads the keyboard, so nothing more is
-    /// asked in this process (see [`TerminalInteraction::prompt`]).
-    abandoned: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl TerminalInteraction {
@@ -1277,14 +1448,14 @@ impl TerminalInteraction {
     /// step is stopped (`workflow cancel` in another terminal, or the step's
     /// timeout), as an unanswered question.
     fn prompt(&self, approval: &Approval, ask: Option<&Ask>) -> Decision {
+        if crate::utils::prompt::cancelled() {
+            return approval.unanswered();
+        }
         let approve_all = self.approvals.all;
         if !self.interactive || (approve_all && approval.given_by_approve_all()) {
             return NonInteractive { approve_all }.approve(approval);
         }
         let _guard = self.prompt_lock.lock().unwrap_or_else(|e| e.into_inner());
-        if self.abandoned.load(Ordering::SeqCst) {
-            return approval.unanswered();
-        }
         let question = approval.prompt();
         if matches!(approval, Approval::InterruptedStep { .. }) {
             let picked = self.until_stopped(ask, move || {
@@ -1321,34 +1492,18 @@ impl TerminalInteraction {
         }
     }
 
-    /// Run `prompt` on its own thread, and give up on it (`None`) once
-    /// `ask`'s step is stopped. A prompt cannot be taken back from the
-    /// keyboard: the terminal is put back to normal, and later questions
-    /// in this process are left unanswered.
+    /// Give up on the prompt once `ask`'s step is stopped.
     fn until_stopped<T: Send + 'static>(
         &self,
         ask: Option<&Ask>,
-        prompt: impl FnOnce() -> T + Send + 'static,
-    ) -> Option<T> {
+        prompt: impl FnOnce() -> inquire::error::InquireResult<T> + Send + 'static,
+    ) -> Option<inquire::error::InquireResult<T>> {
         self.renderer.suspend(|| {
-            let (sender, answer) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = sender.send(prompt());
-            });
-            loop {
-                match answer.recv_timeout(std::time::Duration::from_millis(200)) {
-                    Ok(answer) => return Some(answer),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-                        if !ask.is_some_and(Ask::stopped) => {}
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        self.abandoned.store(true, Ordering::SeqCst);
-                        let _ = crossterm::terminal::disable_raw_mode();
-                        eprintln!("\nThe step was stopped; the question is closed.");
-                        return None;
-                    }
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
-                }
+            let answer = crate::utils::prompt::ask_until(prompt, || ask.is_some_and(Ask::stopped));
+            if answer.is_none() {
+                tell!("\nThe step was stopped; the question is closed.");
             }
+            answer
         })
     }
 }
@@ -1359,6 +1514,9 @@ impl Interaction for TerminalInteraction {
     }
 
     fn ask(&self, ask: &Ask, approval: &Approval) -> Decision {
+        if crate::utils::prompt::cancelled() {
+            return approval.unanswered();
+        }
         if self.approvals.gives(&ask.id, approval) {
             return Decision::Approved;
         }
@@ -1373,14 +1531,39 @@ impl Interaction for TerminalInteraction {
         self.prompt(approval, None)
     }
 
-    fn choose(&self, _ask: &Ask, message: &str, options: &[String]) -> Option<String> {
+    fn choose(
+        &self,
+        ask: &Ask,
+        message: &str,
+        options: &[String],
+        default: &str,
+    ) -> Option<String> {
         if !self.interactive {
             return None;
         }
         let _guard = self.prompt_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.renderer
-            .suspend(|| inquire::Select::new(message, options.to_vec()).prompt())
-            .ok()
+        let message = message.to_owned();
+        let options = options.to_vec();
+        let cursor = options.iter().position(|o| o == default).unwrap_or(0);
+        // The prompt's own result is kept apart from "cannot ask any more".
+        let answer = self.until_stopped(Some(ask), move || {
+            Ok(inquire::Select::new(&message, options)
+                .with_starting_cursor(cursor)
+                .prompt())
+        });
+        match answer {
+            Some(Ok(Ok(answer))) => Some(answer),
+            // Ctrl-C, or Ctrl-D and Esc: the person left without an answer.
+            // As Ctrl-C does elsewhere in a run, that pauses it.
+            Some(Ok(Err(
+                inquire::InquireError::OperationInterrupted
+                | inquire::InquireError::OperationCanceled,
+            ))) => {
+                crate::utils::prompt::stop_run();
+                None
+            }
+            _ => None,
+        }
     }
 
     fn choose_agent(&self, choices: &[AgentChoice]) -> Option<String> {
@@ -1395,11 +1578,11 @@ impl Interaction for TerminalInteraction {
         let built_in = "Built-in agent".to_string();
         let mut options: Vec<String> = available.iter().map(|c| c.label.clone()).collect();
         options.push(built_in.clone());
-        let picked = self.renderer.suspend(|| {
+        let picked = self.until_stopped(None, move || {
             inquire::Select::new("Which coding agent should run this step?", options).prompt()
         });
         match picked {
-            Ok(label) if label != built_in => available
+            Some(Ok(label)) if label != built_in => available
                 .iter()
                 .find(|c| c.label == label)
                 .map(|c| c.name.clone()),

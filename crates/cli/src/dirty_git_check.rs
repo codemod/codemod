@@ -54,6 +54,7 @@ fn confirm_request(
             DirtyGitApprovalKind::UncommittedChanges => dirty_prompt(&request.path),
             DirtyGitApprovalKind::NotTracked => not_tracked_prompt(&request.path),
         };
+        let _exit = crate::utils::prompt::ExitWithTerminal::new();
         let proceed = Confirm::new(&prompt)
             .with_default(false)
             .prompt()

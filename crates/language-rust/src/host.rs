@@ -2,28 +2,36 @@
 //! [`FlowHost`] over [`crate::facts`], with calls resolved by
 //! rust-analyzer instead of by following values.
 
+use crate::cache::{self, Inputs};
 use crate::facts::{self, Built};
-use crate::workspace::{rust_files, RaWorkspace};
+use crate::workspace::{nested_workspaces, rust_files, NestedWorkspace, RaWorkspace};
 use language_core::{
     ByteRange, CallEdgeKind, CallGraphDirection, CallGraphOptions, CallGraphResult, EntryPoint,
     EntryPointRule, FlowOptions, FlowResult, FunctionEntry, FunctionEntryPoints, FunctionRef,
     MutationOptions, MutationsResult, SemanticError, SemanticResult, UnparsedFile,
 };
-use language_flow::query::{self, CallerIndexSlot, FlowHost, QueryKind};
+use language_flow::query::{self, CallerAlias, CallerIndexSlot, FlowHost, QueryKind};
 use language_flow::{CallFact, FieldIndexSlot, FileFlow};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Rust facts by file, over one rust-analyzer database per workspace (or,
 /// in file scope, per file).
 pub struct RsFlow {
     /// The workspace root. None in file scope: each file stands alone.
     root: Option<PathBuf>,
-    /// rust-analyzer databases by the root they were loaded from (the
-    /// workspace root, or in file scope the file itself).
+    pub(crate) resolution_2_1: bool,
+    nested_workspaces: OnceLock<Vec<NestedWorkspace>>,
+    /// rust-analyzer databases keyed by Cargo workspace root (or by file
+    /// in file scope). The analysis target can contain independent workspaces.
     workspaces: RwLock<HashMap<PathBuf, Arc<Result<RaWorkspace, String>>>>,
+    /// Held while a workspace loads, so threads asking at once load it once.
+    loading: Mutex<()>,
+    /// What the workspace at `root` was loaded from, to keep it for the next
+    /// provider when this one is dropped ([`cache`]).
+    inputs: Mutex<Option<Inputs>>,
     files: RwLock<HashMap<PathBuf, Arc<Built>>>,
     callers: CallerIndexSlot,
     fields: FieldIndexSlot,
@@ -47,7 +55,11 @@ impl RsFlow {
     pub fn new(root: Option<PathBuf>) -> Self {
         RsFlow {
             root: root.map(|r| canonical(&r)),
+            resolution_2_1: false,
+            nested_workspaces: OnceLock::new(),
             workspaces: RwLock::default(),
+            loading: Mutex::new(()),
+            inputs: Mutex::new(None),
             files: RwLock::default(),
             callers: CallerIndexSlot::default(),
             fields: FieldIndexSlot::default(),
@@ -57,9 +69,18 @@ impl RsFlow {
 
     pub fn clear(&self) {
         self.workspaces.write().clear();
+        *self.inputs.lock() = None;
         self.files.write().clear();
         self.callers.clear();
         self.fields.clear();
+    }
+
+    fn nested_workspaces(&self, root: &Path) -> &[NestedWorkspace] {
+        if self.resolution_2_1 {
+            return &[];
+        }
+        self.nested_workspaces
+            .get_or_init(|| nested_workspaces(root))
     }
 
     /// The rust-analyzer database that knows `path`.
@@ -68,22 +89,59 @@ impl RsFlow {
         path: &Path,
     ) -> SemanticResult<Arc<Result<RaWorkspace, String>>> {
         let key = match &self.root {
-            Some(root) => root.clone(),
+            Some(root) => self
+                .nested_workspaces(root)
+                .iter()
+                .filter(|nested| nested.owns(path))
+                .max_by_key(|nested| nested.dir.components().count())
+                .map_or(root, |nested| &nested.dir)
+                .clone(),
             None => path.to_path_buf(),
         };
         if let Some(found) = self.workspaces.read().get(&key) {
             return Ok(Arc::clone(found));
         }
+        let _loading = self.loading.lock();
+        if let Some(found) = self.workspaces.read().get(&key) {
+            return Ok(Arc::clone(found));
+        }
         let loaded = match &self.root {
-            Some(root) => RaWorkspace::load(root, &rust_files(root)),
+            // The target's own workspace is kept across providers (see
+            // `cache`); a nested Cargo workspace, or a 2.1 compatibility
+            // provider's, loads on its own.
+            Some(root) if key == *root && !self.resolution_2_1 => {
+                let (loaded, inputs) = cache::take(root).unwrap_or_else(|| {
+                    let inputs = Inputs::read(root);
+                    let loaded = RaWorkspace::load(root, root, &inputs.rs_files, true);
+                    let inputs = match &loaded {
+                        Ok(ws) => inputs.with_crates_of(ws),
+                        Err(message) => {
+                            log::warn!("rust-analyzer could not load {}: {message}", key.display());
+                            inputs
+                        }
+                    };
+                    (Arc::new(loaded), inputs)
+                });
+                *self.inputs.lock() = Some(inputs);
+                loaded
+            }
+            Some(root) => Arc::new(RaWorkspace::load(
+                &key,
+                root,
+                &rust_files(&key),
+                !self.resolution_2_1,
+            )),
             None => {
-                RaWorkspace::load_detached(path.parent().unwrap_or(path), &[path.to_path_buf()])
+                let loaded = RaWorkspace::load_detached(
+                    path.parent().unwrap_or(path),
+                    &[path.to_path_buf()],
+                );
+                if let Err(message) = &loaded {
+                    log::warn!("rust-analyzer could not load {}: {message}", key.display());
+                }
+                Arc::new(loaded)
             }
         };
-        if let Err(message) = &loaded {
-            log::warn!("rust-analyzer could not load {}: {message}", key.display());
-        }
-        let loaded = Arc::new(loaded);
         self.workspaces
             .write()
             .entry(key)
@@ -127,6 +185,10 @@ impl RsFlow {
     }
 
     fn built(&self, path: &Path) -> Option<Arc<Built>> {
+        self.built_at(path, None)
+    }
+
+    fn built_at(&self, path: &Path, callers_start: Option<ByteRange>) -> Option<Arc<Built>> {
         if let Some(found) = self.files.read().get(path) {
             return Some(Arc::clone(found));
         }
@@ -136,7 +198,13 @@ impl RsFlow {
             .root
             .as_deref()
             .unwrap_or_else(|| path.parent().unwrap_or(path));
-        let built = Arc::new(facts::build(ws, path, root)?);
+        let built = Arc::new(facts::build(
+            ws,
+            path,
+            root,
+            self.resolution_2_1,
+            callers_start,
+        )?);
         self.files
             .write()
             .entry(path.to_path_buf())
@@ -165,6 +233,9 @@ impl RsFlow {
     ) -> SemanticResult<CallGraphResult> {
         self.update(path, content);
         if options.direction == CallGraphDirection::Callers {
+            if self.root.is_some() {
+                self.built_at(&canonical(path), Some(range));
+            }
             query::applicable(self, path, range, QueryKind::Callers)?;
         }
         Ok(query::call_graph(self, path, range, options))
@@ -218,6 +289,18 @@ impl RsFlow {
     }
 }
 
+impl Drop for RsFlow {
+    /// Keep the workspace for the next provider of the same root.
+    fn drop(&mut self) {
+        let (Some(root), Some(inputs)) = (self.root.take(), self.inputs.get_mut().take()) else {
+            return;
+        };
+        if let Some(workspace) = self.workspaces.get_mut().remove(&root) {
+            cache::put(root, inputs, workspace);
+        }
+    }
+}
+
 impl FlowHost for RsFlow {
     fn canonical(&self, path: &Path) -> PathBuf {
         canonical(path)
@@ -249,10 +332,25 @@ impl FlowHost for RsFlow {
 
     fn workspace_files(&self) -> Vec<PathBuf> {
         match &self.root {
-            Some(root) => match self.workspace(root).ok().as_deref() {
-                Some(Ok(ws)) => ws.local_files(),
-                _ => Vec::new(),
-            },
+            Some(root) => {
+                let mut files = Vec::new();
+                let nested = self
+                    .nested_workspaces(root)
+                    .iter()
+                    .map(|nested| &nested.dir);
+                for project in std::iter::once(root).chain(nested) {
+                    if let Some(Ok(ws)) = self.workspace(project).ok().as_deref() {
+                        // A walk of every file follows (the callers table): ask
+                        // the conditional views about all of them first, one
+                        // view at a time, instead of holding every view's database.
+                        ws.prepare_views(root, self.resolution_2_1);
+                        files.extend(ws.local_files());
+                    }
+                }
+                files.sort_unstable();
+                files.dedup();
+                files
+            }
             None => self.files.read().keys().cloned().collect(),
         }
     }
@@ -311,6 +409,30 @@ impl FlowHost for RsFlow {
         let node = flow.exact(call.range)?;
         let index = *flow.call_by_node.get(&node)? as usize;
         self.built(path)?.resolved.declarations.get(&index).cloned()
+    }
+
+    fn caller_aliases(&self, path: &Path) -> Vec<CallerAlias> {
+        let Some(built) = self.built(path) else {
+            return Vec::new();
+        };
+        let mut aliases = Vec::new();
+        for (&call_index, signatures) in &built.resolved.trait_signatures {
+            for (target_path, range) in signatures {
+                let Some(flow) = self.flow(target_path) else {
+                    continue;
+                };
+                if let Some(target_function) = Self::function_at(&flow, *range) {
+                    aliases.push(CallerAlias {
+                        call_index: call_index as u32,
+                        target_path: target_path.clone(),
+                        target_function,
+                        via: CallEdgeKind::Type,
+                    });
+                }
+            }
+        }
+        aliases.sort_by_key(|alias| alias.call_index);
+        aliases
     }
 
     fn entry_points_of(&self, path: &Path, flow: &FileFlow, function: u32) -> Vec<EntryPoint> {

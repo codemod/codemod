@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use rquickjs::{prelude::Opt, Array, Ctx, Exception, FromJs, Result, Value};
+use sha2::{Digest, Sha256};
 
 use super::splice::{apply_resolved, resolve, Overlaps, Resolved};
 use super::types::JsEdit;
@@ -19,9 +20,15 @@ use crate::sandbox::engine::execution_engine::{JssgFileChanges, TargetDirectory}
 pub enum Committed {
     Edits {
         path: String,
+        /// The bytes these offsets were resolved against, without retaining
+        /// a copy of the file in every callback that edited it.
+        base_hash: [u8; 32],
         edits: Vec<Resolved>,
         /// Whether the merged file must parse as well as before.
         check: bool,
+        /// Whether the workflow host got this change from `file.write`,
+        /// not from AST edits submitted with `commitChanges`.
+        whole_file_write: bool,
     },
     Create {
         path: String,
@@ -30,9 +37,11 @@ pub enum Committed {
     Move {
         from: String,
         to: String,
+        base_hash: Option<[u8; 32]>,
     },
     Delete {
         path: String,
+        base_hash: Option<[u8; 32]>,
     },
 }
 
@@ -41,7 +50,9 @@ impl Committed {
     /// the file it creates.
     pub fn path(&self) -> &str {
         match self {
-            Self::Edits { path, .. } | Self::Create { path, .. } | Self::Delete { path } => path,
+            Self::Edits { path, .. } | Self::Create { path, .. } | Self::Delete { path, .. } => {
+                path
+            }
             Self::Move { from, .. } => from,
         }
     }
@@ -65,7 +76,7 @@ pub fn install(ctx: &Ctx<'_>) -> Result<()> {
     ctx.globals().set("__codemodCommit", commit)
 }
 
-fn commit_rjs<'js>(ctx: Ctx<'js>, changes: Value<'js>, options: Opt<Value<'js>>) -> Result<()> {
+fn commit_rjs<'js>(ctx: Ctx<'js>, changes: Value<'js>, options: Opt<Value<'js>>) -> Result<usize> {
     let throw =
         |message: String| Exception::throw_message(&ctx, &format!("commitChanges(): {message}"));
     let (target, file_changes) = match (
@@ -121,21 +132,24 @@ fn commit_rjs<'js>(ctx: Ctx<'js>, changes: Value<'js>, options: Opt<Value<'js>>)
     };
     let workspace = Workspace {
         target: &target,
-        base: &|path: &Path| pending.text_at_step_start(path),
+        pending: &pending,
     };
     let request = read_request(&ctx, items, &workspace).map_err(&throw)?;
     let committed = request.check(&workspace, overlaps, check).map_err(&throw)?;
+    let kept = committed.len();
     sink.0
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .extend(committed);
-    Ok(())
+    // How many entries this call added, so a forEachFile batch can tell
+    // whose they are (workflow's js/callback_prelude.ts).
+    Ok(kept)
 }
 
 /// The target and its files as the step started.
 struct Workspace<'a> {
     target: &'a Path,
-    base: &'a dyn Fn(&Path) -> std::io::Result<String>,
+    pending: &'a crate::sandbox::engine::PendingFiles,
 }
 
 impl Workspace<'_> {
@@ -177,12 +191,21 @@ impl Workspace<'_> {
         Ok(parts.join("/"))
     }
 
-    /// The file's text as the step started; `None` when there is no file.
-    fn text(&self, relative: &str) -> Option<String> {
-        let path = relative
+    fn full(&self, relative: &str) -> PathBuf {
+        relative
             .split('/')
-            .fold(self.target.to_path_buf(), |path, part| path.join(part));
-        (self.base)(&path).ok()
+            .fold(self.target.to_path_buf(), |path, part| path.join(part))
+    }
+
+    /// The file's text as the step started: `NotFound` when there is no
+    /// file, `InvalidData` when it is not UTF-8 text.
+    fn text(&self, relative: &str) -> std::io::Result<String> {
+        self.pending.text_at_step_start(&self.full(relative))
+    }
+
+    /// Whether the file was there as the step started, text or not.
+    fn exists(&self, relative: &str) -> bool {
+        self.pending.exists_at_step_start(&self.full(relative))
     }
 }
 
@@ -271,7 +294,6 @@ impl Request {
     ) -> std::result::Result<Vec<Committed>, String> {
         let mut committed = Vec::new();
         // Whole-file changes first: the edits are checked against them.
-        let mut touched: Vec<&str> = Vec::new();
         let once = |touched: &[&str], path: &str, what: &str| -> std::result::Result<(), String> {
             if touched.contains(&path) {
                 return Err(format!(
@@ -280,20 +302,25 @@ impl Request {
             }
             Ok(())
         };
+        let mut deleted: Vec<&str> = Vec::new();
         for path in &self.deletes {
-            once(&touched, path, "deleted")?;
-            if workspace.text(path).is_none() {
+            once(&deleted, path, "deleted")?;
+            if !workspace.exists(path) {
                 return Err(format!("deleteFile('{path}'): there is no such file"));
             }
-            touched.push(path);
+            deleted.push(path);
         }
+        // Paths moved, moved to or created. A path the commit deletes may be
+        // moved to or created again: the file there is replaced.
+        let mut touched: Vec<&str> = Vec::new();
         for (from, to) in &self.moves {
+            once(&deleted, from, "moved")?;
             once(&touched, from, "moved")?;
             once(&touched, to, "a move's destination")?;
-            if workspace.text(from).is_none() {
+            if !workspace.exists(from) {
                 return Err(format!("moveFile('{from}', '{to}'): there is no such file"));
             }
-            if workspace.text(to).is_some() && !self.deletes.contains(to) {
+            if workspace.exists(to) && !deleted.contains(&to.as_str()) {
                 return Err(format!("moveFile('{from}', '{to}'): '{to}' exists"));
             }
             touched.push(from);
@@ -301,7 +328,7 @@ impl Request {
         }
         for (path, _) in &self.creates {
             once(&touched, path, "created")?;
-            if workspace.text(path).is_some() && !self.deletes.contains(path) {
+            if workspace.exists(path) && !deleted.contains(&path.as_str()) {
                 return Err(format!(
                     "createFile('{path}'): the file exists; edit it, or delete it in the same commit"
                 ));
@@ -312,8 +339,17 @@ impl Request {
             if self.deletes.contains(&path) {
                 return Err(format!("'{path}' is edited and deleted in the same commit"));
             }
-            let Some(base) = workspace.text(&path) else {
-                return Err(format!("'{path}' is not a file of the target"));
+            let base = match workspace.text(&path) {
+                Ok(base) => base,
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                    return Err(format!(
+                        "'{path}' is not UTF-8 text, so it cannot be edited"
+                    ))
+                }
+                Err(_) if !workspace.exists(&path) => {
+                    return Err(format!("'{path}' is not a file of the target"))
+                }
+                Err(e) => return Err(format!("'{path}' cannot be read: {e}")),
             };
             let expected = super::sg_node::text_id_of(&base);
             if let Some(edit) = edits
@@ -342,20 +378,31 @@ impl Request {
             }
             committed.push(Committed::Edits {
                 path,
+                base_hash: Sha256::digest(base.as_bytes()).into(),
                 edits: resolved,
                 check,
+                whole_file_write: false,
             });
         }
-        committed.extend(
-            self.deletes
-                .into_iter()
-                .map(|path| Committed::Delete { path }),
-        );
-        committed.extend(
-            self.moves
-                .into_iter()
-                .map(|(from, to)| Committed::Move { from, to }),
-        );
+        let source_hash = |path: &str| {
+            workspace
+                .pending
+                .source_hash(&workspace.full(path))
+                .map_err(|e| format!("{path}: cannot read the file ({e})"))
+        };
+        for path in self.deletes {
+            committed.push(Committed::Delete {
+                base_hash: source_hash(&path)?,
+                path,
+            });
+        }
+        for (from, to) in self.moves {
+            committed.push(Committed::Move {
+                base_hash: source_hash(&from)?,
+                from,
+                to,
+            });
+        }
         committed.extend(
             self.creates
                 .into_iter()

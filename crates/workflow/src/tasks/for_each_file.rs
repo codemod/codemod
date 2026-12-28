@@ -10,14 +10,14 @@
 //! (the commit needs it to check the file did not change on disk meanwhile,
 //! and for the diff).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use butterflow_core::execution::{self, language_globs};
-use butterflow_core::jssg_runner::{JssgFileChange, SemanticMode};
+use butterflow_core::jssg_runner::{JssgFileChange, SemanticMode, SemanticWalk};
 use butterflow_state::run_store::FileCount;
 use codemod_deps::Registry;
 use codemod_sandbox::commit::Committed;
@@ -56,6 +56,11 @@ pub struct Selector {
     /// and warned about with where each setting moved.
     #[serde(rename = "semanticAnalysis")]
     pub semantic_analysis: Option<Value>,
+    /// Which files a lookup that needs the whole workspace (references of
+    /// an export, callers, importers) reads: `"workspace"` (the default)
+    /// or `"selection"`, the step's files and what lookups resolve to.
+    #[serde(rename = "semanticScope")]
+    pub semantic_scope: Option<String>,
     /// Capabilities the callback needs besides the run's (`fs`, `fetch`,
     /// `child_process`).
     #[serde(default)]
@@ -92,6 +97,26 @@ pub(crate) struct FileOutcome {
     /// they merge, and fail, together.
     #[serde(skip)]
     pub batch: Option<usize>,
+    /// The files `files.create()` staged while the callback ran (with
+    /// `created_batch`, while its batch ran).
+    #[serde(skip)]
+    pub created: Vec<PathBuf>,
+    /// With `concurrency`, the batch whose callbacks share one `created`:
+    /// they are kept, and fail, together.
+    #[serde(skip)]
+    pub created_batch: Option<usize>,
+}
+
+/// One file's outcome in a batch (`__runBatch` in js/callback_prelude.ts).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchOutcome {
+    #[serde(flatten)]
+    outcome: FileOutcome,
+    /// The entries of the batch's commits this callback made before its
+    /// first `await`, when no other callback can have.
+    #[serde(default)]
+    commit_ranges: Vec<(usize, usize)>,
 }
 
 #[derive(Deserialize)]
@@ -113,9 +138,10 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     let (selector, files) = select_paths(run, request.selector)?;
     let Ran {
         outcomes,
-        other_changes,
+        mut other_changes,
         reduced,
         v1,
+        mut syntax_errors,
     } = run_callback(
         task,
         &request.callback,
@@ -133,10 +159,9 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     }
 
     let mut total = 0;
-    let mut recovered = 0;
     // Files the callback ran on, for the run summary's unmodified count.
     let mut ran: Vec<String> = Vec::new();
-    let mut not_text: Vec<String> = Vec::new();
+    let mut not_text = Vec::new();
     let mut failures: Vec<(String, String)> = Vec::new();
     let mut planned = Vec::new();
     // What each callback (or batch) committed, merged below; and its files,
@@ -148,6 +173,10 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
     let mut own: Vec<(usize, PlannedChange)> = Vec::new();
     let mut unit_files: Vec<Vec<usize>> = Vec::new();
     let mut batches: std::collections::HashMap<usize, usize> = Default::default();
+    // The files each unit created, which go when it fails.
+    let mut created_by: Vec<(usize, PathBuf)> = Vec::new();
+    let mut sharing_created: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut rejected: BTreeMap<usize, String> = BTreeMap::new();
     let mut entries: Vec<(String, Option<Value>)> = Vec::new();
     // Where `file.rename` moves each file: two to one path fail the whole
     // step, as they did before `commitChanges()`.
@@ -157,19 +186,42 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         if matches!(outcome, Ok(Done::Skipped)) {
             continue;
         }
-        if matches!(outcome, Ok(Done::NotText)) {
-            not_text.push(path);
+        if let Ok(Done::NotText(error)) = outcome {
+            not_text.push((path, error));
             continue;
         }
         total += 1;
         match outcome {
-            Ok(Done::Skipped | Done::NotText) => {}
+            Ok(Done::Skipped | Done::NotText(_)) => {}
             Err(error) => failures.push((path, error)),
             Ok(Done::Ran { outcome, original }) => {
-                recovered += usize::from(outcome.recovered_syntax);
+                let outcome = *outcome;
+                if outcome.recovered_syntax {
+                    syntax_errors.insert(path.clone());
+                }
                 // A file the callback left alone is not part of the commit, so
                 // steps over other files may change it meanwhile.
                 ran.push(path.clone());
+                let mut new_unit = |label: String| {
+                    units.push(merge::Unit {
+                        label,
+                        changes: Vec::new(),
+                        own_changes: Vec::new(),
+                    });
+                    unit_files.push(Vec::new());
+                    units.len() - 1
+                };
+                let unit = match outcome.batch {
+                    Some(batch) => *batches
+                        .entry(batch)
+                        .or_insert_with(|| new_unit(format!("the batch of callbacks with {path}"))),
+                    None => new_unit(format!("the callback for {path}")),
+                };
+                let creates = !outcome.created.is_empty() || outcome.created_batch.is_some();
+                created_by.extend(outcome.created.into_iter().map(|file| (unit, file)));
+                if let Some(batch) = outcome.created_batch {
+                    sharing_created.entry(batch).or_default().push(unit);
+                }
                 let plan = match original {
                     None => None,
                     Some(original) => match fold(path.clone(), original, outcome.effects) {
@@ -187,23 +239,16 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
                         Ok(None) => None,
                         Err(error) => {
                             failures.push((path, error));
+                            // A shared commit may have come from this
+                            // callback. As when it throws, discard the
+                            // batch's commits rather than keep its delete.
+                            if creates || outcome.batch.is_some() {
+                                let because = if creates { BATCH_CREATE } else { BATCH_COMMIT };
+                                rejected.entry(unit).or_insert_with(|| because.to_string());
+                            }
                             continue;
                         }
                     },
-                };
-                let mut new_unit = |label: String| {
-                    units.push(merge::Unit {
-                        label,
-                        changes: Vec::new(),
-                    });
-                    unit_files.push(Vec::new());
-                    units.len() - 1
-                };
-                let unit = match outcome.batch {
-                    Some(batch) => *batches
-                        .entry(batch)
-                        .or_insert_with(|| new_unit(format!("the batch of callbacks with {path}"))),
-                    None => new_unit(format!("the callback for {path}")),
                 };
                 units[unit].changes.extend(outcome.committed);
                 own.extend(plan.map(|plan| (unit, plan)));
@@ -225,37 +270,25 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         units.push(merge::Unit {
             label: "the reducer".to_string(),
             changes: committed,
+            own_changes: Vec::new(),
         });
         Some(value)
     } else {
         None
     };
-    let committed_paths: std::collections::HashSet<String> = units
-        .iter()
-        .flat_map(|unit| &unit.changes)
-        .flat_map(|change| {
-            let to = match change {
-                Committed::Move { to, .. } => Some(to.clone()),
-                _ => None,
-            };
-            std::iter::once(change.path().to_string()).chain(to)
-        })
+    let links = merge::Links {
+        failed: rejected,
+        together: sharing_created.into_values().collect(),
+        because: BATCH_CREATE,
+    };
+    let merged = merge_own_files(task, &mut units, own, &links);
+    // A callback that failed creates none of its files.
+    let not_created: std::collections::HashSet<PathBuf> = created_by
+        .into_iter()
+        .filter(|(unit, _)| merged.failed.contains_key(unit))
+        .map(|(_, file)| file)
         .collect();
-    let mut alone = Vec::new();
-    for (unit, plan) in own {
-        let moved_to = match &plan.change {
-            Change::Move { to, .. } => Some(to.as_str()),
-            _ => None,
-        };
-        if committed_paths.contains(&plan.path)
-            || moved_to.is_some_and(|to| committed_paths.contains(to))
-        {
-            units[unit].changes.extend(merge::own_file(plan));
-        } else {
-            alone.push((unit, plan));
-        }
-    }
-    let merged = merge::merge(&units, &merge::step_start(task));
+    other_changes.retain(|change| change.original.is_some() || !not_created.contains(&change.path));
     let mut failed_entries = std::collections::HashSet::new();
     for (&unit, error) in &merged.failed {
         if Some(unit) == reducer {
@@ -267,22 +300,15 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         }
     }
     planned.extend(merged.planned);
-    planned.extend(
-        alone
-            .into_iter()
-            .filter(|(unit, _)| !merged.failed.contains_key(unit))
-            .map(|(_, plan)| plan),
-    );
     let outputs: Vec<Value> = entries
         .into_iter()
         .enumerate()
         .filter(|(entry, _)| !failed_entries.contains(entry))
         .filter_map(|(_, (_, output))| output)
         .collect();
-    if recovered > 0 {
-        task.log(format!(
-            "{recovered} files had syntax errors; transformed with error recovery"
-        ));
+    let syntax_errors: Vec<String> = syntax_errors.into_iter().collect();
+    if let Some(line) = isolate::syntax_errors_line(&syntax_errors) {
+        task.log(line);
     }
     if !not_text.is_empty() {
         const NAMED: usize = 5;
@@ -292,7 +318,11 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
             not_text.len(),
             if not_text.len() == 1 { "file" } else { "files" },
             if not_text.len() == 1 { "is" } else { "are" },
-            not_text[..not_text.len().min(NAMED)].join(", "),
+            not_text[..not_text.len().min(NAMED)]
+                .iter()
+                .map(|(path, _)| path.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
             if more > 0 {
                 format!(" and {more} more")
             } else {
@@ -350,6 +380,14 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
             "failures": failures,
         }),
     };
+    if !not_text.is_empty() {
+        result["unreadable"] = Value::Array(
+            not_text
+                .into_iter()
+                .map(|(path, error)| json!({ "path": path, "error": error }))
+                .collect(),
+        );
+    }
     if let Some(usage) = assessed {
         result["assessed"] = json!(usage);
     }
@@ -359,6 +397,56 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Value) -> TaskResult {
         result["v1"] = v1;
     }
     Ok(TaskOutcome::new(result).with_failures(failed, total))
+}
+
+/// The end of a `forEachFile` step, for every host: what the callbacks
+/// committed (`units`, by callback or batch) merged with each callback's
+/// change to its own file (`own`, by unit). Gives one change per file and
+/// the units that failed (`links` has more reasons to), with why; a failed
+/// unit's own-file change is left out with its commits.
+///
+/// Only the own-file changes that can meet another unit's go through the
+/// merge: the rest would come out as they went in, after holding a second
+/// copy of every rewritten file.
+pub(crate) fn merge_own_files(
+    task: &TaskContext<'_>,
+    units: &mut [merge::Unit],
+    own: Vec<(usize, PlannedChange)>,
+    links: &merge::Links,
+) -> merge::Merged {
+    let committed_paths: std::collections::HashSet<String> = units
+        .iter()
+        .flat_map(|unit| &unit.changes)
+        .flat_map(|change| {
+            let to = match change {
+                Committed::Move { to, .. } => Some(to.clone()),
+                _ => None,
+            };
+            std::iter::once(change.path().to_string()).chain(to)
+        })
+        .collect();
+    let mut alone = Vec::new();
+    for (unit, plan) in own {
+        let moved_to = match &plan.change {
+            Change::Move { to, .. } => Some(to.as_str()),
+            _ => None,
+        };
+        if committed_paths.contains(&plan.path)
+            || moved_to.is_some_and(|to| committed_paths.contains(to))
+        {
+            units[unit].own_changes.extend(merge::own_file(plan));
+        } else {
+            alone.push((unit, plan));
+        }
+    }
+    let mut merged = merge::merge_linked(units, &merge::step_start(task), links);
+    let alone: Vec<PlannedChange> = alone
+        .into_iter()
+        .filter(|(unit, _)| !merged.failed.contains_key(unit))
+        .map(|(_, plan)| plan)
+        .collect();
+    merged.planned.extend(alone);
+    merged
 }
 
 /// Give a batch's callbacks what they committed: one callback gets its
@@ -391,7 +479,108 @@ fn attach_commits(
     }
 }
 
+/// Give a batch's callbacks the files they created: each its own when they
+/// ran one at a time (`each`), else they share them. (When one of a batch
+/// that created files failed, all of them have already.)
+fn attach_created(
+    outcomes: &mut [Result<FileOutcome, String>],
+    created: Vec<PathBuf>,
+    each: Option<Vec<Vec<PathBuf>>>,
+    batch: usize,
+) {
+    if created.is_empty() {
+        return;
+    }
+    if let Some(each) = each {
+        for (outcome, own) in outcomes.iter_mut().zip(each) {
+            if let Ok(outcome) = outcome {
+                outcome.created = own;
+            }
+        }
+        return;
+    }
+    if outcomes.len() > 1 {
+        for outcome in outcomes.iter_mut().flatten() {
+            outcome.created_batch = Some(batch);
+        }
+    }
+    if let Some(Ok(first)) = outcomes.first_mut() {
+        first.created = created;
+    }
+}
+
+/// A batch's commits split by the callback that made each, from the ranges
+/// of them each callback made before its first `await`; or all of them
+/// back when one isn't any callback's (made after an `await`, while the
+/// others may have been running too).
+fn split_commits(
+    ranges: &[Vec<(usize, usize)>],
+    committed: Vec<Committed>,
+) -> Result<Vec<Vec<Committed>>, Vec<Committed>> {
+    let mut owners: Vec<Option<usize>> = vec![None; committed.len()];
+    for (callback, ranges) in ranges.iter().enumerate() {
+        for &(start, end) in ranges {
+            if start > end || end > committed.len() {
+                return Err(committed);
+            }
+            for owner in &mut owners[start..end] {
+                if owner.replace(callback).is_some() {
+                    return Err(committed);
+                }
+            }
+        }
+    }
+    if owners.iter().any(Option::is_none) {
+        return Err(committed);
+    }
+    let mut each: Vec<Vec<Committed>> = ranges.iter().map(|_| Vec::new()).collect();
+    for (owner, change) in owners.into_iter().zip(committed) {
+        each[owner.expect("checked above")].push(change);
+    }
+    Ok(each)
+}
+
+/// Whether shared commits delete and replace a file. The merge needs to
+/// distinguish a callback's explicit replacement from an independent
+/// delete, so it needs the commits attributed to individual callbacks.
+fn replaces_a_file(committed: &[Committed]) -> bool {
+    let deleted: std::collections::HashSet<&str> = committed
+        .iter()
+        .filter_map(|change| match change {
+            Committed::Delete { path, .. } => Some(path.as_str()),
+            _ => None,
+        })
+        .collect();
+    committed.iter().any(|change| match change {
+        Committed::Create { path, .. } => deleted.contains(path.as_str()),
+        Committed::Move { to, .. } => deleted.contains(to.as_str()),
+        _ => false,
+    })
+}
+
+/// Whether the order of `committed` (one `commitChanges()` call's changes
+/// to one file per entry) could change what the merge writes: two entries
+/// edit one file at the same place, both inserting or both replacing. The
+/// merge keeps those in the order given.
+fn order_matters(committed: &[Committed]) -> bool {
+    let mut seen: std::collections::HashMap<(&str, usize, bool), usize> = Default::default();
+    for (entry, change) in committed.iter().enumerate() {
+        let Committed::Edits { path, edits, .. } = change else {
+            continue;
+        };
+        for edit in edits {
+            let key = (path.as_str(), edit.start, edit.end > edit.start);
+            if *seen.entry(key).or_insert(entry) != entry {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 const BATCH_COMMIT: &str = "a callback in the batch failed; with `concurrency`, the batch's commitChanges() calls are kept together or not at all, so none were kept";
+
+const BATCH_CREATE: &str = "a callback in the batch failed; no files.create() changes were kept";
 
 fn hard_file_failure(message: String, total: usize) -> TaskError {
     TaskError::FailedFiles {
@@ -412,11 +601,11 @@ enum Done {
     /// Without the selector's `containing` text: not one of the step's files.
     Skipped,
     /// Not UTF-8 text (or unreadable): left out, and named in the step's log.
-    NotText,
+    NotText(String),
     /// The callback ran. `original` is the text it was given, kept only when
     /// it asked for changes. With a reducer, its output went to the fold.
     Ran {
-        outcome: FileOutcome,
+        outcome: Box<FileOutcome>,
         original: Option<String>,
     },
 }
@@ -434,6 +623,93 @@ struct Ran {
     /// In a run of a workflow.yaml: what its 1.x transforms set and counted
     /// (see [`V1Host::finish`]).
     v1: Option<Value>,
+    /// The files parsed with syntax errors (see [`OtherFiles::syntax_errors`]).
+    syntax_errors: BTreeSet<String>,
+}
+
+/// The semantic analysis of a `forEachFile` step over `files` (as the walk
+/// found them). With `up_front` (code that asks about the workspace), a
+/// workspace analysis gets the step's files at once; otherwise it reads
+/// them only if a lookup asks. `resolution_2_1`: resolve modules as 2.1
+/// did (see [`crate::api_compat::resolves_modules_as_2_1`]).
+///
+/// With `semanticScope: "selection"`, whole-workspace lookups search the
+/// step's final selection and nothing else: `files` less those without
+/// `containing`, each with its current text (in a dry run, what earlier
+/// steps left). Both hosts call this with the files the walk found, so they
+/// answer alike. A dry run's other pending edits are told about too, for a
+/// lookup that resolves into them, as their text is on disk in a real run;
+/// they are never searched.
+pub(crate) fn step_provider(
+    task: &TaskContext<'_>,
+    mode: &SemanticMode,
+    files: &[PathBuf],
+    containing: Option<&str>,
+    up_front: bool,
+    resolution_2_1: bool,
+) -> Option<Arc<dyn codemod_sandbox::SemanticProvider>> {
+    let canonical = |file: &PathBuf| file.canonicalize().unwrap_or_else(|_| file.clone());
+    if let SemanticMode::Workspace(_, _, SemanticWalk::Selection) = mode {
+        let pending: std::collections::HashMap<PathBuf, Option<String>> = task
+            .run
+            .overlay
+            .iter()
+            .flat_map(|overlay| overlay.snapshot())
+            .map(|(path, text)| (canonical(&path), text))
+            .collect();
+        let texts = parallel_map(files, |file| {
+            let file = canonical(file);
+            let text = match pending.get(&file) {
+                Some(written) => written.clone()?,
+                None => fs::read_to_string(&file).ok()?,
+            };
+            containing
+                .is_none_or(|needle| text.contains(needle))
+                .then_some((file, text))
+        });
+        let selection: Vec<(PathBuf, String)> = texts.into_iter().flatten().collect();
+        let others: Vec<(PathBuf, Option<String>)> = pending.into_iter().collect();
+        return butterflow_core::jssg_runner::semantic_provider_seeded(
+            mode,
+            &selection,
+            &others,
+            &task.run.target,
+            resolution_2_1,
+        );
+    }
+    let paths: Vec<_> = match mode {
+        SemanticMode::Workspace(..) if up_front => files.iter().map(canonical).collect(),
+        _ => Vec::new(),
+    };
+    let provider = butterflow_core::jssg_runner::semantic_provider_for(
+        mode,
+        &paths,
+        &task.run.target,
+        resolution_2_1,
+    );
+    // A dry run: answers describe what earlier steps left, not the disk (a
+    // removed file has no references left in it). The workspace index takes
+    // every changed file; a file-scope provider only reads the files this
+    // call visits.
+    if let (Some(provider), Some(overlay)) = (&provider, &task.run.overlay) {
+        let visited: std::collections::HashSet<_> = match mode {
+            SemanticMode::File => files.iter().map(canonical).collect(),
+            _ => Default::default(),
+        };
+        for (path, text) in overlay.snapshot() {
+            let seed = match mode {
+                SemanticMode::Workspace(..) => true,
+                SemanticMode::File => {
+                    visited.contains(&path.canonicalize().unwrap_or_else(|_| path.clone()))
+                }
+                SemanticMode::None => false,
+            };
+            if seed {
+                let _ = provider.notify_file_processed(&path, text.as_deref().unwrap_or(""));
+            }
+        }
+    }
+    provider
 }
 
 /// Run the extracted callback `callback` on the selected `files`, in
@@ -472,63 +748,35 @@ fn run_callback(
         // imported an analysis.
         compat.workspace = isolate::workspace_scope(selector.semantic_analysis.as_ref())
             || !isolate::imported_analyses(module).is_empty();
+        compat.root = isolate::semantic_root(selector.semantic_analysis.as_ref())
+            .map(|root| task.run.target.join(root))
+            .map(|root| std::fs::canonicalize(&root).unwrap_or(root));
     }
     isolate::ignore_capabilities(task, &selector.capabilities)?;
     isolate::warn_semantic_analysis(task, selector.semantic_analysis.as_ref());
-    let mode = isolate::semantic_mode_for(task, module)?;
-    // Code that asks about the workspace gets the step's files up front;
-    // anything else reads them only if a lookup asks.
-    let paths: Vec<_> = match mode {
-        // In 2.1 compatibility mode a workspace step had its files indexed
-        // up front, so references() found uses in files not yet visited.
-        SemanticMode::Workspace(..)
-            if !isolate::imported_analyses(module).is_empty()
-                || isolates.compat.is_some_and(|compat| compat.workspace) =>
-        {
-            files
-                .iter()
-                .map(|selected| {
-                    selected
-                        .file
-                        .canonicalize()
-                        .unwrap_or_else(|_| selected.file.clone())
-                })
-                .collect()
-        }
-        _ => Vec::new(),
-    };
-    isolates.semantic_provider =
-        butterflow_core::jssg_runner::semantic_provider(&mode, &paths, &task.run.target);
-    // A dry run: answers describe what earlier steps left, not the disk (a
-    // removed file has no references left in it). The workspace index takes
-    // every changed file; a file-scope provider only reads the files this
-    // call visits.
-    if let (Some(provider), Some(overlay)) = (&isolates.semantic_provider, &run.overlay) {
-        let visited: std::collections::HashSet<_> = match mode {
-            SemanticMode::File => files
-                .iter()
-                .map(|selected| {
-                    selected
-                        .file
-                        .canonicalize()
-                        .unwrap_or_else(|_| selected.file.clone())
-                })
-                .collect(),
-            _ => Default::default(),
-        };
-        for (path, text) in overlay.snapshot() {
-            let seed = match mode {
-                SemanticMode::Workspace(..) => true,
-                SemanticMode::File => {
-                    visited.contains(&path.canonicalize().unwrap_or_else(|_| path.clone()))
-                }
-                SemanticMode::None => false,
-            };
-            if seed {
-                let _ = provider.notify_file_processed(&path, text.as_deref().unwrap_or(""));
-            }
-        }
-    }
+    let walk = isolate::semantic_walk(selector.semantic_scope.as_deref())?;
+    let mode = isolate::with_walk(isolate::semantic_mode_for(task, module)?, walk);
+    // In 2.1 compatibility mode a workspace step had its files indexed up
+    // front, so references() found uses in files not yet visited. A step
+    // whose lookups see only its selection hands the selection over.
+    let up_front = !isolate::imported_analyses(module).is_empty()
+        || walk == SemanticWalk::Selection
+        || isolates
+            .compat
+            .as_ref()
+            .is_some_and(|compat| compat.workspace);
+    let selected: Vec<PathBuf> = files.iter().map(|selected| selected.file.clone()).collect();
+    // 2.1 compatibility mode resolves modules as 2.1 did, unless the code
+    // uses codemod/semantic (2.2's).
+    let resolution_2_1 = crate::api_compat::resolves_modules_as_2_1(run.compat, module);
+    isolates.semantic_provider = step_provider(
+        task,
+        &mode,
+        &selected,
+        selector.containing.as_deref(),
+        up_front,
+        resolution_2_1,
+    );
     let name = module_name(task, callback);
     let v1_host = isolates.v1.then(V1Host::new);
     let next = AtomicUsize::new(0);
@@ -546,6 +794,7 @@ fn run_callback(
             .map(Overlay::pending_files)
             .unwrap_or_default(),
         renames: Mutex::default(),
+        syntax_errors: Mutex::default(),
     };
 
     // With a reducer, outputs are folded in their own isolate as files
@@ -624,11 +873,18 @@ fn run_callback(
             outcomes[index] = Some(outcome);
         }
     }
+    let syntax_errors = std::mem::take(
+        &mut *other_files
+            .syntax_errors
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()),
+    );
     Ok(Ran {
         outcomes,
         other_changes: other_files.into_changes(run.overlay.as_deref()),
         reduced,
         v1: v1_host.and_then(|host| host.finish()),
+        syntax_errors,
     })
 }
 
@@ -654,7 +910,7 @@ pub(crate) fn callback_outputs(
         .filter_map(|(Selected { path, .. }, outcome)| {
             let output =
                 match outcome.unwrap_or_else(|| Err("the file was not processed".to_string())) {
-                    Ok(Done::Skipped | Done::NotText) => return None,
+                    Ok(Done::Skipped | Done::NotText(_)) => return None,
                     Ok(Done::Ran { outcome, .. }) => match outcome.error {
                         Some(error) if !outcome.ok => Err(error),
                         _ => Ok(outcome.output),
@@ -726,6 +982,9 @@ pub(crate) fn select_paths(
     Ok((selector, paths))
 }
 
+/// New files, by path, with their text.
+type NewFiles = Vec<(String, String)>;
+
 /// One file a callback ran on, and what it did to it.
 #[derive(Debug, Deserialize)]
 pub(crate) struct FileEffects {
@@ -733,28 +992,59 @@ pub(crate) struct FileEffects {
     pub original: String,
     #[serde(default)]
     pub effects: Vec<Effect>,
+    /// The files it created (`files.create()`), with their text.
+    #[serde(default)]
+    pub created: NewFiles,
 }
 
-/// Fold each file's effects into planned changes and commit them. Files
-/// whose effects are invalid become failures instead.
+/// Fold each file's effects into planned changes and commit them, for a
+/// host that runs the callbacks itself (Node.js). The changes take the
+/// CLI's way ([`merge_own_files`]), each file's callback a unit of its
+/// own, so callbacks whose changes can't both land fail as they do there.
+/// Files whose effects are invalid, or whose callback clashed with
+/// another, become failures instead, and what their callbacks created is
+/// left out. `created` is what the step created otherwise (its reducer, or
+/// a function step).
 pub(crate) fn commit_effects(
     task: &TaskContext<'_>,
     files: Vec<FileEffects>,
-    created: Vec<(String, String)>,
+    created: NewFiles,
 ) -> Result<(Value, Vec<Value>), String> {
-    let mut planned: Vec<_> = created
-        .into_iter()
-        .map(|(path, text)| PlannedChange::create(path, text))
-        .collect();
+    // By unit, or `None` for a callback that did nothing else.
+    let mut created_by: Vec<(Option<usize>, NewFiles)> = Vec::new();
     let mut failures = Vec::new();
+    let mut units: Vec<merge::Unit> = Vec::new();
+    let mut paths: Vec<String> = Vec::new();
+    let mut own: Vec<(usize, PlannedChange)> = Vec::new();
     for file in files {
         let path = file.path.clone();
         match fold(file.path, file.original, file.effects) {
-            Ok(Some(plan)) => planned.push(plan),
-            Ok(None) => {}
+            Ok(Some(plan)) => {
+                own.push((units.len(), plan));
+                created_by.push((Some(units.len()), file.created));
+                units.push(merge::Unit {
+                    label: format!("the callback for {path}"),
+                    changes: Vec::new(),
+                    own_changes: Vec::new(),
+                });
+                paths.push(path);
+            }
+            Ok(None) => created_by.push((None, file.created)),
             Err(error) => failures.push(json!({ "path": path, "error": error })),
         }
     }
+    let merged = merge_own_files(task, &mut units, own, &merge::Links::default());
+    for (unit, error) in &merged.failed {
+        failures.push(json!({ "path": paths[*unit], "error": error }));
+    }
+    let mut planned: Vec<PlannedChange> = created_by
+        .into_iter()
+        .filter(|(unit, _)| unit.is_none_or(|unit| !merged.failed.contains_key(&unit)))
+        .flat_map(|(_, created)| created)
+        .chain(created)
+        .map(|(path, text)| PlannedChange::create(path, text))
+        .collect();
+    planned.extend(merged.planned);
     let changes = changes::commit(task, &planned, task.run.dry_run)?;
     Ok((changes, failures))
 }
@@ -869,11 +1159,11 @@ pub(crate) fn include_globs(
 }
 
 /// A selected file's text: the dry run's view of it when there is one, else
-/// what is on disk. `None` when it is not UTF-8 or cannot be read.
-fn read_text(selected: &Selected, overlay: Option<&Overlay>) -> Option<String> {
+/// what is on disk. An error when it is not UTF-8 or cannot be read.
+fn read_text(selected: &Selected, overlay: Option<&Overlay>) -> std::io::Result<String> {
     match overlay {
-        Some(overlay) => overlay.read(&selected.path, &selected.file).ok(),
-        None => fs::read_to_string(&selected.file).ok(),
+        Some(overlay) => overlay.read(&selected.path, &selected.file),
+        None => fs::read_to_string(&selected.file),
     }
 }
 
@@ -885,7 +1175,7 @@ fn read_selected_file(
     containing: Option<&str>,
     overlay: Option<&Overlay>,
 ) -> Option<String> {
-    let text = read_text(selected, overlay)?;
+    let text = read_text(selected, overlay).ok()?;
     match containing {
         Some(needle) if !text.contains(needle) => None,
         _ => Some(text),
@@ -1046,13 +1336,13 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                 for index in range {
                     let read = read_text(&files[index], overlay);
                     let done = match read {
-                        None => Done::NotText,
-                        Some(text) if containing.is_none_or(|needle| text.contains(needle)) => {
+                        Err(error) => Done::NotText(error.to_string()),
+                        Ok(text) if containing.is_none_or(|needle| text.contains(needle)) => {
                             indices.push(index);
                             texts.push(text);
                             continue;
                         }
-                        Some(_) => Done::Skipped,
+                        Ok(_) => Done::Skipped,
                     };
                     if let Some(in_order) = in_order {
                         in_order.put(index, None);
@@ -1064,8 +1354,16 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                     continue;
                 }
                 let mut attempts = 0;
+                // With `concurrency`, a batch's commits are kept in the order
+                // its callbacks made them, which is the order they finished
+                // in. When that order could change what is written, the
+                // batch runs again one callback at a time, so its commits
+                // are in file order, as without `concurrency`.
+                let mut one_at_a_time = false;
                 let outcomes = loop {
                     let transaction = other_files.pending.begin();
+                    let mut in_file_order: Option<Vec<Vec<Committed>>> = None;
+                    let mut created_in_order: Option<Vec<Vec<PathBuf>>> = None;
                     if concurrency == 1 {
                         // The one file the adapter may take for this callback.
                         let selected = &files[indices[0]];
@@ -1073,6 +1371,26 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             Some((selected.path.clone(), selected.file.clone()));
                     }
                     let settled = async {
+                        if one_at_a_time {
+                            let mut each = Vec::with_capacity(indices.len());
+                            let mut kept = Vec::new();
+                            let mut created: Vec<Vec<PathBuf>> = Vec::new();
+                            let mut so_far = 0;
+                            for (&index, text) in indices.iter().zip(&texts) {
+                                let promise: Promise = run_batch
+                                    .call((vec![files[index].path.as_str()], vec![text.as_str()]))?;
+                                let json = isolate::unless_stopped(&ctx, cancel, promise.into_future::<String>()).await?;
+                                kept.push(sandbox.take_committed());
+                                let staged = transaction.created();
+                                created.push(staged[so_far..].to_vec());
+                                so_far = staged.len();
+                                // `[outcome]`: one file's.
+                                each.push(json.trim().trim_start_matches('[').trim_end_matches(']').to_string());
+                            }
+                            in_file_order = Some(kept);
+                            created_in_order = Some(created);
+                            return Ok(format!("[{}]", each.join(",")));
+                        }
                         let paths: Vec<&str> = indices.iter().map(|&index| files[index].path.as_str()).collect();
                         let batch: Vec<&str> = texts.iter().map(String::as_str).collect();
                         let promise: Promise = run_batch.call((paths, batch))?;
@@ -1081,13 +1399,32 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                         // worker then takes no more files.
                         isolate::unless_stopped(&ctx, cancel, promise.into_future::<String>()).await
                     };
-                    let outcomes: Result<Vec<FileOutcome>, String> = settled
+                    let outcomes: Result<Vec<BatchOutcome>, String> = settled
                         .await
                         .catch(&ctx)
                         .map_err(|e| e.to_string())
                         .and_then(|json| serde_json::from_str(&json).map_err(|e| e.to_string()));
+                    let ranges: Option<Vec<Vec<(usize, usize)>>> = outcomes.as_ref().ok().map(|outcomes| {
+                        outcomes.iter().map(|outcome| outcome.commit_ranges.clone()).collect()
+                    });
+                    let outcomes: Result<Vec<FileOutcome>, String> =
+                        outcomes.map(|outcomes| outcomes.into_iter().map(|outcome| outcome.outcome).collect());
                     let effects = sandbox.take_side_effects();
-                    let committed = effects.committed;
+                    // Each callback's own commits, when they can be told
+                    // apart: then each merges, and fails, on its own.
+                    let mut per_callback: Option<Vec<Vec<Committed>>> = None;
+                    let mut committed = match in_file_order.take() {
+                        Some(each) if effects.committed.is_empty() => {
+                            per_callback = Some(each);
+                            Vec::new()
+                        }
+                        Some(each) => {
+                            let mut kept: Vec<Committed> = each.into_iter().flatten().collect();
+                            kept.extend(effects.committed);
+                            kept
+                        }
+                        None => effects.committed,
+                    };
                     let compat = {
                         let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
                         slot.current = None;
@@ -1123,6 +1460,32 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             .collect(),
                         Err(error) => indices.iter().map(|_| Err(error.clone())).collect(),
                     };
+                    if per_callback.is_none() && outcomes.len() > 1 {
+                        if let Some(ranges) = ranges.filter(|ranges| ranges.len() == outcomes.len()) {
+                            match split_commits(&ranges, committed) {
+                                Ok(each) => {
+                                    per_callback = Some(each);
+                                    committed = Vec::new();
+                                }
+                                Err(all) => committed = all,
+                            }
+                        }
+                    }
+                    // Commits told apart merge in file order, a callback at
+                    // a time, whatever order they were made in.
+                    if !one_at_a_time
+                        && per_callback.is_none()
+                        && outcomes.len() > 1
+                        && outcomes.iter().all(Result::is_ok)
+                        && effects.other_files.is_empty()
+                        && (order_matters(&committed) || replaces_a_file(&committed))
+                    {
+                        drop(compat);
+                        transaction.finish(false);
+                        one_at_a_time = true;
+                        continue;
+                    }
+                    let created = transaction.created();
                     match outcomes.as_mut_slice() {
                         // One file, in its own transaction.
                         [outcome] => {
@@ -1166,7 +1529,7 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             let error = if !effects.other_files.is_empty() || transaction.unsettled() {
                                 Some(NOT_SUPPORTED)
                             } else if transaction.created_files() && batch.iter().any(Result::is_err) {
-                                Some("a callback in the batch failed; no files.create() changes were kept")
+                                Some(BATCH_CREATE)
                             } else {
                                 None
                             };
@@ -1178,7 +1541,18 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             transaction.finish(error.is_none());
                         }
                     }
-                    attach_commits(&mut outcomes, committed, indices[0]);
+                    attach_created(&mut outcomes, created, created_in_order, indices[0]);
+                    match per_callback {
+                        // A callback that failed keeps none of its own.
+                        Some(each) => {
+                            for (outcome, own) in outcomes.iter_mut().zip(each) {
+                                if let Ok(outcome) = outcome {
+                                    outcome.committed = own;
+                                }
+                            }
+                        }
+                        None => attach_commits(&mut outcomes, committed, indices[0]),
+                    }
                     break outcomes;
                 };
                 for ((index, outcome), text) in indices.iter().zip(outcomes).zip(texts) {
@@ -1196,7 +1570,10 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                             in_order.put(*index, entry);
                         }
                         let original = (!outcome.effects.is_empty()).then_some(text);
-                        Done::Ran { outcome, original }
+                        Done::Ran {
+                            outcome: Box::new(outcome),
+                            original,
+                        }
                     });
                     if let (Some(in_order), Err(_)) = (in_order, &outcome) {
                         in_order.put(*index, None);
@@ -1208,6 +1585,11 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
             Ok(results)
         })
         .await;
+        other_files
+            .syntax_errors
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(worker.take_syntax_errors());
         worker.shutdown(isolate::SHUTDOWN_GRACE).await;
         results
     })
@@ -1239,6 +1621,9 @@ struct OtherFiles {
     pending: PendingFiles,
     /// By the renamed file's canonical path: where it goes, absolute.
     renames: Mutex<BTreeMap<PathBuf, PathBuf>>,
+    /// The files `parse(file)` gave a syntax tree with errors, in any
+    /// worker; with the files 1.x transforms recovered from.
+    syntax_errors: Mutex<BTreeSet<String>>,
 }
 
 impl OtherFiles {
@@ -1459,14 +1844,14 @@ fn fold(
     if deleted {
         return Ok(Some(PlannedChange {
             path,
-            original,
+            original: original.into_bytes(),
             change: Change::Delete,
         }));
     }
     let text = text.unwrap_or_else(|| original.clone());
     let plan = PlannedChange::moved(path, original, text, rename_to);
     Ok(match &plan.change {
-        Change::Edit(text) if *text == plan.original => None,
+        Change::Edit(text) if text.as_bytes() == plan.original => None,
         _ => Some(plan),
     })
 }

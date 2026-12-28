@@ -31,10 +31,17 @@ mod config;
 mod factory;
 mod lazy;
 
-pub use config::{SemanticConfig, SemanticScope, SemanticTypes, WorkspaceWalker};
+pub use config::{SemanticConfig, SemanticScope, SemanticTypes, SemanticWalk, WorkspaceWalker};
 pub use factory::SemanticFactory;
 pub use language_core::{
     ByteRange, DefinitionOptions, DefinitionResult, ProviderMode, ReferencesResult, SemanticError,
     SemanticProvider, SemanticResult,
 };
 pub use lazy::LazySemanticProvider;
+
+/// Drop the analyses kept between providers in this process (the Rust
+/// workspace a provider keeps for the next one, across workflow steps).
+/// A host that outlives its runs calls this when a run ends.
+pub fn release_kept_analyses() {
+    language_rust::clear_workspace_cache();
+}

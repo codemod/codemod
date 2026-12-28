@@ -65,8 +65,9 @@ jobs:
     timeout-minutes: 60
     env:
       DO_NOT_TRACK: "1"
-      # Stored baseline: published v2 binary, remeasured on the same runner.
-      BASELINE_VERSION: "2.0.0-alpha.11"
+      # Stored baseline: the last stable release, remeasured on the same
+      # runner. Bump it when a release ships.
+      BASELINE_VERSION: "2.2.1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

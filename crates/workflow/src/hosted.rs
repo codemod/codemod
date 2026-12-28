@@ -134,11 +134,15 @@ impl HostedRun {
         let mut execution = slot.take().ok_or_else(|| self.finished())?;
         let body = body.unwrap_or_else(|| crate::run::stalled(&self.context));
         let ending = self.context.ending(body);
+        // The host (a Node.js process) outlives the run: don't keep its
+        // Rust workspace loaded for a run that may never come.
+        butterflow_core::jssg_runner::release_kept_analyses();
         match execution.save_ending(&ending) {
             Ok(steps) => Ok(RunReport {
                 run: crate::redact::shown_run(&execution.record),
                 ending: self.context.redactor.ending(&ending),
                 steps,
+                redactor: Arc::clone(&self.context.redactor),
             }),
             Err(error) => {
                 *slot = Some(execution);
@@ -185,6 +189,12 @@ impl HostedRun {
         self.context.dry_run
     }
 
+    /// Whether the run is in 2.1 compatibility mode (see `api_compat`): its
+    /// code gets 2.1's behavior, such as first-wins overlapping edits.
+    pub fn compat(&self) -> bool {
+        self.context.compat
+    }
+
     /// When the run started, in milliseconds since the epoch.
     pub fn started_at(&self) -> i64 {
         self.context.started_at
@@ -220,14 +230,20 @@ impl HostedRun {
         self.context.deprecated(api);
     }
 
-    /// A line the body or a step wrote; `position` is the step's.
-    pub fn log(&self, position: Option<u64>, line: String) {
+    /// A line the body or a step wrote; `position` is the step's. `stdout`:
+    /// `console.log`, `info` or `debug`, not a warning.
+    pub fn log(&self, position: Option<u64>, line: String, stdout: bool) {
         self.context.events.emit(match position {
             Some(position) => Event::StepLog {
                 at: self.context.at(position),
                 line,
+                stdout,
             },
-            None => Event::RunLog { line, step: None },
+            None => Event::RunLog {
+                line,
+                step: None,
+                stdout,
+            },
         });
     }
 
@@ -385,5 +401,179 @@ impl HostedRun {
             processed,
             total,
         });
+    }
+
+    /// The semantic analysis of a step whose code runs in the host, as the
+    /// engine gives a step it runs: the same provider (the whole target,
+    /// read when a lookup asks; in a dry run, as earlier steps left it) and
+    /// the same `codemod/semantic`, answering in a runtime of its own.
+    pub fn semantic(&self, request: SemanticRequest) -> Result<HostedSemantic, String> {
+        self.open().map_err(|e| e.to_string())?;
+        let task = TaskContext {
+            run: &self.context,
+            position: request.position,
+            label: request.label,
+            cancel: Arc::clone(&self.context.cancel),
+            since: None,
+            alongside: false,
+        };
+        let mut isolates = crate::tasks::isolate::StepIsolates::new(&task)?;
+        if let Some(compat) = &mut isolates.compat {
+            // The step's code uses an analysis, or it would not ask.
+            compat.workspace = true;
+        }
+        let built = request
+            .callback_id
+            .as_deref()
+            .and_then(|id| self.context.callbacks.get(id));
+        let types = match built {
+            // A callback the build gave a module (one imported from its
+            // file): the checker follows what the module imports, helpers
+            // included, as it does when the engine runs the step. Decided
+            // here, before the first lookup, since a checker cannot join
+            // an analysis that has answered.
+            // A callback that asks `types` first still gets it, as before.
+            Some(module) => {
+                request.types || crate::tasks::isolate::imported_analyses(module).contains(&"types")
+            }
+            None => {
+                request.types
+                    || std::fs::read_to_string(&self.context.workflow_path).is_ok_and(|module| {
+                        crate::tasks::isolate::calls_types(&module, &request.callback)
+                    })
+            }
+        };
+        let walk = crate::tasks::isolate::semantic_walk(request.scope.as_deref())?;
+        let mode = crate::tasks::isolate::with_walk(
+            crate::tasks::isolate::workspace_mode(&task, types)?,
+            walk,
+        );
+        isolates.semantic_provider = match &request.files {
+            Some(files) => {
+                let files: Vec<PathBuf> = files
+                    .iter()
+                    .map(|path| self.context.target.join(path))
+                    .collect();
+                // Asked for by code that uses codemod/semantic: 2.2's resolution.
+                // The files the step's callbacks get: `containing` is applied.
+                for_each_file::step_provider(&task, &mode, &files, None, true, false)
+            }
+            // A function step's analysis reads files only when a lookup asks.
+            None => {
+                butterflow_core::jssg_runner::semantic_provider(&mode, &[], &self.context.target)
+            }
+        };
+        let options = isolates.worker_options(&task, request.language);
+        HostedSemantic::start(options)
+    }
+}
+
+/// What a step that runs in the host needs semantic analysis for.
+pub struct SemanticRequest {
+    pub position: u64,
+    pub label: String,
+    /// A `forEachFile` step's files, relative to the target; `None` for a
+    /// function step.
+    pub files: Option<Vec<String>>,
+    /// The step's language: what `join()` matches in when it names none.
+    pub language: Option<String>,
+    /// The id of the step's callback. When the build gave it a module (a
+    /// callback imported from its file), what that module imports decides
+    /// whether the TypeScript 7 checker runs, as for the engine's steps,
+    /// and `callback` and `types` are not read.
+    pub callback_id: Option<String>,
+    /// The step's callback, as source: whether it calls `types` decides
+    /// whether the TypeScript 7 checker runs, as an import of `types` does
+    /// for the engine's steps.
+    pub callback: String,
+    /// Run the checker whatever the callback reads like (it called `types`).
+    pub types: bool,
+    /// A `forEachFile` step's `semanticScope` (`"workspace"` when absent).
+    pub scope: Option<String>,
+}
+
+type SemanticCall = (String, std::sync::mpsc::Sender<String>);
+
+/// A step's semantic analysis, answering `codemod/semantic` requests (see
+/// `codemod_sandbox::SemanticBridge`) on a thread of its own, one at a
+/// time. Dropping it ends the thread.
+pub struct HostedSemantic {
+    sender: Mutex<Option<std::sync::mpsc::Sender<SemanticCall>>>,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl HostedSemantic {
+    fn start(
+        options: codemod_sandbox::WorkerOptions<codemod_sandbox::sandbox::resolvers::OxcResolver>,
+    ) -> Result<Self, String> {
+        let (sender, calls) = std::sync::mpsc::channel::<SemanticCall>();
+        let (ready, started) = std::sync::mpsc::channel::<Result<(), String>>();
+        let thread = std::thread::Builder::new()
+            .name("codemod-semantic".into())
+            .spawn(move || {
+                crate::tasks::block_on(async move {
+                    let worker = match crate::tasks::isolate::start(options, None, None).await {
+                        Ok(worker) => worker,
+                        Err(error) => {
+                            let _ = ready.send(Err(error));
+                            return;
+                        }
+                    };
+                    let _ = ready.send(Ok(()));
+                    let mut bridge = codemod_sandbox::SemanticBridge::new();
+                    while let Ok((request, reply)) = calls.recv() {
+                        let bridge = &mut bridge;
+                        let request = &request;
+                        let answer = rquickjs::async_with!(worker.context => |ctx| {
+                            bridge.call(&ctx, request).await
+                        })
+                        .await;
+                        let _ = reply.send(answer);
+                    }
+                    worker.shutdown(crate::tasks::isolate::SHUTDOWN_GRACE).await;
+                });
+            })
+            .map_err(|e| format!("could not start semantic analysis: {e}"))?;
+        started
+            .recv()
+            .map_err(|_| "semantic analysis stopped as it started".to_string())??;
+        Ok(Self {
+            sender: Mutex::new(Some(sender)),
+            thread: Mutex::new(Some(thread)),
+        })
+    }
+
+    /// Answer one request (JSON): `{ ok, roots }` or `{ error }`, as JSON.
+    pub fn call(&self, request: String) -> String {
+        let closed = || {
+            json!({ "error": { "name": "Error", "message": "this step's semantic analysis has ended" } }).to_string()
+        };
+        let (reply, answer) = std::sync::mpsc::channel();
+        let sent = {
+            let sender = self.sender.lock().unwrap_or_else(|e| e.into_inner());
+            match sender.as_ref() {
+                Some(sender) => sender.send((request, reply)).is_ok(),
+                None => false,
+            }
+        };
+        if !sent {
+            return closed();
+        }
+        answer.recv().unwrap_or_else(|_| closed())
+    }
+
+    /// End the analysis and wait for its thread.
+    pub fn close(&self) {
+        self.sender.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let thread = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(thread) = thread {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for HostedSemantic {
+    fn drop(&mut self) {
+        self.close();
     }
 }

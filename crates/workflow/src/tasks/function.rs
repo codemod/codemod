@@ -97,8 +97,12 @@ fn call_with(
     }
     // Lookups see the whole workspace, read when they ask.
     let mode = isolate::semantic_mode_for(task, module)?;
-    isolates.semantic_provider =
-        butterflow_core::jssg_runner::semantic_provider(&mode, &[], &task.run.target);
+    isolates.semantic_provider = butterflow_core::jssg_runner::semantic_provider_for(
+        &mode,
+        &[],
+        &task.run.target,
+        crate::api_compat::resolves_modules_as_2_1(task.run.compat, module),
+    );
     let options = isolates.worker_options(task, None);
     let name = module_name(task, callback);
     let workflow_path = task.run.workflow_path.clone();
@@ -106,7 +110,7 @@ fn call_with(
     let assess = assess.then(|| crate::assess::AssessHandle::new(task));
     let cancel = Arc::clone(&task.cancel);
 
-    let (json, failure, changes, committed) = block_on(async move {
+    let (json, failure, changes, committed, syntax_errors) = block_on(async move {
         let worker = isolate::start(options, registry, assess).await?;
         let sandbox = &worker;
         let json: Result<String, String> = async_with!(sandbox.context => |ctx| {
@@ -128,10 +132,14 @@ fn call_with(
         })
         .await;
         let (failure, changes, committed) = side_effects(sandbox);
+        let syntax_errors = worker.take_syntax_errors();
         // Clears timers the code left running, so the runtime can be freed.
         worker.shutdown(isolate::SHUTDOWN_GRACE).await;
-        Ok::<_, String>((json?, failure, changes, committed))
+        Ok::<_, String>((json?, failure, changes, committed, syntax_errors))
     })?;
+    if let Some(line) = isolate::syntax_errors_line(&syntax_errors) {
+        task.log(line);
+    }
 
     let outcome: Outcome = serde_json::from_str(&json).map_err(|e| e.to_string())?;
     if let Some(message) = failure {

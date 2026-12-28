@@ -29,7 +29,7 @@ interface RawHost {
   /** A seed for the body's random numbers, the same on every resume. */
   seed(): number;
   /** A line the body wrote to the console. */
-  log(line: string): void;
+  log(line: string, stdout?: boolean): void;
   /** `TestPlan` as JSON when the run is a test, else `"null"`. */
   testPlan(): string;
   /** The test's `until` step has started. */

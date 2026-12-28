@@ -61,6 +61,10 @@ fn shop() -> Harness {
     );
     h.write("src/lib.rs", LIB);
     h.write("src/tax.rs", TAX);
+    h.write(
+        "src/orphan.rs",
+        "fn vat(amount: u32) -> u32 { amount }\nfn unused() { vat(100); }",
+    );
     h
 }
 
@@ -138,6 +142,34 @@ test("join links a call to its function through the definition", { file: "src/li
   expect(
     [...linked.entries()].map(([call, edges]) => call.text() + " -> " + edges.map((e) => where(e.node).split(" {")[0]).join(", ")),
     ["vat(10) -> src/tax.rs pub fn vat(amount: u32) -> u32", "vat(1) -> src/tax.rs pub fn vat(amount: u32) -> u32"],
+  );
+});
+
+test("Rust join does not link a resolved name to an orphan declaration", { file: "src/lib.rs" }, () => {
+  const spec = {
+    language: "rust",
+    from: { find: "$F($$ARGS)", on: "$F" },
+    to: { find: { rule: { kind: "function_item", has: { field: "name", pattern: "$F" } } }, on: "$F" },
+  };
+  const paths = (lookup) => [...lookup.entries()]
+    .filter(([call]) => call.text() === "vat(10)")
+    .flatMap(([, edges]) => edges.map((e) => where(e.node).split(" ")[0]))
+    .sort();
+  const byResolution = join(spec);
+  expect(paths(byResolution), ["src/tax.rs"]);
+  expect([...byResolution.keys()].some((call) => call.text() === "vat(100)"), false);
+  expect(paths(join({ ...spec, by: "text" })), ["src/orphan.rs", "src/tax.rs"]);
+});
+
+test("join anchored on the function starts at the function around the call", { file: "src/lib.rs" }, () => {
+  const linked = join({
+    language: "rust",
+    from: { find: "$F($$$ARGS)", on: "$F", anchor: "function" },
+    to: { find: "pub fn $F($$$PARAMS) -> $R { $$$BODY }", on: "$F", anchor: "function" },
+  });
+  expect(
+    [...linked.entries()].map(([fn, edges]) => fn.field("name").text() + " -> " + edges.map((e) => e.node.field("name").text()).join(", ")),
+    ["price -> vat", "unused -> vat"],
   );
 });
 
@@ -237,6 +269,124 @@ macro_rules! cases {
     };
 }
 
+/// Step 1 renames `vat` to `levy` in every file; step 2 asks for the
+/// references of `levy`. rust-analyzer's workspace is kept from step 1 to
+/// step 2, so step 2 must see the texts step 1 wrote.
+const RENAME_THEN_REFERENCES: &str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+function refs(name) {
+  return forEachFile({ include: "src/tax.rs" }, (file) => {
+    const root = parse(file).root();
+    const fn = root.find({ rule: { kind: "function_item", has: { field: "name", regex: "^" + name + "$" } } });
+    if (!fn) return "no fn " + name;
+    return symbols("rust").references.get(fn.field("name")).map((edge) => edge.node.text());
+  });
+}
+export default async function main() {
+  const before = await step("references of vat", refs("vat"));
+  await step("rename", forEachFile({ include: "src/*.rs" }, (file) => {
+    const root = parse(file).root();
+    const edits = root
+      .findAll({ rule: { kind: "identifier", regex: "^vat$" } })
+      .map((node) => node.replace("levy"));
+    file.write(root.commitEdits(edits));
+  }));
+  const after = await step("references of levy", refs("levy"));
+  return { before: before.outputs, after: after.outputs };
+}
+"#;
+
+#[test]
+fn a_later_step_sees_the_names_an_earlier_step_renamed() {
+    let h = shop();
+    let out = output(&h.start(RENAME_THEN_REFERENCES, Value::Null)).unwrap();
+    assert_eq!(
+        out,
+        serde_json::json!({ "before": [["vat", "vat", "vat"]], "after": [["levy", "levy", "levy"]] })
+    );
+    assert!(h.read("src/lib.rs").contains("levy(10)"));
+}
+
+#[test]
+fn a_later_step_of_a_dry_run_sees_the_names_an_earlier_step_renamed() {
+    let h = shop();
+    let out = output(&h.dry_run(RENAME_THEN_REFERENCES)).unwrap();
+    assert_eq!(
+        out,
+        serde_json::json!({ "before": [["vat", "vat", "vat"]], "after": [["levy", "levy", "levy"]] })
+    );
+    assert!(h.read("src/lib.rs").contains("vat(10)"));
+}
+
+/// The target is one crate, `app`, using `lib` next to it by path. Step 2
+/// asks for the references of `lib::vat` in `app`; step 3 renames it in
+/// both crates with a shell command (the `lib` side is outside the
+/// target); step 4 asks for `lib::levy`, on the workspace kept from step 2.
+const SIBLING_RENAME_THEN_REFERENCES: &str = r#"
+import { step, forEachFile, shell } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+function refs(name) {
+  return forEachFile({ include: "src/lib.rs" }, (file) => {
+    const root = parse(file).root();
+    const use = root.find({ rule: { kind: "identifier", regex: "^" + name + "$" } });
+    if (!use) return "no " + name;
+    return symbols("rust").references.get(use).map((edge) => edge.node.getRoot().filename().split("/").slice(-3).join("/") + " " + edge.node.text());
+  });
+}
+export default async function main() {
+  const before = await step("references of vat", refs("vat"));
+  await step("rename", shell(
+    "printf 'pub fn levy(net: u32) -> u32 { net / 5 }\\npub fn twice(net: u32) -> u32 { levy(net) + levy(net) }\\n' > ../lib/src/lib.rs && " +
+    "printf 'pub fn total(net: u32) -> u32 { net + lib::levy(net) }\\n' > src/lib.rs"
+  ));
+  const after = await step("references of levy", refs("levy"));
+  return { before: before.outputs, after: after.outputs };
+}
+"#;
+
+#[test]
+fn a_later_step_sees_an_edit_to_a_path_dependency_outside_the_target() {
+    let outer = tempfile::tempdir().unwrap();
+    let mut h = Harness::new();
+    h.target = tempfile::TempDir::new_in(outer.path()).unwrap();
+    common::write(
+        outer.path(),
+        "lib/Cargo.toml",
+        "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    common::write(
+        outer.path(),
+        "lib/src/lib.rs",
+        "pub fn vat(net: u32) -> u32 { net / 5 }\npub fn twice(net: u32) -> u32 { vat(net) + vat(net) }\n",
+    );
+    h.write(
+        "Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n",
+    );
+    h.write(
+        "src/lib.rs",
+        "pub fn total(net: u32) -> u32 { net + lib::vat(net) }\n",
+    );
+    let out = output(&h.start(SIBLING_RENAME_THEN_REFERENCES, Value::Null)).unwrap();
+    let app = h
+        .target
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    assert_eq!(
+        out,
+        serde_json::json!({
+            "before": [[format!("{app}/src/lib.rs vat")]],
+            "after": [[format!("{app}/src/lib.rs levy")]],
+        })
+    );
+}
+
 cases! {
     callers_are_the_call_sites_in_every_file => "callers are the call sites in every file",
     a_call_through_a_trait_object_reaches_every_impl => "a call through a trait object reaches every impl",
@@ -248,5 +398,7 @@ cases! {
     types_are_what_rust_analyzer_infers => "types are what rust-analyzer infers",
     entry_points_are_the_public_api_of_the_library_with_its_path => "entry points are the public api of the library with its path",
     join_links_a_call_to_its_function_through_the_definition => "join links a call to its function through the definition",
+    rust_join_does_not_link_a_resolved_name_to_an_orphan_declaration => "Rust join does not link a resolved name to an orphan declaration",
+    join_anchored_on_the_function_starts_at_the_function_around_the_call => "join anchored on the function starts at the function around the call",
     crawling_callees_from_the_entry_points_leaves_out_dead_code => "crawling callees from the entry points leaves out dead code",
 }

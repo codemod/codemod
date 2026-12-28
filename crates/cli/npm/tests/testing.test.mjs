@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -133,6 +134,26 @@ test("the fixtures directory can be a fixture itself", () => {
     fixtures(join(dir, "tests")).map((f) => f.name),
     ["tests", "other"],
   );
+});
+
+test("input and expected files directly in the fixtures directory are one fixture", () => {
+  const dir = scratch({
+    "fixtures/input.tsx": "a",
+    "fixtures/expected.tsx": "b",
+  });
+
+  const found = fixtures(join(dir, "fixtures"));
+
+  assert.deepEqual(
+    found.map((f) => [f.name, f.input, f.expected]),
+    [["fixtures", join(dir, "fixtures", "input.tsx"), join(dir, "fixtures", "expected.tsx")]],
+  );
+});
+
+test("a fixtures directory with no fixtures is an error, not an empty suite", () => {
+  const dir = scratch({ "fixtures/README.md": "cases go here", "fixtures/empty/.keep": "" });
+
+  assert.throws(() => fixtures(join(dir, "fixtures")), /no fixtures in .*fixtures/);
 });
 
 // ---------------------------------------------------------- assertTree ---
@@ -294,10 +315,249 @@ export default async function main() {
 }
 `;
 
+/** One callback deletes its file, another renames its file onto that path. */
+const deleteAndRenameOnto = (concurrency) => `
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const moved = await step("Move", forEachFile({ include: "src/*.js", concurrency: ${concurrency} }, (file) => {
+    if (file.path === "src/a.js") file.delete();
+    if (file.path === "src/b.js") file.rename("src/a.js");
+    if (file.path === "src/d.js") file.write("d2;\\n");
+    return file.path;
+  }));
+  return { outputs: moved.outputs, failures: moved.failures, changes: moved.changes };
+}
+`;
+
+const DELETE_AND_RENAME_CHANGES = {
+  written: ["src/d.js"],
+  renamed: [{ from: "src/b.js", to: "src/a.js" }],
+  deleted: ["src/a.js"],
+};
+
+// `runWorkflow` from `codemod/host` itself, on a directory, real and dry.
+test(
+  "codemod/host: file.delete() vacates the path for file.rename(), in a dry run too",
+  HOSTS.node,
+  async () => {
+    const { runWorkflow } = await import("../runtime/host.mjs");
+    for (const dryRun of [false, true]) {
+      const dir = scratch({
+        "workflow.ts": deleteAndRenameOnto(1),
+        "target/src/a.js": "a;\n",
+        "target/src/b.js": "b;\n",
+        "target/src/d.js": "d;\n",
+      });
+      const report = await runWorkflow(join(dir, "workflow.ts"), {
+        target: join(dir, "target"),
+        store: "memory",
+        dryRun,
+      });
+      assert.equal(report.status, "succeeded", `dry run ${dryRun}: ${report.error}`);
+      assert.deepEqual(report.output.failures, [], `dry run ${dryRun}`);
+      assert.deepEqual(report.output.outputs, ["src/a.js", "src/b.js", "src/d.js"]);
+      assert.deepEqual(report.output.changes, DELETE_AND_RENAME_CHANGES);
+      assert.equal(report.steps[0].status, "succeeded");
+      assert.equal(report.exitCode, null);
+      const read = (path) => readFileSync(join(dir, "target", path), "utf8");
+      assert.equal(read("src/a.js"), dryRun ? "a;\n" : "b;\n");
+      if (dryRun) assert.equal(read("src/b.js"), "b;\n");
+      else assert.throws(() => read("src/b.js"), { code: "ENOENT" });
+      assert.equal(read("src/d.js"), dryRun ? "d;\n" : "d2;\n");
+    }
+  },
+);
+
 // The same tests on both hosts: Node (in this process) and the engine's
 // QuickJS runtime (through the CLI).
 for (const host of Object.keys(HOSTS)) {
   const runWorkflow = (workflow, options) => run(workflow, { ...options, host });
+
+  // Every host commits a step's file changes through the same checks.
+  test(
+    `${host}: file.delete() vacates the path for another callback's file.rename()`,
+    HOSTS[host],
+    async () => {
+      for (const concurrency of [1, 4]) {
+        const path = join(
+          scratch({ "workflow.ts": deleteAndRenameOnto(concurrency) }),
+          "workflow.ts",
+        );
+        const target = { "src/a.js": "a;\n", "src/b.js": "b;\n", "src/d.js": "d;\n" };
+        const result = await runWorkflow(path, { target });
+        assert.equal(result.status, "succeeded", `${concurrency}: ${result.error}`);
+        assert.deepEqual(result.output.failures, [], `${concurrency}`);
+        assert.deepEqual(result.output.outputs, ["src/a.js", "src/b.js", "src/d.js"]);
+        assert.deepEqual(result.output.changes, DELETE_AND_RENAME_CHANGES, `${concurrency}`);
+        assert.equal(result.step("Move").status, "succeeded");
+        assert.equal(result.exitCode, null);
+        assert.deepEqual(result.files, { "src/a.js": "b;\n", "src/d.js": "d2;\n" });
+      }
+    },
+  );
+
+  // A callback the commit refuses keeps nothing it did, its new files too.
+  test(
+    `${host}: files.create() in a callback whose changes are refused creates nothing`,
+    HOSTS[host],
+    async () => {
+      const workflow = join(
+        scratch({
+          "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { files } from "codemod/files";
+export default async function main({ params }) {
+  const moved = await step("Move", forEachFile({ include: "src/*.js" }, (file) => {
+    files.create(file.path.replace("src/", "made/"), "made;\\n");
+    if (params.escape) {
+      if (file.path === "src/a.js") file.rename("../escape.js");
+    } else {
+      if (file.path === "src/a.js") file.delete();
+      if (file.path === "src/b.js") file.rename("src/a.js");
+    }
+    return file.path;
+  }));
+  return { outputs: moved.outputs, failures: moved.failures.map((f) => f.path), changes: moved.changes };
+}
+`,
+        }),
+        "workflow.ts",
+      );
+      const target = { "src/a.js": "a;\n", "src/b.js": "b;\n", "src/d.js": "d;\n" };
+      for (const escape of [false, true]) {
+        const result = await runWorkflow(workflow, { target, params: { escape } });
+        assert.equal(result.status, "succeeded", result.error);
+        const kept = escape ? ["b", "d"] : ["a", "b", "d"];
+        assert.deepEqual(result.output, {
+          outputs: kept.map((name) => `src/${name}.js`),
+          failures: escape ? ["src/a.js"] : [],
+          changes: {
+            written: kept.map((name) => `made/${name}.js`),
+            renamed: escape ? [] : DELETE_AND_RENAME_CHANGES.renamed,
+            deleted: escape ? [] : DELETE_AND_RENAME_CHANGES.deleted,
+          },
+        });
+        assert.deepEqual(result.files, {
+          ...(escape ? target : { "src/a.js": "b;\n", "src/d.js": "d;\n" }),
+          ...Object.fromEntries(kept.map((name) => [`made/${name}.js`, "made;\n"])),
+        });
+      }
+    },
+  );
+
+  test(
+    `${host}: renames that lose no file land, and two files renamed to one path fail the step`,
+    HOSTS[host],
+    async () => {
+      const workflowFor = (body) =>
+        join(
+          scratch({
+            "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const moved = await step("Move", forEachFile("src/*.js", (file) => { ${body} }));
+  return { failures: moved.failures, changes: moved.changes };
+}
+`,
+          }),
+          "workflow.ts",
+        );
+      const target = { "src/a.js": "a;\n", "src/b.js": "b;\n", "src/d.js": "d;\n" };
+      // A chain: a moves away, b moves onto its path.
+      const chain = await runWorkflow(
+        workflowFor(`
+    if (file.path === "src/a.js") file.rename("src/x.js");
+    if (file.path === "src/b.js") { file.write("b2;\\n"); file.rename("src/a.js"); }
+    if (file.path === "src/d.js") file.write("d2;\\n");`),
+        { target },
+      );
+      assert.equal(chain.status, "succeeded", chain.error);
+      assert.deepEqual(chain.output, {
+        failures: [],
+        changes: {
+          written: ["src/a.js", "src/d.js"],
+          renamed: [
+            { from: "src/a.js", to: "src/x.js" },
+            { from: "src/b.js", to: "src/a.js" },
+          ],
+          deleted: [],
+        },
+      });
+      assert.deepEqual(chain.files, {
+        "src/a.js": "b2;\n",
+        "src/d.js": "d2;\n",
+        "src/x.js": "a;\n",
+      });
+      assert.equal(chain.step("Move").status, "succeeded");
+      assert.equal(chain.exitCode, null);
+
+      const collide = await runWorkflow(
+        workflowFor(`if (file.path !== "src/d.js") file.rename("src/y.js");`),
+        { target },
+      );
+      assert.equal(collide.status, "failed");
+      assert.match(
+        collide.error ?? "",
+        /'src\/a\.js' and 'src\/b\.js' are both renamed to 'src\/y\.js'/,
+      );
+      assert.deepEqual(collide.files, target);
+    },
+  );
+
+  // commitChanges() runs in the CLI's host only; a clash between two
+  // callbacks' commits fails both there.
+  test(`${host}: a commitChanges() clash fails both callbacks`, HOSTS[host], async () => {
+    const path = join(
+      scratch({
+        "workflow.ts": `
+import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { files } from "codemod/files";
+export default async function main() {
+  const edited = await step("Edit", forEachFile("src/*.js", (file) => {
+    if (file.path === "src/d.js") return file.write("d2;\\n");
+    const shared = parse({ path: "lib/shared.js", text: files.read("lib/shared.js") }).root();
+    commitChanges([shared.find("x").replace(file.path === "src/a.js" ? "fromA" : "fromB")]);
+  }));
+  return { failures: edited.failures, changes: edited.changes };
+}
+`,
+      }),
+      "workflow.ts",
+    );
+    const target = {
+      "lib/shared.js": "x;\n",
+      "src/a.js": "a;\n",
+      "src/b.js": "b;\n",
+      "src/d.js": "d;\n",
+    };
+    const result = await runWorkflow(path, { target });
+    if (host === "node") {
+      // Every callback that commits throws; none of it is written.
+      assert.equal(result.status, "succeeded", result.error);
+      assert.deepEqual(
+        result.output.failures.map((failure) => failure.path),
+        ["src/a.js", "src/b.js"],
+      );
+      for (const failure of result.output.failures) {
+        assert.match(failure.error, /commitChanges\(\) runs in the CLI's QuickJS host only/);
+      }
+    } else {
+      assert.equal(result.status, "succeeded", result.error);
+      assert.deepEqual(
+        result.output.failures.map((failure) => [
+          failure.path,
+          failure.error.replace(/^.*?, with /, "with "),
+        ]),
+        [
+          ["src/a.js", "with the callback for src/b.js; neither callback's changes were written"],
+          ["src/b.js", "with the callback for src/a.js; neither callback's changes were written"],
+        ],
+      );
+    }
+    assert.deepEqual(result.output.changes, { written: ["src/d.js"], renamed: [], deleted: [] });
+    assert.deepEqual(result.files, { ...target, "src/d.js": "d2;\n" });
+  });
 
   test(
     `${host}: ask asks the decision model about a file and the files it imports`,
@@ -1219,6 +1479,46 @@ export default async function main() {
     ]);
   });
 
+  test(
+    `${host}: files parsed with syntax errors are named once per step`,
+    HOSTS[host],
+    async () => {
+      const path = join(
+        scratch({
+          "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { parse, parseFile } from "codemod/ast-grep";
+export default async function main() {
+  await step("Scan", forEachFile("**/*.ts", (file) => {
+    parse(file);
+    parse(file);
+  }));
+  await step("One", () => {
+    parseFile("typescript", "get.ts");
+  });
+}
+`,
+        }),
+        "workflow.ts",
+      );
+      // tree-sitter-typescript reads \`A\\n<B ...>\` as a comparison.
+      const get =
+        "interface Get {\n  <A extends string>(key: A): A\n  <B extends number>(key: B): B\n}\nexport const helper = 1\n";
+      const result = await runWorkflow(path, {
+        target: { "a.ts": "const a = 1;\n", "get.ts": get },
+      });
+      assert.equal(result.status, "succeeded", result.error);
+      const line = "1 file has syntax errors; patterns and lookups may miss code in it: get.ts";
+      assert.deepEqual(
+        result.logs.filter((log) => log.line.includes("syntax errors")),
+        [
+          { step: "Scan", line },
+          { step: "One", line },
+        ],
+      );
+    },
+  );
+
   test(`${host}: a workflow the CLI would not build is refused`, HOSTS[host], async () => {
     const path = join(
       scratch({
@@ -1550,7 +1850,7 @@ export default async function main() {
       "workflow.ts",
     );
 
-    const result = await run(path, { target: {} });
+    const result = await run(path, { target: {}, host: "node" });
 
     assert.equal(result.status, "failed");
     assert.match(result.error ?? "", /dependencyGraph\(\) is not available on the Node\.js host/);
@@ -1571,7 +1871,7 @@ export default async function main() {
     "workflow.ts",
   );
 
-  const result = await run(path, { target: {} });
+  const result = await run(path, { target: {}, host: "node" });
 
   assert.equal(result.status, "failed");
   assert.match(result.error ?? "", /dependencies\(\) is not available on the Node\.js host/);
@@ -1668,29 +1968,720 @@ export default async (file: any) => {
   ]);
 });
 
-test("node: data-flow and call-graph queries say they need the CLI", HOSTS.node, async () => {
-  const path = join(
-    scratch({
+/**
+ * Every analysis of `codemod/semantic`, from a `forEachFile` callback and a
+ * function step: the Node.js host answers as the CLI does. Nodes are shown
+ * by file, line and text, so the two runs' targets may differ.
+ */
+const SEMANTIC_WORKFLOW = `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { files } from "codemod/files";
+import { callGraph, crawl, dataflow, entryPoints, join, lookup, symbols, types } from "codemod/semantic";
+
+const at = (node: any) =>
+  node ? node.getRoot().relativeFilename() + ":" + node.range().start.line + ":" + node.text().split("\\n")[0].slice(0, 40) : null;
+
+export default async function main() {
+  const each = await step("Each", forEachFile({ include: "src/use.ts", language: "typescript" }, async (file) => {
+    const root = parse(file).root();
+    const { definition, references, imports, importers } = symbols("typescript");
+    const callee = root.find({ rule: { pattern: "plus($$$)" } })!.field("function")!;
+    const [def] = definition.get(callee) ?? [];
+    const add = def.node;
+    const refs = (references.get(callee) ?? []).map((e: any) => at(e.node)).sort();
+    const aliased = (references.get(root.find({ rule: { pattern: "sum($$$)" } })!.field("function")) ?? []).length;
+    const imported = (imports.get(root) ?? []).map((e: any) => [at(e.node), at(e.site), e.kind, e.specifier]);
+    const lib = definition.get(callee)![0].root.root();
+    const importing = (importers.get(lib) ?? []).map((e: any) => [at(e.node), e.specifier]).sort();
+    const { callers, callees } = callGraph("typescript");
+    const run = root.find({ rule: { kind: "function_declaration", has: { field: "name", regex: "^run$" } } })!;
+    const calleesOfRun = (callees.get(run) ?? []).map((e: any) => [at(e.node), at(e.site)]).sort();
+    const callersOfAdd = (callers.get(add) ?? []).map((e: any) => [at(e.node), at(e.site)]).sort();
+    const flow = dataflow("typescript");
+    const arg = root.find({ rule: { pattern: "save($X)" } })!.getMatch("X")!;
+    const back = await crawl(flow.sources, arg);
+    const sources = [...back.entries()].map(([n, e]: any) => [at(n), e ? e.kind + ":" + e.name : null]);
+    const input = run.field("parameters")!.find({ rule: { kind: "identifier" } })!;
+    const forward = await crawl([flow.uses, flow.calls], input);
+    const uses = [...forward.values()].filter(Boolean).map((e: any) => [at(e.node), at(e.from), e.kind ?? null]).sort();
+    const { typeOf } = types("typescript");
+    const typeOfArg = typeOf.get(arg) ?? null;
+    const typeOfAdd = typeOf.get(root.find({ rule: { pattern: "sum($$$)" } })) ?? null;
+    const joined = join({ from: { find: "emit($NAME)", on: "$NAME" }, to: { find: "on($NAME, $$$)", on: "$NAME" }, by: "text" });
+    const emits = [...joined.entries()].map(([n, es]: any) => [at(n), es.map((e: any) => at(e.node))]);
+    const mine = lookup([[callee, add, { why: "test", via: run }]]);
+    const reached = await crawl([mine, callees], callee);
+    const viaMine = [...reached.entries()].map(([n, e]: any) => [at(n), e ? at(e.from) : null, e?.why ?? null, at(e?.via)]);
+    const again = lookup(JSON.parse(JSON.stringify(mine)));
+    const roundTrip = [...again.entries()].map(([n, es]: any) => [at(n), es.map((e: any) => [at(e.node), e.why, at(e.via)])]);
+    const entries = [...entryPoints("typescript").entries()].map(([n, why]: any) => [at(n), why]).sort();
+    const rejected = await crawl(flow.uses, arg, { stopat: [] } as any).then(() => null, (e: any) => e.constructor.name + ": " + e.message);
+    const listed = (() => { try { [...flow.uses.keys()]; return null; } catch (e: any) { return e.constructor.name + ": " + e.message; } })();
+    const resolved = symbols("typescript").resolveModule(file.path, "./index");
+    const specifier = symbols("typescript").specifierFor(file.path, "src/lib.ts");
+    const size = joined.size;
+    let each = 0;
+    joined.forEach((edges: any, node: any, map: any) => { each += edges.length + (node ? 1 : 0) + (map.size === joined.size ? 1 : 0); });
+    return {
+      def: [at(def.node), def.kind ?? null, def.exportName ?? null, at(def.nameNode)],
+      refs, aliased, imported, importing, calleesOfRun, callersOfAdd, sources, uses,
+      typeOfArg, typeOfAdd, emits, viaMine, roundTrip, entries, rejected, listed,
+      resolved: resolved?.replace(/.*\\/src\\//, "src/") ?? null, specifier, size, each,
+    };
+  }));
+  const fn = await step("Function", () => {
+    const root = parse({ path: "src/lib.ts", text: files.read("src/lib.ts") }, { language: "typescript" }).root();
+    const add = root.find({ rule: { kind: "function_declaration" } })!;
+    return (symbols("typescript").references.get(add.field("name")) ?? []).map((e: any) => at(e.node)).sort();
+  });
+  const py = await step("Python", forEachFile({ include: "py/app.py", language: "python" }, (file) => {
+    const root = parse(file).root();
+    const call = root.find({ rule: { pattern: "helper($$$)" } })!;
+    const [def] = symbols("python").definition.get(call.field("function")) ?? [];
+    const refs = (symbols("python").references.get(def.node) ?? []).map((e: any) => at(e.node)).sort();
+    const callers = (callGraph("python").callers.get(def.node.parent()) ?? []).map((e: any) => at(e.site)).sort();
+    return { def: at(def.node), refs, callers };
+  }));
+  return { each: each.outputs, fn, py: py.outputs };
+}
+`;
+
+const SEMANTIC_TARGET = {
+  "py/lib.py": "def helper(x):\n    return x + 1\n",
+  "py/app.py": "from lib import helper as h2\nfrom lib import helper\n\nhelper(1)\nh2(2)\n",
+  "src/lib.ts":
+    "export function add(a: number, b: number) {\n  return a + b;\n}\nexport function save(row: string) {\n  console.log(row);\n}\n",
+  "src/index.ts": 'export { add as plus } from "./lib";\nexport { save } from "./lib";\n',
+  "src/use.ts": `import { plus, save } from "./index";
+import { add as sum } from "./lib";
+export function run(input: string) {
+  const row = input.trim();
+  save(row);
+  return plus(1, sum(2, 3));
+}
+export function emit(name: string) {}
+export function on(name: string, f: () => void) {}
+emit("ready");
+on("ready", () => {});
+`,
+};
+
+test(
+  "semantic analyses answer the same on the Node.js host as on the CLI",
+  addonFound && binary ? {} : { skip: "needs the CLI and the addon" },
+  async () => {
+    const path = join(scratch({ "workflow.ts": SEMANTIC_WORKFLOW }), "workflow.ts");
+    const results = {};
+    // Importing `types` needs the TypeScript 7 checker (CODEMOD_TS_API, set in
+    // CI): without one, both hosts fail the same way.
+    const checker = Boolean(process.env.CODEMOD_TS_API) && process.env.CODEMOD_TS_API !== "off";
+    for (const host of ["quickjs", "node"]) {
+      const result = await run(path, { target: SEMANTIC_TARGET, host });
+      if (checker) assert.equal(result.status, "succeeded", `${host}: ${result.error}`);
+      results[host] =
+        result.status === "succeeded"
+          ? result.output
+          : // The file's error; the hosts word the step's failure around it differently.
+            { error: (result.error ?? "").replace(/^.*first error: /, "") };
+    }
+    assert.deepEqual(results.node, results.quickjs);
+    if (process.env.CODEMOD_SHOW_SEMANTIC) console.log(JSON.stringify(results.node, null, 1));
+    if (!checker) {
+      assert.match(results.node.error ?? "", /no TypeScript 7 checker/);
+      return;
+    }
+    const [each] = results.node.each;
+    // Through the re-export and the alias, to the declaration and its uses.
+    assert.deepEqual(each.def.slice(0, 1), ["src/lib.ts:0:add"]);
+    assert.ok(each.refs.includes("src/use.ts:5:plus"), each.refs.join(", "));
+    assert.ok(each.refs.includes("src/use.ts:5:sum"), each.refs.join(", "));
+    assert.ok(each.aliased > 0);
+    assert.ok(each.callersOfAdd.length > 0);
+    assert.ok(each.calleesOfRun.length > 0);
+    assert.ok(each.sources.length > 1);
+    assert.ok(each.uses.length > 0);
+    assert.deepEqual(each.emits, [
+      ['src/use.ts:9:emit("ready")', ['src/use.ts:10:on("ready", () => {})']],
+    ]);
+    assert.match(
+      each.rejected ?? "",
+      /^TypeError: crawl\(\.\.\., options\): unknown option `stopat`/,
+    );
+    assert.match(each.listed ?? "", /^TypeError: uses\.keys\(\): a built-in lookup/);
+    assert.equal(each.typeOfArg, "string");
+    assert.equal(each.typeOfAdd, "number");
+    assert.ok(results.node.fn.length > 0);
+    assert.equal(results.node.py[0].def, "py/lib.py:0:helper");
+    assert.deepEqual(results.node.py[0].callers, ["py/app.py:3:helper(1)", "py/app.py:4:h2(2)"]);
+  },
+);
+
+test(
+  "semantic lookups reject edited source even when a node key still matches",
+  { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
+  async () => {
+    const dir = scratch({
       "workflow.ts": `
 import { step, forEachFile } from "codemod/workflow";
 import { parse } from "codemod/ast-grep";
-import { callGraph } from "codemod/semantic";
+import { symbols } from "codemod/semantic";
 export default async function main() {
-  await step("Callers", forEachFile("**/*.ts", (file) => {
-    const fn = parse(file).root().find({ rule: { kind: "function_declaration" } })!;
-    callGraph("typescript").callers.get(fn);
+  const result = await step("Find", forEachFile({ include: "a.ts", language: "typescript" }, (file) => {
+    const original = parse(file).root();
+    const from = (root: typeof original) =>
+      root.find({ rule: { kind: "call_expression" } })!.field("function")!;
+    const changed = parse({ ...file, text: file.text.replace("foo();", "bar();") }).root();
+    const otherEdit = parse({ ...file, text: file.text.replace("function foo", "function bar") }).root();
+    const { definition } = symbols("typescript");
+    const query = (node: ReturnType<typeof from>) => {
+      try {
+        return definition.get(node)?.[0]?.node.text() ?? null;
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    return {
+      sameKey: from(original).key() === from(changed).key(),
+      original: query(from(original)),
+      changed: query(from(changed)),
+      otherEdit: query(from(otherEdit)),
+      originalAgain: query(from(original)),
+    };
   }));
+  return result.outputs[0];
 }
 `,
-    }),
-    "workflow.ts",
+    });
+    const outputs = {};
+    for (const host of ["quickjs", "node"]) {
+      const result = await run(join(dir, "workflow.ts"), {
+        target: { "a.ts": "function foo() {}\nfoo();\n" },
+        host,
+      });
+      assert.equal(result.status, "succeeded", `${host}: ${result.error}`);
+      outputs[host] = result.output;
+    }
+    assert.equal(outputs.quickjs.sameKey, true);
+    assert.equal(outputs.quickjs.original, "foo");
+    assert.match(outputs.quickjs.changed, /a\.ts changed in this step/);
+    assert.match(outputs.quickjs.otherEdit, /a\.ts changed in this step/);
+    assert.deepEqual(outputs.node, outputs.quickjs);
+  },
+);
+
+test(
+  "semantic lookups take nodes parsed from text, on both hosts",
+  { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
+  async () => {
+    const dir = scratch({
+      "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { lookup } from "codemod/semantic";
+export default async function main() {
+  const result = await step("Find", forEachFile({ include: "a.ts" }, () => {
+    const root = parse("typescript", "f(); g();").root();
+    const f = root.find("f()");
+    const g = root.find("g()");
+    const py = parse("python", "f()\\ng()\\n").root();
+    const pf = py.find("f()");
+    const pg = py.find("g()");
+    return [
+      lookup([[f, g]]).get(f).map((e: any) => e.node.text()),
+      lookup([[pf, pg]]).get(pf).map((e: any) => e.node.text()),
+    ];
+  }));
+  return result.outputs;
+}
+`,
+    });
+    const outputs = {};
+    for (const host of ["quickjs", "node"]) {
+      const result = await run(join(dir, "workflow.ts"), {
+        target: { "a.ts": "export function main() {}\n" },
+        host,
+      });
+      assert.equal(result.status, "succeeded", `${host}: ${result.error}`);
+      outputs[host] = result.output;
+    }
+    assert.deepEqual(outputs.node, outputs.quickjs);
+    assert.deepEqual(outputs.node, [[["g()"], ["g()"]]]);
+  },
+);
+
+for (const [other, text, expected] of [
+  [
+    "python",
+    "f()\ng()\n",
+    { typescript: ["call_expression", "call_expression", null], python: ["call", "call", null] },
+  ],
+  [
+    "tsx",
+    "f()\ng()\nconst element = <Tag>text;\n",
+    {
+      typescript: ["call_expression", "call_expression", "type_assertion"],
+      tsx: ["call_expression", "call_expression", "jsx_opening_element"],
+    },
+  ],
+]) {
+  for (const named of [false, true]) {
+    for (const host of ["quickjs", "node"]) {
+      test(
+        `semantic roots keep the grammar of ${named ? "named" : "anonymous"} TypeScript and ${other} parses on ${host}`,
+        HOSTS[host],
+        async () => {
+          const dir = scratch({
+            "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { lookup } from "codemod/semantic";
+export default async function main() {
+  const results = [];
+  for (const order of [${JSON.stringify(["typescript", other])}, ${JSON.stringify([other, "typescript"])}]) {
+    const result = await step(order.join(" then "), forEachFile("a.ts", (file) => {
+      const [first, second] = order.map(language => {
+        const root = parse(${named ? "file" : "file.text"}, { language }).root();
+        return { f: root.find("f")!, g: root.find("g")! };
+      });
+      const describe = (node: any, whole: any) => {
+        const kinds = (n: any): string[] => [n.kind(), ...n.children().flatMap(kinds)];
+        return [
+          node?.parent()?.kind() ?? null,
+          whole?.kind() ?? null,
+          node ? kinds(node.getRoot().root()).find(k => k === "type_assertion" || k === "jsx_opening_element") ?? null : null,
+        ];
+      };
+      // First return each root in its own answer, then put both roots in one answer.
+      const separate = [first, second].map(({ f, g }) => {
+        const [edge] = lookup([[f, g, { whole: g.parent() }]]).get(f)!;
+        return describe(edge.node, edge.whole);
+      });
+      const [edge] = lookup([[first.f, first.g, { other: second.g, whole: first.g.parent(), otherWhole: second.g.parent() }]]).get(first.f)!;
+      return { separate, together: [describe(edge.node, edge.whole), describe(edge.other, edge.otherWhole)] };
+    }));
+    results.push(result.outputs[0]);
+  }
+  return results;
+}
+`,
+          });
+          const result = await run(join(dir, "workflow.ts"), { target: { "a.ts": text }, host });
+          assert.equal(result.status, "succeeded", result.error);
+          assert.deepEqual(
+            result.output,
+            [
+              ["typescript", other],
+              [other, "typescript"],
+            ].map((order) => {
+              const trees = order.map((language) => expected[language]);
+              return { separate: trees, together: trees };
+            }),
+          );
+        },
+      );
+    }
+  }
+}
+
+test(
+  "semantic answers parse the same file, language and text only once on Node.js",
+  HOSTS.node,
+  async () => {
+    const text = "f()\ng()\n";
+    const dir = scratch({
+      "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { lookup } from "codemod/semantic";
+export default async function main() {
+  const result = await step("Find", forEachFile("a.ts", (file) => {
+    const root = parse(file).root();
+    const f = root.find("f")!;
+    const edges = lookup([[f, root.find("g")!]]);
+    // The addon allocates one source ID per parse, shared by all of its nodes.
+    const inputId = (f as any)._semanticSourceId();
+    const answers = Array.from({ length: 3 }, () => {
+      const { node } = edges.get(f)![0];
+      return [node.text(), (node as any)._semanticSourceId() - inputId];
+    });
+    return { answers, nextParse: (parse(file).root() as any)._semanticSourceId() - inputId };
+  }));
+  return result.outputs[0];
+}
+`,
+    });
+    const result = await run(join(dir, "workflow.ts"), { target: { "a.ts": text }, host: "node" });
+    assert.equal(result.status, "succeeded", result.error);
+    assert.deepEqual(result.output, {
+      answers: [
+        ["g", 1],
+        ["g", 1],
+        ["g", 1],
+      ],
+      nextParse: 2,
+    });
+  },
+);
+
+/**
+ * Callbacks imported from their files, each asking `symbols` before anything
+ * else. `typed.ts` reaches `types` only through a helper that imports it
+ * under another name; `first.ts` asks `types` first; `plain.ts` never does.
+ */
+const IMPORTED_SEMANTIC = {
+  "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import typed from "./typed.ts";
+import first from "./first.ts";
+import plain from "./plain.ts";
+export default async function main({ params }: { params: { only?: string } }) {
+  const each = { include: "a.ts", language: "typescript" };
+  const out: Record<string, unknown> = {};
+  if (!params.only || params.only === "plain") out.plain = (await step("Plain", forEachFile(each, plain))).outputs[0];
+  if (!params.only || params.only === "typed") out.typed = (await step("Typed", forEachFile(each, typed))).outputs[0];
+  if (!params.only || params.only === "first") out.first = (await step("First", forEachFile(each, first))).outputs[0];
+  return out;
+}
+`,
+  "use.ts": `
+import { parse } from "codemod/ast-grep";
+export const use = (file: any) =>
+  parse(file).root().find({ rule: { pattern: "console.log($X)" } })!.getMatch("X")!;
+`,
+  "helper.ts": `
+import { types as checked } from "codemod/semantic";
+export const typeOf = (node: any) => checked("typescript").typeOf.get(node) ?? null;
+`,
+  "typed.ts": `
+import { symbols } from "codemod/semantic";
+import { use } from "./use.ts";
+import { typeOf } from "./helper.ts";
+export default (file: any) => {
+  const { definition } = symbols("typescript");
+  const name = definition.get(use(file))?.[0]?.nameNode.text();
+  return [name, typeOf(use(file)), definition.get(use(file))?.[0]?.nameNode.text()];
+};
+`,
+  "first.ts": `
+import * as semantic from "codemod/semantic";
+import { use } from "./use.ts";
+export default (file: any) => {
+  const type = semantic.types("typescript").typeOf.get(use(file)) ?? null;
+  const name = semantic.symbols("typescript").definition.get(use(file))?.[0]?.nameNode.text();
+  return [name, type, name];
+};
+`,
+  "plain.ts": `
+import { symbols } from "codemod/semantic";
+import { use } from "./use.ts";
+export default (file: any) => symbols("typescript").definition.get(use(file))?.[0]?.nameNode.text();
+`,
+};
+
+/** Run `IMPORTED_SEMANTIC` on both hosts with `CODEMOD_TS_API` as given (`undefined`: as it is). */
+async function importedSemantic(checker, params = {}) {
+  const dir = scratch(IMPORTED_SEMANTIC);
+  const before = process.env.CODEMOD_TS_API;
+  if (checker !== undefined) process.env.CODEMOD_TS_API = checker;
+  const results = {};
+  try {
+    for (const host of ["quickjs", "node"]) {
+      results[host] = await run(join(dir, "workflow.ts"), {
+        target: { "a.ts": 'const a: string = "hi";\nconsole.log(a);\n' },
+        params,
+        host,
+      });
+    }
+  } finally {
+    if (before === undefined) delete process.env.CODEMOD_TS_API;
+    else process.env.CODEMOD_TS_API = before;
+  }
+  return results;
+}
+
+test(
+  "an imported callback gets the checker when a file it imports uses types, whatever it asks first",
+  { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
+  async (t) => {
+    await t.test("with types off, typeOf answers nothing on both hosts", async () => {
+      const { quickjs, node } = await importedSemantic("off");
+      assert.equal(quickjs.status, "succeeded", `quickjs: ${quickjs.error}`);
+      assert.equal(node.status, "succeeded", `node: ${node.error}`);
+      assert.deepEqual(quickjs.output, {
+        plain: "a",
+        typed: ["a", null, "a"],
+        first: ["a", null, "a"],
+      });
+      assert.deepEqual(node.output, quickjs.output);
+    });
+
+    await t.test("with no checker to find, the steps that need one say so", async () => {
+      const missing = join(tmpdir(), "codemod-testing-no-such-tsc");
+      for (const only of ["typed", "first"]) {
+        const { quickjs, node } = await importedSemantic(missing, { only });
+        for (const [host, result] of Object.entries({ quickjs, node })) {
+          assert.equal(result.status, "failed", `${host}, ${only}`);
+          assert.match(result.error ?? "", /no TypeScript 7 checker/, `${host}, ${only}`);
+        }
+      }
+      // A step whose files never import `types` does not look for one.
+      const { quickjs, node } = await importedSemantic(missing, { only: "plain" });
+      assert.equal(quickjs.status, "succeeded", `quickjs: ${quickjs.error}`);
+      assert.deepEqual(quickjs.output, { plain: "a" });
+      assert.equal(node.status, "succeeded", `node: ${node.error}`);
+      assert.deepEqual(node.output, quickjs.output);
+    });
+
+    const real = process.env.CODEMOD_TS_API;
+    await t.test(
+      "with a checker, the type is the same on both hosts",
+      { skip: real && real !== "off" ? false : "needs CODEMOD_TS_API" },
+      async () => {
+        // The checker, noting each time it is started.
+        const dir = mkdtempSync(join(tmpdir(), "codemod-testing-tsc-"));
+        const started = join(dir, "started");
+        const noting = join(dir, "tsc");
+        writeFileSync(
+          noting,
+          `#!/bin/sh\necho started >> ${JSON.stringify(started)}\nexec ${JSON.stringify(real)} "$@"\n`,
+          { mode: 0o755 },
+        );
+        const starts = () => (existsSync(started) ? readFileSync(started, "utf8") : "");
+
+        const plain = await importedSemantic(noting, { only: "plain" });
+        assert.deepEqual(plain.quickjs.output, { plain: "a" }, plain.quickjs.error);
+        assert.deepEqual(plain.node.output, { plain: "a" }, plain.node.error);
+        assert.equal(starts(), "", "a step that does not use types started the checker");
+
+        const { quickjs, node } = await importedSemantic(noting);
+        assert.equal(quickjs.status, "succeeded", `quickjs: ${quickjs.error}`);
+        assert.equal(node.status, "succeeded", `node: ${node.error}`);
+        assert.deepEqual(quickjs.output, {
+          plain: "a",
+          typed: ["a", "string", "a"],
+          first: ["a", "string", "a"],
+        });
+        assert.deepEqual(node.output, quickjs.output);
+        assert.notEqual(starts(), "");
+      },
+    );
+  },
+);
+
+/**
+ * Callbacks written inline that ask `symbols` first and reach `types` only
+ * through a file they import, under another name: a `forEachFile` callback
+ * and (with `fn`) a function step. "Plain" imports nothing that uses `types`.
+ */
+const INLINE_SEMANTIC = {
+  "workflow.ts": `
+import { step, forEachFile, approval } from "codemod/workflow";
+import { parse, parseFile } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+import { typeOf } from "./helper.ts";
+export default async function main({ params }: { params: { only?: string; fn?: boolean; pause?: boolean } }) {
+  const each = { include: "a.ts", language: "typescript" };
+  const out: Record<string, unknown> = {};
+  if (params.only !== "typed") {
+    out.plain = (await step("Plain", forEachFile(each, (file: any) => {
+      const use = parse(file).root().find({ rule: { pattern: "console.log($X)" } })!.getMatch("X")!;
+      return symbols("typescript").definition.get(use)?.[0]?.nameNode.text();
+    }))).outputs[0];
+  }
+  if (params.only !== "plain") {
+    out.typed = (await step("Typed", forEachFile(each, (file: any) => {
+      const use = parse(file).root().find({ rule: { pattern: "console.log($X)" } })!.getMatch("X")!;
+      const { definition } = symbols("typescript");
+      const name = definition.get(use)?.[0]?.nameNode.text();
+      return [name, typeOf(use), definition.get(use)?.[0]?.nameNode.text()];
+    }))).outputs[0];
+  }
+  // The CLI answers only for roots from parse(file): this one is for Node.js.
+  if (params.fn) {
+    out.fn = await step("Fn", async () => {
+      const use = parseFile("typescript", "a.ts").root().find({ rule: { pattern: "console.log($X)" } })!.getMatch("X")!;
+      const name = symbols("typescript").definition.get(use)?.[0]?.nameNode.text();
+      return [name, typeOf(use)];
+    });
+  }
+  if (params.pause) await step("Go", approval("go on?"));
+  return out;
+}
+`,
+  "helper.ts": `
+import { types as checked } from "codemod/semantic";
+export const typeOf = (node: any) => checked("typescript").typeOf.get(node) ?? null;
+`,
+};
+
+test(
+  "an inline callback gets the checker when a file it imports uses types, and is the same step",
+  { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
+  async (t) => {
+    const target = { "a.ts": 'const a: string = "hi";\nconsole.log(a);\n' };
+    const onBoth = async (checker, params) => {
+      const path = join(scratch(INLINE_SEMANTIC), "workflow.ts");
+      const before = process.env.CODEMOD_TS_API;
+      process.env.CODEMOD_TS_API = checker;
+      try {
+        return {
+          quickjs: await run(path, { target, params, host: "quickjs" }),
+          node: await run(path, { target, params, host: "node" }),
+        };
+      } finally {
+        if (before === undefined) delete process.env.CODEMOD_TS_API;
+        else process.env.CODEMOD_TS_API = before;
+      }
+    };
+    const missing = join(tmpdir(), "codemod-testing-no-such-tsc");
+
+    await t.test("with no checker to find, the steps that need one say so", async () => {
+      const typed = await onBoth(missing, { only: "typed" });
+      for (const [host, result] of Object.entries(typed)) {
+        assert.equal(result.status, "failed", host);
+        assert.match(result.error ?? "", /no TypeScript 7 checker/, host);
+      }
+      // A step whose files never import `types` does not look for one.
+      const plain = await onBoth(missing, { only: "plain" });
+      assert.equal(plain.quickjs.status, "succeeded", `quickjs: ${plain.quickjs.error}`);
+      assert.equal(plain.node.status, "succeeded", `node: ${plain.node.error}`);
+      assert.deepEqual(plain.quickjs.output, { plain: "a" });
+      assert.deepEqual(plain.node.output, plain.quickjs.output);
+    });
+
+    const real = process.env.CODEMOD_TS_API;
+    await t.test(
+      "with a checker, the type is the same on both hosts",
+      { skip: real && real !== "off" ? false : "needs CODEMOD_TS_API" },
+      async () => {
+        const { quickjs, node } = await onBoth(real, {});
+        assert.equal(quickjs.status, "succeeded", `quickjs: ${quickjs.error}`);
+        assert.equal(node.status, "succeeded", `node: ${node.error}`);
+        assert.deepEqual(quickjs.output, { plain: "a", typed: ["a", "string", "a"] });
+        assert.deepEqual(node.output, quickjs.output);
+        const path = join(scratch(INLINE_SEMANTIC), "workflow.ts");
+        const step = await run(path, { target, params: { only: "typed", fn: true }, host: "node" });
+        assert.equal(step.status, "succeeded", step.error);
+        assert.deepEqual(step.output.fn, ["a", "string"]);
+      },
+    );
+
+    await t.test("a marked callback's step is replayed on resume, not run again", async () => {
+      const { runWorkflow: runOnHost } = await import("../runtime/host.mjs");
+      const path = join(scratch(INLINE_SEMANTIC), "workflow.ts");
+      const dir = scratch({ "a.ts": target["a.ts"] });
+      const store = process.env.CODEMOD_RUN_STORE_DIR;
+      const checker = process.env.CODEMOD_TS_API;
+      process.env.CODEMOD_RUN_STORE_DIR = mkdtempSync(join(tmpdir(), "codemod-testing-store-"));
+      try {
+        // Types off, so the steps answer; then no checker to find, where
+        // running them again would fail.
+        process.env.CODEMOD_TS_API = "off";
+        const options = { target: dir, params: { pause: true, fn: true }, store: "local" };
+        const first = await runOnHost(path, { ...options, approve: false });
+        assert.equal(first.status, "awaiting-approval", first.error ?? undefined);
+        process.env.CODEMOD_TS_API = missing;
+        const second = await runOnHost(path, { ...options, resume: first.runId });
+        assert.equal(second.status, "succeeded", second.error ?? undefined);
+        assert.deepEqual(second.output, { plain: "a", typed: ["a", null, "a"], fn: ["a", null] });
+        // The id the host gives a function is of its text, as written.
+        const { callbackId } = await import("../runtime/workflow.mjs");
+        const { __typedCallback } = await import("../runtime/workflow.mjs");
+        const fn = (file) => file.path;
+        const id = callbackId(fn);
+        assert.equal(__typedCallback(fn), fn);
+        assert.equal(callbackId(fn), id);
+      } finally {
+        if (store === undefined) delete process.env.CODEMOD_RUN_STORE_DIR;
+        else process.env.CODEMOD_RUN_STORE_DIR = store;
+        if (checker === undefined) delete process.env.CODEMOD_TS_API;
+        else process.env.CODEMOD_TS_API = checker;
+      }
+    });
+  },
+);
+
+test(
+  "a workflow whose callback module uses codemod/semantic passes its test by default",
+  { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
+  async () => {
+    const dir = scratch({
+      "src/scripts/find.ts": `
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default (file: any) => {
+  const use = parse(file).root().find({ rule: { pattern: "console.log($X)" } })!.getMatch("X")!;
+  const [def] = symbols("typescript").definition.get(use) ?? [];
+  return def?.node.range().start.line ?? null;
+};
+`,
+      "src/workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import find from "./scripts/find.ts";
+export default async function main() {
+  const result = await step("Find", forEachFile({ include: "**/*.ts", language: "typescript" }, find));
+  return result.outputs;
+}
+`,
+    });
+
+    // As codemod init's tests/workflow.test.ts calls it: no host, so Node.js.
+    const result = await run(join(dir, "src/workflow.ts"), {
+      target: { "a.ts": "const a = 1;\nconsole.log(a);\n" },
+    });
+
+    assert.equal(result.status, "succeeded", result.error);
+    assert.deepEqual(result.output, [0]);
+  },
+);
+
+// The Node.js host keeps mocks, breakpoints and coverage working, so only a
+// workflow that loads the dependency APIs moves to the CLI by default.
+for (const [what, line, host] of [
+  ["a comment", `// import { dependencies } from "codemod/deps"`, "node"],
+  ["a block comment", `/*\nimport { dependencies } from "codemod/deps";\n*/`, "node"],
+  ["a string", 'const example = `import { x } from "codemod/deps"`; void example;', "node"],
+  ["import type", `import type { DependencyGraph } from "codemod/deps";`, "node"],
+  ["only type names", `import { type DependencyGraph } from "codemod/deps";`, "node"],
+  ["a module imported for its types", `import type { Graph } from "./helper.ts";`, "node"],
+  ["an import", `import { semver } from "codemod/deps"; void semver;`, "quickjs"],
+  [
+    "a mixed import",
+    `import { type DependencyGraph, semver } from "codemod/deps"; void semver;`,
+    "quickjs",
+  ],
+  ["a local module", `import { helper } from "./helper.ts"; void helper;`, "quickjs"],
+]) {
+  test(
+    `codemod/deps in ${what} runs a workflow on ${host} by default`,
+    { skip: HOSTS.node.skip || HOSTS.quickjs.skip },
+    async () => {
+      const dir = scratch({
+        "helper.ts": `
+import { semver } from "codemod/deps";
+export type Graph = { size: number };
+export const helper = semver;
+`,
+        "workflow.ts": `
+${line}
+import { step } from "codemod/workflow";
+export default async function main() {
+  return await step("Host", () => (globalThis as any).testProcess ?? "quickjs");
+}
+`,
+      });
+      globalThis.testProcess = "node";
+      try {
+        const result = await run(join(dir, "workflow.ts"), { target: {} });
+        assert.equal(result.status, "succeeded", result.error);
+        assert.equal(result.output, host);
+      } finally {
+        delete globalThis.testProcess;
+      }
+    },
   );
-
-  const result = await run(path, { target: { "a.ts": "function f() {}\n" } });
-
-  assert.equal(result.status, "failed");
-  assert.match(result.error ?? "", /callGraph\(\) is not available on the Node\.js host yet/);
-});
+}
 
 test("runCallback fails the run when the callback fails on a file", HOSTS.quickjs, async () => {
   const dir = scratch({
@@ -2021,6 +3012,40 @@ async function countingServer() {
   return { server, url: `http://127.0.0.1:${server.address().port}/data` };
 }
 
+test("node: console.log is marked stdout, console.warn is not", HOSTS.node, async () => {
+  const { runWorkflow: runOnHost } = await import("../runtime/host.mjs");
+  const path = join(
+    scratch({
+      "workflow.ts": `
+import { step } from "codemod/workflow";
+export default async function main() {
+  console.log("body log");
+  console.warn("body warn");
+  await step("Say", () => { console.info("step info"); console.error("step error"); });
+}
+`,
+    }),
+    "workflow.ts",
+  );
+  const report = await runOnHost(path, {
+    target: scratch({ "a.ts": "a\n" }),
+    store: "memory",
+    captureConsole: true,
+  });
+  assert.equal(report.status, "succeeded", report.error ?? undefined);
+  const lines = Object.fromEntries(
+    report.events
+      .filter((e) => e.event === "run_log" || e.event === "step_log")
+      .map((e) => [e.line, e.stdout === true]),
+  );
+  assert.deepEqual(lines, {
+    "body log": true,
+    "body warn": false,
+    "step info": true,
+    "step error": false,
+  });
+});
+
 test(
   "node: http() is recorded and not sent again on resume; the body's clock and random numbers replay",
   HOSTS.node,
@@ -2084,6 +3109,117 @@ export default async function main({ params }: { params: { url: string } }) {
       if (before === undefined) delete process.env.CODEMOD_RUN_STORE_DIR;
       else process.env.CODEMOD_RUN_STORE_DIR = before;
       server.close();
+    }
+  },
+);
+
+// A package without `engine: "2.2"` runs in 2.1 compatibility mode on both
+// hosts: of two overlapping edits the first wins. With it, they throw.
+for (const host of Object.keys(HOSTS)) {
+  test(
+    `${host}: compatibility mode keeps the first of two overlapping edits`,
+    HOSTS[host],
+    async () => {
+      const workflowTs = `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+export default async function main() {
+  await step("Overlap", forEachFile("**/*.ts", (file) => {
+    const root = parse(file).root();
+    const call = root.find({ rule: { pattern: "f($A)" } })!;
+    file.write(root.commitEdits([call.replace("g(1)"), call.getMatch("A")!.replace("2")]));
+  }));
+}
+`;
+      for (const [engine, expected] of [
+        ["", { status: "succeeded", text: "g(1);\n" }],
+        ['engine: "2.2"\n', { status: "failed", text: "f(0);\n" }],
+      ]) {
+        const dir = scratch({
+          "workflow.ts": workflowTs,
+          "codemod.yaml": `schema_version: "1.0"\nname: p\nversion: 0.1.0\nworkflow: workflow.ts\n${engine}`,
+        });
+        const result = await run(join(dir, "workflow.ts"), {
+          target: { "a.ts": "f(0);\n" },
+          host,
+        });
+        const step = result.steps[0];
+        assert.equal(step?.status, expected.status, `${engine || "no engine"}: ${step?.error}`);
+        assert.equal(result.files["a.ts"], expected.text);
+      }
+    },
+  );
+}
+
+/**
+ * `semanticScope: "selection"`: `references()` searches the step's final
+ * selection only, the same on both hosts. c.ts matches the include but not
+ * `containing`, so it is not one of the step's files.
+ */
+const SELECTION_REFERENCES = `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step("Refs", forEachFile({ include: "src/*.ts", containing: "// picked", semanticScope: "selection" }, (file) => {
+    if (!file.path.endsWith("lib.ts")) return [];
+    const name = parse(file).root().find("function helper() {}")!.field("name")!;
+    return [...new Set((symbols("typescript").references.get(name) ?? []).map((edge: any) => edge.node.getRoot().filename().split("/").pop()))].sort();
+  }));
+  return found.outputs.flat();
+}
+`;
+const SELECTION_TARGET = {
+  "src/lib.ts": "// picked\nexport function helper() {}\n",
+  "src/a.ts":
+    '// picked\nimport { helper } from "./lib";\nexport function run() {\n  helper();\n}\n',
+  "src/c.ts": 'import { helper } from "./lib";\nhelper();\n',
+};
+
+for (const host of Object.keys(HOSTS)) {
+  test(
+    `${host}: semanticScope "selection" leaves out files without the containing text`,
+    HOSTS[host],
+    async () => {
+      const dir = scratch({ "workflow.ts": SELECTION_REFERENCES });
+      const result = await run(join(dir, "workflow.ts"), { target: SELECTION_TARGET, host });
+      assert.equal(result.status, "succeeded", result.error);
+      assert.deepEqual(result.output, ["a.ts"]);
+    },
+  );
+}
+
+test(
+  'node: semanticScope "selection" leaves out an earlier step\'s edit outside it, dry or not',
+  HOSTS.node,
+  async () => {
+    const { runWorkflow: runOnHost } = await import("../runtime/host.mjs");
+    const files = {
+      "src/lib.ts": "export function helper() {}\n",
+      "src/a.ts": 'import { helper } from "./lib";\nhelper();\n',
+      "other/b.ts": "export {};\n",
+      "workflow.ts": `
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  await step("Add a caller", forEachFile({ include: "other/b.ts" }, (file) => {
+    file.write('import { helper } from "../src/lib";\\nhelper();\\n');
+  }));
+  const found = await step("Refs", forEachFile({ include: ["src/lib.ts", "src/a.ts"], semanticScope: "selection" }, (file) => {
+    if (!file.path.endsWith("lib.ts")) return [];
+    const name = parse(file).root().find("function helper() {}")!.field("name")!;
+    return [...new Set((symbols("typescript").references.get(name) ?? []).map((edge: any) => edge.node.getRoot().filename().split("/").pop()))].sort();
+  }));
+  return found.outputs.flat();
+}
+`,
+    };
+    for (const dryRun of [true, false]) {
+      const dir = scratch(files);
+      const result = await runOnHost(join(dir, "workflow.ts"), { target: dir, dryRun });
+      assert.equal(result.status, "succeeded", `dryRun ${dryRun}: ${result.error}`);
+      assert.deepEqual(result.output, ["a.ts"], `dryRun ${dryRun}`);
     }
   },
 );

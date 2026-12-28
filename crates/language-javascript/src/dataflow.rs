@@ -19,9 +19,10 @@ use oxc::ast::ast::*;
 use oxc::ast::AstKind;
 use oxc::parser::Parser;
 use oxc::semantic::{AstNode, NodeId, Semantic, SemanticBuilder, SymbolFlags, SymbolId};
-use oxc::span::{GetSpan, SourceType, Span};
+use oxc::span::{GetSpan, Span};
 use parking_lot::RwLock;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -116,6 +117,7 @@ pub struct FlowCache {
     budget: usize,
     bytes: AtomicUsize,
     clock: AtomicU64,
+    legacy_syntax: bool,
 }
 
 impl Default for FlowCache {
@@ -146,7 +148,13 @@ impl FlowCache {
             budget,
             bytes: AtomicUsize::new(0),
             clock: AtomicU64::new(0),
+            legacy_syntax: false,
         }
+    }
+
+    pub fn use_2_1_syntax(&mut self) {
+        self.legacy_syntax = true;
+        self.clear();
     }
 
     /// Mark facts as used now. The clock moves only when facts are stored,
@@ -172,7 +180,12 @@ impl FlowCache {
                 return Some(Arc::clone(&cached.flow));
             }
         }
-        let flow = Arc::new(build_file_flow(path, &content()?).ok()?);
+        let content = content()?;
+        let flow = Arc::new(if self.legacy_syntax {
+            build_file_flow_with_mode(path, &content, true).ok()?
+        } else {
+            build_file_flow(path, &content).ok()?
+        });
         Some(self.keep(path.to_path_buf(), content_hash, flow))
     }
 
@@ -242,8 +255,16 @@ impl FlowCache {
 
 /// Parse a module and collect its value-flow facts.
 pub fn build_file_flow(file_path: &Path, content: &str) -> Result<FileFlow, JsSemanticError> {
+    build_file_flow_with_mode(file_path, content, false)
+}
+
+fn build_file_flow_with_mode(
+    file_path: &Path,
+    content: &str,
+    legacy_syntax: bool,
+) -> Result<FileFlow, JsSemanticError> {
     let allocator = Allocator::default();
-    let source_type = SourceType::from_path(file_path).unwrap_or_default();
+    let source_type = crate::oxc_adapter::source_type_for(file_path);
     let parsed = Parser::new(&allocator, content, source_type).parse();
     if !parsed.errors.is_empty() {
         let messages: Vec<String> = parsed.errors.iter().map(|e| e.to_string()).collect();
@@ -254,16 +275,21 @@ pub fn build_file_flow(file_path: &Path, content: &str) -> Result<FileFlow, JsSe
     }
     let program = parsed.program;
     let semantic = SemanticBuilder::new().build(&program).semantic;
-    Ok(facts_from_semantic(&semantic, content))
+    Ok(facts_from_semantic(&semantic, content, legacy_syntax))
 }
 
 /// Value-flow facts from a module's semantic model. The symbol pass and the
 /// facts share one parse through this.
-pub(crate) fn facts_from_semantic(semantic: &Semantic<'_>, content: &str) -> FileFlow {
+pub(crate) fn facts_from_semantic(
+    semantic: &Semantic<'_>,
+    content: &str,
+    legacy_syntax: bool,
+) -> FileFlow {
     let node_count = semantic.nodes().len();
     let mut builder = Builder {
         semantic,
         source: content,
+        legacy_syntax,
         flow: FileFlow::default(),
         fn_by_ast: vec![NONE; node_count],
         fn_ast: Vec::new(),
@@ -377,6 +403,7 @@ enum EntryMapSource {
 struct Builder<'s, 'a> {
     semantic: &'s Semantic<'a>,
     source: &'s str,
+    legacy_syntax: bool,
     flow: FileFlow,
     /// Function index by syntax node id.
     fn_by_ast: Vec<u32>,
@@ -416,6 +443,23 @@ fn class_key(key: &PropertyKey<'_>) -> Option<String> {
 
 fn range_of(span: Span) -> ByteRange {
     ByteRange::new(span.start, span.end)
+}
+
+/// Literal truthiness only. Unknown values keep both conditional branches.
+fn argument_truthiness(expr: &Expression<'_>) -> Option<bool> {
+    Some(match expr.get_inner_expression() {
+        Expression::NullLiteral(_) => false,
+        Expression::BooleanLiteral(literal) => literal.value,
+        Expression::NumericLiteral(literal) => literal.value != 0.0,
+        Expression::StringLiteral(literal) => !literal.value.is_empty(),
+        Expression::ArrayExpression(_)
+        | Expression::ObjectExpression(_)
+        | Expression::ArrowFunctionExpression(_)
+        | Expression::FunctionExpression(_)
+        | Expression::ClassExpression(_)
+        | Expression::RegExpLiteral(_) => true,
+        _ => return None,
+    })
 }
 
 /// The module a type-position `import("m")` names, when the argument is a
@@ -694,6 +738,7 @@ impl<'s, 'a> Builder<'s, 'a> {
 
     fn collect_functions(&mut self) {
         let nodes = self.semantic.nodes();
+        let functions_using_arguments = OnceCell::new();
         for node in nodes.iter() {
             let (span, own_name) = match node.kind() {
                 // An overload signature or `declare function` has no body:
@@ -762,6 +807,21 @@ impl<'s, 'a> Builder<'s, 'a> {
                         _ => false,
                     };
                     self.flow.simple_returns.insert(flow_node, (value, r#async));
+                    let params = match node.kind() {
+                        AstKind::Function(f) => &*f.params,
+                        AstKind::ArrowFunctionExpression(f) => &*f.params,
+                        _ => unreachable!("only functions have a simple return"),
+                    };
+                    if !r#async {
+                        self.record_guarded_return(
+                            flow_node,
+                            node.id(),
+                            value,
+                            params,
+                            returned,
+                            &functions_using_arguments,
+                        );
+                    }
                 }
             }
             let name = named.as_ref().map(|(name, _)| self.intern(name));
@@ -830,14 +890,89 @@ impl<'s, 'a> Builder<'s, 'a> {
         }
     }
 
+    fn record_guarded_return(
+        &mut self,
+        function: u32,
+        function_ast: NodeId,
+        expression: u32,
+        params: &FormalParameters<'a>,
+        returned: &Expression<'a>,
+        functions_using_arguments: &OnceCell<FxHashSet<NodeId>>,
+    ) {
+        let Expression::ConditionalExpression(conditional) = returned.get_inner_expression() else {
+            return;
+        };
+        let Expression::Identifier(test) = conditional.test.get_inner_expression() else {
+            return;
+        };
+        let scoping = self.semantic.scoping();
+        let Some(symbol) = scoping.get_reference(test.reference_id()).symbol_id() else {
+            return;
+        };
+        if scoping
+            .get_resolved_reference_ids(symbol)
+            .iter()
+            .any(|id| scoping.get_reference(*id).is_write())
+        {
+            return;
+        }
+        let Some(parameter) = params.items.iter().position(|param| {
+            matches!(&param.pattern.kind, BindingPatternKind::BindingIdentifier(ident) if ident.symbol_id() == symbol)
+        }) else {
+            return;
+        };
+        // In a sloppy-mode function with simple parameters, `arguments[i]`
+        // aliases parameter `i`: a write through `arguments` can change the
+        // parameter after the call. The call's literal argument then no
+        // longer decides which branch of the conditional return is taken.
+        // Arrows have no `arguments` of their own, so their references
+        // belong to the enclosing function.
+        // Include resolved references too: a bare `var arguments;` in the
+        // function leaves the mapped arguments object in that binding.
+        let functions_using_arguments = functions_using_arguments.get_or_init(|| {
+            let nodes = self.semantic.nodes();
+            nodes
+                .iter()
+                .filter(|node| {
+                    matches!(node.kind(), AstKind::IdentifierReference(id) if id.name == "arguments")
+                })
+                .filter_map(|node| {
+                    nodes
+                        .ancestors(node.id())
+                        .find(|parent| matches!(parent.kind(), AstKind::Function(_)))
+                        .map(AstNode::id)
+                })
+                .collect()
+        });
+        if functions_using_arguments.contains(&function_ast) {
+            return;
+        }
+        let yes = self.node(conditional.consequent.span());
+        let no = self.node(conditional.alternate.span());
+        self.flow.guarded_returns.insert(
+            function,
+            GuardedReturn {
+                expression,
+                parameter,
+                yes,
+                no,
+            },
+        );
+    }
+
     fn collect_bindings(&mut self) {
         let nodes = self.semantic.nodes();
         let scoping = self.semantic.scoping();
         for symbol in scoping.symbol_ids() {
             let flags = scoping.symbol_flags(symbol);
-            if flags.intersects(
-                SymbolFlags::TypeAlias | SymbolFlags::Interface | SymbolFlags::TypeParameter,
-            ) {
+            // A type alias and a variable can share one OXC symbol. The alias
+            // doesn't erase the initializer from that symbol's value space.
+            let merged_value = !self.legacy_syntax && flags.is_type_alias() && flags.is_variable();
+            if !merged_value
+                && flags.intersects(
+                    SymbolFlags::TypeAlias | SymbolFlags::Interface | SymbolFlags::TypeParameter,
+                )
+            {
                 continue;
             }
             let declaration = scoping.symbol_declaration(symbol);
@@ -2015,8 +2150,15 @@ impl<'s, 'a> Builder<'s, 'a> {
         } else {
             Box::default()
         };
+        if !spread && !is_new {
+            self.inline_callback_parameters(arguments);
+        }
         for argument in arguments {
-            args.push(self.node(argument.span()));
+            let arg_node = self.node(argument.span());
+            args.push(arg_node);
+            if let Some(truthy) = argument.as_expression().and_then(argument_truthiness) {
+                self.flow.argument_truthiness.insert(arg_node, truthy);
+            }
             let expression = match argument {
                 Argument::SpreadElement(spread) => Some(&spread.argument),
                 other => other.as_expression(),
@@ -2078,6 +2220,37 @@ impl<'s, 'a> Builder<'s, 'a> {
             is_jsx: false,
         });
         callee_text
+    }
+
+    fn inline_callback_parameters(&mut self, arguments: &[Argument<'a>]) {
+        let call = self.flow.calls.len() as u32;
+        for (position, arg) in arguments.iter().enumerate() {
+            // Peel only parentheses, not assertions that provide their own
+            // contextual type for the function.
+            let Some(mut expr) = arg.as_expression() else {
+                continue;
+            };
+            while let Expression::ParenthesizedExpression(paren) = expr {
+                expr = &paren.expression;
+            }
+            let params = match expr {
+                Expression::ArrowFunctionExpression(arrow) => &arrow.params,
+                Expression::FunctionExpression(function) => &function.params,
+                _ => continue,
+            };
+            for param in &params.items {
+                let BindingPatternKind::BindingIdentifier(id) = &param.pattern.kind else {
+                    continue;
+                };
+                if param.pattern.type_annotation.is_none() {
+                    if let Some(binding) = self.binding_for_symbol(id.symbol_id()) {
+                        self.flow
+                            .callback_parameters
+                            .insert(binding, (call, position));
+                    }
+                }
+            }
+        }
     }
 
     /// Recognize a key-preserving transformation of a namespace or object.
@@ -2698,6 +2871,37 @@ mod tests {
         assert!(flow.in_edges[function.node as usize]
             .iter()
             .any(|(_, kind)| *kind == FlowEdgeKind::Return));
+    }
+
+    #[test]
+    fn guarded_returns_ignore_functions_with_an_arguments_alias() {
+        let plain = "function pick(enabled) { return enabled ? yes : no; }";
+        let plain_flow = flow(plain);
+        assert!(plain_flow
+            .guarded_returns
+            .contains_key(&plain_flow.functions[0].node));
+
+        for aliased in [
+            "function pick(enabled) { const write = (arguments[0] = true); return enabled ? yes : no; }",
+            "function pick(enabled) { var arguments; const write = (arguments[0] = true); return enabled ? yes : no; }",
+            "function pick(enabled) { const write = (() => { arguments[0] = true; })(); return enabled ? yes : no; }",
+        ] {
+            let aliased_flow = flow(aliased);
+            assert!(aliased_flow.guarded_returns.is_empty(), "{aliased}");
+            assert!(
+                aliased_flow.in_edges[aliased_flow.functions[0].node as usize]
+                    .iter()
+                    .any(|(_, kind)| *kind == FlowEdgeKind::Return)
+            );
+        }
+
+        // Another function's `arguments` doesn't disable this one's guard.
+        let mixed = "function pick(enabled) { return enabled ? yes : no; }\nfunction other(x) { const write = (arguments[0] = true); return x ? yes : no; }";
+        let mixed_flow = flow(mixed);
+        assert!(mixed_flow
+            .guarded_returns
+            .contains_key(&mixed_flow.functions[0].node));
+        assert_eq!(mixed_flow.guarded_returns.len(), 1);
     }
 
     #[test]

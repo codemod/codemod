@@ -18,15 +18,12 @@ async function health(name: string) {
 
 const check = (report: Report, id: string) => report.checks.find((c) => c.id === id)!;
 
-test("pass: one crossterm, only allowed @latest mentions", async () => {
+test("pass: one crossterm", async () => {
   const { run, report } = await health("pass");
   assert.equal(run.status, "succeeded");
   assert.deepEqual(
     report.checks.map((c) => [c.id, c.status]),
-    [
-      ["single-version-crates", "pass"],
-      ["latest-pins", "pass"],
-    ],
+    [["single-version-crates", "pass"]],
   );
   assert.deepEqual(check(report, "single-version-crates").metrics, { crossterm_versions: 1 });
 });
@@ -45,21 +42,4 @@ test("duplicate-crate: the extra crossterm and who pulls it in", async () => {
       file: "Cargo.lock",
     },
   ]);
-  assert.equal(check(report, "latest-pins").status, "pass");
-});
-
-test("latest-pin: every pin with file, line and the command", async () => {
-  const { run, report } = await health("latest-pin");
-  assert.equal(run.status, "failed");
-  const pins = check(report, "latest-pins");
-  assert.equal(pins.status, "fail");
-  assert.deepEqual(pins.metrics, { pins: 3, files: 2 });
-  assert.deepEqual(
-    pins.findings!.map((f) => `${f.file}:${f.line} ${f.message.split("`")[1]}`),
-    [
-      "crates/cli/src/hints.rs:2 codemod@latest",
-      "docs/guides/ci.mdx:4 npm install -g codemod@latest",
-      "docs/guides/ci.mdx:5 npx codemod@latest",
-    ],
-  );
 });

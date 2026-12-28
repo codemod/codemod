@@ -23,8 +23,10 @@
 //! edges), its key goes too.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::str::FromStr;
 use std::sync::Arc;
 
+use ast_grep_core::AstGrep;
 use rquickjs::{
     atom::PredefinedAtom, class::Trace, prelude::Opt, Array, Class, Ctx, Error, Exception,
     Function, IntoJs, JsLifetime, Object, Promise, Result, Value,
@@ -32,7 +34,7 @@ use rquickjs::{
 
 use super::sg_node::{
     file_of_value, parse_node_key, resolve_module_from, root_for_text, specifier_from, SgNodeRjs,
-    SgRootInner,
+    SgRootInner, SgRootRjs,
 };
 use super::utils::{convert_matcher, JsMatcherRjs};
 use super::{DefaultParseLanguage, ParseSemanticProvider};
@@ -218,6 +220,19 @@ impl<'js> Lookup<'js> {
         )
     }
 
+    /// Whether this lookup answers for nodes of `node`'s language: a
+    /// built-in lookup only covers its own language family (and, for
+    /// `imports` and `importers`, files no analysis covers).
+    fn covers(&self, ctx: &Ctx<'js>, node: &Value<'js>) -> Result<bool> {
+        let Some((kind, family)) = self.builtin else {
+            return Ok(true);
+        };
+        let class = as_node(ctx, node, kind.name())?;
+        let node_family = Family::from_lang(&class.borrow().language_name());
+        Ok(node_family == Some(family)
+            || (matches!(kind, Builtin::Imports | Builtin::Importers) && node_family.is_none()))
+    }
+
     /// The edges leaving `node`: an array (or the type, for `typeOf`), or
     /// undefined when there are none.
     fn edges(&self, ctx: &Ctx<'js>, node: &Value<'js>) -> Result<Value<'js>> {
@@ -276,8 +291,32 @@ impl<'js> Lookup<'js> {
         }
         let edges = Array::new(ctx.clone())?;
         let push = |edge: Object<'js>| -> Result<()> { edges.set(edges.len(), edge) };
+        // Python: a definition or references of an attribute (`s.run`) or a
+        // method call (`s.run()`) are those of the attribute, as TypeScript
+        // answers, not of its object.
+        let attribute = match kind {
+            Builtin::Definition | Builtin::References if family == Family::Python => {
+                sg.python_attribute()
+            }
+            _ => None,
+        };
+        let sg: &SgNodeRjs<'js> = attribute.as_ref().unwrap_or(&sg);
         match kind {
             Builtin::Callers | Builtin::Callees => {
+                // Types were asked for, but there is no checker: the edges
+                // found through types (`via: "type"`) are missing. Not an
+                // error: the other edges still answer.
+                #[cfg(feature = "native")]
+                if let (Some(provider), Some(file)) =
+                    (&sg.root.semantic_provider, sg.root.filename())
+                {
+                    if let Some(reason) = provider.types_unavailable(std::path::Path::new(file)) {
+                        crate::sandbox::runtime_module::notice(
+                            ctx,
+                            format!("callGraph: call edges through types (via: \"type\") are left out: {reason}"),
+                        );
+                    }
+                }
                 let found = if kind == Builtin::Callers {
                     renamed(ctx, sg.callers(ctx.clone(), Opt(None)), "callers()", kind)?
                 } else {
@@ -362,7 +401,11 @@ impl<'js> Lookup<'js> {
             }
             Builtin::References => {
                 let mut found = renamed(ctx, sg.references(ctx.clone()), "references()", kind)?;
-                if array_items(&found)?.is_empty() {
+                let modern_python =
+                    family == Family::Python && crate::ast_grep::compat::of(ctx).is_none();
+                let mut static_method = modern_python.then(|| sg.python_static_method()).flatten();
+                let no_refs = array_items(&found)?.is_empty();
+                if no_refs || (modern_python && static_method.is_none() && attribute.is_some()) {
                     // A use (`add` in `add(1, 2)`) has no references of its
                     // own: answer for the declaration it names.
                     let options = Object::new(ctx.clone())?;
@@ -379,26 +422,65 @@ impl<'js> Lookup<'js> {
                     };
                     if let Some(declared) = declared.filter(|n| n.is_object()) {
                         let declared = as_node(ctx, &declared, kind.name())?;
-                        found = renamed(
-                            ctx,
-                            declared.borrow().references(ctx.clone()),
-                            "references()",
-                            kind,
-                        )?;
+                        if modern_python {
+                            static_method = declared.borrow().python_static_method();
+                        }
+                        if no_refs {
+                            found = renamed(
+                                ctx,
+                                declared.borrow().references(ctx.clone()),
+                                "references()",
+                                kind,
+                            )?;
+                        }
                     }
                 }
+                let mut seen = HashSet::new();
                 for file in array_items(&found)? {
                     let file: Object = file.get()?;
                     let nodes: Value = file.get("nodes")?;
                     for node in array_items(&nodes)? {
+                        if static_method.is_some() {
+                            seen.insert(key_of(ctx, &node, kind.name())?);
+                        }
                         let edge = Object::new(ctx.clone())?;
                         edge.set("node", node)?;
                         push(edge)?;
                     }
                 }
+                // ty can see calls through the class but miss calls through
+                // an unannotated self. Merge only call sites that resolve to
+                // the actual static method in Python's call graph.
+                if let Some(method) = static_method {
+                    let callers = renamed(
+                        ctx,
+                        method.callers(ctx.clone(), Opt(None)),
+                        "callers()",
+                        kind,
+                    )?;
+                    for caller in array_items(&callers)? {
+                        let caller: Object = caller.get()?;
+                        if caller.get::<_, String>("via")? != "method" {
+                            continue;
+                        }
+                        let Some(site) = caller.get::<_, Option<Object>>("callSite")? else {
+                            continue;
+                        };
+                        let site = as_node(ctx, &site.get("node")?, kind.name())?;
+                        let Some(name) = site.borrow().python_attribute() else {
+                            continue;
+                        };
+                        let node = name.into_js(ctx)?;
+                        if seen.insert(key_of(ctx, &node, kind.name())?) {
+                            let edge = Object::new(ctx.clone())?;
+                            edge.set("node", node)?;
+                            push(edge)?;
+                        }
+                    }
+                }
             }
             Builtin::Imports | Builtin::Importers => {
-                for edge in module_edges(ctx, &sg, kind)? {
+                for edge in module_edges(ctx, sg, kind)? {
                     push(edge)?;
                 }
             }
@@ -447,6 +529,11 @@ impl<'js> Lookup<'js> {
             return Ok((Value::new_undefined(ctx.clone()), crossings));
         }
         Ok((edges.into_js(ctx)?, crossings))
+    }
+
+    /// Whether this is a built-in lookup, answered node by node.
+    pub(crate) fn is_builtin(&self) -> bool {
+        self.builtin.is_some()
     }
 
     fn list(&self, ctx: &Ctx<'js>, method: &str) -> Result<&[Stored<'js>]> {
@@ -732,6 +819,30 @@ fn not_a_key(ctx: &Ctx<'_>, key: &str, what: &str) -> rquickjs::Error {
     )
 }
 
+/// A root for text a host parsed itself: a key naming no file (`parse(text)`)
+/// has no file in the target to read, so the host's text is the file, with
+/// the language it parsed as and the step's semantic provider.
+pub(crate) fn hosted_root_for_text(
+    ctx: &Ctx<'_>,
+    language: Option<&str>,
+    text: &str,
+) -> Option<Arc<SgRootInner>> {
+    let language = language
+        .map(str::to_string)
+        .or_else(|| ctx.userdata::<DefaultParseLanguage>().map(|l| l.0.clone()))
+        .unwrap_or_else(|| "typescript".to_string());
+    let lang = crate::sandbox::engine::codemod_lang::CodemodLang::from_str(&language).ok()?;
+    let root = SgRootRjs::try_new_with_semantic(
+        AstGrep::new(text, lang),
+        None,
+        step_provider(ctx),
+        None,
+        target_directory(ctx).as_deref(),
+    )
+    .ok()?;
+    Some(root.inner)
+}
+
 /// A file's text as the step started: in a dry run, as earlier steps left
 /// it in memory.
 fn step_text(ctx: &Ctx<'_>, path: &std::path::Path) -> Option<String> {
@@ -746,12 +857,34 @@ fn step_text(ctx: &Ctx<'_>, path: &std::path::Path) -> Option<String> {
 
 /// Turns keys back into nodes, parsing each file once.
 #[derive(Default)]
-struct Nodes {
+pub(crate) struct Nodes {
     roots: HashMap<String, Option<Arc<SgRootInner>>>,
 }
 
 impl Nodes {
-    fn resolve<'js>(&mut self, ctx: &Ctx<'js>, key: &str, what: &str) -> Result<SgNodeRjs<'js>> {
+    /// Let keys naming no file resolve in a root the host parsed from text.
+    /// The usual checks on the host's source still apply.
+    pub(crate) fn cache_hosted_root(&mut self, root: Arc<SgRootInner>) {
+        self.roots.insert(String::new(), Some(root));
+    }
+
+    pub(crate) fn resolve<'js>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        key: &str,
+        what: &str,
+    ) -> Result<SgNodeRjs<'js>> {
+        self.resolve_with(ctx, key, what, Ok)
+    }
+
+    /// A host may supply the text that a key's node was parsed from.
+    pub(crate) fn resolve_with<'js>(
+        &mut self,
+        ctx: &Ctx<'js>,
+        key: &str,
+        what: &str,
+        source: impl FnOnce(Arc<SgRootInner>) -> Result<Arc<SgRootInner>>,
+    ) -> Result<SgNodeRjs<'js>> {
         let Some((file, start, end, kind)) = parse_node_key(key) else {
             return Err(not_a_key(ctx, key, what));
         };
@@ -786,6 +919,7 @@ impl Nodes {
             )
         };
         let root = root.ok_or_else(|| gone("the file can't be read"))?;
+        let root = source(root)?;
         SgNodeRjs::node_with(&root, start, end, kind)
             .ok_or_else(|| gone("the file changed after the step that made the key"))
     }
@@ -1699,7 +1833,19 @@ fn crawl<'js>(
         if max_depth.is_some_and(|max| depth >= max) {
             continue;
         }
+        // Lookups of several languages join across them (a TS client call
+        // to a Python route): each answers only the nodes of its own
+        // language. A node none of them covers is still an error.
+        let mut covering = Vec::with_capacity(walk.len());
         for lookup in &walk {
+            if lookup.covers(ctx, &node)? {
+                covering.push(lookup);
+            }
+        }
+        if covering.is_empty() {
+            covering.extend(walk.first());
+        }
+        for lookup in covering {
             let (edges, crossings) = lookup.edges_crossing(ctx, &node, inside)?;
             for (at, edge) in array_items(&edges)?.into_iter().enumerate() {
                 let crossing = crossings.get(at).copied().flatten();
@@ -1918,7 +2064,7 @@ fn step_sources(ctx: &Ctx<'_>, root: &std::path::Path, family: Family) -> Vec<st
 
 /// How `join` decides two captures name the same thing.
 enum By<'js> {
-    /// Both resolve: the same declaration. Either does not: the same text.
+    /// Both resolve: the same declaration. Otherwise, maybe the same text.
     Resolve(Lookup<'js>),
     /// The same text.
     Text,
@@ -2016,6 +2162,8 @@ pub(crate) fn join_rjs<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Lookup<'
         },
     };
     let provider = step_provider(&ctx);
+    let rust_requires_both_unresolved =
+        family == Family::Rust && crate::ast_grep::compat::of(&ctx).is_none();
 
     // The `from` matches and the `to` matches, each with its joined text.
     // Each with the node its `on` metavariable captured.
@@ -2122,11 +2270,19 @@ pub(crate) fn join_rjs<'js>(ctx: Ctx<'js>, spec: Object<'js>) -> Result<Lookup<'
                 candidates.extend(same.iter().map(|&i| all_ends[i]));
             }
         }
-        // The same text: for `by: "text"`, and with the default where either
-        // side doesn't resolve.
+        // A Rust name must not cross into an unrelated declaration, even
+        // if both are in inactive modules. Literal keys can still join on
+        // text; other languages and 2.1 packages keep the old fallback.
+        let rust_literal = rust_requires_both_unresolved && capture.kind()?.ends_with("_literal");
         for (end, end_capture) in targets.get(&text).unwrap_or(&no_ends) {
             let joined = match &by {
                 By::Text => true,
+                By::Resolve(_) if rust_requires_both_unresolved => {
+                    rust_literal
+                        && end_capture.kind()?.ends_with("_literal")
+                        && from_declaration.is_none()
+                        && by.resolve(&ctx, end_capture, &mut resolved)?.is_none()
+                }
                 By::Resolve(_) => {
                     from_declaration.is_none()
                         || by.resolve(&ctx, end_capture, &mut resolved)?.is_none()

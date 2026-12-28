@@ -5,8 +5,17 @@ declare module "codemod:files" {
     read(path: string): string;
     /** Whether a path names an existing file or directory. */
     exists(path: string): boolean;
-    /** Matching file paths, relative to the target, sorted by path. */
-    list(glob: string): string[];
+    /**
+     * Matching file paths, relative to the target, sorted by path. Files
+     * `.gitignore` ignores are left out, as `forEachFile` leaves them out,
+     * unless git tracks them;
+     * `includeIgnored: true` lists them too (a gitignored `.env`), still
+     * skipping `node_modules`, `.git` and build output folders unless the
+     * glob names them. A file git tracks is listed in either case, unless
+     * a folder on its path is now a symlink. A file created in this step
+     * is listed as it will be once written.
+     */
+    list(glob: string, options?: { includeIgnored?: boolean }): string[];
     /**
      * Stage a new UTF-8 file. Throws if the path already exists.
      *

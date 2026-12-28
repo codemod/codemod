@@ -262,6 +262,33 @@ export default async function main({ target }) {
     assert_eq!(h.read("dir/new.txt"), "new\n");
 }
 
+/// `files.list` leaves out gitignored files unless asked, and even then
+/// skips `node_modules`.
+#[test]
+fn files_list_includes_ignored_files_when_asked() {
+    let h = Harness::new();
+    h.write(".gitignore", ".env\nnode_modules/\n");
+    h.write(".env", "SECRET=1\n");
+    h.write("node_modules/pkg/.env", "x\n");
+    let report = h.start(
+        r#"
+import { step } from "codemod/workflow";
+import { files } from "codemod/files";
+export default async function main() {
+  return step("List", () => ({
+    plain: files.list("**/.env"),
+    ignored: files.list("**/.env", { includeIgnored: true }),
+  }));
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(
+        output(&report).unwrap(),
+        json!({ "plain": [], "ignored": [".env"] })
+    );
+}
+
 /// Capabilities a selector asks for are not given: the step's log says so,
 /// and the callback still cannot write.
 #[test]

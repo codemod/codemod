@@ -229,6 +229,33 @@ impl Project {
         }
     }
 
+    /// A crate like [`Self::new`] makes, but always with its own workspace,
+    /// never the shared one: for tests that count loads or edit across steps.
+    pub fn fresh(files: &[(&str, &str)]) -> Self {
+        Self::owned("", files)
+    }
+
+    fn owned_shop(&mut self) -> &mut OwnedShop {
+        match &mut self.kind {
+            Kind::Owned(shop) => shop,
+            Kind::Shared(_) => panic!("steps and edits need a project of its own: Project::fresh"),
+        }
+    }
+
+    /// A new provider for the same root, as the next workflow step makes.
+    pub fn next_step(&mut self) {
+        let shop = self.owned_shop();
+        shop.provider = RaSemanticProvider::workspace_scope(shop.root.clone());
+    }
+
+    /// Write `text` to `file` on disk, as a step's edit does.
+    pub fn write(&mut self, file: &str, text: &str) {
+        self.owned_shop();
+        let path = self.path(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
     pub fn path(&self, file: &str) -> PathBuf {
         self.root().join(file)
     }

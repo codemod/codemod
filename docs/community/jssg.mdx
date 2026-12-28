@@ -90,7 +90,7 @@ export default codemod;
 
 *Everything beyond writing a transform: shipping, orchestration, and operating migrations at scale—not “just a toolkit.”*
 
-- **Registry** — Publish a package to the [Codemod Registry](/community/publishing) so anyone can run it with `npx codemod@next @scope/name`—no cloning or local setup for consumers.
+- **Registry** — Publish a package to the [Codemod Registry](/community/publishing) so anyone can run it with `npx codemod @scope/name`—no cloning or local setup for consumers.
 - **Workflow engine** — Real migrations are rarely a single pass. Write the migration as a `workflow.ts`: deterministic JSSG steps, AI-assisted steps where patterns are not enough, and steps that hand their results to the next as values; the engine handles orchestration, [sharding across PRs](/community/workflows/sharding), and progress. See the [Workflow reference](/community/workflows/reference).
 - **Beyond the CLI** — For large organizations, the [Codemod Platform](/enterprise/quickstart) builds on the same analysis: [Insights](/enterprise/insights) for adoption and impact, [Campaigns](/enterprise/campaigns) to split work across teams and repos, and enterprise workflows so you are not landing one enormous PR across every owner at once.
 - **Active development** — jscodeshift’s meaningful releases have been sparse for years while the ecosystem moved on. JSSG and the Codemod toolchain ship ongoing improvements: features, fixes, and runtime updates.

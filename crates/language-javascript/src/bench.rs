@@ -207,7 +207,7 @@ fn micro() {
     let (shared, _) = best(&|| {
         files
             .iter()
-            .filter(|(path, content)| analyze(path, content, true).is_ok())
+            .filter(|(path, content)| analyze(path, content, true, false).is_ok())
             .count()
     });
 
@@ -747,7 +747,7 @@ fn workspace() {
             .flatten();
         definitions.push(started.elapsed());
         let shape = result.map(|mut definition| {
-            definition.content.clear();
+            definition.content = "".into();
             format!("{definition:?}")
         });
         shape.hash(&mut symbol_hasher);

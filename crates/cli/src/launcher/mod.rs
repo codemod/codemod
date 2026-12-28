@@ -14,6 +14,7 @@ mod view;
 
 use std::collections::HashMap;
 use std::io::{IsTerminal, Stdout};
+use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -70,7 +71,9 @@ fn opted_in(value: Option<&str>) -> bool {
 
 /// The terminal in raw mode on the alternate screen, restored when dropped.
 struct Screen {
-    terminal: Terminal<CrosstermBackend<Stdout>>,
+    /// Not dropped: its own drop prints, and so panics, when the terminal is
+    /// gone. [`Screen`]'s does what it would.
+    terminal: ManuallyDrop<Terminal<CrosstermBackend<Stdout>>>,
 }
 
 impl Screen {
@@ -84,7 +87,9 @@ impl Screen {
         let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
         terminal.hide_cursor()?;
         terminal.clear()?;
-        Ok(Self { terminal })
+        Ok(Self {
+            terminal: ManuallyDrop::new(terminal),
+        })
     }
 }
 
@@ -121,6 +126,7 @@ impl SetupChoices {
 /// Show the setup screen. `None` when the person quits; their agent and
 /// model choices are saved when they start.
 pub async fn setup(plan: Plan<'_>) -> Result<Option<SetupChoices>> {
+    let _exit = crate::utils::prompt::ExitWithTerminal::new();
     let saved = user_settings::load();
     let declared = if codemod_workflow::is_typescript(plan.workflow) {
         std::fs::read_to_string(plan.workflow)
@@ -160,7 +166,7 @@ pub async fn setup(plan: Plan<'_>) -> Result<Option<SetupChoices>> {
     }));
     state.fetching_models = true;
 
-    eprintln!("{}", crate::experimental_notice("workflow launcher"));
+    tell!("{}", crate::experimental_notice("workflow launcher"));
     let mut screen = Screen::enter()?;
     let mut keys = EventStream::new();
     let mut key_error = None;
@@ -214,7 +220,7 @@ pub async fn setup(plan: Plan<'_>) -> Result<Option<SetupChoices>> {
             };
             if settings != saved {
                 if let Err(error) = file.save(&settings) {
-                    eprintln!(
+                    tell!(
                         "{} could not save your agent and model choice: {error}",
                         style("warning:").yellow()
                     );
@@ -224,7 +230,7 @@ pub async fn setup(plan: Plan<'_>) -> Result<Option<SetupChoices>> {
     } else if let Some(error) = key_error {
         return Err(anyhow!("could not read the keyboard: {error}"));
     } else {
-        eprintln!("Nothing ran.");
+        tell!("Nothing ran.");
     }
     Ok(choices)
 }
@@ -236,7 +242,8 @@ enum Message {
     Event(Event),
     Approval(Approval, Sender<Decision>),
     Agent(Vec<AgentChoice>, Sender<Option<String>>),
-    Choice(String, Vec<String>, Sender<Option<String>>),
+    /// The question, its options, and which one to start on.
+    Choice(String, Vec<String>, usize, Sender<Option<String>>),
     /// The approval asked last is no longer waited for: its step was
     /// stopped from elsewhere (`workflow cancel` in another terminal).
     Withdrawn,
@@ -266,13 +273,20 @@ impl Interaction for ScreenInteraction {
     /// Like an approval, a choice stops waiting once its step is stopped
     /// (its timeout, or `workflow cancel` from another terminal): unanswered,
     /// and taken off the screen.
-    fn choose(&self, ask: &Ask, message: &str, options: &[String]) -> Option<String> {
+    fn choose(
+        &self,
+        ask: &Ask,
+        message: &str,
+        options: &[String],
+        default: &str,
+    ) -> Option<String> {
         let _guard = self.asking.lock().unwrap_or_else(|e| e.into_inner());
         let (reply, answer) = std::sync::mpsc::channel();
         self.messages
             .send(Message::Choice(
                 message.to_string(),
                 options.to_vec(),
+                options.iter().position(|o| o == default).unwrap_or(0),
                 reply,
             ))
             .ok()?;
@@ -433,7 +447,7 @@ pub(crate) async fn run_resume(
     title: String,
     settings: ExecSettings,
 ) -> Result<ExecOutcome> {
-    eprintln!("{}", crate::experimental_notice("workflow launcher"));
+    tell!("{}", crate::experimental_notice("workflow launcher"));
     let (outcome, _) =
         run_on_screen(&title, Kind::Resume(run_id.to_string()), &settings, true).await?;
     Ok(outcome)
@@ -473,7 +487,16 @@ async fn run_on_screen(
         consent.set_prompts(Arc::new(ScreenConsent(Arc::clone(&interaction))));
     }
     let (engine, summary) = crate::workflow_exec::engine_with(settings, events, interaction);
-    let stop = engine.stop_handle();
+    let engine_stop = engine.stop_handle();
+    // Tests of a run that doesn't stop (a long native call) in debug
+    // builds only: the stop is never passed on.
+    let ignore_stop =
+        cfg!(debug_assertions) && std::env::var_os("CODEMOD_TEST_IGNORE_STOP").is_some();
+    let stop = move || {
+        if !ignore_stop {
+            engine_stop.stop();
+        }
+    };
     let options = settings.resume_options();
     let allow_dirty = options.allow_dirty;
 
@@ -517,14 +540,32 @@ async fn run_on_screen(
     let mut screen = Screen::enter()?;
     let mut keys = EventStream::new();
     let mut tick = tokio::time::interval(Duration::from_millis(120));
-    let signal = crate::workflow_exec::stop_requested();
-    tokio::pin!(signal);
+    let mut signal = Box::pin(crate::workflow_exec::stop_requested());
     let mut signaled = false;
+    // When Ctrl-C (or a signal) asked the run to stop: another one at
+    // least `SAME_STOP_REQUEST` later quits without waiting, as in a text run.
+    let mut interrupted_at: Option<Instant> = None;
+    let escalates = |at: Option<Instant>| {
+        at.is_some_and(|at| at.elapsed() >= crate::workflow_exec::SAME_STOP_REQUEST)
+    };
     let mut report: Option<Result<RunReport>> = None;
     let mut messages_open = true;
+    let mut gone = false;
 
     let action = loop {
-        screen.terminal.draw(|frame| render::run(frame, &view))?;
+        let drawn = screen.terminal.draw(|frame| render::run(frame, &view));
+        if drawn.is_err() && !gone {
+            // The terminal went away: stop, and wait for the end.
+            gone = true;
+            crate::utils::prompt::cancel_session(true);
+            if report.is_some() {
+                break Action::Exit;
+            }
+            stop();
+            view.stopping = true;
+            view.abandon_questions();
+            crate::workflow_exec::mark_interrupted();
+        }
         tokio::select! {
             message = messages.recv(), if messages_open => match message {
                 Some(message) => {
@@ -559,12 +600,17 @@ async fn run_on_screen(
                     break Action::Exit;
                 }
             }
-            event = keys.next() => match event {
+            event = keys.next(), if !gone => match event {
                 Some(Ok(TermEvent::Key(key))) if key.kind != KeyEventKind::Release => {
                     match view.key(key) {
                         Action::Stop => {
-                            stop.stop();
+                            stop();
                             view.abandon_questions();
+                            crate::workflow_exec::mark_interrupted();
+                            interrupted_at = Some(Instant::now());
+                        }
+                        Action::ForceQuit if escalates(interrupted_at) => {
+                            break Action::ForceQuit;
                         }
                         Action::Exit if report.is_some() => break Action::Exit,
                         Action::Apply if report.is_some() => break Action::Apply,
@@ -574,19 +620,36 @@ async fn run_on_screen(
                 Some(Ok(_)) => {}
                 None | Some(Err(_)) => {
                     // The terminal went away: stop, and wait for the end.
-                    stop.stop();
+                    gone = true;
+                    crate::utils::prompt::cancel_session(true);
+                    stop();
                     view.stopping = true;
                     view.abandon_questions();
                     if report.is_some() {
                         break Action::Exit;
                     }
+                    crate::workflow_exec::mark_interrupted();
                 }
             },
-            _ = &mut signal, if !signaled => {
-                signaled = true;
-                stop.stop();
-                view.stopping = true;
-                view.abandon_questions();
+            _ = &mut signal => {
+                signal = Box::pin(crate::workflow_exec::stop_requested());
+                // Not a key: Ctrl-C arrives as one while this screen is
+                // open. So nobody answers what comes after it either.
+                crate::utils::prompt::cancel_session(false);
+                if report.is_some() {
+                    break Action::Exit;
+                }
+                if signaled && escalates(interrupted_at) {
+                    break Action::ForceQuit;
+                }
+                if !signaled {
+                    signaled = true;
+                    stop();
+                    view.stopping = true;
+                    view.abandon_questions();
+                    crate::workflow_exec::mark_interrupted();
+                    interrupted_at.get_or_insert_with(Instant::now);
+                }
             }
             _ = tick.tick() => view.tick = view.tick.wrapping_add(1),
         }
@@ -594,7 +657,17 @@ async fn run_on_screen(
     drop(keys);
     drop(screen);
     for notice in &view.experimental_notices {
-        eprintln!("{notice}");
+        tell!("{notice}");
+    }
+    if action == Action::ForceQuit {
+        // The screen is closed: the terminal is the user's again.
+        tell!(
+            "{}",
+            console::style("Quit without waiting for the run to stop.")
+                .yellow()
+                .bold()
+        );
+        crate::workflow_exec::quit_now();
     }
 
     // Wait for the engine if the screen closed first.
@@ -614,7 +687,7 @@ async fn run_on_screen(
         format: settings.format,
     };
     print_record(&view);
-    crate::workflow_exec::print_ending(&outcome, settings.format, !dry_run);
+    crate::workflow_exec::print_ending(&outcome, settings.format, !dry_run, settings.show_output);
     Ok((outcome, action))
 }
 
@@ -641,11 +714,11 @@ fn receive(view: &mut RunView, summary: &Summary, message: Message) {
                 view.ask_agent(choices, reply);
             }
         }
-        Message::Choice(question, options, reply) => {
+        Message::Choice(question, options, selected, reply) => {
             if view.stopping {
                 let _ = reply.send(None);
             } else {
-                view.ask_choice(question, options, reply);
+                view.ask_choice(question, options, selected, reply);
             }
         }
         Message::Withdrawn => view.withdraw_approval(),
@@ -712,7 +785,7 @@ fn print_record(view: &RunView) {
     ) {
         lines.push(style("Done").green().bold().to_string());
     }
-    eprintln!("{}", lines.join("\n"));
+    tell!("{}", lines.join("\n"));
 }
 
 #[cfg(test)]
@@ -855,6 +928,7 @@ mod withdraw_tests {
             },
             "Which one?",
             &["a".into(), "b".into()],
+            "a",
         );
         assert_eq!(choice, None);
         assert!(matches!(screen.join().unwrap(), Some(Message::Withdrawn)));

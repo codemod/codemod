@@ -10,7 +10,7 @@
 
 use super::{range_of, Builder};
 use language_core::{ByteRange, SymbolKind};
-use language_flow::facts::{DeclaredType, TypeDecl, TypeMember, TypeName};
+use language_flow::facts::{CallbackSignature, DeclaredType, TypeDecl, TypeMember, TypeName};
 use oxc::ast::ast::*;
 use oxc::ast::AstKind;
 use oxc::semantic::{ReferenceId, SymbolFlags};
@@ -289,7 +289,7 @@ impl<'s, 'a> Builder<'s, 'a> {
     /// A class's methods and fields, with their declared types, including
     /// methods with no body (`declare class`, a `.d.ts`, `abstract`).
     fn class_members(&mut self, decl: u32, class: &Class<'a>) {
-        for element in &class.body.body {
+        for (index, element) in class.body.body.iter().enumerate() {
             match element {
                 ClassElement::MethodDefinition(method)
                     if method.kind != MethodDefinitionKind::Constructor && !method.computed =>
@@ -303,6 +303,9 @@ impl<'s, 'a> Builder<'s, 'a> {
                         _ => SymbolKind::Property,
                     };
                     self.member(decl, &method.key, method.span, kind, method.r#static, ty);
+                    if kind == SymbolKind::Method && method.value.body.is_some() {
+                        self.method_callbacks(method, &class.body.body[..index]);
+                    }
                 }
                 ClassElement::PropertyDefinition(property) if !property.computed => {
                     let ty = self.annotation(property.type_annotation.as_deref());
@@ -317,6 +320,79 @@ impl<'s, 'a> Builder<'s, 'a> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    fn method_callbacks(&mut self, method: &MethodDefinition<'a>, preceding: &[ClassElement<'a>]) {
+        let name = method.key.static_name();
+        if name.is_none() {
+            return;
+        }
+        // TypeScript puts a method's overloads immediately before its body.
+        // Do not use the (often wider) implementation signature in that case.
+        let mut signatures = Vec::new();
+        for element in preceding.iter().rev() {
+            let ClassElement::MethodDefinition(overload) = element else {
+                break;
+            };
+            if overload.value.body.is_some()
+                || overload.computed
+                || overload.r#static != method.r#static
+                || overload.key.static_name() != name
+            {
+                break;
+            }
+            signatures.push(self.callback_signature(&overload.value.params));
+        }
+        if signatures.is_empty() {
+            signatures.push(self.callback_signature(&method.value.params));
+        }
+        self.save_callbacks(method.value.span, signatures);
+    }
+
+    fn callback_signature(&mut self, params: &FormalParameters<'a>) -> CallbackSignature {
+        let mut callbacks = Vec::new();
+        for (index, param) in params.items.iter().enumerate() {
+            let Some(annotation) = &param.pattern.type_annotation else {
+                continue;
+            };
+            let mut ty = &annotation.type_annotation;
+            while let TSType::TSParenthesizedType(inner) = ty {
+                ty = &inner.type_annotation;
+            }
+            if let TSType::TSFunctionType(callback) = ty {
+                let types = callback
+                    .params
+                    .items
+                    .iter()
+                    .map(|p| self.annotation(p.pattern.type_annotation.as_deref()))
+                    .collect();
+                callbacks.push((index, types));
+            }
+        }
+        let min_args = params
+            .items
+            .iter()
+            .rposition(|p| {
+                !p.pattern.optional
+                    && !matches!(&p.pattern.kind, BindingPatternKind::AssignmentPattern(_))
+            })
+            .map_or(0, |index| index + 1);
+        CallbackSignature {
+            min_args,
+            max_args: if params.rest.is_some() {
+                usize::MAX
+            } else {
+                params.items.len()
+            },
+            callbacks,
+        }
+    }
+
+    fn save_callbacks(&mut self, span: Span, signatures: Vec<CallbackSignature>) {
+        if signatures.iter().any(|s| !s.callbacks.is_empty()) {
+            let node = self.node(span);
+            self.flow.callback_signatures.insert(node, signatures);
         }
     }
 

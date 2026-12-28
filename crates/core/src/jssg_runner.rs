@@ -22,8 +22,8 @@ use codemod_sandbox::sandbox::runtime_module::{
 use codemod_sandbox::utils::project_discovery::find_tsconfig;
 pub use language_core::EntryPointRule;
 use language_core::SemanticProvider;
-use semantic_factory::LazySemanticProvider;
-pub use semantic_factory::SemanticTypes;
+use semantic_factory::{LazySemanticProvider, SemanticConfig};
+pub use semantic_factory::{SemanticTypes, SemanticWalk};
 
 use crate::confined_semantic::ConfinedProvider;
 use serde_json::Value;
@@ -37,8 +37,10 @@ pub enum SemanticMode {
     None,
     File,
     /// Workspace-wide, rooted here, with types from the TypeScript 7
-    /// checker when `types` is `SemanticTypes::Ts7`.
-    Workspace(PathBuf, SemanticTypes),
+    /// checker when `types` is `SemanticTypes::Ts7`. `SemanticWalk::Selection`
+    /// keeps whole-workspace lookups to the files handed over up front and
+    /// those lookups resolve to (`forEachFile({ semanticScope: "selection" })`).
+    Workspace(PathBuf, SemanticTypes, SemanticWalk),
 }
 
 pub struct JssgRunRequest {
@@ -119,6 +121,13 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
     RUNTIME.with(|runtime| tokio::task::LocalSet::new().block_on(runtime, future))
 }
 
+/// Drop the semantic analyses kept across steps (see
+/// [`semantic_factory::release_kept_analyses`]), when a run ends in a host
+/// that outlives it.
+pub fn release_kept_analyses() {
+    semantic_factory::release_kept_analyses();
+}
+
 /// The semantic analysis `mode` asks for, kept to `target`
 /// ([`ConfinedProvider`]). In workspace mode it is told about `files` up
 /// front, as `run_jssg` does with the files it runs on; others are read
@@ -128,19 +137,77 @@ pub fn semantic_provider(
     files: &[PathBuf],
     target: &Path,
 ) -> Option<Arc<dyn SemanticProvider>> {
+    semantic_provider_for(mode, files, target, false)
+}
+
+/// [`semantic_provider`], resolving modules as codemod 2.1 did when
+/// `resolution_2_1` (a run in 2.1 compatibility mode).
+pub fn semantic_provider_for(
+    mode: &SemanticMode,
+    files: &[PathBuf],
+    target: &Path,
+    resolution_2_1: bool,
+) -> Option<Arc<dyn SemanticProvider>> {
+    let selection: Vec<(PathBuf, String)> = match mode {
+        SemanticMode::Workspace(..) => {
+            // Only files inside the target are read.
+            let root = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+            files
+                .iter()
+                .filter(|file| ConfinedProvider::contains_path(&root, file))
+                .filter_map(|file| Some((file.clone(), std::fs::read_to_string(file).ok()?)))
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    semantic_provider_seeded(mode, &selection, &[], target, resolution_2_1)
+}
+
+/// [`semantic_provider_for`] with the texts given rather than read:
+/// `selection`, a step's files with their current text, is told about up
+/// front (in workspace mode), after `others`, texts a lookup reads if it
+/// resolves into them (a dry run's pending edits; `None`: removed). With
+/// `SemanticWalk::Selection`, `selection` is also the only set of files
+/// whole-workspace lookups search: `others` are never searched.
+pub fn semantic_provider_seeded(
+    mode: &SemanticMode,
+    selection: &[(PathBuf, String)],
+    others: &[(PathBuf, Option<String>)],
+    target: &Path,
+    resolution_2_1: bool,
+) -> Option<Arc<dyn SemanticProvider>> {
+    let root = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    let selection: Vec<&(PathBuf, String)> = selection
+        .iter()
+        .filter(|(file, _)| ConfinedProvider::contains_path(&root, file))
+        .collect();
     let inner: Arc<dyn SemanticProvider> = match mode {
         SemanticMode::None => return None,
         SemanticMode::File => Arc::new(LazySemanticProvider::file_scope()),
-        SemanticMode::Workspace(root, types) => Arc::new(
-            LazySemanticProvider::workspace_scope_with_types(root.clone(), *types),
-        ),
+        SemanticMode::Workspace(root, types, walk) => {
+            let universe = (*walk == SemanticWalk::Selection).then(|| {
+                Arc::new(
+                    selection
+                        .iter()
+                        .map(|(file, _)| file.clone())
+                        .collect::<Vec<_>>(),
+                )
+            });
+            Arc::new(LazySemanticProvider::new(
+                SemanticConfig::workspace_scope(root.clone())
+                    .with_types(*types)
+                    .with_selection(universe)
+                    .with_2_1_resolution(resolution_2_1),
+            ))
+        }
     };
     let provider = Arc::new(ConfinedProvider::new(inner, target));
     if matches!(mode, SemanticMode::Workspace(..)) {
-        for file in files.iter().filter(|file| provider.contains(file)) {
-            if let Ok(content) = std::fs::read_to_string(file) {
-                let _ = provider.notify_file_processed(file, &content);
-            }
+        for (file, text) in others.iter().filter(|(file, _)| provider.contains(file)) {
+            let _ = provider.notify_file_processed(file, text.as_deref().unwrap_or(""));
+        }
+        for (file, text) in selection {
+            let _ = provider.notify_file_processed(file, text);
         }
     }
     Some(provider)
@@ -421,8 +488,12 @@ pub fn run_jssg(request: JssgRunRequest) -> Result<JssgRunOutcome, String> {
 /// `[warn]` / `[progress]` with the event's metadata.
 /// A `codemod/runtime` event or `console` line as a step log line.
 pub fn format_runtime_event(event: &RuntimeEvent) -> String {
-    if event.meta.as_deref() == Some("console") {
-        return event.message.clone();
+    match event.meta.as_deref() {
+        Some("console") => return event.message.clone(),
+        Some(codemod_sandbox::sandbox::runtime_module::NOTICE_META) => {
+            return format!("[warn] {}", event.message)
+        }
+        _ => {}
     }
     let prefix = match event.kind {
         RuntimeEventKind::Warn => "[warn]",

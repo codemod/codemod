@@ -1,13 +1,13 @@
 // Repo health checks for codemod/codemod, run with the codemod CLI itself.
 //
-//   npx codemod@2.0.0-alpha.8 workflow run -w .codemod/workflows/health.ts --target .
+//   npx codemod workflow run -w .codemod/workflows/health.ts --target .
 //
 // Read-only: each check is a step that returns a `Check`, and the workflow
 // returns one `Report` (see ./lib/report.ts). When a check fails, the run
 // fails with the report as its output and exits 2.
 
 import { dependencyGraph, semver } from "codemod/deps";
-import { forEachFile, step } from "codemod/workflow";
+import { step } from "codemod/workflow";
 import { type Check, type Finding, finish } from "./lib/report.ts";
 
 // ── 1. Single-version crates ────────────────────────────────────────────
@@ -19,31 +19,6 @@ const SINGLE_VERSION_CRATES = ["crossterm"];
 
 /** The crate whose graph counts, as `cargo tree -p codemod` (dev and build deps included). */
 const ROOT_CRATE = "codemod";
-
-// ── 2. `codemod@latest` pins ────────────────────────────────────────────
-// `codemod@latest` is 1.x while v2 ships on the `alpha` tag, so a v2 doc or
-// hint that says `npx codemod@latest` sends people to the wrong CLI.
-
-/** Where users read commands: docs, CLI (and MCP) messages, the npm README, `init` templates. */
-const USER_FACING = [
-  "docs/**/*.mdx",
-  "crates/cli/src/**/*.rs",
-  "crates/mcp/src/**/*.rs",
-  "crates/cli/src/templates/**",
-  "crates/cli/npm/README.md",
-];
-
-/** The pin, with the command around it when there is one. */
-const LATEST_PIN = /(?:(?:npx|bunx|pnpm dlx|yarn dlx|npm (?:i|install) -g)\s+)?codemod@latest\b/g;
-
-/**
- * Lines allowed to say `codemod@latest`. Each pattern, and why:
- * - `1.x`: the line says that @latest is 1.x, which is exactly what we want people to read.
- */
-const ALLOWED_LINES = [/\b1\.x\b/];
-
-/** Rust test modules hold test data, not messages: `#[cfg(test)]` then `mod`. */
-const RUST_TEST_MODULE = /^\s*#\[cfg\(test\)\]\s*\n\s*(?:pub(?:\(\w+\))?\s+)?mod\s/m;
 
 export default async function main() {
   const crates = await step(
@@ -93,34 +68,5 @@ export default async function main() {
     }),
   );
 
-  const pins = await step(
-    "codemod@latest pins",
-    forEachFile({ include: USER_FACING, containing: "codemod@latest" }, (file) => {
-      let text = file.text;
-      if (file.path.endsWith(".rs")) text = text.split(RUST_TEST_MODULE)[0];
-      const found: Finding[] = [];
-      text.split("\n").forEach((line, index) => {
-        if (ALLOWED_LINES.some((allowed) => allowed.test(line))) return;
-        for (const match of line.matchAll(LATEST_PIN)) {
-          found.push({
-            message: `\`${match[0]}\` installs 1.x; pin the v2 version`,
-            file: file.path,
-            line: index + 1,
-          });
-        }
-      });
-      return found.length ? found : undefined;
-    }),
-  );
-
-  const pinFindings = pins.outputs.flatMap((found) => [...found]);
-  const latest: Check = {
-    id: "latest-pins",
-    title: "No `codemod@latest` in user-facing text",
-    status: pinFindings.length ? "fail" : "pass",
-    metrics: { pins: pinFindings.length, files: pins.outputs.length },
-    findings: pinFindings,
-  };
-
-  return finish({ workflow: "health", checks: [crates, latest] });
+  return finish({ workflow: "health", checks: [crates] });
 }

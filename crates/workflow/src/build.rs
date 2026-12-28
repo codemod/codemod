@@ -47,6 +47,33 @@ pub fn is_flow_module(specifier: &str) -> bool {
     codemod_module(specifier) == Some("workflow")
 }
 
+/// Whether the file imports `step` or `forEachFile` as a named value from
+/// `codemod/workflow`. Used as a workflow hint for tools that take an
+/// individual transform; re-exports and indirect imports are not evidence.
+pub fn imports_workflow_steps(path: &Path, text: &str) -> bool {
+    use oxc::ast::ast::ModuleDeclaration;
+
+    let allocator = Allocator::default();
+    let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
+    let parsed = Parser::new(&allocator, text, source_type).parse();
+    parsed.program.body.iter().any(|statement| {
+        let Some(ModuleDeclaration::ImportDeclaration(import)) = statement.as_module_declaration()
+        else {
+            return false;
+        };
+        !import.import_kind.is_type()
+            && is_flow_module(&import.source.value)
+            && import.specifiers.iter().flatten().any(|specifier| {
+                matches!(
+                    specifier,
+                    ImportDeclarationSpecifier::ImportSpecifier(s)
+                        if !s.import_kind.is_type()
+                            && matches!(s.imported.name().as_str(), "step" | "forEachFile")
+                )
+            })
+    })
+}
+
 /// Specifier of the dependency module: `dependencyGraph`, `registry` and
 /// `semver`.
 pub const DEPS_MODULE: &str = "codemod/deps";
@@ -85,6 +112,10 @@ pub fn is_ast_grep_handler(source: &str, imported: Option<&str>) -> bool {
 /// Specifier of the semantic module: the analyses (`symbols`, `dataflow`,
 /// `callGraph`, ...) and the node and file queries (`mutations`, ...).
 pub const SEMANTIC_MODULE: &str = "codemod/semantic";
+
+pub(crate) fn is_semantic_module(specifier: &str) -> bool {
+    codemod_module(specifier) == Some("semantic")
+}
 
 /// Exports that moved from `codemod/ast-grep` to `codemod/semantic` (in
 /// 2.1, before either was released there).
@@ -1018,6 +1049,7 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
     let mut callbacks = BTreeMap::new();
     let mut splices: Vec<(Span, String)> = Vec::new();
     let mut node_splices: Vec<(Span, String)> = Vec::new();
+    let mut needs_typed = false;
     for &(span, kind) in &outermost {
         let parts = analysis.callback_parts(span, kind)?;
         let callback_source = &source[span.start as usize..span.end as usize];
@@ -1089,6 +1121,20 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
         if matches!(kind, Isolated::ShardFunction | Isolated::ShardFilter) {
             node_splices.push((span, reference.clone()));
         }
+        // A Node.js host runs these in place, as the functions they are,
+        // and cannot tell from one what its module imports. Where that is
+        // `types` (through a helper too), the function is marked, around
+        // it: its text, which the host identifies it by, stays as written.
+        if matches!(kind, Isolated::Callback | Isolated::FunctionStep)
+            && crate::tasks::isolate::imported_analyses(&module).contains(&"types")
+        {
+            needs_typed = true;
+            node_splices.push((
+                Span::new(span.start, span.start),
+                format!("{}(", crate::imported::TYPED_REFERENCE),
+            ));
+            node_splices.push((Span::new(span.end, span.end), ")".to_string()));
+        }
         splices.push((span, reference));
         callbacks.insert(id, module);
     }
@@ -1158,6 +1204,12 @@ pub fn build(file: &str, source: &str) -> Result<Built, BuildError> {
             names.push(format!(
                 "__importedCallback as {}",
                 crate::imported::IMPORTED_REFERENCE
+            ));
+        }
+        if needs_typed {
+            names.push(format!(
+                "__typedCallback as {}",
+                crate::imported::TYPED_REFERENCE
             ));
         }
         // At the end, so every line stays where it was: imports are hoisted.
@@ -2303,8 +2355,9 @@ fn callback_call(path: &Path, text: &str) -> Option<&'static str> {
 
 /// Every module a JavaScript or TypeScript file imports, re-exports,
 /// imports dynamically (with a string) or `require`s.
-/// The analyses a callback reaches only through the relative files it
-/// imports (`files`, or read here from the module's relative imports), as
+/// The analyses a callback reaches only through the files it imports
+/// (`files`, or read here from the module's relative imports, and the
+/// helpers in packages it imports), as
 /// an import line for the module. The step's scope and the TypeScript
 /// checker follow the analyses a callback's module imports, so a helper
 /// file that imports `types` turns types on for the step that calls it.
@@ -2325,6 +2378,12 @@ fn helper_analyses(base: &Path, module: &str, files: Option<&str>) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
     };
+    // Helpers in packages too, and the files those import.
+    let mut text = text;
+    for helper in crate::api_compat::semantic_helpers(&base.join("callback.ts"), module) {
+        text.push('\n');
+        text.push_str(&helper);
+    }
     let own = crate::tasks::isolate::imported_analyses(module);
     let names: Vec<String> = crate::tasks::isolate::imported_analyses(&text)
         .into_iter()
@@ -2332,7 +2391,16 @@ fn helper_analyses(base: &Path, module: &str, files: Option<&str>) -> String {
         .map(|analysis| format!("{analysis} as __helper_{analysis}"))
         .collect();
     if names.is_empty() {
-        String::new()
+        // A helper that uses codemod/semantic in a way not read above: the
+        // module says it uses it, so 2.1 compatibility mode keeps 2.2's
+        // resolution for it.
+        let reached = !crate::api_compat::imports_semantic(module)
+            && crate::api_compat::imports_semantic(&text);
+        if reached {
+            "import \"codemod/semantic\";\n".to_string()
+        } else {
+            String::new()
+        }
     } else {
         format!(
             "import {{ {} }} from \"codemod/semantic\";\n",
@@ -2353,10 +2421,22 @@ pub(crate) fn module_specifiers(path: &Path, text: &str) -> Vec<String> {
             continue;
         };
         match declaration {
-            ModuleDeclaration::ImportDeclaration(import) if !import.import_kind.is_type() => {
+            ModuleDeclaration::ImportDeclaration(import)
+                if !import.import_kind.is_type()
+                    && !import.specifiers.as_ref().is_some_and(|specifiers| {
+                        !specifiers.is_empty()
+                            && specifiers.iter().all(|s| {
+                                matches!(s, ImportDeclarationSpecifier::ImportSpecifier(s) if s.import_kind.is_type())
+                            })
+                    }) =>
+            {
                 specifiers.push(import.source.value.to_string())
             }
-            ModuleDeclaration::ExportNamedDeclaration(export) if !export.export_kind.is_type() => {
+            ModuleDeclaration::ExportNamedDeclaration(export)
+                if !export.export_kind.is_type()
+                    && (export.specifiers.is_empty()
+                        || export.specifiers.iter().any(|s| !s.export_kind.is_type())) =>
+            {
                 if let Some(source) = &export.source {
                     specifiers.push(source.value.to_string());
                 }

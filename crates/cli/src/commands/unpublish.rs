@@ -82,14 +82,15 @@ pub async fn handler(args: &Command) -> Result<()> {
         .ok_or_else(|| {
             anyhow!(
                 "Not authenticated with registry: {}. Run '{}' first.",
-                registry_url,
+                butterflow_core::registry::redact_url(&registry_url),
                 crate::utils::cli_command::npx_codemod("login")
             )
         })?;
 
     info!(
         "Unpublishing package: {} from registry: {}",
-        args.package, registry_url
+        args.package,
+        butterflow_core::registry::redact_url(&registry_url)
     );
 
     if args.dry_run {
@@ -100,7 +101,10 @@ pub async fn handler(args: &Command) -> Result<()> {
         } else {
             println!("📦 Package: {} (all versions)", args.package);
         }
-        println!("🌐 Registry: {registry_url}");
+        println!(
+            "🌐 Registry: {}",
+            butterflow_core::registry::redact_url(&registry_url)
+        );
         println!();
         println!("Run without --dry-run to perform the actual unpublish operation.");
         return Ok(());
@@ -177,6 +181,7 @@ fn confirm_unpublish(package: &str, version: Option<&str>, force: bool) -> Resul
     println!("   Users who depend on this package may experience build failures.");
     println!();
 
+    let _exit = crate::utils::prompt::ExitWithTerminal::new();
     let confirmed = Confirm::new("Are you sure you want to continue?")
         .with_default(false)
         .prompt()
@@ -269,8 +274,9 @@ async fn unpublish_package(
 
 fn format_package_name(package: &UnpublishedPackage) -> String {
     if let Some(scope) = &package.scope {
-        format!("{}/{}", scope, package.name)
+        butterflow_core::registry::package_selector(None, Some(scope), &package.name, None)
     } else {
+        // Unlike `run`, `unpublish` always addresses the REST name directly.
         package.name.clone()
     }
 }

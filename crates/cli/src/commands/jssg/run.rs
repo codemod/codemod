@@ -23,7 +23,7 @@ use codemod_sandbox::utils::project_discovery::find_tsconfig;
 use codemod_telemetry::send_event::BaseEvent;
 use language_core::SemanticProvider;
 use log::{debug, error, warn};
-use semantic_factory::LazySemanticProvider;
+use semantic_factory::{LazySemanticProvider, SemanticConfig};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::{
@@ -99,6 +99,9 @@ pub struct Command {
     /// Open a web-based execution report after the run completes
     #[arg(long)]
     pub report: bool,
+
+    #[command(flatten)]
+    pub share: crate::utils::report_prompt::ShareFlags,
 
     /// Has no effect: workflows no longer keep state to print. Kept so
     /// existing commands still parse.
@@ -197,11 +200,17 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     let params = parse_params(args.params.as_deref().unwrap_or(&[]))
         .map_err(|e| anyhow::anyhow!("Failed to parse parameters: {}", e))?;
 
-    // Create semantic provider once, shared across all files
+    let compat_mode = super::compat_mode(args.compat.as_deref(), js_file_path);
+    // Create semantic provider once, shared across all files. 2.1
+    // compatibility mode resolves modules as 2.1 did, unless the transform
+    // uses codemod/semantic (2.2's), itself or through what it imports.
+    let resolution_2_1 =
+        compat_mode && !codemod_workflow::api_compat::reaches_semantic(js_file_path);
     let semantic_provider: Option<Arc<dyn SemanticProvider>> =
         if let Some(workspace_root) = &args.semantic_workspace {
-            Some(Arc::new(LazySemanticProvider::workspace_scope(
-                workspace_root.clone(),
+            Some(Arc::new(LazySemanticProvider::new(
+                SemanticConfig::workspace_scope(workspace_root.clone())
+                    .with_2_1_resolution(resolution_2_1),
             )))
         } else {
             Some(Arc::new(LazySemanticProvider::file_scope()))
@@ -221,10 +230,13 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         }
     }
 
-    let compat = super::compat_mode(args.compat.as_deref(), js_file_path).then(|| {
-        codemod_sandbox::ApiCompat {
-            workspace: args.semantic_workspace.is_some(),
-        }
+    // 2.1 compatibility mode: what codemod 1.x's `codemod:metrics` counts
+    // in any file of the run, for the report's `metrics`.
+    let v1_metrics = codemod_sandbox::v1_metrics::MetricsContext::new();
+    let compat = compat_mode.then(|| codemod_sandbox::ApiCompat {
+        workspace: args.semantic_workspace.is_some(),
+        root: None,
+        metrics: Some(v1_metrics.clone()),
     });
     let capabilities_for_closure = config.capabilities.clone();
     let language: codemod_sandbox::CodemodLang = args
@@ -232,13 +244,22 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         .clone()
         .parse()
         .unwrap_or_else(|_| panic!("Invalid language: {}", args.language));
-    let runtime_event_output = super::RuntimeEventOutput::stdout();
+    let runtime_event_output = super::RuntimeEventOutput::stdout().for_package(
+        codemod_workflow::api_compat::script_package_name(js_file_path),
+    );
 
     // Create diff config for dry-run mode
     let diff_config = DiffConfig::with_color_control(args.no_color);
 
-    // Always collect diffs so we can offer report interactively
-    let diff_collector: Option<Arc<Mutex<Vec<FileDiff>>>> = Some(Arc::new(Mutex::new(Vec::new())));
+    // Collect diffs only when a report can be shown or shared: a real run
+    // otherwise keeps every written file's text until it ends for nothing.
+    let keep_diffs = wants_report_diffs(
+        args.report,
+        args.share.share,
+        crate::utils::interactive::is_interactive(args.no_interactive),
+    );
+    let diff_collector: Option<Arc<Mutex<Vec<FileDiff>>>> =
+        keep_diffs.then(|| Arc::new(Mutex::new(Vec::new())));
     let execution_errors = Mutex::new(Vec::<String>::new());
     let recovered = AtomicUsize::new(0);
     let target_directory_for_report = target_directory.clone();
@@ -256,6 +277,34 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     // remove, so renaming a symlink removes the link, not its target) and
     // the new path.
     let renames = Mutex::new(BTreeMap::<PathBuf, (PathBuf, PathBuf)>::new());
+    // A real run writes files as transforms release them, maybe more than
+    // once: each file's text before its first write and after its last, for
+    // the report.
+    let written = Arc::new(Mutex::new(
+        BTreeMap::<PathBuf, (Option<String>, String)>::new(),
+    ));
+    let note_written = |path: &Path, before: Option<String>, after: &str| {
+        if keep_diffs {
+            note_write(&written, path, before, after);
+        }
+    };
+    // 2.1's `root.write()` writes past `pending`: what it wrote (or, in a
+    // dry run, would have) is reported with the rest.
+    let direct_dry = Arc::new(Mutex::new(Vec::<(PathBuf, Option<String>, String)>::new()));
+    {
+        let written = Arc::clone(&written);
+        let direct_dry = Arc::clone(&direct_dry);
+        pending.observe_direct_writes(Arc::new(move |path, before, after, dry_run| {
+            if dry_run {
+                direct_dry
+                    .lock()
+                    .unwrap()
+                    .push((path.to_path_buf(), before, after.to_string()));
+            } else if keep_diffs {
+                note_write(&written, path, before, after);
+            }
+        }));
+    }
     let write_released = || {
         if config.dry_run {
             return;
@@ -266,7 +315,13 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             if let Some(ref provider) = semantic_provider {
                 let _ = provider.snapshot_content(path);
             }
+            let before = if keep_diffs {
+                std::fs::read_to_string(path).ok()
+            } else {
+                None
+            };
             std::fs::write(path, text)?;
+            note_written(path, before, text);
             Ok(())
         }) {
             execution_errors.lock().unwrap().push(format!(
@@ -332,6 +387,13 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
                 target_directory: &target_directory,
                 pending_files: Some(pending.clone()),
             };
+            // What this attempt counts is added to the run's once it is not
+            // to be done again.
+            let attempt_metrics = v1_metrics.attempt();
+            let compat = compat.clone().map(|compat| codemod_sandbox::ApiCompat {
+                metrics: Some(attempt_metrics.clone()),
+                ..compat
+            });
             let result = runtime.block_on(execute_codemod_with_quickjs_compat(options, compat));
 
             // It gave way to another file's transform that was waiting for a
@@ -351,6 +413,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
                 ));
                 return;
             }
+            attempt_metrics.keep();
 
             let outcome = match result {
                 Ok(CodemodOutput {
@@ -435,6 +498,18 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
 
     // Every file is done: apply what is left (everything, in a dry run).
     let mut renames = renames.into_inner().unwrap();
+    // Each renamed file's new path, by the path it was given as and its
+    // canonical path: the report shows a file under the path it had, and
+    // withholds its diff when either path may hold secrets.
+    let mut moved: HashMap<PathBuf, PathBuf> = HashMap::new();
+    // A renamed file's earlier writes are recorded under its canonical path:
+    // its rename is recorded there too, so it is one change.
+    let mut canonical_of: HashMap<PathBuf, PathBuf> = HashMap::new();
+    for (canonical, (given, to)) in &renames {
+        moved.insert(canonical.clone(), to.clone());
+        moved.insert(given.clone(), to.clone());
+        canonical_of.insert(given.clone(), canonical.clone());
+    }
     type Change = (PathBuf, Option<String>, String, Option<PathBuf>);
     let mut changes: Vec<Change> = pending
         .changed()
@@ -457,6 +532,66 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             .map(|(path, content)| (path, None, content, None)),
     );
     changes.sort();
+
+    // A dry run's `root.write()` calls, each file from its text on disk to
+    // the last text written. A file its own transform changed too is one
+    // change, as in a real run: both edits on its text on disk.
+    let mut direct: BTreeMap<PathBuf, (Option<String>, String)> = BTreeMap::new();
+    for (path, before, after) in std::mem::take(&mut *direct_dry.lock().unwrap()) {
+        direct
+            .entry(path)
+            .or_insert_with(|| (before, String::new()))
+            .1 = after;
+    }
+    if !direct.is_empty() {
+        let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let mut by_canonical: HashMap<PathBuf, PathBuf> = direct
+            .keys()
+            .map(|path| (canonical(path), path.clone()))
+            .collect();
+        for (path, original, content, _) in &mut changes {
+            let Some(original) = original.as_deref() else {
+                continue;
+            };
+            let Some(key) = by_canonical.remove(&canonical(path)) else {
+                continue;
+            };
+            let (before, after) = direct.remove(&key).unwrap_or_default();
+            if before.as_deref() == Some(original) {
+                *content = merge_edits(original, content, &after);
+            } else {
+                // The transform started from other text: the write is last.
+                *content = after;
+            }
+        }
+    }
+
+    let report_diff = |path: &Path, original: &str, content: &str| {
+        let Some(ref collector) = diff_collector else {
+            return;
+        };
+        let plain_config = DiffConfig {
+            color: false,
+            ..DiffConfig::default()
+        };
+        let mut plain_diff = generate_unified_diff(
+            path,
+            original,
+            content,
+            &plain_config,
+            DiffMetadata {
+                step_id: Some("jssg".to_string()),
+                step_name: Some("JSSG".to_string()),
+                ..DiffMetadata::default()
+            },
+        );
+        plain_diff.sensitive |= moved.get(path).is_some_and(|to| {
+            butterflow_core::report::is_sensitive_share_path(&to.to_string_lossy())
+        });
+        if let Ok(mut diffs) = collector.lock() {
+            diffs.push(plain_diff);
+        }
+    };
 
     for (change_path, original, content, rename_to) in &changes {
         let write_path = rename_to.as_deref().unwrap_or(change_path);
@@ -496,6 +631,13 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             if let Some(ref provider) = semantic_provider {
                 let _ = provider.notify_file_processed(write_path, content);
             }
+            note_written(
+                canonical_of
+                    .get(change_path)
+                    .map_or(change_path.as_path(), PathBuf::as_path),
+                original.clone(),
+                content,
+            );
         } else {
             // Dry-run mode: print diff
             if rename_to.is_some() {
@@ -514,29 +656,36 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             );
             diff.print();
 
-            // Collect plain-text diff for report
-            if let Some(ref collector) = diff_collector {
-                let plain_config = DiffConfig {
-                    color: false,
-                    ..DiffConfig::default()
-                };
-                let plain_diff = generate_unified_diff(
-                    change_path,
-                    original.as_deref().unwrap_or_default(),
-                    content,
-                    &plain_config,
-                    DiffMetadata {
-                        step_id: Some("jssg".to_string()),
-                        step_name: Some("JSSG".to_string()),
-                        ..DiffMetadata::default()
-                    },
-                );
-                if let Ok(mut diffs) = collector.lock() {
-                    diffs.push(plain_diff);
-                }
-            }
+            report_diff(
+                change_path,
+                original.as_deref().unwrap_or_default(),
+                content,
+            );
 
             debug!("Would modify file (dry run): {}", change_path.display());
+        }
+    }
+    // A dry run's `root.write()` calls to files no transform changed.
+    for (path, (before, after)) in direct {
+        let before = before.unwrap_or_default();
+        if before != after {
+            generate_unified_diff(
+                &path,
+                &before,
+                &after,
+                &diff_config,
+                DiffMetadata::default(),
+            )
+            .print();
+            report_diff(&path, &before, &after);
+        }
+    }
+    // A real run's changes, each file once: from before its first write.
+    // A rename with the same text and a new empty file are changes too.
+    let written = std::mem::take(&mut *written.lock().unwrap());
+    for (path, (before, after)) in written {
+        if before.as_deref() != Some(after.as_str()) || moved.contains_key(&path) {
+            report_diff(&path, before.as_deref().unwrap_or_default(), &after);
         }
     }
 
@@ -580,14 +729,21 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         .map(|c| c.lock().unwrap().clone())
         .unwrap_or_default();
     let files_modified = collected_diffs.len();
+    // As 1.x: a run that only counted with codemod:metrics also offers the
+    // report, and shows the counts in the terminal when it isn't opened.
+    let counted = !v1_metrics.is_empty();
 
-    if crate::utils::report_prompt::should_show_report(
+    let show_report = args.share.should_show_report(
         args.report,
         args.no_interactive,
-        files_modified,
-    ) {
+        files_modified.max(usize::from(counted)),
+    );
+    if crate::utils::prompt::cancelled() {
+        return Ok(());
+    }
+    if show_report || args.share.share {
         let registry_client = create_registry_client(None)?;
-        let report = ExecutionReport::build(
+        let mut report = ExecutionReport::build(
             args.js_file.clone(),
             None,
             duration_ms,
@@ -607,8 +763,19 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
                 &registry_client.config.default_registry,
             ),
         ));
+        report.metrics = report_metrics(&v1_metrics);
 
-        crate::report_server::serve_report(report).await?;
+        use codemod_workflow::redact::{environment, Redactor};
+        crate::utils::report_prompt::share_and_show(
+            report,
+            std::sync::Arc::new(Redactor::with_env(environment())),
+            &args.share,
+            show_report,
+        )
+        .await?;
+    }
+    if !show_report && counted {
+        print!("{}", v1_metrics_table(&v1_metrics));
     }
 
     // Generate a 20-byte execution ID (160 bits of entropy for collision resistance)
@@ -636,6 +803,144 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     Ok(())
 }
 
+/// `base` with both `ours` and `theirs`' edits, by line: each edit `theirs`
+/// made is applied to `ours` where `ours` left those lines as they were.
+/// Where both changed the same lines, `theirs` wins, as the later write.
+fn merge_edits(base: &str, ours: &str, theirs: &str) -> String {
+    use similar::{capture_diff_slices, Algorithm, DiffOp};
+    let base_lines: Vec<&str> = base.split_inclusive('\n').collect();
+    let ours_lines: Vec<&str> = ours.split_inclusive('\n').collect();
+    let theirs_lines: Vec<&str> = theirs.split_inclusive('\n').collect();
+    // Where each base line is in `ours`, for the lines `ours` kept.
+    let mut in_ours: Vec<Option<usize>> = vec![None; base_lines.len() + 1];
+    for op in capture_diff_slices(Algorithm::Myers, &base_lines, &ours_lines) {
+        if let DiffOp::Equal {
+            old_index,
+            new_index,
+            len,
+        } = op
+        {
+            for i in 0..len {
+                in_ours[old_index + i] = Some(new_index + i);
+            }
+        }
+    }
+    in_ours[base_lines.len()] = Some(ours_lines.len());
+    // `theirs`' edits as (base range, new lines), mapped onto `ours`.
+    let mut edits: Vec<(usize, usize, &[&str])> = Vec::new();
+    for op in capture_diff_slices(Algorithm::Myers, &base_lines, &theirs_lines) {
+        let (old_index, old_len, new_index, new_len) = match op {
+            DiffOp::Equal { .. } => continue,
+            DiffOp::Delete {
+                old_index,
+                old_len,
+                new_index,
+            } => (old_index, old_len, new_index, 0),
+            DiffOp::Insert {
+                old_index,
+                new_index,
+                new_len,
+            } => (old_index, 0, new_index, new_len),
+            DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => (old_index, old_len, new_index, new_len),
+        };
+        // The lines it replaces (or the line it inserts before) must be
+        // unchanged in `ours`, in one piece.
+        let Some(start) = in_ours[old_index] else {
+            return theirs.to_string();
+        };
+        let kept =
+            (old_index..old_index + old_len).all(|i| in_ours[i] == Some(start + (i - old_index)));
+        if !kept {
+            return theirs.to_string();
+        }
+        edits.push((
+            start,
+            old_len,
+            &theirs_lines[new_index..new_index + new_len],
+        ));
+    }
+    let mut merged: Vec<&str> = ours_lines.clone();
+    for (start, len, lines) in edits.into_iter().rev() {
+        merged.splice(start..start + len, lines.iter().copied());
+    }
+    merged.concat()
+}
+
+/// Whether a run keeps its diffs: only `--report`, `--share` or a terminal
+/// that may be asked to open the report use them.
+fn wants_report_diffs(report: bool, share: bool, interactive: bool) -> bool {
+    report || share || interactive
+}
+
+/// Records a write of `path` for the report: its text before the first
+/// write and after the last.
+fn note_write(
+    written: &Mutex<BTreeMap<PathBuf, (Option<String>, String)>>,
+    path: &Path,
+    before: Option<String>,
+    after: &str,
+) {
+    let mut written = written.lock().unwrap();
+    let entry = written
+        .entry(path.to_path_buf())
+        .or_insert_with(|| (before, String::new()));
+    entry.1 = after.to_string();
+}
+
+/// What codemod 1.x's `codemod:metrics` counted (2.1 compatibility mode), as
+/// the report's `metrics`.
+fn report_metrics(
+    metrics: &codemod_sandbox::v1_metrics::MetricsContext,
+) -> HashMap<String, Vec<butterflow_core::report::ReportMetricEntry>> {
+    metrics
+        .get_all()
+        .into_iter()
+        .map(|(name, entries)| {
+            let entries = entries
+                .into_iter()
+                .map(|entry| butterflow_core::report::ReportMetricEntry {
+                    cardinality: entry.cardinality.into_iter().collect(),
+                    count: entry.count,
+                })
+                .collect();
+            (name, entries)
+        })
+        .collect()
+}
+
+/// 1.x's "Metrics:" table of what `codemod:metrics` counted: each metric's
+/// entries by count, largest first, as `key=value, ...: count` (just the
+/// count for an entry without labels).
+fn v1_metrics_table(metrics: &codemod_sandbox::v1_metrics::MetricsContext) -> String {
+    use std::fmt::Write;
+    let mut table = String::from("\nMetrics:\n");
+    for (name, mut entries) in metrics.get_all() {
+        if entries.is_empty() {
+            continue;
+        }
+        let _ = writeln!(table, "  {name}:");
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.count));
+        for entry in entries {
+            let labels: Vec<String> = entry
+                .cardinality
+                .iter()
+                .map(|(key, value)| format!("{key}={value}"))
+                .collect();
+            if labels.is_empty() {
+                let _ = writeln!(table, "    {}", entry.count);
+            } else {
+                let _ = writeln!(table, "    {}: {}", labels.join(", "), entry.count);
+            }
+        }
+    }
+    table
+}
+
 fn target_file_create(path: &Path, content: &str) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(parent) = path.parent() {
@@ -650,7 +955,35 @@ fn target_file_create(path: &Path, content: &str) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::missing_capability_flag;
+    use super::{merge_edits, missing_capability_flag, wants_report_diffs};
+
+    #[test]
+    fn an_unattended_run_without_report_or_share_keeps_no_diffs() {
+        // A --no-interactive run (CI, the performance guard) never shows a
+        // report: keeping every written file's text cost ~2 KB per file.
+        assert!(!wants_report_diffs(false, false, false));
+        assert!(wants_report_diffs(true, false, false));
+        assert!(wants_report_diffs(false, true, false));
+        assert!(wants_report_diffs(false, false, true));
+    }
+
+    #[test]
+    fn prints_what_codemod_metrics_counted_as_1x_did() {
+        let metrics = codemod_sandbox::v1_metrics::MetricsContext::new();
+        let label = |k: &str, v: &str| vec![(k.to_string(), v.to_string())];
+        metrics.increment("calls", label("arg", "1"), 2);
+        metrics.increment("calls", label("arg", "2"), 5);
+        metrics.increment(
+            "calls",
+            vec![("b".into(), "y".into()), ("a".into(), "x".into())],
+            1,
+        );
+        metrics.increment("total", vec![], 3);
+        assert_eq!(
+            super::v1_metrics_table(&metrics),
+            "\nMetrics:\n  calls:\n    arg=2: 5\n    arg=1: 2\n    a=x, b=y: 1\n  total:\n    3\n"
+        );
+    }
 
     #[test]
     fn names_the_flag_for_a_missing_capability() {
@@ -671,5 +1004,23 @@ mod tests {
         );
         assert_eq!(missing_capability_flag(&error("lodash")), None);
         assert_eq!(missing_capability_flag("Error: boom"), None);
+    }
+
+    #[test]
+    fn merge_edits_keeps_both_writes() {
+        let base = "a = 1\nb = 1\nc = 1\n";
+        assert_eq!(
+            merge_edits(
+                base,
+                "a = 2\nb = 1\nc = 1\n",
+                "a = 1\nb = 1\nc = 3\n// end\n"
+            ),
+            "a = 2\nb = 1\nc = 3\n// end\n"
+        );
+        // The same line changed by both: the later write wins.
+        assert_eq!(
+            merge_edits(base, "a = 2\nb = 1\nc = 1\n", "a = 9\nb = 1\nc = 1\n"),
+            "a = 9\nb = 1\nc = 1\n"
+        );
     }
 }
