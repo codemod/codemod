@@ -6,6 +6,7 @@ use std::fmt;
 use std::io::{self, IsTerminal, Write};
 use std::sync::Arc;
 mod agent_log_renderer;
+mod approval_refusal;
 mod ascii_art;
 mod assess_preflight;
 mod auth;

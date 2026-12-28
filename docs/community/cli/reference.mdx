@@ -340,7 +340,7 @@ A Codemod package is a directory containing `workflow.ts` (or a legacy `workflow
 - ✅ Multi-repo orchestration
 - ✅ Resuming long migrations
 
-**Learn more**: [Workflow Reference](/community/workflows/reference) (authoring API). Approvals and trust rules: [Approvals](/community/workflows/reference#approvals).
+**Learn more**: [Workflow Reference](/community/workflows/reference) (authoring API). Approvals: [Approvals](/community/workflows/reference#approvals). Trust rules: [Trust and approvals](/community/workflows/trust).
 
 Saved runs live under your data directory (`~/Library/Application Support/codemod/runs` on macOS). Set `CODEMOD_RUN_STORE_DIR` to store them elsewhere, or `CODEMOD_RUN_STORE=memory` to keep nothing. Dry runs are never saved. The layout of those files is internal: Codemod can read the store across releases in the same major version, but depend on the CLI and its JSON output rather than reading the files directly.
 
@@ -380,7 +380,7 @@ Package runs use the 2.0 engine by default. `codemod run --v1 <package>` (or `CO
 </ResponseField>
 
 <ResponseField name="--approve" type="boolean">
-  Give every approval the workflow asks for: `approval(...)` steps and manual nodes in `workflow.yaml`, and the steps that run or send something (shell commands, coding agents, HTTP requests, pull requests). Give only some kinds with `--approve=shell,http` (written with `=`; the kinds are `shell`, `agent`, `http`, `pull-request` and `approval`). Without it, an unattended run pauses at the first `approval(...)` and continues with `workflow resume --approve`. Trust rules for local vs registry packages, question ids, and reject vs pause: [Approvals](/community/workflows/reference#approvals).
+  Give every approval the workflow asks for: `approval(...)` steps and manual nodes in `workflow.yaml`, and the steps that run or send something (shell commands, coding agents, HTTP requests, pull requests). Give only some kinds with `--approve=shell,http` (written with `=`; the kinds are `shell`, `agent`, `http`, `pull-request` and `approval`). Without it, an unattended run pauses at the first `approval(...)` and continues with `workflow resume --approve`. An unattended run of a registry package without the kinds it needs does not start: it exits `1` and prints the command with the `--approve=<kinds>` to add. Trust rules for local vs registry packages: [Trust and approvals](/community/workflows/trust). Question ids, and reject vs pause: [Approvals](/community/workflows/reference#approvals).
 
   ```bash
   npx codemod@next workflow run -w ./my-codemod --approve --no-interactive

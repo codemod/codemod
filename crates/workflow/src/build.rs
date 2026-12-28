@@ -2490,8 +2490,8 @@ pub(crate) fn error_at(file: &str, source: &str, offset: u32, message: String) -
 /// What a workflow module does, read without running it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Inspection {
-    /// Task functions the module calls (those of `codemod/workflow`,
-    /// `astGrep` of `codemod/ast-grep` and `agent` of `codemod/ai`, and
+    /// Task functions the module calls (those of `codemod/workflow` and
+    /// `codemod/git`, `astGrep` of `codemod/ast-grep`, `agent` of `codemod/ai`, and
     /// `installSkill` in a translated workflow.yaml), by imported name, in
     /// source order (`step`, `forEachFile`, `astGrep`, `agent`, ...).
     pub calls: Vec<String>,
@@ -2554,6 +2554,7 @@ pub fn inspect(file: &str, source: &str) -> Result<Inspection, BuildError> {
             if !is_flow_module(source)
                 && !is_ast_grep_module(source)
                 && !is_ai_module(source)
+                && !is_git_module(source)
                 && !yaml_steps
             {
                 continue;
@@ -2562,12 +2563,14 @@ pub fn inspect(file: &str, source: &str) -> Result<Inspection, BuildError> {
                 if let ImportDeclarationSpecifier::ImportSpecifier(s) = specifier {
                     let name = s.imported.name().to_string();
                     // Of `codemod/ast-grep`, only `astGrep` describes a task,
-                    // and of `codemod/ai`, only `agent`. `installSkill` comes
-                    // from the translation of a workflow.yaml.
+                    // of `codemod/ai`, only `agent`, and of `codemod/git`,
+                    // its tasks. `installSkill` comes from the translation of
+                    // a workflow.yaml.
                     if is_flow_module(source)
                         || yaml_steps
                         || is_ast_grep_handler(source, Some(&name))
                         || (is_ai_module(source) && name == "agent")
+                        || (is_git_module(source) && MOVED_TO_GIT.contains(&name.as_str()))
                     {
                         imported.insert(s.local.symbol_id(), name);
                     }

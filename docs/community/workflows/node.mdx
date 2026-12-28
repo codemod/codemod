@@ -59,7 +59,7 @@ The first argument is a workflow file or a package directory. In a package direc
 | `target` | the current directory | The directory the workflow changes |
 | `params` | `{}` | The workflow's parameters |
 | `dryRun` | `false` | Run every step but change no files |
-| `approve` | `true` | Give every approval the workflow asks for. With `false`, a manual approval ends the run as `"awaiting-approval"` |
+| `approve` | `true` | Give every approval the workflow asks for. With `false`, a manual approval ends the run as `"awaiting-approval"`, and shell, HTTP and agent steps are refused. The host runs workflows your program chose, so unlike `codemod <package>` it trusts them by default ([Trust and approvals](/community/workflows/trust)) |
 | `capabilities` | `[]` | Deprecated, does nothing: callbacks (and `shard`'s functions) no longer get capabilities |
 | `store` | `"memory"` | `"local"` records the run where `codemod workflow list` and `codemod workflow resume` find it |
 | `resume` | | Continue a recorded run by its id (with `store: "local"`) |

@@ -926,6 +926,36 @@ pub(crate) fn print_ending(outcome: &ExecOutcome, format: OutputFormat, resumabl
                 ))
             );
         }
+        Ending::Failed(error)
+            if codemod_workflow::refused_scope(error).is_some_and(|scope| !scope.is_empty()) =>
+        {
+            let scope = codemod_workflow::refused_scope(error).unwrap_or_default();
+            let launcher = crate::approval_refusal::this_launcher();
+            let next = if resumable {
+                format!(
+                    "{launcher} workflow resume --id {} --approve {scope}",
+                    run.id
+                )
+            } else {
+                crate::approval_refusal::rerun_command(
+                    &launcher,
+                    &std::env::args().skip(1).collect::<Vec<_>>(),
+                    &[scope],
+                )
+            };
+            eprintln!(
+                "\n{}",
+                crate::approval_refusal::Refusal {
+                    subject: crate::approval_refusal::Subject::Step(
+                        failed_step(error).unwrap_or("a step")
+                    ),
+                    scopes: vec![scope],
+                    review_url: None,
+                    next,
+                }
+                .render()
+            );
+        }
         Ending::Failed(error) => {
             // A failed step's error is already on its `✗` line.
             let error = match failed_step(error) {

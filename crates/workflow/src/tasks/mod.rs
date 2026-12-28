@@ -321,19 +321,55 @@ impl Globs {
 }
 
 /// What a step says when `what` ("the shell command") was not approved. An
-/// unattended run was not asked: it says how to allow it.
+/// unattended run was not asked: it says why, and the flag that allows it.
+/// That message starts with [`APPROVAL_REQUIRED`] and the scope, which the
+/// CLI and failure telemetry read.
 pub(crate) fn not_approved(task: &TaskContext<'_>, what: &str) -> String {
     if task.run.interaction.is_interactive() {
         return format!("{what} was not approved");
     }
-    let scope = match task_scope(what) {
-        Some(scope) => format!("--approve={scope} for steps like it, or --approve"),
-        None => "--approve".to_string(),
+    let Some(scope) = task_scope(what) else {
+        return format!(
+            "{APPROVAL_REQUIRED}: step '{}' needs your permission, and nobody can be asked in an unattended run. Pass --approve to allow it",
+            task.label
+        );
     };
     format!(
-        "{what} was not approved: step '{}' is a package's, and nobody can be asked in an unattended run. Read what the package runs, then pass {scope} for everything it runs and sends (shell, agent, http and pull request steps)",
-        task.label
+        "{APPROVAL_REQUIRED} ({scope}): step '{}' needs your permission to {}. A package's steps run commands and send data only with your permission, and nobody can be asked in an unattended run. Pass --approve={scope} to allow it",
+        task.label,
+        match scope {
+            "agent" => format!("start an AI agent ({})", what.trim_start_matches("running ")),
+            _ => scope_action(scope).to_string(),
+        },
     )
+}
+
+/// How an unattended refusal starts: `approval required (shell): …`.
+pub const APPROVAL_REQUIRED: &str = "approval required";
+
+/// The scope an unattended refusal names (`shell` of `approval required
+/// (shell): …`), wherever in a step's error it is: the error a run records
+/// wraps it (`Error: …`, `StepError: step 'x' failed: …`). `Some("")` for a
+/// refusal that names no scope.
+pub fn refused_scope(error: &str) -> Option<&str> {
+    let at = error.find(APPROVAL_REQUIRED)?;
+    let rest = &error[at + APPROVAL_REQUIRED.len()..];
+    if rest.starts_with(':') {
+        return Some("");
+    }
+    let scope = rest.strip_prefix(" (")?.split_once("):")?.0;
+    ["shell", "http", "agent"]
+        .into_iter()
+        .find(|known| *known == scope)
+}
+
+/// What a scope lets a step do, in words: `run a shell command`.
+fn scope_action(scope: &str) -> &'static str {
+    match scope {
+        "shell" => "run a shell command",
+        "http" => "send an HTTP request",
+        _ => "go on",
+    }
 }
 
 /// The `--approve=<scope>` of what a step asked to do.

@@ -1135,12 +1135,9 @@ Only those values are left out. A credential in a parameter that isn't marked se
 - A dry run is not saved, so it cannot wait: one that reaches an approval stops, exits with code 1 and says to pass `--approve`.
 - With [`--control stdio`](/community/workflows/control), the run asks the program driving it and waits for the answer, dry runs included.
 
-**Steps that run or send something ask too.** A `shell(...)` step asks before its command, an `agent(...)` step before the agent starts, an `http(...)` step before its request, and a `pullRequest(...)` step before it pushes: a workflow, also one from the registry, decides what they run and where they send it. Answering no fails the step. Their question ids are `shell:<step>`, `agent-run:<step>`, `http:<step>` and `pull-request:<step>`.
+**Steps that run or send something ask too.** A `shell(...)` step asks before its command, an `agent(...)` step before the agent starts, an `http(...)` step before its request, and a `pullRequest(...)` step before it pushes: a workflow, also one from the registry, decides what they run and where they send it. Answering no fails the step; a `pullRequest(...)` step is skipped instead. Their question ids are `shell:<step>`, `agent-run:<step>`, `http:<step>` and `pull-request:<step>`.
 
-With nobody to ask (`--no-interactive`, CI), it depends on whose workflow it is:
-
-- **Your own workflow** (`codemod workflow run -w <file>`, or `codemod run ./local-dir`) is trusted: these steps go ahead, as do those of local codemods it nests with `codemod("./path")`.
-- **A package from the registry** (`codemod run <package>`, 1.x packages included) is not: each of these steps fails without running, and the error names the step and the flag. So do the steps of a registry package your own workflow nests with `codemod("@org/package")`, and of anything a registry package nests. Read what the package runs, then pass `--approve` for everything, or only some kinds: `--approve=shell,http` (the kinds are `shell`, `agent`, `http`, `pull-request`, and `approval` for `approval(...)` steps). A resumed run keeps being the package's.
+With nobody to ask (`--no-interactive`, CI), your own workflow's steps go ahead. A registry package's are refused unless you pass `--approve`, or only some kinds: `--approve=shell,http` (the kinds are `shell`, `agent`, `http`, `pull-request`, and `approval` for `approval(...)` steps). A refused step fails, and an unapproved `pullRequest(...)` is skipped. [Trust and approvals](/community/workflows/trust) explains which workflows are trusted, what the refusal says, and what approving each kind lets a package do.
 
 The Node.js host (`codemod/host`, `codemod/testing`) approves everything unless you pass `approve: false`; then `approved: ["shell", "http:0"]` gives kinds or single questions.
 

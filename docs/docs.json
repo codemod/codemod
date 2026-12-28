@@ -65,6 +65,7 @@
                     "group": "Authoring",
                     "pages": [
                       "community/workflows/reference",
+                      "community/workflows/trust",
                       "community/workflows/testing",
                       "community/workflows/package"
                     ]

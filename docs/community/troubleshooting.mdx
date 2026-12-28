@@ -67,6 +67,21 @@ Related: [Running packages from the Registry](/enterprise/registry#running-packa
   </Accordion>
 </AccordionGroup>
 
+### A package "wants to run shell commands" in CI or an agent
+
+Use this when `npx codemod <package>` stops with `✖ <package> wants to run shell commands. Nothing was run.` (or wants to send HTTP requests, start an AI agent, or open a pull request).
+
+Registry packages need your permission for these steps. In CI, a coding agent, or with `--no-interactive`, there is no terminal to ask you in, so you give the permission in the command.
+
+1. Review what the package runs: its registry page, which the message links, or its `workflow.ts` / `workflow.yaml`.
+2. Run the command the message prints. It is the command you ran, with `--approve=<kinds>` added, for example:
+
+   ```bash
+   npx codemod <package-name> --approve=shell
+   ```
+
+If the refusal came mid-run, from a nested package, the message prints a `codemod workflow resume --id <id> --approve <kind>` command instead. See [Trust and approvals](/community/workflows/trust) for what each kind lets a package do.
+
 ### Hosted workflow network access
 
 Use this when a Campaign or Automation job cannot reach an external host. Configure allowlists on [Workflow network access](/enterprise/network-access); use the steps below when a request is still blocked.

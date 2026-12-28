@@ -698,12 +698,36 @@ export default async function main() {
     );
 }
 
+#[test]
+fn an_unattended_pull_request_without_approval_is_skipped_and_says_why() {
+    let h = managed_git_approving(false);
+    let report = h.start(
+        r#"
+import { step } from "codemod/workflow";
+import { pullRequest } from "codemod/git";
+export default async function main() {
+  return step(pullRequest({ title: "test", branch: "main" }));
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(output(&report).unwrap(), json!({ "skipped": true }));
+    assert!(h.events.take().iter().any(|event| matches!(
+        event,
+        Event::StepLog { line, .. } if line.contains("--approve=pull-request")
+    )));
+}
+
 /// A harness with managed git on, whose target is a git repository with one
 /// commit on `main`.
 fn managed_git() -> Harness {
+    managed_git_approving(true)
+}
+
+fn managed_git_approving(approve_all: bool) -> Harness {
     let h = Harness::with_services(
         Arc::new(MemoryStore::default()),
-        Arc::new(NonInteractive { approve_all: true }),
+        Arc::new(NonInteractive { approve_all }),
         Services {
             managed_git: true,
             ..Services::default()

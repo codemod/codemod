@@ -1,0 +1,95 @@
+---
+title: "Trust and approvals"
+sidebarTitle: "Trust and approvals"
+description: "What a codemod can do without asking, why a registry package needs --approve in CI and agents, what that protects, and how to answer a refusal."
+---
+
+A codemod changes your code. Some workflows also run shell commands, send HTTP requests, start AI agents, or open pull requests. This page explains which of those happen without asking you, why, and what you can rely on.
+
+## The short version
+
+- **Your own workflow** (a local file or directory you run) is yours: in CI and agents, its steps run without asking.
+- **A package from the registry** is someone else's code. In a terminal, the CLI asks before each step that runs or sends something. With nobody to ask (CI, an agent, `--no-interactive`), those steps run only if you passed `--approve` for their kind. Otherwise the CLI refuses, explains why, and prints the command that gives the permission.
+- Without `--approve`, an unattended run of a registry package **only edits files in the target**. It does not run commands, send requests of its own, start agents, or open pull requests.
+
+## What a codemod can affect
+
+| What | Example | Who decides |
+| --- | --- | --- |
+| Files in the target | A transform rewrites `src/` | Running the codemod. `--allow-dirty` protects uncommitted changes. |
+| Your machine | `shell("pnpm install")` reads and writes outside the target, with your credentials and environment | Approval of `shell` steps |
+| The outside world | `http(...)` sends data, `pullRequest(...)` pushes and opens a PR | Approval of `http` and `pull-request` steps |
+| Money | `agent(...)` spends AI credits | Approval of `agent` steps, and `--allow-ai` for `ask` |
+
+Workflow callbacks and transforms are sandboxed: they read and write files in the target through [`codemod/files`](/community/workflows/reference#target-files), and they cannot run commands or reach the network. A workflow gets past that only through `shell(...)`, `http(...)`, `agent(...)` and `pullRequest(...)` steps, which is why those are the steps that ask.
+
+## Boundaries and checkpoints
+
+Two kinds of gate protect you, and they protect different things.
+
+- A **boundary** stops a package that means harm. It holds only if nothing that is not gated can do the same thing.
+- A **checkpoint** stops an honest package from surprising you, for example by opening a pull request or spending money.
+
+For a registry package without `--approve`, the gate on shell, HTTP, agent and pull-request steps is a **boundary**: the sandbox leaves the package no other way to run code or send data.
+
+Once you pass `--approve=shell`, a package's shell steps can do anything your account can, including sending data with `curl`. From then on, the gates on the other kinds are checkpoints, not boundaries. Approve shell only for a package you trust as you would any script you run.
+
+## What runs without asking
+
+| | Shell | HTTP | Agent | Pull request | `approval(...)` |
+| --- | --- | --- | --- | --- | --- |
+| In a terminal (any workflow) | Asks | Asks | Asks | Asks | Asks |
+| Unattended, your own workflow | Runs | Runs | Runs | Opens | Waits, exit code `3` |
+| Unattended, registry package | Refused | Refused | Refused | Skipped, with a notice | Waits, exit code `3` |
+| With `--approve=<kinds>` | The kinds you named run | | | | `--approve=approval` |
+
+- **Your own workflow** is `codemod workflow run -w <file>` or `codemod run ./local-dir`, and the local codemods it nests with `codemod("./path")`.
+- **A registry package** is `codemod <package>`, including 1.x packages. A registry package that your own workflow nests with `codemod("@org/package")` is a registry package too, and so is anything a registry package nests. A resumed run keeps the trust it started with.
+- `--approve` alone gives every kind, `approval(...)` steps included. The kinds are `shell`, `http`, `agent`, `pull-request` and `approval`: `--approve=shell,http`.
+- With [`--control stdio`](/community/workflows/control), the program driving the run is asked instead, as a person in a terminal would be.
+- The [Node.js host](/community/workflows/node) (`codemod/host`, `codemod/testing`) is a library for your own programs: it approves everything unless you pass `approve: false`.
+
+Two other steps leave the target, and neither runs unattended by default. `install-skill` steps in a `workflow.yaml` install skills for coding agents, and run unattended only with `--install-skill`. `ask` from `codemod/ai` sends files to a decision model, and needs `--allow-ai`.
+
+## When a run is refused
+
+Before an unattended run of a registry package starts, the CLI reads which kinds its workflow asks for. If you did not approve all of them, nothing runs:
+
+```
+✖ pnpm-v10-to-v11 wants to run shell commands. Nothing was run.
+
+  Registry packages need your permission to run shell commands.
+  There is no terminal to ask you in (CI, an agent, or --no-interactive),
+  so give the permission in the command.
+
+  Review the package: https://app.codemod.com/registry/pnpm-v10-to-v11
+  Then run:
+
+    npx codemod@2.2.2 pnpm-v10-to-v11 --allow-dirty --approve=shell
+
+  Learn more: https://docs.codemod.com/community/workflows/trust
+```
+
+The command exits with code `1`, and its last lines are the refusal. Review the package, then run the command it prints.
+
+Some steps can't be read in advance, such as a step inside a nested registry package. When one of those is refused mid-run, the steps before it have already run, and the CLI prints the command that resumes the run from that step with the permission:
+
+```
+codemod workflow resume --id <run-id> --approve shell
+```
+
+With `--format jsonl`, a refusal before the run is one JSON line on stdout:
+
+```json
+{"type":"run_refused","reason":"approval-required","needs":["shell"],"rerun":"npx codemod@2.2.2 pnpm-v10-to-v11 --approve=shell","changed":false}
+```
+
+## Running third-party codemods in CI safely
+
+1. **Pin a version**: `npx codemod@2.2.2 @org/package@1.4.0`. A new version of the package can run different steps.
+2. **Dry run first**: `--dry-run` changes nothing and prints the diff. Shell commands do not run in a dry run.
+3. **Read what it runs** on the package's registry page, or in its `workflow.ts` or `workflow.yaml`.
+4. **Approve only the kinds it needs**: prefer `--approve=shell` to `--approve`.
+5. **Give the job the least access it needs**: a token scoped to the repository, and no deploy or cloud credentials in the environment of a job that runs a codemod.
+
+See [Running in CI and from agents](/community/workflows/ci-and-agents) for flags, output formats and exit codes.

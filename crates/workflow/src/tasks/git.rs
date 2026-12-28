@@ -107,7 +107,16 @@ pub(crate) fn pull_request(task: &TaskContext<'_>, request: PullRequest) -> Task
         branch: branch.clone(),
     }) {
         Decision::Approved => {}
-        Decision::Denied => return Ok(TaskOutcome::new(json!({ "skipped": true }))),
+        Decision::Denied => {
+            if task.run.interaction.is_interactive() {
+                task.log("skipped: opening the pull request was not approved");
+            } else {
+                task.log(
+                    "skipped: opening a pull request needs your permission, and nobody can be asked in an unattended run. Pass --approve=pull-request to allow it",
+                );
+            }
+            return Ok(TaskOutcome::new(json!({ "skipped": true })));
+        }
         Decision::Deferred => {
             return Err(TaskError::AwaitingApproval(format!(
                 "approve opening pull request '{}'",

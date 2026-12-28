@@ -1,5 +1,6 @@
 //! Whose workflow a run is decides what an unattended run does without
-//! `--approve`: one's own workflow runs its steps, a package's does not.
+//! `--approve`: one's own workflow runs its steps, a package's does not, and
+//! says why.
 
 mod common;
 
@@ -42,7 +43,8 @@ fn ones_own_workflow_runs_its_shell_steps_unattended() {
 fn a_packages_shell_step_needs_approval_unattended() {
     let report = unattended(false).start(SHELL, Value::Null);
     let error = output(&report).unwrap_err();
-    // The step, and the flag that allows it.
+    // What was refused, the step, and the flag that allows it.
+    assert!(error.contains("approval required (shell)"), "{error}");
     assert!(error.contains("step 'Say'"), "{error}");
     assert!(error.contains("--approve=shell"), "{error}");
     assert!(!report.run.settings.trusted);
@@ -78,7 +80,7 @@ fn a_local_nested_codemod_has_its_parents_trust() {
     let package = unattended(false);
     package.bundle_file("child/workflow.ts", CHILD);
     let error = output(&package.start(PARENT, Value::Null)).unwrap_err();
-    assert!(error.contains("was not approved"), "{error}");
+    assert!(error.contains("approval required (shell)"), "{error}");
 }
 
 /// Trust answers what a step runs or sends, not a manual approval.
@@ -95,4 +97,37 @@ export default async function main() { await step(approval("Ship it?")); }
         report.ending,
         codemod_workflow::Ending::AwaitingApproval("Ship it?".into())
     );
+}
+
+/// The kinds a workflow asks approval for are read without running it, so
+/// an unattended run can refuse before its first step.
+#[test]
+fn the_approvals_a_workflow_needs_are_read_without_running_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let typescript = dir.path().join("workflow.ts");
+    std::fs::write(
+        &typescript,
+        r#"
+import { step, shell, http } from "codemod/workflow";
+import { pullRequest } from "codemod/git";
+export default async function main() {
+  await step(shell("echo hi"));
+  await step(http("https://example.com"));
+  await step(pullRequest({ title: "x" }));
+}
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        codemod_workflow::approval_scopes(&typescript).unwrap(),
+        ["shell", "http", "pull-request"]
+    );
+
+    let yaml = dir.path().join("workflow.yaml");
+    std::fs::write(
+        &yaml,
+        "version: \"1\"\nnodes:\n  - id: say\n    name: Say\n    steps:\n      - name: Say\n        run: echo hi\n",
+    )
+    .unwrap();
+    assert_eq!(codemod_workflow::approval_scopes(&yaml).unwrap(), ["shell"]);
 }

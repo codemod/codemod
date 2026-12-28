@@ -601,8 +601,8 @@ export default async function main() {{
     let h = Harness::unattended();
     for report in [h.start(&source, Value::Null), h.dry_run(&source)] {
         let error = output(&report).unwrap_err();
-        assert!(error.contains("was not approved"), "{error}");
-        assert!(error.contains("--approve"), "{error}");
+        assert!(error.contains("approval required (http)"), "{error}");
+        assert!(error.contains("--approve=http"), "{error}");
     }
     assert_eq!(server.hits.load(Ordering::SeqCst), 0, "nothing was sent");
 

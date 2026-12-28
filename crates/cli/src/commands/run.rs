@@ -348,6 +348,47 @@ pub async fn handler(
     let mut flags = args.flags.clone();
     let mut target_path = target_path;
 
+    // Nobody can be asked: refuse before any step runs, rather than at the
+    // first step that asks, after earlier ones changed files.
+    let unattended = args.flags.control.is_none()
+        && !crate::utils::interactive::is_interactive(args.flags.no_interactive);
+    if unattended
+        && !dry_run
+        && !butterflow_core::registry::is_local_source(&args.package)
+        && !args.start.approve_all()
+    {
+        let given = args.start.approve_kinds()?;
+        let missing: Vec<&str> = codemod_workflow::approval_scopes(&workflow_path)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|scope| !given.iter().any(|kind| kind == scope))
+            .collect();
+        if !missing.is_empty() {
+            let rerun = crate::approval_refusal::rerun_command(
+                &crate::approval_refusal::this_launcher(),
+                &std::env::args().skip(1).collect::<Vec<_>>(),
+                &missing,
+            );
+            report_unapproved_before_start(
+                &args.package,
+                &missing,
+                &rerun,
+                &crate::utils::registry_link::registry_link_url_for_resolved_package(
+                    &registry_url,
+                    &resolved_package,
+                ),
+                args.flags.format,
+            );
+            send_failure_event(
+                &telemetry,
+                &canonical_codemod_name,
+                &format!("approval required ({}) before start", missing.join(",")),
+            )
+            .await;
+            return Err(crate::workflow_exec::WorkflowFailureAlreadyReported.into());
+        }
+    }
+
     if crate::launcher::enabled(&flags) {
         let Some(choices) = crate::launcher::setup(crate::launcher::Plan {
             title: canonical_codemod_name.clone(),
@@ -520,6 +561,43 @@ pub async fn handler(
     outcome.result()
 }
 
+/// Says why an unattended run of a registry package did not start: on
+/// stderr for people and agents reading the output, or as one JSON line on
+/// stdout with `--format jsonl`.
+fn report_unapproved_before_start(
+    package: &str,
+    missing: &[&str],
+    rerun: &str,
+    review_url: &str,
+    format: OutputFormat,
+) {
+    if format == OutputFormat::Jsonl {
+        println!(
+            "{}",
+            serde_json::json!({
+                "type": "run_refused",
+                "reason": "approval-required",
+                "needs": missing,
+                "rerun": rerun,
+                "changed": false,
+            })
+        );
+        return;
+    }
+    // A private package links to the registry home: no page to review.
+    let review_url = (!review_url.ends_with("/registry")).then_some(review_url);
+    eprintln!(
+        "\n{}",
+        crate::approval_refusal::Refusal {
+            subject: crate::approval_refusal::Subject::Package(package),
+            scopes: missing.to_vec(),
+            review_url,
+            next: rerun.to_string(),
+        }
+        .render()
+    );
+}
+
 /// Runs a 1.x package with codemod 1.x (`--v1`), passing its exit code on.
 async fn run_on_v1(
     args: &Command,
@@ -540,12 +618,25 @@ async fn run_on_v1(
     let interactive = crate::utils::interactive::is_interactive(args.flags.no_interactive);
     // codemod 1.x asks nothing before a step runs: the trust decision this
     // version makes for a registry package is made here.
-    if let Some(refusal) = v1_delegate::unattended_refusal(
+    if v1_delegate::refuses_unattended(
         butterflow_core::registry::is_local_source(&args.package),
         interactive,
         args.start.approve_all(),
     ) {
-        return Err(anyhow!("{refusal}"));
+        eprintln!(
+            "\n{}",
+            crate::approval_refusal::Refusal {
+                subject: crate::approval_refusal::Subject::Package(&args.package),
+                scopes: vec![],
+                review_url: None,
+                next: crate::approval_refusal::approve_all_command(
+                    &crate::approval_refusal::this_launcher(),
+                    &std::env::args().skip(1).collect::<Vec<_>>(),
+                ),
+            }
+            .render()
+        );
+        return Err(crate::workflow_exec::WorkflowFailureAlreadyReported.into());
     }
     // One line, on stderr so `--format jsonl` stays clean.
     eprintln!("{}", style(v1_delegate::DEPRECATION_NOTE).yellow());

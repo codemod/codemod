@@ -217,6 +217,35 @@ pub fn load_workflow(path: &Path) -> Result<LoadedWorkflow, EngineError> {
     })
 }
 
+/// The `--approve=<scope>` kinds a workflow file's own steps ask for, read
+/// without running it, in a fixed order: `shell`, `http`, `agent`,
+/// `pull-request`. A codemod it nests, or a task it calls in a way that
+/// cannot be read statically, is not seen: the run still asks then.
+pub fn approval_scopes(path: &Path) -> Result<Vec<&'static str>, EngineError> {
+    let source = std::fs::read_to_string(path).map_err(|source| EngineError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let typescript = if is_typescript(path) {
+        source
+    } else {
+        crate::compat::translate_file(path)
+            .map_err(EngineError::Compat)?
+            .source
+    };
+    let inspection = crate::build::inspect(&path.display().to_string(), &typescript)?;
+    Ok([
+        ("shell", "shell"),
+        ("http", "http"),
+        ("agent", "agent"),
+        ("pullRequest", "pull-request"),
+    ]
+    .into_iter()
+    .filter(|(call, _)| inspection.calls(call))
+    .map(|(_, scope)| scope)
+    .collect())
+}
+
 /// Whether a workflow file is code (TypeScript or JavaScript), not YAML.
 pub fn is_typescript(path: &Path) -> bool {
     matches!(
